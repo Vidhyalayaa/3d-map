@@ -1,7 +1,7 @@
 {
-  "//": "Deterministic budgets for the 1,128-building offline demo (?demo&bench). Draw calls were re-based after spatial batching dropped the measured count from 688 to 81. CI allows 20% over each budget. FPS is informational only (SwiftShader renders on the CPU).",
+  "//": "Deterministic budgets for the 1,128-building offline demo (?demo&bench). Current spatial batching measures 28 draw calls; a 40-call budget allows headroom, with CI allowing 20% over each budget. FPS is informational only (SwiftShader renders on the CPU).",
   "buildMs": 1500,
   "mainThreadMaxMs": 60,
-  "drawCalls": 85,
+  "drawCalls": 40,
   "triangles": 300000
 }
