@@ -1,0 +1,15 @@
+{
+  "id": "bhimdatta",
+  "name": "Bhimdatta (Mahendranagar) Bazaar, Kanchanpur",
+  "bbox": {
+    "south": 28.9604,
+    "west": 80.1739,
+    "north": 28.9676,
+    "east": 80.1821
+  },
+  "cell": 2,
+  "width": 400,
+  "depth": 399,
+  "encoding": "uint16le-decimetres",
+  "source": "Google Open Buildings 2.5D Temporal (2023), CC BY 4.0"
+}

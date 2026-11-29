@@ -1,0 +1,108 @@
+import * as THREE from 'three';
+
+export type RideVehicleKind='tuktuk'|'bike';
+
+/** Local ride models in metres, forward -Z, up +Y, wheel contact at ground Y=0. */
+export function createRideVehicle(kind:RideVehicleKind):THREE.Group {
+  const root=new THREE.Group();root.name=`player-${kind}`;root.userData.wheelRadius=kind==='tuktuk'?.29:.32;root.userData.wheelbase=kind==='tuktuk'?1.86:1.56;
+  const material=(color:string,roughness=.5,metalness=.15)=>new THREE.MeshStandardMaterial({color,roughness,metalness});
+  const green=material('#258d65',.32,.28),yellow=material('#edc455',.38,.2),red=material('#ba3d3b',.3,.3);
+  const frame=material('#26313b',.6,.35),rubber=material('#13191e',.95,0),chrome=material('#bac7cf',.28,.75);
+  const seat=material('#332e2b',.9,0),shirt=material('#375b91',.8,0),pants=material('#293640',.9,0),skin=material('#ba855f',.85,0);
+  const lamp=new THREE.MeshStandardMaterial({color:'#f7eed1',emissive:'#f5d89a',emissiveIntensity:.6});
+  const tailLamp=new THREE.MeshStandardMaterial({color:'#d53939',emissive:'#ab1f25',emissiveIntensity:.45});
+  const glass=new THREE.MeshPhysicalMaterial({color:'#8ab6c6',roughness:.12,metalness:.1,transparent:true,opacity:.45,depthWrite:false,side:THREE.DoubleSide});
+  function mesh(g:THREE.BufferGeometry,m:THREE.Material,x=0,y=0,z=0,parent:THREE.Object3D=root){const o=new THREE.Mesh(g,m);o.position.set(x,y,z);o.castShadow=true;o.receiveShadow=true;parent.add(o);return o;}
+  const box=(w:number,h:number,d:number,m:THREE.Material,x=0,y=0,z=0,parent:THREE.Object3D=root)=>mesh(new THREE.BoxGeometry(w,h,d),m,x,y,z,parent);
+  function sphere(sx:number,sy:number,sz:number,m:THREE.Material,x:number,y:number,z:number,parent:THREE.Object3D=root){const o=mesh(new THREE.SphereGeometry(1,14,9),m,x,y,z,parent);o.scale.set(sx,sy,sz);return o;}
+  function strut(a:[number,number,number],b:[number,number,number],radius:number,m:THREE.Material,parent:THREE.Object3D=root){const start=new THREE.Vector3(...a),end=new THREE.Vector3(...b),d=end.clone().sub(start);const o=mesh(new THREE.CylinderGeometry(radius,radius,d.length(),8),m,0,0,0,parent);o.position.copy(start).add(end).multiplyScalar(.5);o.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),d.normalize());return o;}
+  function wheel(name:string,x:number,y:number,z:number,radius:number,width:number,parent:THREE.Object3D=root){
+    const group=new THREE.Group();group.name=name;group.position.set(x,y,z);parent.add(group);
+    const tire=mesh(new THREE.CylinderGeometry(radius,radius,width,20),rubber,0,0,0,group);tire.rotation.z=Math.PI/2;
+    const hub=mesh(new THREE.CylinderGeometry(radius*.52,radius*.52,width+.012,12),chrome,0,0,0,group);hub.rotation.z=Math.PI/2;
+    for(let i=0;i<6;i++){const a=i*Math.PI/3;strut([0,0,0],[0,Math.cos(a)*radius*.73,Math.sin(a)*radius*.73],.012,chrome,group);}
+    return group;
+  }
+  function rider(helmet:boolean,parent:THREE.Object3D,x:number,y:number,z:number){
+    const person=new THREE.Group();person.name='rider';person.position.set(x,y,z);parent.add(person);
+    const torso=sphere(.19,.29,.14,shirt,0,.39,-.02,person);torso.rotation.x=-.12;
+    sphere(.105,.13,.1,skin,0,.77,-.06,person);
+    if(helmet){sphere(.167,.17,.165,yellow,0,.80,-.05,person);sphere(.153,.08,.05,frame,0,.80,-.196,person);}
+    else {sphere(.11,.05,.11,frame,0,.88,-.05,person);}
+    for(const side of [-1,1]){
+      strut([side*.15,.57,-.03],[side*.22,.38,-.31],.058,shirt,person);
+      strut([side*.22,.38,-.31],[side*.27,.33,-.56],.047,skin,person);
+      sphere(.055,.047,.05,skin,side*.27,.33,-.56,person);
+      strut([side*.1,.12,.04],[side*.23,-.08,-.25],.075,pants,person);
+      strut([side*.23,-.08,-.25],[side*.22,-.29,-.05],.061,pants,person);
+      box(.13,.08,.23,rubber,side*.22,-.31,-.11,person);
+    }
+    return person;
+  }
+
+  if(kind==='tuktuk'){
+    box(1.26,.15,2.35,frame,0,.4,.08);
+    box(1.31,.45,1.35,green,0,.67,.54);
+    box(1.27,.16,.95,green,0,.61,-.61);
+    const nose=box(.84,.4,.42,green,0,.77,-1.02);nose.rotation.x=-.16;
+    box(1.08,.11,.14,chrome,0,.45,-1.24);
+    box(1.22,.12,.12,frame,0,.44,1.27);
+    for(const side of [-1,1]){
+      box(.09,.47,1.14,green,side*.63,.9,.63);
+      box(.12,.18,.32,green,side*.64,.57,.86);
+      box(.035,.09,1.38,yellow,side*.68,.84,.54);
+      strut([side*.62,.95,-.78],[side*.62,1.89,-.6],.035,frame);
+      strut([side*.64,.91,1.15],[side*.64,1.91,1.14],.038,frame);
+      strut([side*.62,1.89,-.6],[side*.64,1.91,1.14],.03,frame);
+      box(.14,.045,.45,chrome,side*.7,.43,.06);
+      sphere(.09,.07,.04,lamp,side*.28,.85,-1.25);
+      box(.16,.12,.04,tailLamp,side*.47,.67,1.246);
+      strut([side*.57,1.34,-.75],[side*.78,1.43,-.84],.018,chrome);
+      box(.14,.12,.035,frame,side*.78,1.45,-.85);
+    }
+    const canopy=box(1.43,.13,1.96,yellow,0,1.94,.29);canopy.name='canopy';
+    box(1.24,.08,.12,yellow,0,1.81,-.69);
+    const windscreen=box(1.15,.68,.025,glass,0,1.45,-.73);windscreen.rotation.x=-.13;windscreen.name='windscreen';
+    box(.026,.72,.025,frame,0,1.46,-.738);
+    strut([-.05,1.18,-.8],[.32,1.42,-.8],.012,frame);
+    box(1.14,.11,.49,seat,0,.9,.68);box(1.14,.37,.12,seat,0,1.1,.95);
+    box(.47,.1,.43,seat,0,.86,-.32);box(.44,.37,.1,seat,0,1.05,-.07);
+    box(1.16,.19,.07,green,0,1.53,1.21);
+    box(.54,.19,.04,chrome,0,.62,1.29);
+    wheel('wheel-rear-left',-.62,.29,.84,.29,.17);wheel('wheel-rear-right',.62,.29,.84,.29,.17);
+    const steering=new THREE.Group();steering.name='steering';steering.position.set(0,.29,-1.02);root.add(steering);
+    wheel('wheel-front',0,0,0,.29,.18,steering);
+    for(const side of [-1,1])strut([side*.105,0,0],[side*.105,.65,.12],.026,chrome,steering);
+    strut([0,.56,.11],[0,.86,.21],.026,frame,steering);
+    strut([-.28,.86,.21],[.28,.86,.21],.023,chrome,steering);
+    rider(false,root,0,.72,-.35);
+  }else{
+    wheel('wheel-rear',0,.32,.77,.32,.16);
+    const steering=new THREE.Group();steering.name='steering';steering.position.set(0,.32,-.79);root.add(steering);
+    wheel('wheel-front',0,0,0,.32,.13,steering);
+    for(const side of [-1,1]){
+      strut([side*.09,0,0],[side*.09,.62,.2],.026,chrome,steering);
+      strut([side*.10,.62,.2],[side*.34,.7,.34],.022,chrome,steering);
+      box(.14,.045,.05,rubber,side*.32,.71,.34,steering);
+      strut([side*.28,.72,.34],[side*.37,.89,.38],.012,chrome,steering);
+      sphere(.065,.045,.018,frame,side*.37,.91,.38,steering);
+      strut([side*.11,.38,-.37],[side*.14,.42,.7],.036,frame);
+      strut([side*.12,.42,.65],[side*.13,.77,.34],.028,chrome);
+      box(.23,.075,.13,frame,side*.21,.42,.13);
+      for(let y=.48;y<.7;y+=.045)box(.38,.016,.3,chrome,0,y,.03);
+    }
+    strut([0,.82,-.5],[0,.61,.38],.045,frame);strut([0,.61,.38],[0,.9,.26],.04,frame);
+    sphere(.235,.185,.36,red,0,.83,-.23);
+    box(.34,.11,.68,seat,0,.91,.36);box(.29,.11,.24,red,0,.84,.78);
+    const fender=sphere(.12,.045,.28,red,0,.66,-.79,steering);fender.position.y=.36;fender.position.z=0;
+    sphere(.12,.09,.31,red,0,.68,.75);
+    const engine=mesh(new THREE.CylinderGeometry(.17,.17,.33,14),frame,0,.54,.03);engine.rotation.z=Math.PI/2;
+    strut([.16,.49,-.2],[.25,.37,.49],.026,chrome);
+    const exhaust=mesh(new THREE.CylinderGeometry(.065,.075,.62,12),chrome,.26,.4,.6);exhaust.rotation.x=Math.PI/2;
+    const headlight=mesh(new THREE.CylinderGeometry(.105,.105,.1,16),lamp,0,.55,.02,steering);headlight.rotation.x=Math.PI/2;
+    box(.17,.08,.045,tailLamp,0,.84,1.0);
+    box(.18,.14,.028,chrome,0,.65,1.0);
+    rider(true,root,0,.77,.22);
+  }
+  return root;
+}
