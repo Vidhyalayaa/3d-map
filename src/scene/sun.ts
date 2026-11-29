@@ -57,16 +57,16 @@ export function sunState(date: Date, lat: number, lon: number): SunState {
 }
 
 const DAY_SKY = new THREE.Color('#9fd3f2');
-const DUSK_SKY = new THREE.Color('#f2a96b');
+const DUSK_SKY = new THREE.Color('#f59a52');
 const NIGHT_SKY = new THREE.Color('#101a3d');
 const DAY_SUN = new THREE.Color('#ffedd0');
-const LOW_SUN = new THREE.Color('#ffb070');
+const LOW_SUN = new THREE.Color('#ff9d5c');
 
 /** Sky / fog colour, sun light colour and intensities for a sun state and cloud cover (0..1). */
 export function lighting(s: SunState, cloud = 0) {
   const elev = Math.sin((s.altitudeDeg * Math.PI) / 180);
-  const dusk = Math.exp(-((elev - 0.02) ** 2) / 0.006);
-  const sky = NIGHT_SKY.clone().lerp(DAY_SKY, 1 - s.night).lerp(DUSK_SKY, dusk * 0.55);
+  const dusk = Math.exp(-((elev - 0.02) ** 2) / 0.009);
+  const sky = NIGHT_SKY.clone().lerp(DAY_SKY, 1 - s.night).lerp(DUSK_SKY, dusk * 0.62);
   sky.lerp(new THREE.Color('#9aa3ad'), cloud * 0.45 * (1 - s.night));
   const sunColor = LOW_SUN.clone().lerp(DAY_SUN, smooth(0.05, 0.45, elev));
   return {
@@ -74,7 +74,7 @@ export function lighting(s: SunState, cloud = 0) {
     sunColor,
     sunIntensity: Math.max(0, smooth(-0.02, 0.2, elev)) * 2.7 * (1 - cloud * 0.6),
     hemiIntensity: 1.15 + (1 - s.night) * 0.42,
-    hemiSky: new THREE.Color('#bcd8ff').lerp(new THREE.Color('#4b5bb0'), s.night),
+    hemiSky: new THREE.Color('#bcd8ff').lerp(new THREE.Color('#4b5bb0'), s.night).lerp(new THREE.Color('#f2c9a0'), dusk * 0.3 * (1 - s.night)),
     hemiGround: new THREE.Color('#dcc7a0').lerp(new THREE.Color('#2b2540'), s.night),
   };
 }

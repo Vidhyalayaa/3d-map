@@ -1,4 +1,5 @@
 import type { OvertureBuilding } from './overture';
+import { metersPerDegLat, metersPerDegLon } from '../geo/projection';
 import { hashString, pick, rng } from './rand';
 import type { Archetype, Building, FacadeMaterial, LngLat, Polygon, RoofShape } from './types';
 
@@ -57,8 +58,8 @@ export function normalizeColor(c?: string): string | undefined {
 export function footprintMetrics(ring: LngLat[]): { area: number; elongation: number } {
   const lat0 = ring.reduce((a, p) => a + p[1], 0) / ring.length;
   const lon0 = ring.reduce((a, p) => a + p[0], 0) / ring.length;
-  const kx = 111_320 * Math.cos((lat0 * Math.PI) / 180);
-  const pts = ring.map(([lon, lat]) => [(lon - lon0) * kx, (lat - lat0) * 110_574]);
+  const kx = metersPerDegLon(lat0);
+  const pts = ring.map(([lon, lat]) => [(lon - lon0) * kx, (lat - lat0) * metersPerDegLat(lat0)]);
   let area = 0;
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) area += pts[j][0] * pts[i][1] - pts[i][0] * pts[j][1];
   area = Math.abs(area / 2);

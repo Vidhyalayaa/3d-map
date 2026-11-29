@@ -9,10 +9,11 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type { BBox, Building, CityData, ProgressFn } from '../data/types';
 import type { BuildingUniforms } from './buildings';
-import { bboxSizeMeters, LocalProjection } from '../geo/projection';
+import { bboxSizeMeters, LocalProjection, metersPerDegLat, metersPerDegLon } from '../geo/projection';
 import { cityWorker } from '../worker/client';
 import { buildCity } from './buildCity';
 import { buildCentralPark, centralParkColliders, centralParkGateBands, updateParkGates } from './park';
@@ -242,7 +243,10 @@ export class CityScene {
     const add = (name: string, lon: number, lat: number, kind: 'poi'|'road') => {
       const clean = name.trim();
       if (clean.length < 2 || lon < data.bbox.west || lon > data.bbox.east || lat < data.bbox.south || lat > data.bbox.north) return;
-      const key = `${kind}:${clean.toLocaleLowerCase('en')}`;
+      // Dedupe by name AND coarse position (~100 m cell): two different places
+      // that share a name (e.g. several "Shiva Mandir") each keep their label,
+      // while the same place arriving from two sources still collapses to one.
+      const key = `${kind}:${clean.toLocaleLowerCase('en')}:${lon.toFixed(3)},${lat.toFixed(3)}`;
       if (seen.has(key)) return;
       seen.add(key);
       const [x,z] = this.proj!.project([lon,lat]);
@@ -251,7 +255,7 @@ export class CityScene {
       el.textContent = clean; this.labelLayer.appendChild(el);
       this.labels.push({el,pos:new THREE.Vector3(x,kind === 'road'?1.5:6,z),owner,kind,name:clean});
     };
-    for (const p of data.pois.slice(0,100)) add(p.name,p.pos[0],p.pos[1],'poi');
+    for (const p of data.pois.slice(0,250)) add(p.name,p.pos[0],p.pos[1],'poi');
     let streets = 0;
     for (const road of data.roads) {
       if (!road.name || streets >= 30) continue;
@@ -332,6 +336,18 @@ export class CityScene {
     this.bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), 0.2, 0.5, 0.92);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
+    // Subtle vignette: draws the eye to the street centre and hides the flat
+    // frame edges. Runs after OutputPass (sRGB space) as a plain multiply.
+    this.composer.addPass(new ShaderPass({
+      uniforms: { tDiffuse: { value: null }, uStrength: { value: 0.3 } },
+      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: `uniform sampler2D tDiffuse; uniform float uStrength; varying vec2 vUv;
+        void main() {
+          vec4 c = texture2D(tDiffuse, vUv);
+          c.rgb *= 1.0 - uStrength * smoothstep(0.55, 1.05, distance(vUv, vec2(0.5)));
+          gl_FragColor = c;
+        }`,
+    }));
     this.realism = new Realism(this.renderer);
     this.scene.add(this.realism.sky);
     // Stylised gradient sky: deeper zenith, pale warm horizon (Terai haze), so the
@@ -344,12 +360,18 @@ export class CityScene {
         uZenith: { value: new THREE.Color('#7fb5e8') },
         uHorizon: { value: new THREE.Color('#e8ddc2') },
         uGround: { value: new THREE.Color('#cbb99a') },
+        uSunDir: { value: new THREE.Vector3(0, 1, 0) },
+        uSunTint: { value: new THREE.Color('#fff3d6') },
+        uSunAmt: { value: 0 },
       },
       vertexShader: 'varying vec3 vDir; void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: `uniform vec3 uZenith, uHorizon, uGround; varying vec3 vDir;
+      fragmentShader: `uniform vec3 uZenith, uHorizon, uGround, uSunDir, uSunTint; uniform float uSunAmt; varying vec3 vDir;
         void main() {
           vec3 d = normalize(vDir);
           vec3 c = d.y > 0.0 ? mix(uHorizon, uZenith, pow(d.y, 0.55)) : mix(uHorizon, uGround, pow(-d.y, 0.5));
+          // Sun disc + halo + broad glow so the sky has a light source, not just a gradient.
+          float s = max(dot(d, uSunDir), 0.0);
+          c += uSunTint * (pow(s, 600.0) * 1.6 + pow(s, 90.0) * 0.45 + pow(s, 6.0) * 0.14) * uSunAmt;
           gl_FragColor = vec4(c, 1.0);
         }`,
     });
@@ -588,10 +610,13 @@ export class CityScene {
       const bbox: BBox = data.bbox;
       const lon = (bbox.west + bbox.east) / 2, lat = (bbox.south + bbox.north) / 2;
       const origin = this.worldCoordinate(lon, lat);
-      // Both projections use the same north/south scale; compensate the longitude scale too.
-      const scaleX = Math.cos(this.proj.lat0 * Math.PI / 180) / Math.cos(lat * Math.PI / 180);
+      // The chunk was built with its own centre-latitude scale factors; rescale
+      // both axes into the stable spawn frame so seams line up exactly.
+      const scaleX = this.proj.kx / metersPerDegLon(lat);
+      const scaleZ = this.proj.ky / metersPerDegLat(lat);
       group.position.copy(origin);
       group.scale.x = scaleX;
+      group.scale.z = scaleZ;
       group.name = `world-${id}`;
       const bulbs = group.getObjectByName('lampBulbs');
       if (bulbs) bulbs.visible = this.night > .35;
@@ -608,7 +633,7 @@ export class CityScene {
         id, data, group, graphics,
         paths: built.paths.map(path => ({
           ...path,
-          pts: path.pts.map(([x, z]) => [x * scaleX + origin.x, z + origin.z]),
+          pts: path.pts.map(([x, z]) => [x * scaleX + origin.x, z * scaleZ + origin.z]),
           // Distances change imperceptibly with this small longitude correction; recompute exactly.
           dist: [], length: 0,
         })),
@@ -771,6 +796,10 @@ export class CityScene {
     (u.uZenith.value as THREE.Color).copy(sky).multiplyScalar(0.78);
     (u.uHorizon.value as THREE.Color).copy(fogCol);
     (u.uGround.value as THREE.Color).copy(this.hemi.groundColor).multiplyScalar(0.85);
+    // Sun glow follows the real sun; fades out as it sets and through the night.
+    (u.uSunDir.value as THREE.Vector3).copy(this.sunDir);
+    u.uSunAmt.value = Math.max(0, Math.min(1, (this.sunDir.y + 0.03) * 3.5)) * (1 - this.night * 0.85);
+    if (this.light) (u.uSunTint.value as THREE.Color).copy(monoSky(this.light.sunColor, colorModeUniforms.uMono.value));
   }
 
   setColorMode(mode: ColorMode) {

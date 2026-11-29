@@ -442,12 +442,24 @@ function addPoi(list: PointOfInterest[], seen: Set<string>, p: PointOfInterest) 
   list.push(p);
 }
 
+/** Area-weighted polygon centroid (shoelace); falls back to the vertex average for degenerate rings. */
 export function centroid(ring: LngLat[]): LngLat {
-  let x = 0;
-  let y = 0;
-  for (const p of ring) {
-    x += p[0];
-    y += p[1];
+  // Compute relative to the first vertex: in absolute lon/lat the shoelace
+  // sums cancel ~6 orders of magnitude and float64 error swamps the result.
+  const [ox, oy] = ring[0];
+  let a = 0, cx = 0, cy = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xj = ring[j][0] - ox, yj = ring[j][1] - oy;
+    const xi = ring[i][0] - ox, yi = ring[i][1] - oy;
+    const cross = xj * yi - xi * yj;
+    a += cross;
+    cx += (xj + xi) * cross;
+    cy += (yj + yi) * cross;
   }
-  return [x / ring.length, y / ring.length];
+  if (Math.abs(a) < 1e-15) {
+    let x = 0, y = 0;
+    for (const p of ring) { x += p[0]; y += p[1]; }
+    return [x / ring.length, y / ring.length];
+  }
+  return [ox + cx / (3 * a), oy + cy / (3 * a)];
 }

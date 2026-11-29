@@ -368,7 +368,7 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
           // Saturation varies per building too: fresh paint next to sun-faded paint.
           float satVar = h21(vec2(floor(vSeed * 13.0), 8.1));
           float lum2 = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-          diffuseColor.rgb = mix(vec3(lum2), diffuseColor.rgb, 0.82 + 0.32 * satVar);
+          diffuseColor.rgb = mix(vec3(lum2), diffuseColor.rgb, 0.76 + 0.46 * satVar);
           if (abs(bN.y) < 0.3) {
             vec2 t2 = normalize(vec2(-bN.z, bN.x));
             float u2 = dot(vWPos.xz, t2);

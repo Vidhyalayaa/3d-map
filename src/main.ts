@@ -125,7 +125,7 @@ function localWorldPlaces() {
   if(!data)return [];
   return [...data.pois,
     ...data.roads.filter(r=>r.name).map(r=>({id:'street/'+r.id,name:r.name!,kind:'street',pos:r.line[Math.floor(r.line.length/2)]})),
-    ...data.buildings.filter(b=>b.name).map(b=>({id:'building/'+b.id,name:b.name!,kind:b.kind,pos:b.polygon[0][0]}))];
+    ...data.buildings.filter(b=>b.name).map(b=>{const r=b.polygon[0];let x=0,y=0;for(const p of r){x+=p[0];y+=p[1];}return{id:'building/'+b.id,name:b.name!,kind:b.kind,pos:[x/r.length,y/r.length] as [number,number]};})];
 }
 function showPlaceResults(matches:Place[],message:string) {
   placeList.replaceChildren();

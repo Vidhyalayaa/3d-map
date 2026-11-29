@@ -12,13 +12,13 @@ import type { SpatialGrid } from './spatial';
 import { patchCrownSway, patchGroundTone, patchWaterGlint } from './visualPatches';
 
 const AREA_COLORS: Record<AreaFeature['kind'], string> = {
-  water: '#5fa8d8',
-  park: '#8cc66b',
-  grass: '#9fd07a',
-  forest: '#6aa752',
+  water: '#54a0d2',
+  park: '#82bf5f',
+  grass: '#96c96e',
+  forest: '#639f4b',
   plaza: '#e2d8c2',
   parking: '#b9b4aa',
-  field: '#a8bf74',
+  field: '#a2ba6c',
 };
 /** Dry-season Terai earth: grey-brown tan (satellite), a touch darker/greyer than beach sand. */
 export const GROUND_COLOR = '#ded0ac';
@@ -310,7 +310,7 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
   const p = new THREE.Vector3();
   // Terai canopy range: deep shade green through to dry-season yellow-green, so a
   // street of trees never reads as one flat colour. Mango stays darker and denser.
-  const greens = ['#4f9d3a', '#5cae45', '#69b84d', '#3f8a35', '#78c25a', '#8fbf4d', '#a8c256', '#2e7d32', '#558b2f'].map((c) => new THREE.Color(c));
+  const greens = ['#4a9c38', '#57a83f', '#63b345', '#3c8531', '#6fba4f', '#7fb544', '#93b84e', '#2e7d32', '#4f8530'].map((c) => new THREE.Color(c));
   const mangoGreens = ['#2f7a33', '#357f3a', '#2a6e30', '#3d8a42', '#27632b'].map((c) => new THREE.Color(c));
   // Split deterministically: ~35% of non-slim trees get the mango crown. Both crown
   // shapes share one multi-lobe geometry (mango just scales wider/flatter), so plain

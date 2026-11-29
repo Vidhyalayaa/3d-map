@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { generateDemoCity } from '../src/data/demo';
-import { bboxAreaKm2, LocalProjection } from '../src/geo/projection';
+import { bboxAreaKm2, LocalProjection, metersPerDegLat, metersPerDegLon } from '../src/geo/projection';
 import { compassLabel, sunPosition } from '../src/scene/sun';
 import { densityAt } from '../src/scene/traffic';
 import { kindMix, roadLoad } from '../src/scene/trafficModel';
@@ -23,6 +23,40 @@ describe('projection', () => {
   it('computes area in km²', () => {
     expect(bboxAreaKm2(bbox)).toBeGreaterThan(0.7);
     expect(bboxAreaKm2(bbox)).toBeLessThan(0.8);
+  });
+
+  it('uses WGS84 metres-per-degree at the centre latitude', () => {
+    // Reference values (WGS84 series): at 29°N, 1° lat ≈ 110,836 m, 1° lon ≈ 97,439 m.
+    expect(metersPerDegLat(29)).toBeCloseTo(110836, -1);
+    expect(metersPerDegLon(29)).toBeCloseTo(97439, -1);
+    expect(metersPerDegLat(0)).toBeCloseTo(110574, -1);
+    expect(metersPerDegLon(0)).toBeCloseTo(111319, -1);
+    // A 0.1° step north from Mahendranagar spawn must measure ~11,084 m, not the
+    // 11,057 m the old equatorial constant produced.
+    const spawn = { south: 28.96, west: 80.174, north: 28.968, east: 80.182 };
+    const p = new LocalProjection(spawn);
+    const [, z0] = p.project([80.178, 28.964]);
+    const [, z1] = p.project([80.178, 29.064]);
+    expect(Math.abs(z1 - z0)).toBeCloseTo(11084, -1);
+  });
+
+  it('tile-local points rescaled into the spawn frame match the spawn projection', () => {
+    // The exact identity CityScene.addWorldChunk relies on when attaching a
+    // streamed tile: tileProj point × (spawn scale / tile scale) + tile centre
+    // in the spawn frame == spawn projection of the same lon/lat.
+    const spawn = new LocalProjection({ south: 28.96, west: 80.174, north: 28.968, east: 80.182 });
+    const tileBox = { south: 29.03, west: 80.24, north: 29.038, east: 80.248 };
+    const tile = new LocalProjection(tileBox);
+    const centre: [number, number] = [(tileBox.west + tileBox.east) / 2, (tileBox.south + tileBox.north) / 2];
+    const [ox, oz] = spawn.project(centre);
+    const sx = spawn.kx / metersPerDegLon(centre[1]);
+    const sz = spawn.ky / metersPerDegLat(centre[1]);
+    for (const pt of [[80.241, 29.031], [80.2479, 29.0379], centre] as [number, number][]) {
+      const [lx, lz] = tile.project(pt);
+      const [wx, wz] = spawn.project(pt);
+      expect(lx * sx + ox).toBeCloseTo(wx, 6);
+      expect(lz * sz + oz).toBeCloseTo(wz, 6);
+    }
   });
 });
 
