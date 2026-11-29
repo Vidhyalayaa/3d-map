@@ -16,7 +16,7 @@ const SAG = 0.45;
 /** Concrete pole: tapered shaft with two crossarms (local x = crossarm direction). */
 function poleGeometry(): THREE.BufferGeometry {
   return mergeGeometries([
-    new THREE.CylinderGeometry(0.13, 0.19, POLE_H, 6).translate(0, POLE_H / 2, 0),
+    new THREE.CylinderGeometry(0.13, 0.19, POLE_H, 5, 1, true).translate(0, POLE_H / 2, 0),
     new THREE.BoxGeometry(1.7, 0.12, 0.12).translate(0, 8.6, 0),
     new THREE.BoxGeometry(1.3, 0.1, 0.1).translate(0, 7.9, 0),
   ])!;
@@ -25,8 +25,8 @@ function poleGeometry(): THREE.BufferGeometry {
 /** Pole transformer: grey cylindrical can, base at y=0. */
 function transformerGeometry(): THREE.BufferGeometry {
   return mergeGeometries([
-    new THREE.CylinderGeometry(0.42, 0.42, 1.15, 10).translate(0, 0.575, 0),
-    new THREE.CylinderGeometry(0.46, 0.46, 0.08, 10).translate(0, 1.19, 0),
+    new THREE.CylinderGeometry(0.42, 0.42, 1.15, 7).translate(0, 0.575, 0),
+    new THREE.CylinderGeometry(0.46, 0.46, 0.08, 7).translate(0, 1.19, 0),
   ])!;
 }
 

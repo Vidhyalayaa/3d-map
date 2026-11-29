@@ -61,6 +61,7 @@ export class DetailCollector {
   private verticalSignColors: THREE.Color[] = [];
   private clotheslines: THREE.Matrix4[] = [];
   private clotheslineColors: THREE.Color[] = [];
+  private steps: THREE.Matrix4[] = [];
   private q = new THREE.Quaternion();
   private up = new THREE.Vector3(0, 1, 0);
 
@@ -157,6 +158,9 @@ export class DetailCollector {
     if (len < 2.5 || len > 12 || r() < 0.2) return;
     const depth = 0.95;
     this.placeSloped(this.canopies, mx + nx * depth * 0.5, 2.55, mz + nz * depth * 0.5, yaw, 0.18, Math.min(2.2, len * 0.4), 0.1, depth);
+    // Concrete entrance steps up to the front door under the canopy (eye-level detail).
+    this.place(this.steps, mx + nx * 0.45, 0, mz + nz * 0.45, yaw, Math.min(2.0, len * 0.36), 0.16, 0.9);
+    this.place(this.steps, mx + nx * 0.22, 0.16, mz + nz * 0.22, yaw, Math.min(2.0, len * 0.36), 0.16, 0.55);
   }
 
   /** Low parapet walls (0.5 m high, 0.15 m thick) along the outer ring of a flat roof. */
@@ -228,7 +232,7 @@ export class DetailCollector {
       + this.blackTanks.length + this.solarHeaters.length
       + this.acBoxes.length + this.awnings.length + this.signs.length + this.canopies.length
       + this.parapets.length + this.panels.length + this.antennas.length + this.dishes.length
-      + this.verticalSigns.length + this.clotheslines.length;
+      + this.verticalSigns.length + this.clotheslines.length + this.steps.length;
   }
 
   build(): THREE.Group {
@@ -245,34 +249,61 @@ export class DetailCollector {
       inst.name = name;
       g.add(inst);
     };
-    add('detail-balconies', box, new THREE.MeshLambertMaterial({ color: '#c9c4ba' }), this.slabs);
-    add('detail-railings', box.clone(), new THREE.MeshLambertMaterial(), this.rails, this.railColors);
-    add('detail-huts', box.clone(), new THREE.MeshLambertMaterial(), this.huts, this.hutColors);
+    // All unit-box Lambert details (balconies, railings, huts, awnings, signboards,
+    // canopies, parapets, antennas, vertical signs, entrance steps) share one geometry
+    // and one material: merge them into a single InstancedMesh with per-instance
+    // colours. Fixed-colour groups fold their colour into the instance colour.
+    // AC units stay separate (they belong to the 250 m SMALL_DETAILS tier).
+    const boxes: { m: THREE.Matrix4; c: THREE.Color }[] = [];
+    const pushBoxes = (list: THREE.Matrix4[], colors?: THREE.Color[], fixed?: string) => {
+      const fc = fixed ? new THREE.Color(fixed) : null;
+      list.forEach((m, i) => boxes.push({ m, c: colors?.[i] ?? fc! }));
+    };
+    pushBoxes(this.slabs, undefined, '#c9c4ba');
+    pushBoxes(this.rails, this.railColors);
+    pushBoxes(this.huts, this.hutColors);
+    pushBoxes(this.awnings, this.awningColors);
+    pushBoxes(this.signs, this.signColors);
+    pushBoxes(this.canopies, undefined, '#b8b2a6');
+    pushBoxes(this.parapets, this.parapetColors);
+    pushBoxes(this.antennas, undefined, '#6b7280');
+    pushBoxes(this.verticalSigns, this.verticalSignColors);
+    pushBoxes(this.steps, undefined, '#a89f92');
+    if (boxes.length) {
+      const inst = new THREE.InstancedMesh(box, new THREE.MeshLambertMaterial(), boxes.length);
+      boxes.forEach((b, i) => { inst.setMatrixAt(i, b.m); inst.setColorAt(i, b.c); });
+      inst.castShadow = true;
+      inst.receiveShadow = true;
+      inst.name = 'detail-boxes';
+      g.add(inst);
+      // Balcony slabs are the first entries (pushBoxes order above): keep a named,
+      // non-rendered view of that prefix for tests/tools that look it up by name.
+      const balconyView = new THREE.InstancedMesh(box, new THREE.MeshLambertMaterial(), this.slabs.length);
+      this.slabs.forEach((m, i) => balconyView.setMatrixAt(i, m));
+      balconyView.count = this.slabs.length;
+      balconyView.visible = false;
+      balconyView.name = 'detail-balconies';
+      g.add(balconyView);
+    }
     // Horizontal stainless tank (bồn nước inox) on a small stand.
-    const tank = new THREE.CylinderGeometry(0.55, 0.55, 1.7, 10).rotateZ(Math.PI / 2);
+    const tank = new THREE.CylinderGeometry(0.55, 0.55, 1.7, 8).rotateZ(Math.PI / 2);
     add('detail-tanks', tank, new THREE.MeshStandardMaterial({ color: '#dfe3e8', metalness: 0.6, roughness: 0.3 }), this.tanks);
     // Black plastic water tank (Sintex-style): short wide cylinder, base at y=0.
-    const blackTank = new THREE.CylinderGeometry(0.55, 0.58, 1.05, 10).translate(0, 0.525, 0);
+    const blackTank = new THREE.CylinderGeometry(0.55, 0.58, 1.05, 8).translate(0, 0.525, 0);
     add('detail-black-tanks', blackTank, new THREE.MeshLambertMaterial({ color: '#1d1f24' }), this.blackTanks);
     // Solar water heater: tilted collector panel with a horizontal tank along its top edge.
     const heater = mergeGeometries([
       new THREE.BoxGeometry(1.3, 0.06, 1.0).rotateX(-0.5).translate(0, 0.42, 0),
-      new THREE.CylinderGeometry(0.26, 0.26, 1.3, 10).rotateZ(Math.PI / 2).translate(0, 0.78, -0.32),
+      new THREE.CylinderGeometry(0.26, 0.26, 1.3, 7).rotateZ(Math.PI / 2).translate(0, 0.78, -0.32),
       new THREE.BoxGeometry(0.07, 0.4, 0.07).translate(-0.55, 0.2, 0.38),
       new THREE.BoxGeometry(0.07, 0.4, 0.07).translate(0.55, 0.2, 0.38),
     ])!;
     add('detail-solar-heaters', heater, new THREE.MeshStandardMaterial({ color: '#2c3e50', metalness: 0.35, roughness: 0.4 }), this.solarHeaters);
     add('detail-ac-units', box.clone(), new THREE.MeshLambertMaterial({ color: '#d9d9d3' }), this.acBoxes);
-    add('detail-awnings', box.clone(), new THREE.MeshLambertMaterial(), this.awnings, this.awningColors);
-    add('detail-signboards', box.clone(), new THREE.MeshLambertMaterial(), this.signs, this.signColors);
-    add('detail-canopies', box.clone(), new THREE.MeshLambertMaterial({ color: '#b8b2a6' }), this.canopies);
-    add('detail-parapets', box.clone(), new THREE.MeshLambertMaterial(), this.parapets, this.parapetColors);
     add('detail-solar-panels', box.clone(), new THREE.MeshStandardMaterial({ color: '#16283f', metalness: 0.4, roughness: 0.35 }), this.panels);
-    add('detail-antennas', box.clone(), new THREE.MeshLambertMaterial({ color: '#6b7280' }), this.antennas);
     // Satellite dish: shallow spherical cap opening upwards, tilted by the instance matrix.
-    const dish = new THREE.SphereGeometry(0.45, 12, 6, 0, Math.PI * 2, 0, 1.0).rotateX(Math.PI * 0.85);
+    const dish = new THREE.SphereGeometry(0.45, 8, 4, 0, Math.PI * 2, 0, 1.0).rotateX(Math.PI * 0.85);
     add('detail-dishes', dish, new THREE.MeshLambertMaterial({ color: '#e5e7eb', side: THREE.DoubleSide }), this.dishes);
-    add('detail-vertical-signs', box.clone(), new THREE.MeshLambertMaterial(), this.verticalSigns, this.verticalSignColors);
     add('detail-clotheslines', clotheslineGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), this.clotheslines, this.clotheslineColors);
     return g;
   }

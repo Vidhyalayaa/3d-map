@@ -53,7 +53,9 @@ export function createLampPools(bulbs: THREE.InstancedMesh, lampHeight = 6): THR
   // Mix of old sodium lamps (orange) and newer LED (white), as in Vietnamese cities.
   const sodium = new THREE.Color(1.0, 0.55, 0.22);
   const led = new THREE.Color(0.85, 0.88, 1.0);
-  const CELL = 200;
+  // 400 m cells: still tight enough for real frustum culling at street level, but
+  // far fewer pool meshes (draw calls) than the original 200 m grid.
+  const CELL = 400;
   const buckets = new Map<string, { m: THREE.Matrix4; c: THREE.Color }[]>();
   for (let i = 0; i < n; i++) {
     bulbs.getMatrixAt(i, m);

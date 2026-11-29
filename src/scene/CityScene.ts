@@ -54,6 +54,7 @@ const SMALL_DETAILS = new Set([
   'detail-clotheslines',
   'detail-temple-bells',
   'detail-hand-pumps',
+  'detail-milestones',
 ]);
 
 interface WorldSceneChunk {
@@ -1167,7 +1168,16 @@ export class CityScene {
     const info = this.renderer.info;
     info.autoReset = false;
     info.reset();
+    // Measure the visible scene only: the on-demand shadow pass would otherwise be
+    // counted once here (needsUpdate is set at startup) and never again, making the
+    // bench triangle count jump by the whole shadow-caster set depending on timing.
+    const shadowAuto = this.renderer.shadowMap.autoUpdate;
+    const shadowPending = this.renderer.shadowMap.needsUpdate;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = false;
     this.renderer.render(this.scene, this.camera);
+    this.renderer.shadowMap.autoUpdate = shadowAuto;
+    this.renderer.shadowMap.needsUpdate = shadowPending;
     const r = { calls: info.render.calls, triangles: info.render.triangles };
     info.autoReset = true;
     return r;

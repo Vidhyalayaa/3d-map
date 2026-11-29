@@ -21,6 +21,8 @@ const MAX_CAFE_SEATING = 80;
 const MAX_BIKES = 1200;
 const MAX_BREAKERS = 120;
 const MAX_BILLBOARDS = 60;
+const MAX_MILESTONES = 80;
+const MAX_DIR_SIGNS = 60;
 
 /** A real retail frontage or food POI where vendor carts cluster (computed in buildCity). */
 export interface VendorSpot {
@@ -65,8 +67,8 @@ function benchGeometry(): THREE.BufferGeometry {
 /** Dustbin: tapered cylinder with a slightly wider rim. */
 function binGeometry(): THREE.BufferGeometry {
   return mergeGeometries([
-    new THREE.CylinderGeometry(0.3, 0.24, 0.65, 9).translate(0, 0.325, 0),
-    new THREE.CylinderGeometry(0.33, 0.33, 0.07, 9).translate(0, 0.66, 0),
+    new THREE.CylinderGeometry(0.3, 0.24, 0.65, 7).translate(0, 0.325, 0),
+    new THREE.CylinderGeometry(0.33, 0.33, 0.07, 7).translate(0, 0.66, 0),
   ])!;
 }
 
@@ -106,7 +108,7 @@ function umbrellaGeometry(): THREE.BufferGeometry {
   return mergeGeometries([
     tintGeo(new THREE.CylinderGeometry(0.03, 0.035, 2.2, 6).translate(0, 1.1, 0), '#4a4a4a'),
     tintGeo(new THREE.ConeGeometry(1.15, 0.42, 8).translate(0, 2.05, 0), '#ffffff'),
-    tintGeo(new THREE.SphereGeometry(0.06, 6, 5).translate(0, 2.32, 0), '#ffffff'),
+    tintGeo(new THREE.SphereGeometry(0.06, 5, 3).translate(0, 2.32, 0), '#ffffff'),
   ])!;
 }
 
@@ -141,6 +143,23 @@ function billboardGeometry(): THREE.BufferGeometry {
     tintGeo(new THREE.BoxGeometry(0.14, 3.4, 0.14).translate(-1.6, 1.7, 0), '#6a6e73'),
     tintGeo(new THREE.BoxGeometry(0.14, 3.4, 0.14).translate(1.6, 1.7, 0), '#6a6e73'),
     tintGeo(new THREE.BoxGeometry(4.4, 2.1, 0.1).translate(0, 3.6, 0), '#ffffff'),
+  ])!;
+}
+
+/** NH01-style milestone: squat concrete block with a yellow top band, facing +z. */
+function milestoneGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(0.35, 0.55, 0.22).translate(0, 0.28, 0), '#e8e4da'),
+    tintGeo(new THREE.BoxGeometry(0.37, 0.14, 0.24).translate(0, 0.62, 0), '#f2c230'),
+  ])!;
+}
+
+/** Direction sign: pole with two green boards pointing opposite ways, facing +z. */
+function directionSignGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.CylinderGeometry(0.045, 0.055, 2.9, 5).translate(0, 1.45, 0), '#5a5e63'),
+    tintGeo(new THREE.BoxGeometry(1.5, 0.32, 0.05).translate(0.4, 2.75, 0), '#1f7a3d'),
+    tintGeo(new THREE.BoxGeometry(1.3, 0.32, 0.05).translate(-0.3, 2.38, 0), '#1f7a3d'),
   ])!;
 }
 
@@ -184,6 +203,8 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
   const breakers: THREE.Matrix4[] = [];
   const billboards: THREE.Matrix4[] = [];
   const billboardColors: THREE.Color[] = [];
+  const milestones: THREE.Matrix4[] = [];
+  const dirSigns: THREE.Matrix4[] = [];
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
   const place = (list: THREE.Matrix4[], x: number, z: number, yaw: number) =>
@@ -295,6 +316,35 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
       }
     }
 
+    // Milestones along the highway-class roads (NH01/NH05): a concrete block about
+    // every kilometre on the shoulder, facing the carriageway. (Motorway-class
+    // paths are skipped above, so primary is the highway class that reaches here.)
+    if (road.cls === 'primary' && milestones.length < MAX_MILESTONES) {
+      sampleAlong(pts, 1000, (x, z, dx, dz, _i, d) => {
+        if (milestones.length >= MAX_MILESTONES || d <= 30 || d >= length - 30) return;
+        const side = r() < 0.5 ? 1 : -1;
+        const off = side * (road.width / 2 + 0.9);
+        place(milestones, x - dz * off, z + dx * off, Math.atan2(dz * side, -dx * side));
+      });
+    }
+
+    // Direction signs at junctions on through roads: a green board pair on the
+    // approach corner, facing traffic coming into the chowk.
+    if ((road.cls === 'primary' || road.cls === 'secondary') && dirSigns.length < MAX_DIR_SIGNS && pts.length >= 2) {
+      for (const dj of junctionDistances(pts)) {
+        if (dirSigns.length >= MAX_DIR_SIGNS || r() > 0.5) continue;
+        const target = dj > length / 2 ? dj - 14 : dj + 14;
+        if (target < 4 || target > length - 4) continue;
+        sampleAlong(pts, 2, (x, z, dx, dz, _i, d) => {
+          if (Math.abs(d - target) > 1 || dirSigns.length >= MAX_DIR_SIGNS) return;
+          const side = r() < 0.5 ? 1 : -1;
+          const off = side * (road.width / 2 + 1.6);
+          const toward = dj > length / 2 ? 1 : -1;
+          place(dirSigns, x - dz * off, z + dx * off, Math.atan2(dx * toward, dz * toward));
+        }, 0);
+      }
+    }
+
     // Parked cars at the kerb edge of wider roads, aligned with the road direction.
     const parkChance = PARK_CHANCE[road.cls] ?? 0;
     if (parkChance > 0 && road.width >= 7 && cars.length < 900) {
@@ -383,5 +433,7 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
   add('detail-cafe-seating', cafeSeatingGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), cafeSeating, cafeColors);
   add('detail-speed-breakers', breakerGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), breakers);
   add('detail-billboards', billboardGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), billboards, billboardColors);
+  add('detail-milestones', milestoneGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), milestones);
+  add('detail-direction-signs', directionSignGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), dirSigns);
   return group;
 }

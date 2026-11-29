@@ -17,6 +17,8 @@ const FLOWER_COLORS = ['#e53935', '#fdd835', '#fb8c00', '#ec407a', '#ffffff', '#
 const ROCK_COLORS = ['#9a968e', '#8a867e', '#a8a49a', '#7d7a72'] as const;
 /** Cast-iron greens/greys for hand pumps (tube wells). */
 const PUMP_COLORS = ['#4a5a52', '#5a6a62', '#3f4a44', '#6a7a72'] as const;
+/** Painted metal gate colours seen in Mahendranagar: blue, red, maroon, green, dark grey. */
+const GATE_COLORS = ['#1e5aa8', '#b03a30', '#6e2434', '#2f6e46', '#3f444b', '#27548a'] as const;
 
 const MAX_BUSHES = 1200;
 const MAX_WALLS = 2500;
@@ -24,12 +26,26 @@ const MAX_PATCHES = 800;
 const MAX_FLOWERS = 600;
 const MAX_ROCKS = 150;
 const MAX_PUMPS = 150;
+const MAX_GATES = 800;
+
+/**
+ * Metal gate panel for the 1.4 m compound-wall gap: frame + thin panel + two posts.
+ * Unit width 1 (scaled to the gap), base at y=0, facing ±z.
+ */
+function gateGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    new THREE.BoxGeometry(1, 1.15, 0.05).translate(0, 0.62, 0),
+    new THREE.BoxGeometry(1, 0.07, 0.07).translate(0, 1.22, 0),
+    new THREE.BoxGeometry(0.09, 1.3, 0.09).translate(-0.55, 0.65, 0),
+    new THREE.BoxGeometry(0.09, 1.3, 0.09).translate(0.55, 0.65, 0),
+  ])!;
+}
 
 /** Hand pump (tube well): concrete base, vertical pipe, spout and long handle, facing +z. */
 function pumpGeometry(): THREE.BufferGeometry {
   return mergeGeometries([
     new THREE.BoxGeometry(0.55, 0.22, 0.55).translate(0, 0.11, 0),
-    new THREE.CylinderGeometry(0.055, 0.065, 1.05, 7).translate(0, 0.62, 0),
+    new THREE.CylinderGeometry(0.055, 0.065, 1.05, 5).translate(0, 0.62, 0),
     new THREE.BoxGeometry(0.09, 0.09, 0.4).translate(0, 0.95, 0.18),
     new THREE.BoxGeometry(0.05, 0.05, 0.85).rotateX(0.5).translate(0, 1.25, -0.3),
   ])!;
@@ -76,6 +92,8 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
   const rockColors: THREE.Color[] = [];
   const pumps: THREE.Matrix4[] = [];
   const pumpColors: THREE.Color[] = [];
+  const gates: THREE.Matrix4[] = [];
+  const gateColors: THREE.Color[] = [];
 
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
@@ -213,6 +231,16 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
           const half = (len - 1.4) / 2; // 1.4 m gate gap centred on the edge
           seg(a[0], a[1], a[0] + ux * half, a[1] + uz * half);
           seg(c[0] - ux * half, c[1] - uz * half, c[0], c[1]);
+          // Painted metal gate panel closing the gap (blue/red/maroon gates are
+          // everywhere in Mahendranagar). Only when the gap midpoint is clear.
+          if (gates.length < MAX_GATES) {
+            const gmx = (a[0] + c[0]) / 2, gmz = (a[1] + c[1]) / 2;
+            if (!pointInRing(gmx, gmz, ring) && !footprints.contains(gmx, gmz, 0) && !onRoad(gmx, gmz)
+              && Math.abs(gmx) <= width / 2 - 1 && Math.abs(gmz) <= depth / 2 - 1) {
+              place(gates, gmx, 0, gmz, Math.atan2(-uz, ux), 1.4, 1, 1);
+              gateColors.push(new THREE.Color(pick(r, GATE_COLORS)));
+            }
+          }
         } else {
           seg(a[0], a[1], c[0], c[1]);
         }
@@ -244,6 +272,39 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
     }
   }
 
+  // --- Riverbank boulders: scattered stones along the sand banks of real wide
+  //     waterways (the Mahakali's braided bars are strewn with gravel/boulders).
+  //     Anchored to waterway lines only; placed just off the water ribbon. ---
+  {
+    const r = rng(0x7c1d42);
+    const MAX_BANK_ROCKS = 120;
+    let bankRocks = 0;
+    for (const w of data.waterways) {
+      if (bankRocks >= MAX_BANK_ROCKS) break;
+      if (w.width < 8) continue;
+      const pts = w.line.map((p) => proj.project(p));
+      for (let i = 1; i < pts.length && bankRocks < MAX_BANK_ROCKS; i++) {
+        const [ax, az] = pts[i - 1];
+        const [bx, bz] = pts[i];
+        const segLen = Math.hypot(bx - ax, bz - az);
+        const dx = (bx - ax) / (segLen || 1), dz = (bz - az) / (segLen || 1);
+        for (let d = 4; d < segLen && bankRocks < MAX_BANK_ROCKS; d += 9) {
+          if (r() > 0.45) continue;
+          const side = r() < 0.5 ? 1 : -1;
+          const off = side * (w.width / 2 + 0.5 + r() * 1.8);
+          const x = ax + dx * d - dz * off;
+          const z = az + dz * d + dx * off;
+          if (Math.abs(x) > width / 2 - 2 || Math.abs(z) > depth / 2 - 2) continue;
+          if (footprints.contains(x, z, 0) || onRoad(x, z)) continue;
+          const s = 0.6 + r() * 1.3;
+          place(rocks, x, 0.12 * s, z, r() * Math.PI * 2, s, s * 0.55, s * (0.7 + r() * 0.5));
+          rockColors.push(new THREE.Color(pick(r, ROCK_COLORS)));
+          bankRocks++;
+        }
+      }
+    }
+  }
+
   const add = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[], colors?: THREE.Color[], renderOrder?: number) => {
     if (!list.length) return;
     const inst = new THREE.InstancedMesh(geo, mat, list.length);
@@ -265,9 +326,10 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
   add('detail-grass-patches', patchBox, new THREE.MeshLambertMaterial({ depthWrite: false }), patches, patchColors, -8);
   const flowerBox = new THREE.BoxGeometry(0.14, 0.2, 0.14);
   add('detail-flowers', flowerBox, new THREE.MeshLambertMaterial(), flowers, flowerColors);
-  const rock = new THREE.DodecahedronGeometry(0.35, 0);
+  const rock = new THREE.IcosahedronGeometry(0.35, 0);
   add('detail-rocks', rock, new THREE.MeshLambertMaterial({ flatShading: true }), rocks, rockColors);
   add('detail-hand-pumps', pumpGeometry(), new THREE.MeshLambertMaterial(), pumps, pumpColors);
+  add('detail-gates', gateGeometry(), new THREE.MeshLambertMaterial(), gates, gateColors);
 
   return group;
 }

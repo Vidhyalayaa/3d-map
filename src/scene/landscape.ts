@@ -3,6 +3,7 @@ import { rng } from '../data/rand';
 import type { AreaFeature, CityData } from '../data/types';
 import { bboxSizeMeters, pointInRing, type LocalProjection } from '../geo/projection';
 import { flatPolygon, merge, MeshBuilder, ribbon, sampleAlong, type XZ } from './geometry';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildGroundDetails } from './groundDetails';
 import { buildLandmarkDetails } from './landmarkDetails';
 import type { RoadPath } from './roads';
@@ -67,6 +68,15 @@ export function buildLandscape(
     if ((a.kind === 'park' || a.kind === 'forest') && a.id !== 'overture/lu/b915fbee-7831-3a06-beff-1e16250c089d') parkRings.push(rings[0]);
     if (a.kind === 'grass') grassRings.push(rings[0]);
   }
+  // Sand/gravel banks under the wide waterways (rivers/canals): a wider pale ribbon
+  // beneath the water reads as the braided sand bars of the Mahakali at low water.
+  const sb = new MeshBuilder().setColor('#d9c9a3');
+  for (const w of data.waterways) {
+    if (w.width < 8) continue;
+    const pts = w.line.map((p) => proj.project(p));
+    ribbon(sb, pts, pts.map(() => 0), w.width * 1.7);
+  }
+  if (!sb.empty) greens.push(sb.build());
   const wb = new MeshBuilder().setColor(AREA_COLORS.water);
   for (const w of data.waterways) {
     const pts = w.line.map((p) => proj.project(p));
@@ -139,6 +149,45 @@ export function buildLandscape(
   const trees = buildTrees(spots, r);
   if (trees) group.add(trees);
 
+  // Chautari resting platforms around real OSM trees near roads: a low circular
+  // concrete seat around the trunk (common at Mahendranagar chowks and tea stalls).
+  // Only actual data.trees positions are used — never the procedural fill trees.
+  {
+    const chautaris: THREE.Matrix4[] = [];
+    const MAX_CHAUTARI = 120;
+    for (const t of data.trees) {
+      if (chautaris.length >= MAX_CHAUTARI) break;
+      if (r() > 0.5) continue;
+      const [x, z] = proj.project(t);
+      if (!free(x, z, 0) || onRoad(x, z)) continue;
+      // Must sit near a carriageway (within ~7 m) — chautaris serve the roadside.
+      let nearRoad = false;
+      for (let a = 0; a < 8 && !nearRoad; a++) {
+        const ang = (a / 8) * Math.PI * 2;
+        nearRoad = onRoad(x + Math.cos(ang) * 6, z + Math.sin(ang) * 6);
+      }
+      if (!nearRoad) continue;
+      const s = 0.85 + r() * 0.4;
+      chautaris.push(new THREE.Matrix4().compose(
+        new THREE.Vector3(x, 0, z),
+        new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), r() * Math.PI * 2),
+        new THREE.Vector3(s, 1, s),
+      ));
+    }
+    if (chautaris.length) {
+      const platform = mergeGeometries([
+        new THREE.CylinderGeometry(1.6, 1.7, 0.45, 10).translate(0, 0.22, 0),
+        new THREE.CylinderGeometry(0.35, 0.4, 0.5, 8).translate(0, 0.25, 0),
+      ])!;
+      const inst = new THREE.InstancedMesh(platform, new THREE.MeshLambertMaterial({ color: '#c9c0ac' }), chautaris.length);
+      chautaris.forEach((mm, i) => inst.setMatrixAt(i, mm));
+      inst.castShadow = true;
+      inst.receiveShadow = true;
+      inst.name = 'detail-chautari';
+      group.add(inst);
+    }
+  }
+
   // Phase 3 ground detailing: shrubs, compound walls, grass patches, flowers, stones.
   group.add(buildGroundDetails({ data, proj, footprints, width, depth, parkRings, grassRings, treeSpots: spots, free, onRoad }));
 
@@ -150,32 +199,29 @@ export function buildLandscape(
   let lampBulbs: THREE.InstancedMesh | null = null;
   const lampList = lampSpots.filter(([x, , z]) => Math.abs(x) < width / 2 && Math.abs(z) < depth / 2 && !footprints.contains(x, z, 0));
   if (lampList.length) {
-    const post = new THREE.CylinderGeometry(0.08, 0.1, 6, 5).translate(0, 3, 0);
-    const bulb = new THREE.SphereGeometry(0.35, 6, 4);
+    // Post + arm in ONE geometry (one draw call instead of two): open-ended 5-sided post
+    // (caps are underground / under the arm) with the arm box baked in at the top.
+    const post = mergeGeometries([
+      new THREE.CylinderGeometry(0.08, 0.1, 6, 5, 1, true).translate(0, 3, 0),
+      new THREE.BoxGeometry(1.3, 0.07, 0.07).translate(0.65, 5.95, 0),
+    ])!;
+    const bulb = new THREE.SphereGeometry(0.35, 5, 3);
     lamps = new THREE.InstancedMesh(post, new THREE.MeshLambertMaterial({ color: '#55585f' }), lampList.length);
     lampBulbs = new THREE.InstancedMesh(bulb, new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 2.8, 1.4), toneMapped: false }), lampList.length);
     const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const up = new THREE.Vector3(0, 1, 0);
+    const one = new THREE.Vector3(1, 1, 1);
     // Spots store travel direction × side; (oz, -ox) points back towards the carriageway.
+    // Bulb sits at (oz, -ox) from the post; local +x rotated by yaw gives (cos, -sin).
     lampList.forEach(([x, y, z, ox, oz], i) => {
-      lamps!.setMatrixAt(i, m.makeTranslation(x, y, z));
+      lamps!.setMatrixAt(i, m.compose(new THREE.Vector3(x, y, z), q.setFromAxisAngle(up, Math.atan2(ox, oz)), one));
       lampBulbs!.setMatrixAt(i, m.makeTranslation(x + oz * 1.2, y + 6, z - ox * 1.2));
     });
     lamps.name = 'lamps';
     lampBulbs.name = 'lampBulbs';
     lampBulbs.visible = false;
     group.add(lamps, lampBulbs);
-    // Short arms from the post tops out to the bulbs (geometry only; glow lives in nightLights).
-    const arm = new THREE.BoxGeometry(1.3, 0.07, 0.07).translate(0.65, 0, 0);
-    const arms = new THREE.InstancedMesh(arm, new THREE.MeshLambertMaterial({ color: '#55585f' }), lampList.length);
-    const q = new THREE.Quaternion();
-    const up = new THREE.Vector3(0, 1, 0);
-    const one = new THREE.Vector3(1, 1, 1);
-    lampList.forEach(([x, y, z, ox, oz], i) => {
-      // Bulb sits at (oz, -ox) from the post; local +x rotated by yaw gives (cos, -sin).
-      arms.setMatrixAt(i, m.compose(new THREE.Vector3(x, y + 5.95, z), q.setFromAxisAngle(up, Math.atan2(ox, oz)), one));
-    });
-    arms.name = 'detail-lamp-arms';
-    group.add(arms);
     // Solar panels on a share of the posts (solar street lights are common in Bhimdatta):
     // small tilted slabs at the post top, facing the carriageway side.
     const panelSpots = lampList.filter((_, i) => (i * 2654435761 >>> 8) % 10 < 4);
@@ -217,9 +263,8 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
   const g = new THREE.Group();
   g.name = 'trees';
   const crown = new THREE.IcosahedronGeometry(1.9, 0).translate(0, 4.2, 0);
-  // Mango-type crown: rounder and wider than the faceted default, squashed by instance scale.
-  const mangoCrown = new THREE.SphereGeometry(2.1, 5, 4).translate(0, 4.0, 0);
-  const trunk = new THREE.CylinderGeometry(0.18, 0.25, 2.8, 5).translate(0, 1.4, 0);
+  // Open-ended trunk: caps sit underground / inside the crown, so they are pure cost.
+  const trunk = new THREE.CylinderGeometry(0.18, 0.25, 2.8, 5, 1, true).translate(0, 1.4, 0);
   const trunks = new THREE.InstancedMesh(trunk, new THREE.MeshLambertMaterial({ color: '#7a5a3c' }), spots.length);
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
@@ -227,16 +272,13 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
   const p = new THREE.Vector3();
   const greens = ['#4f9d3a', '#5cae45', '#69b84d', '#3f8a35', '#78c25a'].map((c) => new THREE.Color(c));
   const mangoGreens = ['#2f7a33', '#357f3a', '#2a6e30', '#3d8a42'].map((c) => new THREE.Color(c));
-  // Split deterministically: ~35% of non-slim trees get the mango crown.
-  const mangoIdx: number[] = [];
-  const plainIdx: number[] = [];
-  spots.forEach(([, , , slim], i) => (slim || r() >= 0.35 ? plainIdx : mangoIdx).push(i));
-  const crowns = new THREE.InstancedMesh(crown, new THREE.MeshLambertMaterial({ flatShading: true }), Math.max(1, plainIdx.length));
-  const mangoCrowns = new THREE.InstancedMesh(mangoCrown, new THREE.MeshLambertMaterial({ flatShading: true }), Math.max(1, mangoIdx.length));
+  // Split deterministically: ~35% of non-slim trees get the mango crown. Both crown
+  // shapes now share one icosahedron geometry (mango just scales wider/flatter), so
+  // plain and mango crowns live in ONE InstancedMesh — one draw call for all crowns.
+  const isMango = spots.map(([, , , slim]) => !slim && r() < 0.35);
+  const crowns = new THREE.InstancedMesh(crown, new THREE.MeshLambertMaterial({ flatShading: true }), Math.max(1, spots.length));
   // One shared transform per tree so trunk and crown stay aligned; mango crowns only
   // widen/squash horizontally, keeping the same height scale as their trunk.
-  const plainSlot = new Map(plainIdx.map((spotIdx, j) => [spotIdx, j]));
-  const mangoSlot = new Map(mangoIdx.map((spotIdx, j) => [spotIdx, j]));
   spots.forEach(([x, z, k, slim], i) => {
     q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), r() * Math.PI * 2);
     const kx = slim ? k * 0.55 : k;
@@ -245,25 +287,25 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
     s.set(kx, ky, kx);
     m.compose(p, q, s);
     trunks.setMatrixAt(i, m);
-    const pj = plainSlot.get(i);
-    if (pj !== undefined) {
-      crowns.setMatrixAt(pj, m);
-      crowns.setColorAt(pj, greens[Math.floor(r() * greens.length)]);
-    } else {
-      const mj = mangoSlot.get(i)!;
-      s.set(k * 1.25, ky * 0.8, k * 1.25);
+    if (isMango[i]) {
+      // The old mango crown was a radius-2.1 sphere centred at y 4.0 vs the plain
+      // icosahedron at 1.9 / y 4.2; fold the radius ratio into the scale and nudge
+      // the centre down so the silhouette stays where it was.
+      s.set(k * 1.25 * (2.1 / 1.9), ky * 0.8, k * 1.25 * (2.1 / 1.9));
+      p.set(x, -0.2 * ky * 0.8, z);
       m.compose(p, q, s);
-      mangoCrowns.setMatrixAt(mj, m);
-      mangoCrowns.setColorAt(mj, mangoGreens[Math.floor(r() * mangoGreens.length)]);
+      crowns.setMatrixAt(i, m);
+      crowns.setColorAt(i, mangoGreens[Math.floor(r() * mangoGreens.length)]);
+    } else {
+      crowns.setMatrixAt(i, m);
+      crowns.setColorAt(i, greens[Math.floor(r() * greens.length)]);
     }
   });
-  crowns.count = plainIdx.length;
-  mangoCrowns.count = mangoIdx.length;
+  crowns.count = spots.length;
   crowns.name = 'crowns';
-  mangoCrowns.name = 'crowns-mango';
   trunks.name = 'trunks';
-  crowns.castShadow = mangoCrowns.castShadow = trunks.castShadow = true;
-  crowns.receiveShadow = mangoCrowns.receiveShadow = true;
-  g.add(trunks, crowns, mangoCrowns);
+  crowns.castShadow = trunks.castShadow = true;
+  crowns.receiveShadow = true;
+  g.add(trunks, crowns);
   return g;
 }

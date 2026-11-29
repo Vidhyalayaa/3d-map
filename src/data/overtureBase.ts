@@ -20,7 +20,8 @@ const ROAD_CLASS: Record<string, RoadClass | null> = {
   motorway: 'motorway', trunk: 'motorway', primary: 'primary', secondary: 'secondary', tertiary: 'tertiary',
   residential: 'residential', living_street: 'residential', unclassified: 'residential', unknown: 'residential',
   service: 'service', footway: 'path', pedestrian: 'path', steps: 'path', path: 'path', cycleway: 'path',
-  track: null, bridleway: null,
+  // Farm/field tracks are real dirt routes (paddy bunds, fire lines) — keep them as paths.
+  track: 'path', bridleway: 'path',
 };
 const DEFAULT_LANES: Record<RoadClass, number> = { motorway: 4, primary: 4, secondary: 2, tertiary: 2, residential: 2, service: 1, path: 1 };
 const LANE_W: Record<RoadClass, number> = { motorway: 3.5, primary: 3.4, secondary: 3.3, tertiary: 3.2, residential: 2.8, service: 2.8, path: 2 };

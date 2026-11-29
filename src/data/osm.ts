@@ -267,6 +267,10 @@ function roadClassOf(hw: string): RoadClass | null {
     case 'path':
     case 'cycleway':
     case 'steps':
+    // Farm/field tracks and bridleways are real dirt routes (paddy bunds, forest
+    // fire lines) — render them as narrow paths instead of dropping them.
+    case 'track':
+    case 'bridleway':
       return 'path';
     default:
       return null;

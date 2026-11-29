@@ -322,6 +322,17 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
             winLit = step(r, uLit * 1.25) * (1.0 - floorDark);
           }
           diffuseColor.rgb = mix(diffuseColor.rgb, glass, winMask * (glassWall ? 0.9 : 0.75));
+          // Some windows are shuttered / boarded (common in the bazaar): darker
+          // brown-grey instead of glass, and never lit at night.
+          float shuttered = step(0.88, h21(cell * 3.1 + fract(vSeed) * 53.0));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.13, 0.1), winMask * shuttered * (1.0 - step(0.5, uNight)) * 0.85);
+          winLit *= 1.0 - shuttered;
+          // Ground floor: a dark doorway at the centre of one ground-floor cell
+          // (eye-level detail; the procedural door the canopies/steps line up with).
+          if (cell.y < 0.5) {
+            float du = step(0.42, f.x) * (1.0 - step(0.58, f.x)) * (1.0 - step(0.72, f.y));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.07, 0.06, 0.05), du * step(0.3, h21(vec2(cell.x * 5.0, fract(vSeed) * 19.0))));
+          }
         }
         // Weathering so walls and roofs read as plaster, concrete and metal rather than plastic (#28):
         // less saturated paint, blotches, rain streaks under each floor, dark splash zone at the foot.
@@ -329,6 +340,12 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
           float l = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
           diffuseColor.rgb = mix(vec3(l), diffuseColor.rgb, 0.82);
           float seedOff = fract(vSeed) * 61.0;
+          // Per-building paint variance: neighbouring houses are never painted quite
+          // the same cream — a gentle brightness/warmth shift per building breaks up
+          // the flat "one colour per street" look without leaving the palette.
+          float bVar = h21(vec2(floor(vSeed * 7.0), 3.7));
+          diffuseColor.rgb *= 0.93 + 0.14 * bVar;
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.05, 1.0, 0.93), step(0.55, bVar) * 0.5);
           if (abs(bN.y) < 0.3) {
             vec2 t2 = normalize(vec2(-bN.z, bN.x));
             float u2 = dot(vWPos.xz, t2);
