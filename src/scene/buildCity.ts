@@ -8,6 +8,7 @@ import { buildLandscape } from './landscape';
 import { sampleAlong } from './geometry';
 import { buildPowerDetails } from './powerDetails';
 import { buildPoiDetails, type PoiSpot } from './poiDetails';
+import { centralParkRing } from './park';
 import { buildRoads, type RailPath, type RoadPath } from './roads';
 import { buildStreetDetails, type VendorSpot } from './streetDetails';
 
@@ -29,7 +30,7 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
   const roads = buildRoads(data.roads, data.rails, proj);
   group.add(roads.group);
   const roadDist = roadDistanceField(roads.paths);
-  group.add(buildStreetDetails(roads.paths, vendorAnchors(data, proj, roadDist)));
+  group.add(buildStreetDetails(roads.paths, vendorAnchors(data, proj, roadDist), centralParkRing(data, proj)));
   group.add(buildPoiDetails(poiSpots(data, proj)));
   group.add(buildPowerDetails(roads.paths));
   onProgress(0.3, 'Buildings');

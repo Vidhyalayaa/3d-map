@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { hashString, pick, rng } from '../data/rand';
 import type { RoadClass } from '../data/types';
-import { sampleAlong } from './geometry';
+import { sampleAlong, type XZ } from './geometry';
+import { nearestOnRing } from './park';
 import type { RoadPath } from './roads';
 import { applyTint, parkedCarGeometry } from './traffic';
 
@@ -188,9 +189,14 @@ function busStopGeometry(): THREE.BufferGeometry {
  * Everything is instanced ('detail-' names, so the distance toggling in CityScene
  * applies), deterministic per road id / spot seed, and capped so huge scenes stay cheap.
  */
-export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] = []): THREE.Group {
+export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] = [], parkRing: XZ[] | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'streetDetails';
+  // Central Park surroundings band (~120 m from the boundary ring): the
+  // streets around the park carry denser benches/bins, and benches on the
+  // park side of those streets face the park instead of the traffic.
+  const PARK_BAND = 120;
+  const parkNear = (x: number, z: number) => (parkRing ? nearestOnRing(x, z, parkRing) : null);
   const benches: THREE.Matrix4[] = [];
   const bins: THREE.Matrix4[] = [];
   const cars: THREE.Matrix4[] = [];
@@ -251,20 +257,35 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
     const clearOfEnds = (d: number) => d > 7 && d < length - 7;
 
     // Benches on the sidewalk (ribbon extends 2 m past the kerb), facing the road.
+    // In the Central Park band they are denser, and park-side benches face the park.
     if (benches.length < 500) {
       sampleAlong(pts, 45, (x, z, dx, dz, _i, d) => {
-        if (benches.length >= 500 || !clearOfEnds(d) || r() > 0.35) return;
+        if (benches.length >= 500 || !clearOfEnds(d)) return;
+        const pd = parkNear(x, z);
+        const inBand = pd !== null && pd.d < PARK_BAND;
+        if (r() > (inBand ? 0.8 : 0.35)) return;
         const side = r() < 0.5 ? 1 : -1;
         const off = side * (road.width / 2 + 1.15);
-        // Bench front (+z local) points back towards the carriageway.
-        place(benches, x - dz * off, z + dx * off, Math.atan2(dz * side, -dx * side));
+        const bx = x - dz * off, bz = z + dx * off;
+        // Bench front (+z local) points back towards the carriageway —
+        // unless the bench sits on the park side in the band, where people
+        // sit looking at the green instead of the traffic.
+        let yaw = Math.atan2(dz * side, -dx * side);
+        if (inBand && pd && parkRing) {
+          const bd = nearestOnRing(bx, bz, parkRing);
+          if (bd.d < pd.d) yaw = Math.atan2(bd.x - bx, bd.z - bz);
+        }
+        place(benches, bx, bz, yaw);
       });
     }
 
-    // Dustbins near the kerb, a little denser than benches.
+    // Dustbins near the kerb, a little denser than benches — and denser
+    // still on the streets around Central Park.
     if (bins.length < 700) {
       sampleAlong(pts, 35, (x, z, dx, dz, _i, d) => {
-        if (bins.length >= 700 || !clearOfEnds(d) || r() > 0.3) return;
+        if (bins.length >= 700 || !clearOfEnds(d)) return;
+        const pd = parkNear(x, z);
+        if (r() > (pd !== null && pd.d < PARK_BAND ? 0.65 : 0.3)) return;
         const side = r() < 0.5 ? 1 : -1;
         const off = side * (road.width / 2 + 0.75);
         place(bins, x - dz * off, z + dx * off, r() * Math.PI * 2);

@@ -165,6 +165,18 @@ export function patchRoadWear(mat: THREE.Material) {
             float wornCentre = 1.0 - smoothstep(0.15, 0.5, abs(vRoadLat));
             diffuseColor.rgb *= 1.0 - 0.09 * wornCentre * pathMask;
           }
+          // Sidewalks (concrete slab colour): laid-slab joints and per-slab
+          // tone, so footpaths read as concrete slabs (the bazaar standard,
+          // and the surface that meets Central Park's gates) instead of
+          // one flat ribbon.
+          float walkMask = 1.0 - smoothstep(0.04, 0.08, distance(baseCol, ${lin3(SIDEWALK)}));
+          if (walkMask > 0.001) {
+            vec2 sc = rp / 1.1;
+            vec2 sf = fract(sc);
+            float sJoint = smoothstep(0.0, 0.05, min(min(sf.x, 1.0 - sf.x), min(sf.y, 1.0 - sf.y)));
+            float slabTone = 0.93 + 0.11 * roadHash(floor(sc));
+            diffuseColor.rgb *= mix(1.0, mix(0.80, slabTone, sJoint), walkMask);
+          }
         }`,
       );
   };
@@ -402,8 +414,9 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection):
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true, depthWrite: false });
     mat.userData.streetGlow = glow;
     // Road wear shader (re-applied after the worker boundary via this flag).
-    if (name === 'roads') { mat.userData.roadWear = 1; patchRoadWear(mat); }
-    const m = new THREE.Mesh(mb.build(false, false, name === 'roads'), mat);
+    // Sidewalks share it: the shader's slab branch keys on their colour.
+    if (name === 'roads' || name === 'sidewalks') { mat.userData.roadWear = 1; patchRoadWear(mat); }
+    const m = new THREE.Mesh(mb.build(false, false, name === 'roads' || name === 'sidewalks'), mat);
     m.renderOrder = order;
     m.receiveShadow = true;
     m.name = name;

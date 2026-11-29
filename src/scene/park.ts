@@ -14,7 +14,7 @@ import type { CityData } from '../data/types';
 import { pointInRing, type LocalProjection } from '../geo/projection';
 import { flatPolygon, MeshBuilder, sampleAlong, type XZ } from './geometry';
 import { buildParkDetails } from './parkDetails';
-import { patchParkStone, patchWaterGlint } from './visualPatches';
+import { patchGroundTone, patchParkStone, patchWaterGlint } from './visualPatches';
 
 type P = [number, number]; // lon, lat
 
@@ -62,6 +62,34 @@ function centroid(xz: XZ[]): XZ {
   let x = 0, z = 0;
   for (const p of xz) { x += p[0]; z += p[1]; }
   return [x / xz.length, z / xz.length];
+}
+
+/**
+ * The Central Park boundary ring in world XZ, or null when this dataset is
+ * not the Bhimdatta snapshot (the hand-built park only exists there). Same
+ * identification as buildCentralPark: the park-kind area in data carrying
+ * the measured manual features. Defines the park's surroundings band for
+ * landscape.ts (mature street trees) and streetDetails.ts (park-edge
+ * benches/bins) — computed from the actual ring, never hardcoded coords.
+ */
+export function centralParkRing(data: CityData, proj: LocalProjection): XZ[] | null {
+  if (!data.areas.some((a) => a.id === 'manual/star-plaza')) return null;
+  return ringXZ(data, proj, (a) => a.kind === 'park');
+}
+
+/** Shortest distance from a point to a polygon ring's edges (metres), with the nearest point. */
+export function nearestOnRing(x: number, z: number, ring: XZ[]): { d: number; x: number; z: number } {
+  let best = Infinity, bx = ring[0][0], bz = ring[0][1];
+  for (let i = 0; i < ring.length; i++) {
+    const [ax, az] = ring[i];
+    const [cx, cz] = ring[(i + 1) % ring.length];
+    const dx = cx - ax, dz = cz - az;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+    const px = ax + dx * t, pz = az + dz * t;
+    const d = Math.hypot(x - px, z - pz);
+    if (d < best) { best = d; bx = px; bz = pz; }
+  }
+  return { d: best, x: bx, z: bz };
 }
 
 /** Axis box in the builder, rotated around Y by `rot` (radians). */
@@ -253,6 +281,59 @@ export function buildCentralPark(data: CityData, proj: LocalProjection): THREE.G
       box(b, px, 3.45, pz, 0.54, 0.5, 0.54);
     }
   });
+
+  // ---------- Gate aprons: paved entries from each gate to the street ----------
+  // The ground right outside the gates is worn bare by feet. A plaza-paved
+  // apron (plaza colour, so patchGroundTone gives it paver joints like the
+  // star plaza) runs from the gate opening out to the nearest drivable
+  // road's sidewalk edge. Gates that already open onto the street get none.
+  {
+    const drivable = data.roads
+      .filter((r) => r.cls !== 'path')
+      .map((r) => ({ w: r.width, pts: r.line.map((p) => proj.project(p)) }));
+    for (const f of gateFramesList) {
+      // Outward normal: perpendicular to the wall, away from the park centre.
+      let nx = -f.u[1], nz = f.u[0];
+      if (nx * (f.p[0] - centre[0]) + nz * (f.p[1] - centre[1]) < 0) { nx = -nx; nz = -nz; }
+      // Nearest point on a drivable road centreline.
+      let bd = Infinity, bw = 0, qx = 0, qz = 0;
+      for (const r of drivable) {
+        for (let i = 0; i + 1 < r.pts.length; i++) {
+          const a = r.pts[i], c = r.pts[i + 1];
+          const dx = c[0] - a[0], dz = c[1] - a[1];
+          const t = Math.max(0, Math.min(1, ((f.p[0] - a[0]) * dx + (f.p[1] - a[1]) * dz) / (dx * dx + dz * dz || 1)));
+          const px = a[0] + dx * t, pz = a[1] + dz * t;
+          const d = Math.hypot(f.p[0] - px, f.p[1] - pz);
+          if (d < bd) { bd = d; bw = r.w; qx = px; qz = pz; }
+        }
+      }
+      if (!Number.isFinite(bd) || bd < 0.01) continue;
+      // Apron direction: towards the road, but only when the road really is
+      // outside the gate (dot with the outward normal clearly positive).
+      const dirx = (qx - f.p[0]) / bd, dirz = (qz - f.p[1]) / bd;
+      if (dirx * nx + dirz * nz < 0.3) continue;
+      // Reach the sidewalk ribbon (2 m past the kerb) with a small overlap.
+      const len = bd - (bw / 2 + 2) + 0.6;
+      if (!(len > 1.2)) continue; // gate already opens onto the street
+      const hw = 2.7; // half width: gate opening + pillars
+      const quad: XZ[] = [
+        [f.p[0] - f.u[0] * hw, f.p[1] - f.u[1] * hw],
+        [f.p[0] + f.u[0] * hw, f.p[1] + f.u[1] * hw],
+        [f.p[0] + f.u[0] * hw + dirx * len, f.p[1] + f.u[1] * hw + dirz * len],
+        [f.p[0] - f.u[0] * hw + dirx * len, f.p[1] - f.u[1] * hw + dirz * len],
+      ];
+      const g = flatPolygon([quad], 0.03, '#e2d8c2');
+      if (g) {
+        const mat = new THREE.MeshLambertMaterial({ vertexColors: true, depthWrite: false });
+        patchGroundTone(mat); // paver joints, same as the star plaza
+        const mesh = new THREE.Mesh(g, mat);
+        mesh.renderOrder = -5;
+        mesh.receiveShadow = true;
+        mesh.name = 'park-gate-apron';
+        group.add(mesh);
+      }
+    }
+  }
 
   // ---------- Pool structure: rim, dark ring, raised white centre disc ----------
   const poolRing = ringXZ(data, proj, (a) => a.id === 'manual/park-pool');

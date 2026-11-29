@@ -10,6 +10,7 @@ import { minAreaRect } from './roofs';
 import type { RoadPath } from './roads';
 import type { SpatialGrid } from './spatial';
 import { patchCrownSway, patchGroundTone, patchWaterGlint } from './visualPatches';
+import { centralParkRing } from './park';
 
 const AREA_COLORS: Record<AreaFeature['kind'], string> = {
   water: '#54a0d2',
@@ -145,6 +146,10 @@ export function buildLandscape(
     group.add(water);
   }
 
+  // Central Park's own ring (snapshot only): street trees in its ~120 m
+  // surroundings band get the same mature treatment as the park trees.
+  const centralRing = centralParkRing(data, proj);
+
   // Trees: OSM trees + rows along roads + scatter in parks.
   const r = rng(1234);
   const spots: [number, number, number, boolean?][] = [];
@@ -163,11 +168,23 @@ export function buildLandscape(
       // their crowns run bigger than street trees, largest near the park
       // boundary where they shade the perimeter paths.
       let k = 0.8 + r() * 0.6;
+      let inPark = false;
       for (const ring of allParkRings) {
         if (!pointInRing(x, z, ring)) continue;
         k = 1.05 + (k - 0.8) * 1.1;
         if (distToRing(x, z, ring) < 5) k += 0.15;
+        inPark = true;
         break;
+      }
+      if (!inPark && centralRing) {
+        // Real OSM street trees around Central Park: the mature specimens
+        // continue along the bordering streets, tapering back to normal
+        // street scale across the ~120 m surroundings band.
+        const d = distToRing(x, z, centralRing);
+        if (d < 120) {
+          const parkK = 1.05 + (k - 0.8) * 1.1;
+          k += (parkK - k) * (1 - d / 120);
+        }
       }
       spots.push([x, z, k, slim]);
     }
