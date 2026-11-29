@@ -176,6 +176,21 @@ export function buildLandscape(
     });
     arms.name = 'detail-lamp-arms';
     group.add(arms);
+    // Solar panels on a share of the posts (solar street lights are common in Bhimdatta):
+    // small tilted slabs at the post top, facing the carriageway side.
+    const panelSpots = lampList.filter((_, i) => (i * 2654435761 >>> 8) % 10 < 4);
+    if (panelSpots.length) {
+      const panel = new THREE.BoxGeometry(0.95, 0.05, 0.65);
+      const panels = new THREE.InstancedMesh(panel, new THREE.MeshStandardMaterial({ color: '#16283f', metalness: 0.4, roughness: 0.35 }), panelSpots.length);
+      const tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), 0.45);
+      panelSpots.forEach(([x, y, z, ox, oz], i) => {
+        const qq = new THREE.Quaternion().setFromAxisAngle(up, Math.atan2(ox, oz)).multiply(tilt);
+        panels.setMatrixAt(i, m.compose(new THREE.Vector3(x, y + 6.25, z), qq, one));
+      });
+      panels.name = 'detail-solar-lamps';
+      panels.castShadow = true;
+      group.add(panels);
+    }
   }
 
   return { group, water, treeCount: spots.length, lamps, lampBulbs };
@@ -202,28 +217,53 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
   const g = new THREE.Group();
   g.name = 'trees';
   const crown = new THREE.IcosahedronGeometry(1.9, 0).translate(0, 4.2, 0);
+  // Mango-type crown: rounder and wider than the faceted default, squashed by instance scale.
+  const mangoCrown = new THREE.SphereGeometry(2.1, 5, 4).translate(0, 4.0, 0);
   const trunk = new THREE.CylinderGeometry(0.18, 0.25, 2.8, 5).translate(0, 1.4, 0);
-  const crowns = new THREE.InstancedMesh(crown, new THREE.MeshLambertMaterial({ flatShading: true }), spots.length);
   const trunks = new THREE.InstancedMesh(trunk, new THREE.MeshLambertMaterial({ color: '#7a5a3c' }), spots.length);
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const s = new THREE.Vector3();
   const p = new THREE.Vector3();
   const greens = ['#4f9d3a', '#5cae45', '#69b84d', '#3f8a35', '#78c25a'].map((c) => new THREE.Color(c));
+  const mangoGreens = ['#2f7a33', '#357f3a', '#2a6e30', '#3d8a42'].map((c) => new THREE.Color(c));
+  // Split deterministically: ~35% of non-slim trees get the mango crown.
+  const mangoIdx: number[] = [];
+  const plainIdx: number[] = [];
+  spots.forEach(([, , , slim], i) => (slim || r() >= 0.35 ? plainIdx : mangoIdx).push(i));
+  const crowns = new THREE.InstancedMesh(crown, new THREE.MeshLambertMaterial({ flatShading: true }), Math.max(1, plainIdx.length));
+  const mangoCrowns = new THREE.InstancedMesh(mangoCrown, new THREE.MeshLambertMaterial({ flatShading: true }), Math.max(1, mangoIdx.length));
+  // One shared transform per tree so trunk and crown stay aligned; mango crowns only
+  // widen/squash horizontally, keeping the same height scale as their trunk.
+  const plainSlot = new Map(plainIdx.map((spotIdx, j) => [spotIdx, j]));
+  const mangoSlot = new Map(mangoIdx.map((spotIdx, j) => [spotIdx, j]));
   spots.forEach(([x, z, k, slim], i) => {
     q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), r() * Math.PI * 2);
     const kx = slim ? k * 0.55 : k;
-    s.set(kx, k * (0.9 + r() * 0.3), kx);
+    const ky = k * (0.9 + r() * 0.3);
     p.set(x, 0, z);
+    s.set(kx, ky, kx);
     m.compose(p, q, s);
-    crowns.setMatrixAt(i, m);
     trunks.setMatrixAt(i, m);
-    crowns.setColorAt(i, greens[Math.floor(r() * greens.length)]);
+    const pj = plainSlot.get(i);
+    if (pj !== undefined) {
+      crowns.setMatrixAt(pj, m);
+      crowns.setColorAt(pj, greens[Math.floor(r() * greens.length)]);
+    } else {
+      const mj = mangoSlot.get(i)!;
+      s.set(k * 1.25, ky * 0.8, k * 1.25);
+      m.compose(p, q, s);
+      mangoCrowns.setMatrixAt(mj, m);
+      mangoCrowns.setColorAt(mj, mangoGreens[Math.floor(r() * mangoGreens.length)]);
+    }
   });
+  crowns.count = plainIdx.length;
+  mangoCrowns.count = mangoIdx.length;
   crowns.name = 'crowns';
+  mangoCrowns.name = 'crowns-mango';
   trunks.name = 'trunks';
-  crowns.castShadow = trunks.castShadow = true;
-  crowns.receiveShadow = true;
-  g.add(trunks, crowns);
+  crowns.castShadow = mangoCrowns.castShadow = trunks.castShadow = true;
+  crowns.receiveShadow = mangoCrowns.receiveShadow = true;
+  g.add(trunks, crowns, mangoCrowns);
   return g;
 }

@@ -51,6 +51,9 @@ const SMALL_DETAILS = new Set([
   'detail-dishes',
   'detail-rocks',
   'detail-grass-patches',
+  'detail-clotheslines',
+  'detail-temple-bells',
+  'detail-hand-pumps',
 ]);
 
 interface WorldSceneChunk {

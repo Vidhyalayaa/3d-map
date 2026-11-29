@@ -106,8 +106,14 @@ const GLASS = '#1a2029', TYRE = '#1c1c1f', SKIN = '#c99a7a', HELMET = '#e6e6e6';
 export function vehicleGeometry(kind: VehicleKind): THREE.BufferGeometry {
   switch (kind) {
     case 'moto':
-      // Dark bike with wheels, rider in a coloured shirt, light helmet: three boxes, there are thousands.
-      return mergeGeometries([fixed(0.42, 0.85, 1.8, 0.0, 0, '#2f3238'), box(0.46, 0.62, 0.36, 0.85, -0.12), fixed(0.3, 0.3, 0.32, 1.47, -0.08, HELMET)])!;
+      // Dark bike with wheels; rider = torso in a coloured shirt, arms reaching forward
+      // to the handlebar, light helmet. Four boxes, there are thousands.
+      return mergeGeometries([
+        fixed(0.42, 0.85, 1.8, 0.0, 0, '#2f3238'),
+        box(0.46, 0.62, 0.36, 0.85, -0.12),
+        box(0.44, 0.14, 0.55, 1.15, 0.18),
+        fixed(0.3, 0.3, 0.32, 1.47, -0.08, HELMET),
+      ])!;
     case 'bicycle':
       return mergeGeometries([fixed(0.1, 0.8, 1.65, 0.0, 0, '#3a3a3a'), box(0.42, 0.62, 0.3, 0.85, -0.15), fixed(0.24, 0.26, 0.26, 1.47, -0.1, SKIN)])!;
     case 'car':

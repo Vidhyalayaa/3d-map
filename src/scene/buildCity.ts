@@ -92,7 +92,7 @@ function vendorAnchors(data: CityData, proj: LocalProjection, roadDist: (x: numb
     for (let i = 0; i < n; i++) {
       const a = r() * Math.PI * 2;
       const d = 1.5 + r() * 3;
-      spots.push({ x: px + Math.cos(a) * d, z: pz + Math.sin(a) * d, yaw: a + Math.PI / 2, seed: hashString(poi.id) + i });
+      spots.push({ x: px + Math.cos(a) * d, z: pz + Math.sin(a) * d, yaw: a + Math.PI / 2, seed: hashString(poi.id) + i, food: true });
     }
   }
   return spots;

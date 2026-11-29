@@ -5,6 +5,30 @@ import type { XZ } from './geometry';
 
 /** Bright shopfront colours, like painted bazaar signboards. */
 const SHOP_COLORS = ['#e53935', '#fb8c00', '#1e88e5', '#43a047', '#fdd835', '#8e24aa', '#00acc1', '#ef6c00'] as const;
+/** Laundry colours for balcony clotheslines. */
+const CLOTH_COLORS = ['#e53935', '#fdd835', '#1e88e5', '#ec407a', '#ffffff', '#43a047', '#fb8c00', '#ab47bc'] as const;
+
+const MAX_VERTICAL_SIGNS = 500;
+const MAX_CLOTHESLINES = 300;
+
+/** Paint every vertex of a geometry one colour (for merged multi-part props). */
+function tintGeo(geo: THREE.BufferGeometry, hex: string): THREE.BufferGeometry {
+  const c = new THREE.Color(hex);
+  const n = geo.getAttribute('position').count;
+  const arr = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b; }
+  geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+  return geo;
+}
+
+/** Clothesline across a 1 m unit: dark line + four hanging cloth planes (cloths take the instance colour). */
+function clotheslineGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [tintGeo(new THREE.BoxGeometry(1, 0.02, 0.02).translate(0, 0, 0), '#3a3a3a')];
+  for (let i = 0; i < 4; i++) {
+    parts.push(tintGeo(new THREE.PlaneGeometry(0.2, 0.36).translate(-0.375 + i * 0.25, -0.2, 0), '#ffffff'));
+  }
+  return mergeGeometries(parts)!;
+}
 
 /**
  * Procedural, deterministic street-level detail for Vietnamese archetypes (#5): balconies on
@@ -33,6 +57,10 @@ export class DetailCollector {
   private panels: THREE.Matrix4[] = [];
   private antennas: THREE.Matrix4[] = [];
   private dishes: THREE.Matrix4[] = [];
+  private verticalSigns: THREE.Matrix4[] = [];
+  private verticalSignColors: THREE.Color[] = [];
+  private clotheslines: THREE.Matrix4[] = [];
+  private clotheslineColors: THREE.Color[] = [];
   private q = new THREE.Quaternion();
   private up = new THREE.Vector3(0, 1, 0);
 
@@ -76,6 +104,11 @@ export class DetailCollector {
       this.place(this.slabs, mx + nx * depth * 0.5, y, mz + nz * depth * 0.5, yaw, w, 0.16, depth);
       this.place(this.rails, mx + nx * depth, y + 0.5, mz + nz * depth, yaw, w, 1.0, 0.06);
       this.railColors.push(railColor);
+      // Laundry strung across the balcony rail on some floors.
+      if (this.clotheslines.length < MAX_CLOTHESLINES && r() < 0.35) {
+        this.place(this.clotheslines, mx + nx * (depth + 0.05), y + 1.05, mz + nz * (depth + 0.05), yaw, w * 0.8, 1, 1);
+        this.clotheslineColors.push(new THREE.Color(pick(r, CLOTH_COLORS)));
+      }
     }
   }
 
@@ -99,13 +132,22 @@ export class DetailCollector {
   /** Shopfront: sloped awning over the ground floor plus a bright signboard above it. */
   shopFront(a: XZ, b: XZ, seed: number) {
     const r = rng(seed ^ 0x165667b1);
-    const { len, nx, nz, yaw, mx, mz } = this.frontFrame(a, b);
+    const { len, tx, tz, nx, nz, yaw, mx, mz } = this.frontFrame(a, b);
     if (len < 2.5 || len > 14) return;
     const depth = 1.1 + r() * 0.4;
     this.placeSloped(this.awnings, mx + nx * depth * 0.5, 2.65, mz + nz * depth * 0.5, yaw, 0.32 + r() * 0.15, len * 0.9, 0.08, depth);
     this.awningColors.push(new THREE.Color(pick(r, SHOP_COLORS)));
     this.place(this.signs, mx + nx * 0.09, 3.15, mz + nz * 0.09, yaw, len * (0.55 + r() * 0.25), 0.65 + r() * 0.3, 0.14);
     this.signColors.push(new THREE.Color(pick(r, SHOP_COLORS)));
+    // Vertical hanging board near one end of the frontage, perpendicular to the facade
+    // so it reads to people walking along the street.
+    if (this.verticalSigns.length < MAX_VERTICAL_SIGNS && r() < 0.7) {
+      const t = (r() < 0.5 ? 0.14 : 0.86) - 0.5;
+      const px = mx + tx * len * t + nx * 0.5;
+      const pz = mz + tz * len * t + nz * 0.5;
+      this.place(this.verticalSigns, px, 2.9, pz, yaw, 0.09, 1.15, 0.8);
+      this.verticalSignColors.push(new THREE.Color(pick(r, SHOP_COLORS)));
+    }
   }
 
   /** Small entrance canopy over the ground-floor front centre (non-shop houses). */
@@ -185,7 +227,8 @@ export class DetailCollector {
     return this.slabs.length + this.rails.length + this.huts.length + this.tanks.length
       + this.blackTanks.length + this.solarHeaters.length
       + this.acBoxes.length + this.awnings.length + this.signs.length + this.canopies.length
-      + this.parapets.length + this.panels.length + this.antennas.length + this.dishes.length;
+      + this.parapets.length + this.panels.length + this.antennas.length + this.dishes.length
+      + this.verticalSigns.length + this.clotheslines.length;
   }
 
   build(): THREE.Group {
@@ -229,6 +272,8 @@ export class DetailCollector {
     // Satellite dish: shallow spherical cap opening upwards, tilted by the instance matrix.
     const dish = new THREE.SphereGeometry(0.45, 12, 6, 0, Math.PI * 2, 0, 1.0).rotateX(Math.PI * 0.85);
     add('detail-dishes', dish, new THREE.MeshLambertMaterial({ color: '#e5e7eb', side: THREE.DoubleSide }), this.dishes);
+    add('detail-vertical-signs', box.clone(), new THREE.MeshLambertMaterial(), this.verticalSigns, this.verticalSignColors);
+    add('detail-clotheslines', clotheslineGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), this.clotheslines, this.clotheslineColors);
     return g;
   }
 }

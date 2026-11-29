@@ -6,11 +6,13 @@ export const LEVEL_H = 3.3;
 
 /**
  * Facade palette from Mahendranagar satellite imagery: white / cream / light-yellow Terai
- * plaster dominates, with a few brighter painted accents.
+ * plaster dominates (~55%), exposed red-brown brick is the other common wall (~22%),
+ * with a few brighter painted accents.
  */
 export const FACADE_COLORS = [
   '#f6f2e7', '#f3ecda', '#efe4c8', '#f8f4ea', '#faefc9', '#f4e6ba', '#eef0e4', '#f6e9d4',
-  '#eae3d1', '#f5eccf', '#f2b879', '#a8c8e8', '#f0b7c4', '#cfe0b2',
+  '#eae3d1', '#f5eccf', '#b06a4a', '#a0522d', '#9c5a3c', '#a86a4e',
+  '#f2b879', '#a8c8e8', '#f0b7c4', '#cfe0b2',
 ];
 /** Pitched roofs on larger houses: terracotta / rusty tin tones with the odd faded blue-grey. */
 export const ROOF_COLORS = ['#b0563a', '#a04a32', '#c06a42', '#8a5a3c', '#9a4a38', '#7d93ad'];

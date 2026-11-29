@@ -16,6 +16,11 @@ const TARP_COLORS = ['#e53935', '#1e88e5', '#fdd835', '#43a047', '#fb8c00', '#ec
 
 const MAX_CARTS = 200;
 const MAX_BUS_STOPS = 40;
+const MAX_UMBRELLAS = 160;
+const MAX_CAFE_SEATING = 80;
+const MAX_BIKES = 1200;
+const MAX_BREAKERS = 120;
+const MAX_BILLBOARDS = 60;
 
 /** A real retail frontage or food POI where vendor carts cluster (computed in buildCity). */
 export interface VendorSpot {
@@ -24,6 +29,18 @@ export interface VendorSpot {
   /** Direction the cart faces (towards the road), radians around Y. */
   yaw: number;
   seed: number;
+  /** True when the spot comes from a cafe / restaurant / marketplace POI (seating fits). */
+  food?: boolean;
+}
+
+/** Paint every vertex of a geometry one colour (for merged multi-part props). */
+function tintGeo(geo: THREE.BufferGeometry, hex: string): THREE.BufferGeometry {
+  const c = new THREE.Color(hex);
+  const n = geo.getAttribute('position').count;
+  const arr = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b; }
+  geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
+  return geo;
 }
 
 /** Chance that a 7 m curb slot holds a parked car, by road class. */
@@ -84,6 +101,49 @@ function tarpGeometry(): THREE.BufferGeometry {
   return mergeGeometries(parts)!;
 }
 
+/** Vendor umbrella: 8-segment cone canopy + finial tip on a pole (pole dark, canopy takes the instance colour). */
+function umbrellaGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.CylinderGeometry(0.03, 0.035, 2.2, 6).translate(0, 1.1, 0), '#4a4a4a'),
+    tintGeo(new THREE.ConeGeometry(1.15, 0.42, 8).translate(0, 2.05, 0), '#ffffff'),
+    tintGeo(new THREE.SphereGeometry(0.06, 6, 5).translate(0, 2.32, 0), '#ffffff'),
+  ])!;
+}
+
+/** Cafe cluster: round-ish table (top + leg) with two chairs (seat + backrest). */
+function cafeSeatingGeometry(): THREE.BufferGeometry {
+  const chair = (x: number, z: number, rotY: number) => {
+    const seat = new THREE.BoxGeometry(0.42, 0.05, 0.42).translate(0, 0.45, 0);
+    const back = new THREE.BoxGeometry(0.42, 0.5, 0.05).translate(0, 0.75, -0.2);
+    const leg = new THREE.BoxGeometry(0.36, 0.45, 0.36).translate(0, 0.225, 0);
+    return [seat, back, leg].map((g) => tintGeo(g.rotateY(rotY).translate(x, 0, z), '#5d4a36'));
+  };
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(0.85, 0.05, 0.85).translate(0, 0.72, 0), '#8a6f4d'),
+    tintGeo(new THREE.CylinderGeometry(0.05, 0.07, 0.72, 6).translate(0, 0.36, 0), '#3a3a3a'),
+    ...chair(0, 0.75, Math.PI),
+    ...chair(0.75, 0, -Math.PI / 2),
+  ])!;
+}
+
+/** Speed breaker: four alternating yellow/black stripes across a 1 m-wide unit (scaled to road width). */
+function breakerGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 4; i++) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.25, 0.12, 0.55).translate(-0.375 + i * 0.25, 0.06, 0), i % 2 ? '#26262a' : '#f2c230'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/** Hoarding: big board on two poles (poles grey, board face takes the instance colour), facing +z. */
+function billboardGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(0.14, 3.4, 0.14).translate(-1.6, 1.7, 0), '#6a6e73'),
+    tintGeo(new THREE.BoxGeometry(0.14, 3.4, 0.14).translate(1.6, 1.7, 0), '#6a6e73'),
+    tintGeo(new THREE.BoxGeometry(4.4, 2.1, 0.1).translate(0, 3.6, 0), '#ffffff'),
+  ])!;
+}
+
 /** Bus stop shelter: roof on two back posts with a bench, open side facing +z (the road). */
 function busStopGeometry(): THREE.BufferGeometry {
   return mergeGeometries([
@@ -117,10 +177,44 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
   const cartColors: THREE.Color[] = [];
   const tarps: THREE.Matrix4[] = [];
   const tarpColors: THREE.Color[] = [];
+  const umbrellas: THREE.Matrix4[] = [];
+  const umbrellaColors: THREE.Color[] = [];
+  const cafeSeating: THREE.Matrix4[] = [];
+  const cafeColors: THREE.Color[] = [];
+  const breakers: THREE.Matrix4[] = [];
+  const billboards: THREE.Matrix4[] = [];
+  const billboardColors: THREE.Color[] = [];
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
   const place = (list: THREE.Matrix4[], x: number, z: number, yaw: number) =>
     list.push(new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), q.setFromAxisAngle(up, yaw), new THREE.Vector3(1, 1, 1)));
+  const placeS = (list: THREE.Matrix4[], x: number, z: number, yaw: number, sx: number) =>
+    list.push(new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), q.setFromAxisAngle(up, yaw), new THREE.Vector3(sx, 1, 1)));
+
+  // Junction nodes (degree ≥ 3) from the real road graph — anchors for speed breakers
+  // and hoardings, both of which in Mahendranagar sit at chowks and along through roads.
+  // Degree counts segment-ends: a mid-path vertex contributes 2, an endpoint 1, so a
+  // T-junction (through road + side road endpoint) scores 3.
+  const nodeDegree = new Map<string, number>();
+  const nodeKey = (p: [number, number]) => `${Math.round(p[0])},${Math.round(p[1])}`;
+  for (const { pts } of paths) {
+    if (pts.length < 2) continue;
+    pts.forEach((p, i) => {
+      const ends = i === 0 || i === pts.length - 1 ? 1 : 2;
+      nodeDegree.set(nodeKey(p), (nodeDegree.get(nodeKey(p)) ?? 0) + ends);
+    });
+  }
+  const isJunction = (p: [number, number]) => (nodeDegree.get(nodeKey(p)) ?? 0) >= 3;
+  /** Distances along a path where it meets a junction (for breaker/hoarding placement). */
+  const junctionDistances = (pts: [number, number][]): number[] => {
+    const out: number[] = [];
+    let d = 0;
+    for (let i = 0; i < pts.length; i++) {
+      if (i > 0) d += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+      if (isJunction(pts[i])) out.push(d);
+    }
+    return out;
+  };
 
   for (const { road, pts, heights, length } of paths) {
     if (road.tunnel || heights.some((y) => y > 0.8)) continue;
@@ -159,6 +253,48 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
       });
     }
 
+    // Speed breakers on residential / tertiary streets just before a junction (chowk):
+    // one on each approach side of every junction vertex along the path.
+    if ((road.cls === 'residential' || road.cls === 'tertiary') && breakers.length < MAX_BREAKERS && pts.length >= 2) {
+      for (const dj of junctionDistances(pts)) {
+        if (breakers.length >= MAX_BREAKERS || r() > 0.55) continue;
+        for (const target of [dj - 6, dj + 6]) {
+          if (target < 3 || target > length - 3 || breakers.length >= MAX_BREAKERS) continue;
+          sampleAlong(pts, 2, (x, z, dx, dz, _i, d) => {
+            if (Math.abs(d - target) > 1) return;
+            placeS(breakers, x, z, Math.atan2(dx, dz) + Math.PI / 2, road.width * 0.85);
+          }, 0);
+        }
+      }
+    }
+
+    // Hoardings: near junctions on through roads, plus sparse sampling along them.
+    if ((road.cls === 'primary' || road.cls === 'secondary' || road.cls === 'tertiary') && billboards.length < MAX_BILLBOARDS && pts.length >= 2) {
+      for (const dj of junctionDistances(pts)) {
+        if (billboards.length >= MAX_BILLBOARDS || r() > 0.4) continue;
+        const target = dj > length / 2 ? dj - 10 : dj + 10; // on the approach side
+        if (target < 4 || target > length - 4) continue;
+        sampleAlong(pts, 2, (x, z, dx, dz, _i, d) => {
+          if (Math.abs(d - target) > 1 || billboards.length >= MAX_BILLBOARDS) return;
+          const side = r() < 0.5 ? 1 : -1;
+          const off = side * (road.width / 2 + 3.2);
+          // Board face (+z local) points towards the junction.
+          const toward = dj > length / 2 ? 1 : -1;
+          place(billboards, x - dz * off, z + dx * off, Math.atan2(dx * toward, dz * toward));
+          billboardColors.push(new THREE.Color(pick(r, TARP_COLORS)));
+        }, 0);
+      }
+      if (road.cls === 'primary' || road.cls === 'secondary') {
+        sampleAlong(pts, 300, (x, z, dx, dz, _i, d) => {
+          if (billboards.length >= MAX_BILLBOARDS || d <= 20 || d >= length - 20 || r() > 0.5) return;
+          const side = r() < 0.5 ? 1 : -1;
+          const off = side * (road.width / 2 + 3.2);
+          place(billboards, x - dz * off, z + dx * off, Math.atan2(dz * side, -dx * side));
+          billboardColors.push(new THREE.Color(pick(r, TARP_COLORS)));
+        });
+      }
+    }
+
     // Parked cars at the kerb edge of wider roads, aligned with the road direction.
     const parkChance = PARK_CHANCE[road.cls] ?? 0;
     if (parkChance > 0 && road.width >= 7 && cars.length < 900) {
@@ -171,7 +307,7 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
           const yaw = Math.atan2(dx, dz) + (side > 0 ? 0 : Math.PI);
           place(cars, x - dz * off, z + dx * off, yaw);
           carColors.push(new THREE.Color(pick(r, PARKED_COLORS)));
-        } else if (roll < parkChance + 0.08 && bikes.length < 400) {
+        } else if (roll < parkChance + 0.08 && bikes.length < MAX_BIKES) {
           const side = r() < 0.5 ? 1 : -1;
           const off = side * (road.width / 2 - 0.45);
           const yaw = Math.atan2(dx, dz) + (side > 0 ? 0 : Math.PI);
@@ -183,20 +319,46 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
   }
 
   // Vendor carts cluster only at real retail frontages / food POIs (spots from buildCity):
-  // one cart, sometimes two side by side along the frontage, each under a bright tarp.
+  // one cart, sometimes two side by side along the frontage, shaded by a bright tarp or
+  // an umbrella. Food POI spots may instead hold a small cafe seating cluster, and most
+  // frontages get a tight row of parked motorbikes, as outside real bazaar shops.
   for (const spot of vendorSpots) {
-    if (carts.length >= MAX_CARTS) break;
     const r = rng(spot.seed ^ 0x3f7a1);
-    const n = r() < 0.35 ? 2 : 1;
     const fx = Math.cos(spot.yaw), fz = -Math.sin(spot.yaw); // along the frontage
-    for (let i = 0; i < n && carts.length < MAX_CARTS; i++) {
-      const along = (r() - 0.5) * 2 + i * 2.3;
-      const yaw = spot.yaw + (r() - 0.5) * 0.3;
-      const px = spot.x + fx * along, pz = spot.z + fz * along;
-      place(carts, px, pz, yaw);
-      cartColors.push(new THREE.Color(pick(r, CART_COLORS)));
-      place(tarps, px, pz, yaw);
-      tarpColors.push(new THREE.Color(pick(r, TARP_COLORS)));
+    if (spot.food && cafeSeating.length < MAX_CAFE_SEATING && r() < 0.5) {
+      const yaw = spot.yaw + (r() - 0.5) * 0.6;
+      place(cafeSeating, spot.x, spot.z, yaw);
+      cafeColors.push(new THREE.Color(pick(r, ['#ffffff', '#f2e8d8', '#e8eef2', '#f6e3c8'])));
+      if (umbrellas.length < MAX_UMBRELLAS) {
+        place(umbrellas, spot.x, spot.z, yaw);
+        umbrellaColors.push(new THREE.Color(pick(r, TARP_COLORS)));
+      }
+    } else if (carts.length < MAX_CARTS) {
+      const n = r() < 0.35 ? 2 : 1;
+      for (let i = 0; i < n && carts.length < MAX_CARTS; i++) {
+        const along = (r() - 0.5) * 2 + i * 2.3;
+        const yaw = spot.yaw + (r() - 0.5) * 0.3;
+        const px = spot.x + fx * along, pz = spot.z + fz * along;
+        place(carts, px, pz, yaw);
+        cartColors.push(new THREE.Color(pick(r, CART_COLORS)));
+        if (umbrellas.length < MAX_UMBRELLAS && r() < 0.45) {
+          place(umbrellas, px, pz, yaw);
+          umbrellaColors.push(new THREE.Color(pick(r, TARP_COLORS)));
+        } else {
+          place(tarps, px, pz, yaw);
+          tarpColors.push(new THREE.Color(pick(r, TARP_COLORS)));
+        }
+      }
+    }
+    // Parked-bike cluster along the same frontage, a few metres from the cart.
+    if (bikes.length < MAX_BIKES && r() < 0.55) {
+      const count = 3 + Math.floor(r() * 4);
+      const start = 2.6 + r() * 1.5;
+      for (let i = 0; i < count && bikes.length < MAX_BIKES; i++) {
+        const along = start + i * 0.85;
+        place(bikes, spot.x + fx * along, spot.z + fz * along, spot.yaw + Math.PI / 2 + (r() - 0.5) * 0.25);
+        bikeColors.push(new THREE.Color(pick(r, BIKE_COLORS)));
+      }
     }
   }
 
@@ -217,5 +379,9 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
   add('detail-bus-stops', busStopGeometry(), new THREE.MeshLambertMaterial({ color: '#5f6a72' }), busStops);
   add('detail-vendor-carts', cartGeometry(), new THREE.MeshLambertMaterial(), carts, cartColors);
   add('detail-vendor-tarps', tarpGeometry(), new THREE.MeshLambertMaterial(), tarps, tarpColors);
+  add('detail-vendor-umbrellas', umbrellaGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), umbrellas, umbrellaColors);
+  add('detail-cafe-seating', cafeSeatingGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), cafeSeating, cafeColors);
+  add('detail-speed-breakers', breakerGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), breakers);
+  add('detail-billboards', billboardGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), billboards, billboardColors);
   return group;
 }

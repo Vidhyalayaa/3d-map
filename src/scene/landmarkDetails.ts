@@ -21,6 +21,8 @@ const MAX_FLOWERS = 900;
 const MAX_PILLARS = 500;
 const MAX_PRAYER_POLES = 40;
 const MAX_PRAYER_FLAGS = 450;
+const MAX_FINIALS = 60;
+const MAX_BELLS = 60;
 
 export interface LandmarkDetailInput {
   data: CityData;
@@ -39,6 +41,25 @@ function flagPoleGeometry(): THREE.BufferGeometry {
   return mergeGeometries([
     new THREE.CylinderGeometry(0.05, 0.08, 6.5, 6).translate(0, 3.25, 0),
     new THREE.SphereGeometry(0.12, 6, 5).translate(0, 6.58, 0),
+  ])!;
+}
+
+/** Golden gajur finial for pagoda/pyramidal temple roofs: stacked base, cone, orb and tip. */
+function finialGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    new THREE.CylinderGeometry(0.1, 0.16, 0.22, 8).translate(0, 0.11, 0),
+    new THREE.ConeGeometry(0.17, 0.5, 8).translate(0, 0.47, 0),
+    new THREE.SphereGeometry(0.09, 8, 6).translate(0, 0.8, 0),
+    new THREE.ConeGeometry(0.045, 0.34, 6).translate(0, 1.02, 0),
+  ])!;
+}
+
+/** Small bronze temple bell hanging from a short beam; origin at the beam. */
+function bellGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    new THREE.BoxGeometry(0.5, 0.06, 0.08).translate(0, 0, 0),
+    new THREE.ConeGeometry(0.17, 0.3, 10).rotateX(Math.PI).translate(0, -0.22, 0),
+    new THREE.SphereGeometry(0.05, 6, 5).translate(0, -0.4, 0),
   ])!;
 }
 
@@ -73,6 +94,8 @@ export function buildLandmarkDetails(input: LandmarkDetailInput): THREE.Group {
   const prayerPoles: THREE.Matrix4[] = [];
   const prayerFlags: THREE.Matrix4[] = [];
   const prayerColors: THREE.Color[] = [];
+  const finials: THREE.Matrix4[] = [];
+  const bells: THREE.Matrix4[] = [];
 
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
@@ -184,6 +207,42 @@ export function buildLandmarkDetails(input: LandmarkDetailInput): THREE.Group {
         }
       }
     }
+
+    // --- Golden gajur finial on pagoda / pyramidal temple roofs, bell at the front eave. ---
+    if (TEMPLE_KINDS.has(b.kind) || b.archetype === 'temple') {
+      if ((b.roof === 'pagoda' || b.roof === 'pyramidal') && finials.length < MAX_FINIALS) {
+        // Apex heights mirror roofs.ts: pyramidal rise = min(sqrt(area)*0.45, 8);
+        // pagoda two-tier = s*0.22 + 1.8 wall + s*0.25 (s = short side, bbox approx).
+        let apex: number;
+        if (b.roof === 'pyramidal') {
+          apex = b.height + (b.roofHeight ?? Math.min(Math.sqrt(area) * 0.45, 8));
+        } else {
+          let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+          for (const [x, z] of ring) {
+            minX = Math.min(minX, x); maxX = Math.max(maxX, x); minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+          }
+          const s = Math.min(maxX - minX, maxZ - minZ);
+          apex = b.height + s * 0.22 + 1.8 + s * 0.25;
+        }
+        place(finials, cx, apex - 0.35, cz, r() * Math.PI); // base sunk into the roof
+      }
+      if (bells.length < MAX_BELLS) {
+        // Bell hangs just outside the longest wall (the front), under the eave.
+        let best = 0, bestLen = 0;
+        for (let i = 0; i < ring.length; i++) {
+          const a2 = ring[i], c2 = ring[(i + 1) % ring.length];
+          const len = Math.hypot(c2[0] - a2[0], c2[1] - a2[1]);
+          if (len > bestLen) { bestLen = len; best = i; }
+        }
+        const a2 = ring[best], c2 = ring[(best + 1) % ring.length];
+        const mx = (a2[0] + c2[0]) / 2, mz = (a2[1] + c2[1]) / 2;
+        const [ox, oz] = outward(mx, mz);
+        const bx = mx + ox * 0.35, bz = mz + oz * 0.35;
+        if (inBounds(bx, bz) && !onRoad(bx, bz)) {
+          place(bells, bx, b.height - 0.35, bz, Math.atan2(-(c2[1] - a2[1]), c2[0] - a2[0]));
+        }
+      }
+    }
   }
 
   const add = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[], colors?: THREE.Color[]) => {
@@ -204,6 +263,8 @@ export function buildLandmarkDetails(input: LandmarkDetailInput): THREE.Group {
   add('detail-landmark-pillars', new THREE.BoxGeometry(0.35, 0.95, 0.35).translate(0, 0.475, 0), new THREE.MeshLambertMaterial(), pillars, pillarColors);
   add('detail-prayer-poles', new THREE.CylinderGeometry(0.045, 0.065, 3.3, 6).translate(0, 1.65, 0), new THREE.MeshLambertMaterial({ color: '#6b4a2f' }), prayerPoles);
   add('detail-prayer-flags', new THREE.BoxGeometry(0.3, 0.38, 0.02).translate(0, -0.19, 0), new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), prayerFlags, prayerColors);
+  add('detail-temple-finials', finialGeometry(), new THREE.MeshStandardMaterial({ color: '#d9a441', metalness: 0.55, roughness: 0.35 }), finials);
+  add('detail-temple-bells', bellGeometry(), new THREE.MeshStandardMaterial({ color: '#a87f3f', metalness: 0.5, roughness: 0.45 }), bells);
 
   return group;
 }

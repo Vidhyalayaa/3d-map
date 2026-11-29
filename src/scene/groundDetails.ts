@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { hashString, pick, rng } from '../data/rand';
 import type { CityData } from '../data/types';
 import { pointInRing, type LocalProjection } from '../geo/projection';
@@ -14,12 +15,25 @@ const PATCH_COLORS = ['#8fbf6e', '#a8d68c', '#7fb55f', '#b5dd9d'] as const;
 /** Flower-bed dots: small bright specks read at street level. */
 const FLOWER_COLORS = ['#e53935', '#fdd835', '#fb8c00', '#ec407a', '#ffffff', '#ab47bc'] as const;
 const ROCK_COLORS = ['#9a968e', '#8a867e', '#a8a49a', '#7d7a72'] as const;
+/** Cast-iron greens/greys for hand pumps (tube wells). */
+const PUMP_COLORS = ['#4a5a52', '#5a6a62', '#3f4a44', '#6a7a72'] as const;
 
 const MAX_BUSHES = 1200;
 const MAX_WALLS = 2500;
 const MAX_PATCHES = 800;
 const MAX_FLOWERS = 600;
 const MAX_ROCKS = 150;
+const MAX_PUMPS = 150;
+
+/** Hand pump (tube well): concrete base, vertical pipe, spout and long handle, facing +z. */
+function pumpGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    new THREE.BoxGeometry(0.55, 0.22, 0.55).translate(0, 0.11, 0),
+    new THREE.CylinderGeometry(0.055, 0.065, 1.05, 7).translate(0, 0.62, 0),
+    new THREE.BoxGeometry(0.09, 0.09, 0.4).translate(0, 0.95, 0.18),
+    new THREE.BoxGeometry(0.05, 0.05, 0.85).rotateX(0.5).translate(0, 1.25, -0.3),
+  ])!;
+}
 
 export interface GroundDetailInput {
   data: CityData;
@@ -60,6 +74,8 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
   const flowerColors: THREE.Color[] = [];
   const rocks: THREE.Matrix4[] = [];
   const rockColors: THREE.Color[] = [];
+  const pumps: THREE.Matrix4[] = [];
+  const pumpColors: THREE.Color[] = [];
 
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
@@ -201,6 +217,17 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
           seg(a[0], a[1], c[0], c[1]);
         }
       }
+      // Hand pump inside some walled plots, between the house wall and the gate side
+      // (0.88 of the way to the wall ring keeps it clear of the footprint).
+      if (pumps.length < MAX_PUMPS && r() < 0.3) {
+        const ga = outer[gateEdge], gc = outer[(gateEdge + 1) % outer.length];
+        const gmx = (ga[0] + gc[0]) / 2, gmz = (ga[1] + gc[1]) / 2;
+        const px = cx + (gmx - cx) * 0.88, pz = cz + (gmz - cz) * 0.88;
+        if (!pointInRing(px, pz, ring) && pointInRing(px, pz, outer) && free(px, pz, 0.3) && !onRoad(px, pz)) {
+          place(pumps, px, 0, pz, Math.atan2(gmx - cx, gmz - cz), 1, 1, 1);
+          pumpColors.push(new THREE.Color(pick(r, PUMP_COLORS)));
+        }
+      }
     }
   }
 
@@ -240,6 +267,7 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
   add('detail-flowers', flowerBox, new THREE.MeshLambertMaterial(), flowers, flowerColors);
   const rock = new THREE.DodecahedronGeometry(0.35, 0);
   add('detail-rocks', rock, new THREE.MeshLambertMaterial({ flatShading: true }), rocks, rockColors);
+  add('detail-hand-pumps', pumpGeometry(), new THREE.MeshLambertMaterial(), pumps, pumpColors);
 
   return group;
 }
