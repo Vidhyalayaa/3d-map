@@ -1,10 +1,15 @@
 import * as THREE from 'three';
-import { rng } from '../data/rand';
+import { pick, rng } from '../data/rand';
 import type { XZ } from './geometry';
+
+/** Bright shopfront colours, like painted bazaar signboards. */
+const SHOP_COLORS = ['#e53935', '#fb8c00', '#1e88e5', '#43a047', '#fdd835', '#8e24aa', '#00acc1', '#ef6c00'] as const;
 
 /**
  * Procedural, deterministic street-level detail for Vietnamese archetypes (#5): balconies on
  * tube-house fronts, stair huts ("tum thang") and stainless water tanks on flat roofs.
+ * Phase 1 detailing adds AC units, shop awnings and signboards, entrance canopies, roof
+ * parapets, solar panels, TV antennas and satellite dishes.
  * Everything is instanced (a handful of draw calls) and hidden when the camera is far away.
  */
 export class DetailCollector {
@@ -14,12 +19,37 @@ export class DetailCollector {
   private huts: THREE.Matrix4[] = [];
   private hutColors: THREE.Color[] = [];
   private tanks: THREE.Matrix4[] = [];
+  private acBoxes: THREE.Matrix4[] = [];
+  private awnings: THREE.Matrix4[] = [];
+  private awningColors: THREE.Color[] = [];
+  private signs: THREE.Matrix4[] = [];
+  private signColors: THREE.Color[] = [];
+  private canopies: THREE.Matrix4[] = [];
+  private parapets: THREE.Matrix4[] = [];
+  private parapetColors: THREE.Color[] = [];
+  private panels: THREE.Matrix4[] = [];
+  private antennas: THREE.Matrix4[] = [];
+  private dishes: THREE.Matrix4[] = [];
   private q = new THREE.Quaternion();
   private up = new THREE.Vector3(0, 1, 0);
 
   private place(list: THREE.Matrix4[], x: number, y: number, z: number, yaw: number, sx: number, sy: number, sz: number) {
     this.q.setFromAxisAngle(this.up, yaw);
     list.push(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), this.q, new THREE.Vector3(sx, sy, sz)));
+  }
+
+  /** Like place(), but also pitched around the local x axis (positive pitch drops the +z edge). */
+  private placeSloped(list: THREE.Matrix4[], x: number, y: number, z: number, yaw: number, pitch: number, sx: number, sy: number, sz: number) {
+    const q = new THREE.Quaternion().setFromAxisAngle(this.up, yaw)
+      .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), pitch));
+    list.push(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(sx, sy, sz)));
+  }
+
+  /** Front-edge frame shared by the facade details: unit tangent, outward normal, yaw, midpoint. */
+  private frontFrame(a: XZ, b: XZ) {
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const tx = (b[0] - a[0]) / len, tz = (b[1] - a[1]) / len;
+    return { len, tx, tz, nx: -tz, nz: tx, yaw: Math.atan2(-tz, tx), mx: (a[0] + b[0]) / 2, mz: (a[1] + b[1]) / 2 };
   }
 
   /**
@@ -46,6 +76,57 @@ export class DetailCollector {
     }
   }
 
+  /**
+   * AC outdoor units on the street front: small light-grey boxes mounted high on the wall,
+   * offset to one side, on some of the upper floors.
+   */
+  acUnits(a: XZ, b: XZ, levels: number, floorH: number, seed: number) {
+    const r = rng(seed ^ 0x27d4eb2f);
+    const { len, tx, tz, nx, nz, yaw } = this.frontFrame(a, b);
+    if (len < 2.5 || len > 12) return;
+    const side = r() < 0.5 ? 0.24 : 0.76; // position along the front edge
+    const px = a[0] + tx * len * side + nx * 0.18;
+    const pz = a[1] + tz * len * side + nz * 0.18;
+    for (let f = 1; f < Math.floor(levels); f++) {
+      if (r() < 0.45) continue; // not every floor has one
+      this.place(this.acBoxes, px, f * floorH + 1.9, pz, yaw, 0.8, 0.6, 0.3);
+    }
+  }
+
+  /** Shopfront: sloped awning over the ground floor plus a bright signboard above it. */
+  shopFront(a: XZ, b: XZ, seed: number) {
+    const r = rng(seed ^ 0x165667b1);
+    const { len, nx, nz, yaw, mx, mz } = this.frontFrame(a, b);
+    if (len < 2.5 || len > 14) return;
+    const depth = 1.1 + r() * 0.4;
+    this.placeSloped(this.awnings, mx + nx * depth * 0.5, 2.65, mz + nz * depth * 0.5, yaw, 0.32 + r() * 0.15, len * 0.9, 0.08, depth);
+    this.awningColors.push(new THREE.Color(pick(r, SHOP_COLORS)));
+    this.place(this.signs, mx + nx * 0.09, 3.15, mz + nz * 0.09, yaw, len * (0.55 + r() * 0.25), 0.65 + r() * 0.3, 0.14);
+    this.signColors.push(new THREE.Color(pick(r, SHOP_COLORS)));
+  }
+
+  /** Small entrance canopy over the ground-floor front centre (non-shop houses). */
+  canopy(a: XZ, b: XZ, seed: number) {
+    const r = rng(seed ^ 0x9e3779b9);
+    const { len, nx, nz, yaw, mx, mz } = this.frontFrame(a, b);
+    if (len < 2.5 || len > 12 || r() < 0.2) return;
+    const depth = 0.95;
+    this.placeSloped(this.canopies, mx + nx * depth * 0.5, 2.55, mz + nz * depth * 0.5, yaw, 0.18, Math.min(2.2, len * 0.4), 0.1, depth);
+  }
+
+  /** Low parapet walls (0.5 m high, 0.15 m thick) along the outer ring of a flat roof. */
+  parapet(ring: XZ[], roofY: number, facade: THREE.Color) {
+    const color = facade.clone().multiplyScalar(0.95);
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i], b = ring[(i + 1) % ring.length];
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (len < 1.2) continue;
+      const yaw = Math.atan2(-(b[1] - a[1]) / len, (b[0] - a[0]) / len);
+      this.place(this.parapets, (a[0] + b[0]) / 2, roofY, (a[1] + b[1]) / 2, yaw, len - 0.1, 0.5, 0.15);
+      this.parapetColors.push(color);
+    }
+  }
+
   /** Stair hut + water tank on a flat roof; `back` is a point towards the rear of the plot. */
   rooftop(centre: XZ, back: XZ, axisYaw: number, roofY: number, facade: THREE.Color, seed: number) {
     const r = rng(seed ^ 0x5bd1e995);
@@ -58,10 +139,37 @@ export class DetailCollector {
     } else if (r() < 0.8) {
       this.place(this.tanks, centre[0] + bx * 0.3, roofY + 0.55, centre[1] + bz * 0.3, axisYaw, 1, 1, 1);
     }
+    // Extra rooftop variety, each uncommon so roofs stay uncluttered. Positions are spread
+    // sideways from the hut/tank spot using the perpendicular of the centre→back direction.
+    const bl = Math.hypot(bx, bz);
+    if (bl < 0.5) return;
+    const px = -bz / bl, pz = bx / bl;
+    if (r() < 0.35) {
+      // Solar panel: dark tilted slab, raised a little off the roof.
+      const off = (r() - 0.5) * 1.6;
+      this.placeSloped(this.panels, centre[0] + bx * 0.1 + px * off, roofY + 0.45, centre[1] + bz * 0.1 + pz * off, axisYaw, 0.45, 1.8, 0.07, 1.1);
+    }
+    if (r() < 0.3) {
+      // TV antenna: thin mast with two crossbars, towards the rear corner.
+      const ax = centre[0] + bx * 0.65 + px * 0.8 * (r() < 0.5 ? -1 : 1);
+      const az = centre[1] + bz * 0.65 + pz * 0.8 * (r() < 0.5 ? -1 : 1);
+      this.place(this.antennas, ax, roofY, az, axisYaw, 0.06, 2.4, 0.06);
+      this.place(this.antennas, ax, roofY + 1.7, az, axisYaw, 0.8, 0.05, 0.05);
+      this.place(this.antennas, ax, roofY + 2.1, az, axisYaw, 0.55, 0.05, 0.05);
+    }
+    if (r() < 0.22) {
+      // Satellite dish on a short pole, tilted up towards the sky.
+      const dx = centre[0] + bx * 0.25 - px * 0.9;
+      const dz = centre[1] + bz * 0.25 - pz * 0.9;
+      this.place(this.antennas, dx, roofY, dz, axisYaw, 0.07, 0.6, 0.07);
+      this.placeSloped(this.dishes, dx, roofY + 0.55, dz, axisYaw, 0.5, 1, 1, 1);
+    }
   }
 
   get count() {
-    return this.slabs.length + this.rails.length + this.huts.length + this.tanks.length;
+    return this.slabs.length + this.rails.length + this.huts.length + this.tanks.length
+      + this.acBoxes.length + this.awnings.length + this.signs.length + this.canopies.length
+      + this.parapets.length + this.panels.length + this.antennas.length + this.dishes.length;
   }
 
   build(): THREE.Group {
@@ -84,6 +192,16 @@ export class DetailCollector {
     // Horizontal stainless tank (bồn nước inox) on a small stand.
     const tank = new THREE.CylinderGeometry(0.55, 0.55, 1.7, 10).rotateZ(Math.PI / 2);
     add('detail-tanks', tank, new THREE.MeshStandardMaterial({ color: '#dfe3e8', metalness: 0.6, roughness: 0.3 }), this.tanks);
+    add('detail-ac-units', box.clone(), new THREE.MeshLambertMaterial({ color: '#d9d9d3' }), this.acBoxes);
+    add('detail-awnings', box.clone(), new THREE.MeshLambertMaterial(), this.awnings, this.awningColors);
+    add('detail-signboards', box.clone(), new THREE.MeshLambertMaterial(), this.signs, this.signColors);
+    add('detail-canopies', box.clone(), new THREE.MeshLambertMaterial({ color: '#b8b2a6' }), this.canopies);
+    add('detail-parapets', box.clone(), new THREE.MeshLambertMaterial(), this.parapets, this.parapetColors);
+    add('detail-solar-panels', box.clone(), new THREE.MeshStandardMaterial({ color: '#16283f', metalness: 0.4, roughness: 0.35 }), this.panels);
+    add('detail-antennas', box.clone(), new THREE.MeshLambertMaterial({ color: '#6b7280' }), this.antennas);
+    // Satellite dish: shallow spherical cap opening upwards, tilted by the instance matrix.
+    const dish = new THREE.SphereGeometry(0.45, 12, 6, 0, Math.PI * 2, 0, 1.0).rotateX(Math.PI * 0.85);
+    add('detail-dishes', dish, new THREE.MeshLambertMaterial({ color: '#e5e7eb', side: THREE.DoubleSide }), this.dishes);
     return g;
   }
 }

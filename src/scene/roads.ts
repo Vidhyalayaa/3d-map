@@ -188,6 +188,11 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection):
 
     if (road.lanes >= 2 && road.cls !== 'path' && road.cls !== 'service') {
       const mm = isElevated ? elevMarks : marks;
+      // Solid edge lines on through roads, just inside the kerb.
+      if (road.cls !== 'residential') {
+        const edgeY = lift.map((y) => y + 0.04);
+        for (const side of [-1, 1]) ribbon(mm, pts, edgeY, 0.12, { offset: side * (road.width / 2 - 0.35) });
+      }
       const dash = road.cls === 'residential' ? 2 : 3;
       sampleAlong(pts, dash * 2.5, (x, z, dx, dz, i, d) => {
         const y = (isElevated ? interp(dist, heights, i, d) : 0) + 0.04;
@@ -221,6 +226,38 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection):
           lampSpots.push([x - dz * off, y, z + dx * off, dx * side, dz * side]);
         }
       });
+    }
+  }
+
+  // Zebra crossings on each arm of a junction (degree ≥ 3), set back just outside the
+  // junction box so they sit where pedestrians cross, clear of the kerb cut-backs.
+  for (const { road, pts, heights } of paths) {
+    if (road.tunnel || road.cls === 'path' || road.cls === 'service' || road.cls === 'motorway') continue;
+    if (road.width < 5 || heights.some((y) => y > 0.8)) continue;
+    const arms: { at: XZ; next: XZ }[] = [
+      { at: pts[0], next: pts[1] },
+      { at: pts[pts.length - 1], next: pts[pts.length - 2] },
+    ];
+    for (const { at, next } of arms) {
+      const jr = junctionR(at);
+      if (!jr) continue;
+      const dx = next[0] - at[0], dz = next[1] - at[1];
+      const len = Math.hypot(dx, dz);
+      if (len < jr + 3.4) continue;
+      const ux = dx / len, uz = dz / len;
+      const nx = -uz, nz = ux;
+      const cx = at[0] + ux * (jr + 1.6), cz = at[1] + uz * (jr + 1.6);
+      const halfLen = 1.3; // stripe length along the road
+      const halfW = road.width / 2 - 0.4;
+      for (let s = -halfW + 0.3; s + 0.3 <= halfW; s += 1.1) {
+        const px = cx + nx * s, pz = cz + nz * s;
+        marks.quad(
+          { x: px - ux * halfLen - nx * 0.3, y: 0.045, z: pz - uz * halfLen - nz * 0.3 },
+          { x: px - ux * halfLen + nx * 0.3, y: 0.045, z: pz - uz * halfLen + nz * 0.3 },
+          { x: px + ux * halfLen + nx * 0.3, y: 0.045, z: pz + uz * halfLen + nz * 0.3 },
+          { x: px + ux * halfLen - nx * 0.3, y: 0.045, z: pz + uz * halfLen - nz * 0.3 },
+        );
+      }
     }
   }
 

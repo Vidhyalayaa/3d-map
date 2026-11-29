@@ -103,7 +103,7 @@ export function applyTint(mat: THREE.Material) {
 const GLASS = '#1a2029', TYRE = '#1c1c1f', SKIN = '#c99a7a', HELMET = '#e6e6e6';
 
 /** Low-poly models, one per kind; the instance colour tints the shade 1 parts. */
-function vehicleGeometry(kind: VehicleKind): THREE.BufferGeometry {
+export function vehicleGeometry(kind: VehicleKind): THREE.BufferGeometry {
   switch (kind) {
     case 'moto':
       // Dark bike with wheels, rider in a coloured shirt, light helmet: three boxes, there are thousands.

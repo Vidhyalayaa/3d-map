@@ -3,6 +3,8 @@ import { rng } from '../data/rand';
 import type { AreaFeature, CityData } from '../data/types';
 import { bboxSizeMeters, pointInRing, type LocalProjection } from '../geo/projection';
 import { flatPolygon, merge, MeshBuilder, ribbon, sampleAlong, type XZ } from './geometry';
+import { buildGroundDetails } from './groundDetails';
+import { buildLandmarkDetails } from './landmarkDetails';
 import type { RoadPath } from './roads';
 import type { SpatialGrid } from './spatial';
 
@@ -53,6 +55,7 @@ export function buildLandscape(
   const greens: THREE.BufferGeometry[] = [];
   const waters: THREE.BufferGeometry[] = [];
   const parkRings: XZ[][] = [];
+  const grassRings: XZ[][] = [];
   for (const a of data.areas) {
     const rings = a.polygon.map((r) => r.map((p) => proj.project(p)));
     const g = flatPolygon(rings, 0, AREA_COLORS[a.kind]);
@@ -61,6 +64,7 @@ export function buildLandscape(
     // Central Park (Bhimdatta) is planted by hand from measured rows, so the
     // generic park scatter must not add random trees on its lawns.
     if ((a.kind === 'park' || a.kind === 'forest') && a.id !== 'overture/lu/b915fbee-7831-3a06-beff-1e16250c089d') parkRings.push(rings[0]);
+    if (a.kind === 'grass') grassRings.push(rings[0]);
   }
   const wb = new MeshBuilder().setColor(AREA_COLORS.water);
   for (const w of data.waterways) {
@@ -134,6 +138,12 @@ export function buildLandscape(
   const trees = buildTrees(spots, r);
   if (trees) group.add(trees);
 
+  // Phase 3 ground detailing: shrubs, compound walls, grass patches, flowers, stones.
+  group.add(buildGroundDetails({ data, proj, footprints, width, depth, parkRings, grassRings, treeSpots: spots, free, onRoad }));
+
+  // Phase 4 landmark surroundings: flag poles, garden beds, boundary pillars, prayer flags.
+  group.add(buildLandmarkDetails({ data, proj, footprints, width, depth, free, onRoad }));
+
   // Street lamps: thin posts plus emissive bulbs that only show at night.
   let lamps: THREE.InstancedMesh | null = null;
   let lampBulbs: THREE.InstancedMesh | null = null;
@@ -153,6 +163,18 @@ export function buildLandscape(
     lampBulbs.name = 'lampBulbs';
     lampBulbs.visible = false;
     group.add(lamps, lampBulbs);
+    // Short arms from the post tops out to the bulbs (geometry only; glow lives in nightLights).
+    const arm = new THREE.BoxGeometry(1.3, 0.07, 0.07).translate(0.65, 0, 0);
+    const arms = new THREE.InstancedMesh(arm, new THREE.MeshLambertMaterial({ color: '#55585f' }), lampList.length);
+    const q = new THREE.Quaternion();
+    const up = new THREE.Vector3(0, 1, 0);
+    const one = new THREE.Vector3(1, 1, 1);
+    lampList.forEach(([x, y, z, ox, oz], i) => {
+      // Bulb sits at (oz, -ox) from the post; local +x rotated by yaw gives (cos, -sin).
+      arms.setMatrixAt(i, m.compose(new THREE.Vector3(x, y + 5.95, z), q.setFromAxisAngle(up, Math.atan2(ox, oz)), one));
+    });
+    arms.name = 'detail-lamp-arms';
+    group.add(arms);
   }
 
   return { group, water, treeCount: spots.length, lamps, lampBulbs };

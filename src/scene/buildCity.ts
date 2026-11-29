@@ -6,6 +6,7 @@ import { buildBuildings } from './buildings';
 import { buildLandscape } from './landscape';
 import { sampleAlong } from './geometry';
 import { buildRoads, type RailPath, type RoadPath } from './roads';
+import { buildStreetDetails } from './streetDetails';
 
 export interface BuiltCity {
   group: THREE.Group;
@@ -24,6 +25,7 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
   onProgress(0.05, 'Roads & bridges');
   const roads = buildRoads(data.roads, data.rails, proj);
   group.add(roads.group);
+  group.add(buildStreetDetails(roads.paths));
   onProgress(0.3, 'Buildings');
   const b = buildBuildings(data.buildings, proj, {
     // Preserve mapped footprint corners in neighborhood models; retain instancing for large areas.

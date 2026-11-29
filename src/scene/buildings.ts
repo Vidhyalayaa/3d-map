@@ -88,6 +88,9 @@ const LANDMARK_KINDS = new Set([
   'theatre', 'palace', 'castle', 'monument', 'memorial', 'mausoleum', 'market', 'grandstand', 'library', 'fire_station', 'police',
 ]);
 
+/** Building kinds that get a shopfront (awning + signboard) in the detailing pass. */
+const RETAIL_KINDS = new Set(['retail', 'commercial', 'shop', 'supermarket', 'kiosk', 'mall', 'department_store', 'convenience']);
+
 /** Public buildings, national landmarks and big buildings are modelled exactly from their data (#22). */
 export function isLandmark(b: Building, area: number): boolean {
   if (LANDMARK_KINDS.has(b.kind) || b.archetype === 'civic' || b.archetype === 'temple' || b.archetype === 'church') return true;
@@ -190,9 +193,16 @@ export function buildBuildings(list: Building[], proj: LocalProjection, opts: Bu
       const m = mid(front);
       const [a, c] = (front[1][0] - front[0][0]) * (rect.centre[1] - m[1]) - (front[1][1] - front[0][1]) * (rect.centre[0] - m[0]) > 0 ? [front[1], front[0]] : front;
       details.balconies(a, c, levels, LEVEL_H, h);
-      if (b.roof === 'flat') details.rooftop(rect.centre, mid(rear), Math.atan2(-rect.axis[1], rect.axis[0]), y1, facade, h);
+      details.acUnits(a, c, levels, LEVEL_H, h);
+      if (arch === 'shophouse' || RETAIL_KINDS.has(b.kind)) details.shopFront(a, c, h);
+      else details.canopy(a, c, h);
+      if (b.roof === 'flat') {
+        details.rooftop(rect.centre, mid(rear), Math.atan2(-rect.axis[1], rect.axis[0]), y1, facade, h);
+        details.parapet(rings[0], y1, facade);
+      }
     } else if (arch === 'generic' && b.roof === 'flat' && y1 < 25 && area < 400 && rect.short > 3) {
       details.rooftop(rect.centre, rect.corners[2], Math.atan2(-rect.axis[1], rect.axis[0]), y1, facade, h);
+      details.parapet(rings[0], y1, facade);
     }
   });
 

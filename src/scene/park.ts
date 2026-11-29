@@ -13,6 +13,7 @@ import * as THREE from 'three';
 import type { CityData } from '../data/types';
 import { pointInRing, type LocalProjection } from '../geo/projection';
 import { flatPolygon, MeshBuilder, sampleAlong, type XZ } from './geometry';
+import { buildParkDetails } from './parkDetails';
 
 type P = [number, number]; // lon, lat
 
@@ -135,6 +136,12 @@ export function buildCentralPark(data: CityData, proj: LocalProjection): THREE.G
   const b = new MeshBuilder();
   const centre = centroid(parkRing);
   const P2 = (p: P): XZ => proj.project(p);
+  // Anchors handed to the Phase 4 dressing pass (parkDetails.ts).
+  let poolA: { c: XZ; r: number } | null = null;
+  let plazaA: { c: XZ; r: number } | null = null;
+  let monC: XZ | null = null;
+  let memC: XZ | null = null;
+  const gateFramesList: { p: XZ; u: XZ }[] = [];
 
   // ---------- Boundary wall, railings, barbed wire, gates ----------
   const gates = [P2(GATE_EAST), P2(GATE_WEST)];
@@ -196,6 +203,7 @@ export function buildCentralPark(data: CityData, proj: LocalProjection): THREE.G
     }
     const dl = Math.hypot(dir[0], dir[1]) || 1;
     const ux = dir[0] / dl, uz = dir[1] / dl;
+    gateFramesList.push({ p: g, u: [ux, uz] });
     for (const s of [-1, 1]) {
       const px = g[0] + ux * s * 2.3, pz = g[1] + uz * s * 2.3;
       b.setColor(GATE_BLUE);
@@ -243,6 +251,7 @@ export function buildCentralPark(data: CityData, proj: LocalProjection): THREE.G
   const poolRing = ringXZ(data, proj, (a) => a.id === 'manual/park-pool');
   if (poolRing) {
     const [cx, cz] = centroid(poolRing);
+    poolA = { c: [cx, cz], r: Math.max(4.1, ...poolRing.map((p) => Math.hypot(p[0] - cx, p[1] - cz))) };
     b.setColor(RIM);
     prism(b, cx, cz, 4.1, 0, 0.34, 28);
     b.setColor(POOL_DARK);
@@ -255,6 +264,7 @@ export function buildCentralPark(data: CityData, proj: LocalProjection): THREE.G
   const mon = data.buildings.find((x) => x.id === 'manual/monument');
   if (mon) {
     const mc = centroid(mon.polygon[0].map((p) => proj.project(p)));
+    monC = mc;
     b.setColor(PLATFORM);
     box(b, mc[0], 0.09, mc[1], 7.2, 0.18, 7.2);
     box(b, mc[0], 0.34, mc[1], 6.0, 0.32, 6.0);
@@ -282,6 +292,7 @@ export function buildCentralPark(data: CityData, proj: LocalProjection): THREE.G
   const plazaRing = ringXZ(data, proj, (a) => a.id === 'manual/star-plaza');
   if (plazaRing) {
     const [cx, cz] = centroid(plazaRing);
+    plazaA = { c: [cx, cz], r: Math.max(3.1, ...plazaRing.map((p) => Math.hypot(p[0] - cx, p[1] - cz))) };
     const star: XZ[] = [];
     for (let i = 0; i < 10; i++) {
       const a = -Math.PI / 2 + (i * Math.PI) / 5;
@@ -300,6 +311,7 @@ export function buildCentralPark(data: CityData, proj: LocalProjection): THREE.G
   const mem = data.buildings.find((x) => x.id === 'manual/memorial');
   if (mem) {
     const [cx, cz] = centroid(mem.polygon[0].map((p) => proj.project(p)));
+    memC = [cx, cz];
     b.setColor(SALMON);
     box(b, cx, 0.48, cz - 2.5, 5.2, 0.95, 0.18);
     box(b, cx, 0.48, cz + 2.5, 5.2, 0.95, 0.18);
@@ -514,6 +526,12 @@ export function buildCentralPark(data: CityData, proj: LocalProjection): THREE.G
   staticMesh.name = 'park-static';
   group.add(staticMesh);
   group.userData.gates = gatesAnim;
+  // Phase 4 dressing: benches, lamps, flower beds, signs, bike stands and
+  // gate bunting (parkDetails.ts). Visual only; no colliders registered.
+  group.add(buildParkDetails(data, proj, {
+    parkRing, centre, gates: gateFramesList, pool: poolA, plaza: plazaA,
+    monument: monC, memorial: memC, play: P2(PLAY_SPOT),
+  }));
   return group;
 }
 
