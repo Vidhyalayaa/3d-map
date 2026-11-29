@@ -1,0 +1,7 @@
+Quaternius — Ultimate Animated Character Pack
+Characters: Casual, BusinessMan, Hoodie, Farmer, Worker, Adventurer
+Licence: CC0 1.0 Universal (Public Domain Dedication)
+https://creativecommons.org/publicdomain/zero/1.0/
+Source: the author's own Poly Pizza uploads (pages labelled
+"Public Domain (CC0)"); the author's OpenGameArt upload of this
+pack also lists CC0. Full record: docs/humans/ASSET-LICENCE.md

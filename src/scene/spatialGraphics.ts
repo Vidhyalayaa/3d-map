@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-const CELL = 100;
+const CELL = 400;
 const EVICT_AFTER_MS = 5000;
 const dynamicLamp = (name: string) => /^(lampBulbs|lampPools)$/.test(name);
 
@@ -13,6 +13,8 @@ interface Chunk {
   lastVisible: number;
   resident: boolean;
   managedVisible: boolean;
+  /** True when this mesh is one cell of a sliced source that has a far twin. */
+  sliced: boolean;
 }
 
 function cell(x: number, z: number) { return `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`; }
@@ -123,25 +125,42 @@ function instanceChunks(source: THREE.InstancedMesh): RenderMesh[] {
   }).filter((m): m is THREE.InstancedMesh => m !== null);
 }
 
+interface FarTwin {
+  mesh: RenderMesh;
+  enabled: boolean;
+  managedVisible: boolean;
+}
+
 /** Static world graphics partitioned into independently visible, independently uploaded cells.
  * This manages GPU residency/render work; selected-bbox source data remains on the CPU.
+ *
+ * Far LOD: every sliced source mesh is also kept whole as a "far twin". In map
+ * (far) mode the twins render instead of the per-cell slices — one draw call
+ * per source instead of one per cell — while near mode keeps the sliced,
+ * distance-culled representation exactly as before. Same geometry, same
+ * materials, same visuals; only the batching granularity changes.
  */
 export class SpatialGraphics {
   readonly meshes: RenderMesh[];
   private chunks: Chunk[];
+  private far: FarTwin[] = [];
   private disposed = false;
 
-  constructor(meshes: RenderMesh[], enabled: boolean[]) {
+  constructor(meshes: RenderMesh[], enabled: boolean[], farMeshes: RenderMesh[] = [], farEnabled: boolean[] = [], sliced: boolean[] = []) {
     this.meshes = meshes;
     this.chunks = [];
     meshes.forEach((mesh, i) => {
       if (dynamicLamp(mesh.name)) return;
       mesh.updateWorldMatrix(true, false);
       const bounds = new THREE.Box3().setFromObject(mesh);
-      const entry = { mesh, bounds, detail: detailName(mesh.name), enabled: enabled[i], lastVisible: -Infinity, resident: false, managedVisible: false };
+      const entry = { mesh, bounds, detail: detailName(mesh.name), enabled: enabled[i], lastVisible: -Infinity, resident: false, managedVisible: false, sliced: sliced[i] ?? false };
       // update() must run before first render, allowing near-mode startup to upload only nearby cells.
       mesh.visible = false;
       this.chunks.push(entry);
+    });
+    farMeshes.forEach((mesh, i) => {
+      mesh.visible = false;
+      this.far.push({ mesh, enabled: farEnabled[i] ?? true, managedVisible: false });
     });
   }
 
@@ -149,11 +168,24 @@ export class SpatialGraphics {
     if (this.disposed) return { visible: 0, total: 0 };
     const now = performance.now();
     let visible = 0;
+    // Far twins: shown only in far (map) mode, where per-cell culling buys
+    // nothing because the whole area is on screen anyway.
+    for (const f of this.far) {
+      if (f.mesh.visible !== f.managedVisible) f.enabled = f.mesh.visible;
+      const show = !nearMode && f.enabled;
+      f.mesh.visible = show;
+      f.managedVisible = show;
+      if (show) visible++;
+    }
     for (const c of this.chunks) {
       if (c.mesh.visible !== c.managedVisible) c.enabled = c.mesh.visible;
       const radius = c.detail ? 80 : Math.max(viewDistance, Math.abs(camera.position.y) * 1.5);
       // Box distance keeps broad ground/water primitives visible when they extend near the player.
-      const show = c.enabled && (!nearMode || c.bounds.distanceToPoint(camera.position) < radius + (c.mesh.visible ? 25 : 0));
+      // Sliced cells render only in near mode (their far twin covers far mode);
+      // unsliced originals render in both modes, as before.
+      const show = c.enabled && (nearMode
+        ? c.bounds.distanceToPoint(camera.position) < radius + (c.mesh.visible ? 25 : 0)
+        : !c.sliced);
       c.mesh.visible = show;
       c.managedVisible = show;
       if (show) { visible++; c.lastVisible = now; c.resident = true; }
@@ -164,33 +196,38 @@ export class SpatialGraphics {
         c.resident = false;
       }
     }
-    return { visible, total: this.chunks.length };
+    return { visible, total: this.chunks.length + this.far.length };
   }
 
   /** Release spatial manager references. Scene owner still owns meshes/materials and final disposal. */
-  dispose() { this.disposed = true; this.chunks = []; this.meshes.length = 0; }
+  dispose() { this.disposed = true; this.chunks = []; this.far = []; this.meshes.length = 0; }
 }
 
 export async function prepareSpatialGraphics(root: THREE.Object3D, onYield: () => Promise<void> = async () => {}): Promise<SpatialGraphics> {
   root.updateWorldMatrix(true, true);
   const originals: RenderMesh[] = [];
   root.traverse(o => { if ((o as THREE.Mesh).isMesh) originals.push(o as RenderMesh); });
-  const meshes: RenderMesh[] = [], enabled: boolean[] = [];
+  const meshes: RenderMesh[] = [], enabled: boolean[] = [], sliced: boolean[] = [];
+  const farMeshes: RenderMesh[] = [], farEnabled: boolean[] = [];
   for (const source of originals) {
     const parent = source.parent;
     if (!parent) continue;
     let visible = source.visible;
     for (let p = source.parent; p && p !== root.parent; p = p.parent) visible &&= p.visible;
     const chunks = dynamicLamp(source.name) ? [source] : (source as THREE.InstancedMesh).isInstancedMesh ? instanceChunks(source as THREE.InstancedMesh) : triangleChunks(source);
-    if (chunks.length && chunks[0] !== source) {
-      parent.remove(source);
-      parent.add(...chunks);
+    const wasSliced = chunks.length > 0 && chunks[0] !== source;
+    if (wasSliced) {
+      // Keep the source in the graph as the far twin; the slices join it under
+      // the same parent. The manager hides one representation or the other.
       // Source geometry may be shared with an unsplit mesh. Do not dispose shared buffers here.
+      parent.add(...chunks);
+      farMeshes.push(source);
+      farEnabled.push(visible);
     }
     const actual = chunks.length ? chunks : [source];
-    meshes.push(...actual); enabled.push(...actual.map(() => visible));
+    meshes.push(...actual); enabled.push(...actual.map(() => visible)); sliced.push(...actual.map(() => wasSliced));
     await onYield();
   }
   root.updateWorldMatrix(true, true);
-  return new SpatialGraphics(meshes, enabled);
+  return new SpatialGraphics(meshes, enabled, farMeshes, farEnabled, sliced);
 }

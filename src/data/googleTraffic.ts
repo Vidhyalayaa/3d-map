@@ -9,30 +9,13 @@
  * for showing this content is up to the key owner; "Traffic © Google" is always shown with it.
  */
 import type { LngLat } from './types';
+export { googleKey, setGoogleKey } from './googleKey';
 
-const KEY = 'tinymap:googleKey';
 const ENDPOINT = 'https://routes.googleapis.com/directions/v2:computeRoutes';
 
 export type Speed = 'NORMAL' | 'SLOW' | 'TRAFFIC_JAM';
 /** Speed / free-flow speed for each reading. */
 export const SPEED_RATIO: Record<Speed, number> = { NORMAL: 0.9, SLOW: 0.5, TRAFFIC_JAM: 0.18 };
-
-export function googleKey(): string | null {
-  try {
-    return localStorage.getItem(KEY);
-  } catch {
-    return null;
-  }
-}
-
-export function setGoogleKey(k: string | null) {
-  try {
-    if (k) localStorage.setItem(KEY, k);
-    else localStorage.removeItem(KEY);
-  } catch {
-    /* ignore */
-  }
-}
 
 /** Google encoded polyline → [lon, lat] points. */
 export function decodePolyline(s: string): LngLat[] {

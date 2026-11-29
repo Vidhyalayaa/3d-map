@@ -2,24 +2,24 @@ import './style.css';
 import { HelicopterControls } from './ui/HelicopterControls';
 import './ui/helicopterControls.css';
 import { MAHENDRANAGAR_AIRPORT } from './world/airport';
-import { generateDemoCity } from './data/demo';
 import { cacheClearUnpinned, cacheUsage } from './data/cache';
 import { type CityId, deletePackage, downloadPackage, listPackages, loadWards, packageSize, registerServiceWorker, searchWards, type Ward, wardAreaKm2 } from './data/offline';
 import { loadCity } from './data/loader';
 import type { BBox, Building, CityData, FootprintSource, HeightSource, ProgressStep } from './data/types';
 import { bboxAreaKm2, pointInRing, LocalProjection } from './geo/projection';
-import { CityScene } from './scene/CityScene';
+import type { CityScene } from './scene/CityScene';
+import { CHARACTER_MODELS, type CharacterModel } from './scene/characterModels';
 import type { ColorMode } from './scene/colorMode';
 import { cardinalDirection } from './scene/navigation';
-import { compassLabel } from './scene/sun';
+import { compassLabel } from './scene/compass';
 import { reverseGeocode, searchPlaces, type Place } from './services/geocode';
-import { googleKey, setGoogleKey } from './data/googleTraffic';
+import { googleKey, setGoogleKey } from './data/googleKey';
 import { fetchWeather } from './services/weather';
 import { cityWorker } from './worker/client';
 import { ACTIVE_REGION, APP_ROOT, DEFAULT_AREA_HALF_M, DEFAULT_LOCATION, EXAMPLE_BBOX } from './config';
 import { getBrowserPosition, permissionDenied } from './services/location';
-import { bboxAround, MapView } from './ui/MapView';
-import { SpaceView } from './ui/SpaceView';
+import type { MapView } from './ui/MapView';
+import type { SpaceView } from './ui/SpaceView';
 import { WorldStreamer } from './world/WorldStreamer';
 import { computeStats } from './data/enrich';
 import { icon, type IconName } from './ui/icons';
@@ -31,6 +31,7 @@ const fmt = (n: number, d = 0) => n.toLocaleString('en-US', { maximumFractionDig
 const MAX_KM2 = 4;
 const EXAMPLE = EXAMPLE_BBOX;
 const PREVIEW = import.meta.env.VITE_PREVIEW === '1';
+const BENCH = /[?&]bench\b/.test(location.search);
 interface SnapshotEntry {
   id: string;
   name: string;
@@ -38,8 +39,50 @@ interface SnapshotEntry {
   created: string;
 }
 
-const mapView = new MapView($('map'), undefined, undefined, 'offline');
+let mapView: MapView | null = null;
+let mapViewModule: typeof import('./ui/MapView') | null = null;
+let mapViewPromise: Promise<MapView> | null = null;
+/**
+ * The 2D builder map — and with it MapLibre — loads only when a
+ * flow actually needs it. World-mode boots never pay for it.
+ */
+function ensureMapView(): Promise<MapView> {
+  if (mapView) return Promise.resolve(mapView);
+  mapViewPromise ??= import('./ui/MapView').then((mod) => {
+    mapViewModule = mod;
+    mapView = new mod.MapView($('map'), undefined, undefined, 'offline');
+    mapView.onChange = onBBox;
+    mapView.maxKm2 = MAX_KM2;
+    mapView.observeResize();
+    mapView.map.on('mouseup', () => $('btn-draw').classList.toggle('on', mapView!.isDrawing));
+    mapView.map.on('mousedown', () => mapView!.isDrawing && loadAbort?.abort());
+    return mapView;
+  });
+  return mapViewPromise;
+}
 let city: CityScene | null = null;
+
+// Player customisation (Settings panel): which cast member
+// the player is, plus clothing tints. Persisted in local
+// storage and applied to the exploration before any walk
+// starts; the panel's controls call the live setters.
+const PLAYER_PREFS_KEY = 'player-customisation-v1';
+interface PlayerPrefs { model: CharacterModel; top: string | null; trousers: string | null; }
+const DEFAULT_PLAYER_PREFS: PlayerPrefs = { model: 'casual', top: null, trousers: null };
+function loadPlayerPrefs(): PlayerPrefs {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PLAYER_PREFS_KEY) ?? 'null') as Partial<PlayerPrefs> | null;
+    if (raw && CHARACTER_MODELS.includes(raw.model as CharacterModel)) return { model: raw.model as CharacterModel, top: typeof raw.top === 'string' ? raw.top : null, trousers: typeof raw.trousers === 'string' ? raw.trousers : null };
+  } catch { /* fall through to defaults */ }
+  return { ...DEFAULT_PLAYER_PREFS };
+}
+let playerPrefs = loadPlayerPrefs();
+function savePlayerPrefs() { try { localStorage.setItem(PLAYER_PREFS_KEY, JSON.stringify(playerPrefs)); } catch { /* storage unavailable */ } }
+function applyPlayerPrefs() {
+  if (!city) return;
+  city.exploration.playerModel = playerPrefs.model;
+  city.exploration.playerTint = { top: playerPrefs.top, trousers: playerPrefs.trousers };
+}
 let busy = false;
 let worldStreamer: WorldStreamer | null = null;
 let worldLastUpdate = 0;
@@ -200,16 +243,15 @@ function onBBox(b: BBox | null) {
   btn.disabled = km2 > MAX_KM2 || busy;
   history.replaceState(null, '', `#bbox=${[b.south, b.west, b.north, b.east].map((v) => v.toFixed(5)).join(',')}`);
 }
-mapView.onChange = onBBox;
-
 $('btn-draw').addEventListener('click', () => {
   locationNotice = '';
-  mapView.setDrawing(!mapView.isDrawing);
-  $('btn-draw').classList.toggle('on', mapView.isDrawing);
+  void ensureMapView().then((mv) => {
+    mv.setDrawing(!mv.isDrawing);
+    $('btn-draw').classList.toggle('on', mv.isDrawing);
+  });
 });
-mapView.map.on('mouseup', () => $('btn-draw').classList.toggle('on', mapView.isDrawing));
-$('btn-center').addEventListener('click', () => mapView.setBBox(mapView.bboxAroundCenter()));
-$('btn-clear').addEventListener('click', () => mapView.setBBox(null));
+$('btn-center').addEventListener('click', () => void ensureMapView().then((mv) => mv.setBBox(mv.bboxAroundCenter())));
+$('btn-clear').addEventListener('click', () => void ensureMapView().then((mv) => mv.setBBox(null)));
 $('btn-locate').addEventListener('click', async () => {
   $('btn-locate').classList.add('on');
   const p = (await permissionDenied()) ? null : await getBrowserPosition();
@@ -223,21 +265,24 @@ $('btn-locate').addEventListener('click', async () => {
 });
 
 /** Centre the map on a point with a marker and a pre-selected area (no automatic build). */
-function goTo(lat: number, lon: number, label: string) {
-  mapView.flyTo(lon, lat, label, 15.5);
-  mapView.setBBox(bboxAround(lon, lat, DEFAULT_AREA_HALF_M));
+async function goTo(lat: number, lon: number, label: string) {
+  const mv = await ensureMapView();
+  mv.flyTo(lon, lat, label, 15.5);
+  mv.setBBox(mapViewModule!.bboxAround(lon, lat, DEFAULT_AREA_HALF_M));
 }
 
 let locationNotice = '';
 function setLocationNotice(text: string) {
   locationNotice = text;
-  onBBox(mapView.bbox);
+  onBBox(mapView?.bbox ?? null);
 }
 $('btn-example').addEventListener('click', () => {
   showMap();
-  mapView.setBBox(EXAMPLE);
-  mapView.fitBBox(EXAMPLE);
-  mapView.flyTo(105.8196, 21.0032, 'Nga Tu So', 15.3);
+  void ensureMapView().then((mv) => {
+    mv.setBBox(EXAMPLE);
+    mv.fitBBox(EXAMPLE);
+    mv.flyTo(105.8196, 21.0032, 'Nga Tu So', 15.3);
+  });
 });
 $('btn-fullscreen').addEventListener('click', () => {
   if (document.fullscreenElement) document.exitFullscreen();
@@ -286,7 +331,7 @@ results.addEventListener('click', (e) => {
 function choosePlace(p: Place) {
   results.hidden = true;
   input.value = p.name.split(',')[0];
-  mapView.flyTo(p.lon, p.lat, input.value);
+  void ensureMapView().then((mv) => mv.flyTo(p.lon, p.lat, input.value));
 }
 document.addEventListener('keydown', (e) => {
   if (e.key === '/' && document.activeElement !== input && !$('map-view').hidden) {
@@ -492,7 +537,7 @@ async function loadData(b: BBox, signal: AbortSignal): Promise<CityData> {
 }
 
 async function build(source: 'osm' | 'demo' | 'snapshot', snapshot?: SnapshotEntry) {
-  const b = snapshot?.bbox ?? mapView.bbox ?? (source === 'demo' ? mapView.bboxAroundCenter() : null);
+  const b = snapshot?.bbox ?? mapView?.bbox ?? (source === 'demo' ? mapView?.bboxAroundCenter() ?? null : null);
   if (!b || busy) return;
   busy = true;
   $<HTMLButtonElement>('btn-build').disabled = true;
@@ -504,6 +549,7 @@ async function build(source: 'osm' | 'demo' | 'snapshot', snapshot?: SnapshotEnt
       progress('osm', 1, 'skipped (offline)');
       progress('overture', 1, 'skipped');
       progress('heights', 1, 'skipped');
+      const { generateDemoCity } = await import('./data/demo');
       data = cityWorker.available ? await cityWorker.demo(b).catch(() => generateDemoCity(b)) : generateDemoCity(b);
       progress('merge', 1, `${fmt(data.buildings.length)} buildings`);
     } else if (source === 'snapshot' && snapshot) {
@@ -519,12 +565,16 @@ async function build(source: 'osm' | 'demo' | 'snapshot', snapshot?: SnapshotEnt
       data = await loadData(b, loadAbort.signal);
     }
     showCity();
-    city ??= new CityScene($('canvas'), $('labels'));
+    if (!city) {
+      const { CityScene } = await import('./scene/CityScene');
+      city = new CityScene($('canvas'), $('labels'));
+      applyPlayerPrefs();
+    }
     setLayout(layout);
     city.onFrame = updateHud;
     city.onPick = showBuildingInfo;
     city.setColorMode(colorMode);
-    const bench = /[?&]bench\b/.test(location.search) ? startBench(city) : null;
+    const bench = BENCH ? startBench(city) : null;
     const stats = await city.build(data, source === 'snapshot' ? arenaProgress : progress);
     if (source === 'snapshot') {
       await revealArena();
@@ -558,14 +608,14 @@ async function build(source: 'osm' | 'demo' | 'snapshot', snapshot?: SnapshotEnt
     loadAbort = null;
     busy = false;
   $('btn-build').textContent = 'Build 3D';
-    onBBox(mapView.bbox);
+    onBBox(mapView?.bbox ?? null);
   }
 }
 
 $('btn-build').addEventListener('click', () => build('osm'));
 $('btn-cancel').addEventListener('click', () => loadAbort?.abort());
 // Drawing a new area cancels a download in flight.
-mapView.map.on('mousedown', () => mapView.isDrawing && loadAbort?.abort());
+
 $('btn-cache').addEventListener('click', async () => {
   const u = await cacheUsage();
   const free = u.bytes - u.pinnedBytes;
@@ -607,8 +657,10 @@ async function renderWardResults() {
 
 function selectWard(w: Ward) {
   offWard = w;
-  mapView.setWard(w.polygon);
-  mapView.fitBBox(w.bbox);
+  void ensureMapView().then((mv) => {
+    mv.setWard(w.polygon);
+    mv.fitBBox(w.bbox);
+  });
   $('off-selected').hidden = false;
   $('off-name').textContent = w.name;
   const saved = listPackages().find((p) => p.id === w.id);
@@ -630,7 +682,7 @@ function renderSaved() {
     li.addEventListener('click', async () => {
       const w = (await loadWards(p.city, BASE_URL).catch(() => null))?.wards.find((x) => x.id === p.id);
       if (w) selectWard(w);
-      else mapView.fitBBox(p.bbox);
+      else void ensureMapView().then((mv) => mv.fitBBox(p.bbox));
     });
     li.querySelector('button')!.addEventListener('click', async (e) => {
       e.stopPropagation();
@@ -655,7 +707,7 @@ $('btn-offline').addEventListener('click', () => {
     renderWardResults();
     renderSaved();
     offSearch.focus();
-  } else mapView.setWard(null);
+  } else void ensureMapView().then((mv) => mv.setWard(null));
 });
 $('off-close').addEventListener('click', () => $('btn-offline').click());
 $<HTMLSelectElement>('off-city').addEventListener('change', (e) => {
@@ -671,9 +723,11 @@ $('off-pick').addEventListener('click', () => {
   if (!offWard) return;
   const b = offWard.bbox;
   // A buildable area: the whole ward when small enough, else 800 m around its centre.
-  const sel = bboxAreaKm2(b) <= MAX_KM2 ? b : bboxAround((b.west + b.east) / 2, (b.south + b.north) / 2, DEFAULT_AREA_HALF_M);
-  mapView.setBBox(sel);
-  mapView.fitBBox(sel);
+  void ensureMapView().then((mv) => {
+    const sel = bboxAreaKm2(b) <= MAX_KM2 ? b : mapViewModule!.bboxAround((b.west + b.east) / 2, (b.south + b.north) / 2, DEFAULT_AREA_HALF_M);
+    mv.setBBox(sel);
+    mv.fitBBox(sel);
+  });
 });
 $('off-download').addEventListener('click', async () => {
   const w = offWard;
@@ -708,7 +762,7 @@ $('off-download').addEventListener('click', async () => {
   }
 });
 if (import.meta.env.PROD && !PREVIEW) registerServiceWorker(BASE_URL);
-$('btn-demo').addEventListener('click', () => build('demo'));
+$('btn-demo').addEventListener('click', () => void ensureMapView().then(() => build('demo')));
 
 // ---------- Layout (#23): map | 3D side by side on wide screens, tabs on phones ----------
 
@@ -804,9 +858,10 @@ $('btn-space').addEventListener('click', async () => {
   if (!city?.data || spaceBusy) return;
   city.exploration.stop();
   spaceBusy = true;
-  space ??= new SpaceView($('city-view'));
   const c = city;
   try {
+    const { SpaceView } = await import('./ui/SpaceView');
+    space ??= new SpaceView($('city-view'));
     if (!space.open) {
       $('btn-space').classList.add('on');
       savedView = c.saveView();
@@ -823,12 +878,18 @@ $('btn-space').addEventListener('click', async () => {
   }
 });
 /** Warms the globe up in the background once a model is on screen (#29). */
-function prepareSpace() {
-  if (!city?.data || PREVIEW) return;
+async function prepareSpace() {
+  if (!city?.data || PREVIEW || BENCH) return;
   const pose = city.mapPose();
   if (!pose) return;
-  space ??= new SpaceView($('city-view'));
-  space.prepare(pose);
+ try {
+   const { SpaceView } = await import('./ui/SpaceView');
+   if (!city?.data || PREVIEW) return;
+   space ??= new SpaceView($('city-view'));
+   await space.prepare(pose);
+ } catch (error) {
+   console.error('Could not prepare the space view', error);
+ }
 }
 // ---------- Live traffic from Google (#11) ----------
 $('btn-gtraffic').addEventListener('click', async (e) => {
@@ -855,9 +916,6 @@ $('btn-gtraffic').addEventListener('click', async (e) => {
     $('g-status').textContent = `Error: ${(err as Error).message.slice(0, 120)}`;
   }
 });
-mapView.maxKm2 = MAX_KM2;
-mapView.observeResize();
-
 // ---------- Data sources (#3) ----------
 
 function renderSourceStats(data: CityData) {
@@ -1001,7 +1059,7 @@ async function updatePin() {
   if (!city) return;
   if(document.body.classList.contains('game-world')) { if(destination) city.setDestination(destination.lon,destination.lat,destination.name);else city.setPin(null);return; }
   if (!gpsPos && !PREVIEW && !(await permissionDenied())) gpsPos = await getBrowserPosition();
-  const p = gpsPos ?? mapView.place ?? DEFAULT_LOCATION;
+  const p = gpsPos ?? mapView?.place ?? DEFAULT_LOCATION;
   city.setPin(p ? [p.lon, p.lat] : null);
 }
 
@@ -1168,6 +1226,45 @@ document.querySelectorAll<HTMLButtonElement>('[data-explore]').forEach(button =>
   });
 });
 $('explore-exit').addEventListener('click', () => city?.exploration.exit());
+
+// Settings panel: character picker + clothing colours.
+// The dialog is native and modal, so the cursor is always
+// available while it is open, Escape closes it, and the
+// explore Escape handler stays out of its way.
+const settingsDialog = $('settings-dialog') as HTMLDialogElement;
+function syncSettingsPanel() {
+  document.querySelectorAll<HTMLButtonElement>('#settings-characters [data-character]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.character === playerPrefs.model)));
+  if (playerPrefs.top) ($('settings-top') as HTMLInputElement).value = playerPrefs.top;
+  if (playerPrefs.trousers) ($('settings-trousers') as HTMLInputElement).value = playerPrefs.trousers;
+}
+$('btn-settings').addEventListener('click', () => { syncSettingsPanel(); if (!settingsDialog.open) settingsDialog.showModal(); });
+$('btn-settings-close').addEventListener('click', () => settingsDialog.close());
+document.querySelectorAll<HTMLButtonElement>('#settings-characters [data-character]').forEach(b => b.addEventListener('click', () => {
+  playerPrefs.model = b.dataset.character as CharacterModel;
+  savePlayerPrefs(); syncSettingsPanel();
+  city?.exploration.setPlayerCharacter(playerPrefs.model);
+}));
+const bindTint = (inputId: string, defaultId: string, part: 'top' | 'trousers') => {
+  $(inputId).addEventListener('input', (e) => {
+    playerPrefs[part] = (e.target as HTMLInputElement).value;
+    savePlayerPrefs();
+    city?.exploration.setPlayerTint(part, playerPrefs[part]);
+  });
+  $(defaultId).addEventListener('click', () => {
+    playerPrefs[part] = null;
+    savePlayerPrefs();
+    city?.exploration.setPlayerTint(part, null);
+  });
+};
+bindTint('settings-top', 'settings-top-default', 'top');
+bindTint('settings-trousers', 'settings-trousers-default', 'trousers');
+$('settings-reset').addEventListener('click', () => {
+  playerPrefs = { ...DEFAULT_PLAYER_PREFS };
+  savePlayerPrefs(); syncSettingsPanel(); applyPlayerPrefs();
+  city?.exploration.setPlayerCharacter(playerPrefs.model);
+  city?.exploration.setPlayerTint('top', null);
+  city?.exploration.setPlayerTint('trousers', null);
+});
 $('explore-restart').addEventListener('click', () => {
   if(city?.exploration.mode==='helicopter'){void startAirportHelicopter();return;}
   if (city?.data && city.exploration.mode !== 'map') city.exploration.start(city.exploration.mode, city.worldData ?? city.data, city.worldRoadPaths);
@@ -1319,6 +1416,11 @@ function worldMapPoint(lon:number,lat:number):[number,number] {
 }
 
 async function boot() {
+  if (/[?&]demo\b/.test(location.search)) {
+    await ensureMapView();
+    await build('demo');
+    return;
+  }
   document.body.classList.add('game-world');
   history.replaceState(null,'','#world=kanchanpur');
   showCity();showArenaLoad('Kanchanpur · entering the world');

@@ -92,13 +92,18 @@ export function buildLandscape(
 
   // Trees: OSM trees + rows along roads + scatter in parks.
   const r = rng(1234);
-  const spots: [number, number, number][] = [];
+  const spots: [number, number, number, boolean?][] = [];
   const free = (x: number, z: number, margin = 1.5) =>
     Math.abs(x) < width / 2 - 2 && Math.abs(z) < depth / 2 - 2 && !footprints.contains(x, z, margin);
   const onRoad = roadMask(roads);
   for (const t of data.trees) {
     const [x, z] = proj.project(t);
-    if (free(x, z, 0)) spots.push([x, z, 0.8 + r() * 0.6]);
+    // Central Park's mid-park row (lat ~28.96355, measured
+    // from satellite) is a formal slim row, not broadleaf:
+    // flag its trees so buildTrees narrows their crowns
+    // (park audit, 29 Nov).
+    const slim = t[1] >= 28.9635 && t[1] <= 28.9636 && t[0] >= 80.1772 && t[0] <= 80.1793;
+    if (free(x, z, 0)) spots.push([x, z, 0.8 + r() * 0.6, slim]);
   }
   for (const p of roads) {
     const c = p.road.cls;
@@ -169,7 +174,7 @@ function roadMask(roads: RoadPath[]): (x: number, z: number) => boolean {
   return (x, z) => set.has(`${Math.round(x / cell)},${Math.round(z / cell)}`);
 }
 
-function buildTrees(spots: [number, number, number][], r: () => number): THREE.Group | null {
+function buildTrees(spots: [number, number, number, boolean?][], r: () => number): THREE.Group | null {
   if (!spots.length) return null;
   const g = new THREE.Group();
   g.name = 'trees';
@@ -182,9 +187,10 @@ function buildTrees(spots: [number, number, number][], r: () => number): THREE.G
   const s = new THREE.Vector3();
   const p = new THREE.Vector3();
   const greens = ['#4f9d3a', '#5cae45', '#69b84d', '#3f8a35', '#78c25a'].map((c) => new THREE.Color(c));
-  spots.forEach(([x, z, k], i) => {
+  spots.forEach(([x, z, k, slim], i) => {
     q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), r() * Math.PI * 2);
-    s.set(k, k * (0.9 + r() * 0.3), k);
+    const kx = slim ? k * 0.55 : k;
+    s.set(kx, k * (0.9 + r() * 0.3), kx);
     p.set(x, 0, z);
     m.compose(p, q, s);
     crowns.setMatrixAt(i, m);

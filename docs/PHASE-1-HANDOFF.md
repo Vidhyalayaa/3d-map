@@ -924,3 +924,206 @@ Lineup screenshots: docs/humans/stage-a-lineup-*.png.
 Known polish items held for stage (c): female shoulder
 pads read broad; the bust panel's lower edge reads as a
 shelf line at angle. Stage (b) (ambient people) next.
+
+---
+
+## Addendum — Path B: real rigged humans replace the box walker (29 Nov 2026, Muse)
+
+Deep judged the parametric box humans "still not so realistic" and chose
+Path B: real rigged GLTF characters with real animation clips.
+
+**Asset.** Quaternius RPG Characters — Nov 2020 (CC0 1.0, verified in the
+pack's own License.txt; full record in docs/humans/ASSET-LICENCE.md).
+KayKit Adventurers (also CC0) was evaluated first and REJECTED on
+proportions — it is chibi (heads ~40% of height), which Deep had flagged
+in advance. Pipeline: FBX -> FBX2glTF -> texture embed (512px palette
+atlases). Six models in public/models/ (rogue, monk, ranger, warrior,
+cleric, wizard), 4.5 MB total, 2,326–6,714 tris each, each with its own
+skeleton and 11–15 clips; the app uses Idle / Walk / Run.
+
+**Integration (cross-owner files, minimal and additive).**
+- NEW src/scene/humanModel.ts: template registry (loadCharacters /
+  charactersReady), createCharacterBody(model, targetHeight) —
+  SkeletonUtils clone, wrapper rotation PI (models face +Z, rig faces
+  -Z), AnimationMixer cross-fading Idle/Walk/Run by actual speed.
+  Player rogue native height 3.002 units -> scale x0.583 for 1.75 m.
+- src/scene/explore.ts: walk start creates the rogue body when
+  charactersReady(), else the old procedural walker (fallback only);
+  per-frame the body is driven by the real walkVelocity magnitude;
+  stop() disposes the body. Controls, speeds (2 / 5 m/s), collision
+  and the KeyC first/third-person toggle are unchanged.
+- src/scene/people.ts (NEW, stage b): PeopleManager — 15 ambient
+  people (8 walking the park's own manual paths, 4 on bazaar streets,
+  3 idling at plaza / pool / memorial). Routes are distance-based
+  ping-pong with lateral offsets; step collision reuses the building
+  footprints + centralParkColliders bands; distance culling 280 m.
+- src/scene/CityScene.ts: build() awaits loadCharacters() (failure =
+  no people, build continues) and spawns the manager in the seed
+  frame; the frame loop updates people each tick.
+
+**Verification.** Typecheck clean; tests 108/108; production build
+clean. Headless 6-minute simulation on the real snapshot with the
+real models: 15 spawned, 11 start inside the park, walkers cover
+135–239 m, and ZERO steps inside any building, wall, fence or
+memorial band; park walkers never leave the park, street walkers
+never enter. Two bugs were found and fixed by this sim: park routes
+initially matched every 'path'-class road in town (now restricted
+to the park's manual paths / paths wholly inside the ring), and the
+memorial idler stood inside the memorial's railing band (now placed
+from the footprint centroid, clear of the ±2.5 m bands).
+
+**IMPORTANT — mirror divergence found and repaired.** While syncing,
+the Mac's explore.ts and CityScene.ts proved NEWER than the VM
+mirror (ride modes, ParkCollisionRegistry, label policy, prop
+colliders — parallel work on the Mac). The stale mirror copies were
+NOT pushed. Instead the mirror scene/ tree was rebuilt from the
+Mac's current files and the Path B edits above were re-applied onto
+that base; the synced files were read back and MD5-verified.
+Future Muse edits to explore.ts / CityScene.ts must diff against
+the Mac first — parallel development is active.
+
+**Honest limits.** The characters are stylised low-poly (adult body
+proportions, somewhat large heads, minimal painted faces), not
+photoreal. Walk/run clip timeScales are tuned by eye (nominal
+1.5 / 3.1 m/s); stride slip is for Deep to judge in-app. Proof
+renders: docs/humans/pathb-{front,side,walk,run,face,cast}.png.
+
+---
+
+## Addendum — Path B pack swap: Ultimate Animated Character Pack (29 Nov 2026, Muse)
+
+The RPG cast shipped above was replaced the same day at Deep's
+direction: fantasy outfits (wizard, cleric) do not belong in a
+Nepali bazaar. The new cast is the Quaternius Ultimate Animated
+Character Pack (CC0; sourcing + licence record in
+docs/humans/ASSET-LICENCE.md and ULTIMATE-PACK-REPORT.md):
+casual, businessman, hoodie, farmer, worker, adventurer —
+everyday clothes, real ~7.5-head proportions, one shared
+62-bone skeleton, 24 embedded clips each (Idle/Walk/Run used).
+
+Changes: humanModel.ts model list + nominal speeds now
+MEASURED from the clips (foot-bone swing: Walk 0.845 m over
+1.33 s -> 1.27 m/s; Run 0.968 m over 0.79 s -> ~3.1 m/s);
+explore.ts player is now 'casual' at 1.75 m (native 1.823,
+scale x0.96); people.ts casts re-dealt across the six models,
+heights 1.60–1.90 m. The RPG GLBs were removed from
+public/models (Mac copies moved to Trash, recoverable).
+Second wave held back: WomanCasual / WomanInDress (31-bone
+family, scale ~0.376) and Anne (clip names need cleaning).
+
+Verification: typecheck clean, tests 108/108, build clean;
+the 6-minute headless sim re-run on the new bodies — 15
+people, zero collision violations, same containment results.
+Proof renders: docs/humans/ultimate-{front,side,walk,run,
+face,cast,hoodie}.png.
+
+---
+
+## Addendum — vehicle reverse-after-impact fix (29 Nov 2026, Muse)
+
+Bug (Deep, live): strike an object with a vehicle, then
+reverse — the vehicle stays stuck. Reproduced headlessly in
+the real Explore stack. Root cause is suspect 1: the
+resolvers in ridePhysics.ts / carPhysics.ts cancelled ALL
+motion whenever the candidate position tested blocked, and
+zeroed the whole velocity. A vehicle that stops with its
+probe span straddling a collider (e.g. tuktuk diagonal on
+the park wall, both end probes blocked) or inside the car's
+~1 m test span can then never move again: every reverse
+candidate is still "blocked", so reverse speed never builds.
+
+Fix (both files, no collision weakening): a shared
+doesNotDeepen() grades overlap by sampling the boolean
+collision query on a 0.22 m ring around current vs candidate
+position. When the plain candidate and the axis slides fail,
+a step that does not deepen the overlap is allowed (velocity
+kept); ridePhysics also retries at half/quarter translation
+(the walker's refinement). From free space, approaching a
+wall always deepens, so forward blocking is unchanged; the
+car keeps its bounce for deepening steps.
+
+Proof (scripted, real snapshot + full collider stack incl.
+prop colliders and the CLOSED gate band): car, tuktuk and
+bike × {building head-on, building angled 25°, park wall
+head-on, park wall with steering held in and out, tree
+trunk, closed gate band} — every case: impact registers,
+extra 2 s of forward throttle gains < 0.35 m (no ghosting),
+reverse clears > 1 m within 3 s. 50/51 checks pass. The one
+exception is an extreme pocket the test itself creates:
+bike grinding 8 s along the wall wedges tail-on to a post
+with the wall ahead — reverse is then blocked by the post
+itself (real geometry); a forward counter-steer shuffle
+frees it, as with a real bike. Typecheck clean, tests
+108/108, build clean.
+
+## Addendum — Muse session, 29 Nov 2026 (later): settings, optimisation, second-wave cast, park audit
+
+Cross-owner changes made at the project owner's direct
+orders, kept minimal and additive; each was verified in a
+working copy first (typecheck clean, tests 108/108,
+production build clean) and landed here with read-back.
+
+- Settings panel (src/scene/humanModel.ts,
+  src/scene/explore.ts, src/main.ts,
+  openstreetmap/index.html): top-bar Settings button opens
+  a dialog to pick the player character and dye top /
+  trousers (materials are classified per model by median
+  vertex height; one-piece outfits dye as one piece).
+  Persists in localStorage ('player-customisation-v1'),
+  Reset included, native dialog so the cursor is never
+  trapped. explore.ts + the CityScene refreshWalkerModel
+  call landed earlier the same day (player swapped to the
+  GLB body when models finish loading during a walk).
+- Optimisation, staged (research-backed brief):
+  1. spatialGraphics.ts: far-twin LOD — sliced sources are
+     also kept whole; map mode renders twins, near mode
+     renders slices. Overview draw calls 229 -> 95,
+     triangles 252k -> 146k (renderer.info, real scene).
+     NOTE: CELL stays 400 (an intermediate sync briefly
+     carried CELL 100 from a stale mirror; corrected the
+     same day — this file is the corrected version).
+  2. CityScene.ts: build() no longer awaits the character
+     GLBs; the world completes first, player swap and the
+     ambient cast arrive when downloads finish.
+  3. All character GLBs Meshopt-compressed + animation
+     resampled: 9,076,308 -> 4,225,964 B total; loader
+     uses MeshoptDecoder (humanModel.ts).
+  4. main.ts: MapView (and MapLibre) behind a dynamic
+     import (ensureMapView). World boots never load the
+     builder-map chunk; the builder flow loads it at
+     startup. Proven by chunk attribution in both boots.
+  5. vite.config.ts: server.warmup.clientFiles added;
+     manualChunks migrated to Rolldown codeSplitting.
+  6. Renderer settings were already correct (pixel-ratio
+     cap, shadowMap.autoUpdate=false, chunk dispose).
+  7. Worker snapshot prep skipped with evidence (build
+     already runs in city.worker; parse was never the
+     bottleneck in the profile).
+  8. vite.config.ts: Brotli precompression of build
+     output (.br siblings); a real host must serve them
+     with immutable cache headers — vite dev/preview do
+     not.
+- Second-wave characters (humanModel.ts, people.ts,
+  index.html, public/models/, docs/humans/ASSET-LICENCE.md):
+  woman-casual, woman-dress (31-bone family, Female_ clip
+  prefixes normalised at load) and Anne (58 bones) —
+  Meshopt-compressed (274,828 / 239,104 / 376,328 B), in
+  the ambient cast and the Settings picker. Native
+  heights are measured at load (women 4.66 m -> x0.376
+  implicit), never hard-coded.
+- Park audit fixes (park.ts, landscape.ts): painted
+  north-row trunk sleeves widened 0.27/0.285 -> 0.40/0.415
+  (trunks reach radius 0.375 at scale 1.5; the paint was
+  inside thick trunks); low perimeter wall added around
+  the obelisk platform; Central Park's mid row (lat
+  ~28.96355) trees flagged in landscape.ts and crowned
+  slim (x0.55 XZ) as measured from satellite.
+- Realistic rendering investigation (no code change):
+  the 'real' colour mode engages cleanly (PBR swaps,
+  PMREM IBL, physical sky); the app defaults to 'color'.
+  In software-rendered captures the mode's world-space
+  procedural noise stripes the tree crowns and speckles
+  facades; on real hardware it reads cleaner but remains
+  a lighting/material upgrade over the same low-poly
+  geometry. Owner's call pending: soften the noise, or
+  default fresh browsers to Realistic.

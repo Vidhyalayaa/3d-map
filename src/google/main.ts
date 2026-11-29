@@ -4,7 +4,7 @@ import { Map as MapLibreMap, Marker, NavigationControl, setWorkerUrl, type GeoJS
 import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { DEFAULT_LOCATION } from '../config';
-import { googleKey, setGoogleKey } from '../data/googleTraffic';
+import { googleKey, setGoogleKey } from '../data/googleKey';
 import { getBrowserPosition, permissionDenied } from '../services/location';
 import { createTileSession, googleMapsLink, reverseGeocodeGoogle, searchPlace, tileUrl, viewportCopyright, type TileSession } from './gmaps';
 import { Photoreal } from './Photoreal';

@@ -3,11 +3,11 @@ const { chromium } = require('playwright');
 const budget = require('./budget.json');
 
 (async () => {
-  const url = process.argv[2] || 'http://localhost:4173/openstreetmap/?demo&bench';
+  const url = process.argv[2] || 'http://127.0.0.1:4173/openstreetmap/?demo&bench';
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.on('pageerror', (e) => console.error('pageerror:', e.message));
-  await page.goto(url);
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.__bench, null, { timeout: 120000 });
   const r = await page.evaluate(() => window.__bench);
   await browser.close();

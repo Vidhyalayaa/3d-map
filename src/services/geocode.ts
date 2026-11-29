@@ -1,3 +1,5 @@
+import { cacheGet, cacheSet } from '../data/cache';
+
 export interface Place {
   name: string;
   lat: number;
@@ -38,7 +40,6 @@ let lastReverse = 0;
  * (Nominatim usage policy), cached in IndexedDB for 30 days.
  */
 export async function reverseGeocode(lat: number, lon: number, signal?: AbortSignal): Promise<ReverseResult | null> {
-  const { cacheGet, cacheSet } = await import('../data/cache');
   const key = `${lat.toFixed(5)},${lon.toFixed(5)}`;
   const hit = await cacheGet<ReverseResult | null>('reverse', key);
   if (hit !== undefined) return hit;

@@ -1,0 +1,269 @@
+import * as THREE from 'three';
+import type { CityData } from '../data/types';
+import { pointInRing, type LocalProjection } from '../geo/projection';
+import { createCharacterBody, charactersReady, type CharacterBody, type CharacterModel } from './humanModel';
+import { centralParkColliders } from './park';
+
+/**
+ * Ambient people: locals who live in the scene — walking
+ * the park paths and a few bazaar streets, standing at the
+ * plaza, the pool and the memorial.
+ *
+ * The manager drives BODIES through a small facade
+ * ({ root, update(dt, speed) }). The bodies are the rigged
+ * GLTF characters from humanModel.ts (Path B) — routes,
+ * collision and pacing live here and do not care which
+ * body implementation is behind the facade.
+ *
+ * Physics: the same collider set the player obeys —
+ * building footprints plus the park's wall / fence /
+ * memorial bands from park.ts. Park routes run on the
+ * park's own paths (inside the wall), street routes are
+ * filtered to stay outside it, and every step is checked:
+ * a blocked step turns the walker around instead of
+ * letting them through a wall or a house.
+ */
+
+type Body = CharacterBody;
+
+interface CastSpec { model: CharacterModel; height: number; speed?: number }
+function makeBody(spec: CastSpec): Body {
+  return createCharacterBody(spec.model, spec.height);
+}
+
+type XZ = [number, number];
+
+interface Person {
+  body: Body;
+  mode: 'walk' | 'idle';
+  route: XZ[];
+  cum: number[]; // cumulative route length at each point
+  total: number;
+  dist: number; // metres along the route from its start
+  dir: 1 | -1;
+  speed: number;
+  blend: number;
+  offset: number; // lateral offset from the route line, metres
+  yaw: number;
+  baseYaw: number;
+  seed: number;
+  pos: THREE.Vector3;
+}
+
+const PARK_CAST: CastSpec[] = [
+  { model: 'hoodie', height: 1.70 }, { model: 'farmer', height: 1.78 },
+  { model: 'casual', height: 1.75 }, { model: 'worker', height: 1.82 },
+  { model: 'businessman', height: 1.84 }, { model: 'adventurer', height: 1.64 },
+  { model: 'woman-casual', height: 1.65, speed: 1.15 }, { model: 'farmer', height: 1.72, speed: .75 },
+];
+const STREET_CAST: CastSpec[] = [
+  { model: 'worker', height: 1.90 }, { model: 'woman-dress', height: 1.68 },
+  { model: 'businessman', height: 1.86 }, { model: 'adventurer', height: 1.71 },
+];
+const IDLE_CAST: CastSpec[] = [
+  { model: 'farmer', height: 1.74 }, { model: 'anne', height: 1.66 }, { model: 'casual', height: 1.80 },
+];
+
+export class PeopleManager {
+  private people: Person[] = [];
+  private colliders: { ring: XZ[]; height: number }[] = [];
+  private group = new THREE.Group();
+
+  private constructor() { /* use spawn() */ }
+
+  static spawn(scene: THREE.Scene, data: CityData, proj: LocalProjection): PeopleManager | null {
+    if (!data.areas.some((a) => a.id === 'manual/star-plaza')) return null;
+    if (!charactersReady()) return null;
+    const m = new PeopleManager();
+
+    // Collision: building footprints (ground-level parts
+    // only, the player's rule) + the park's own bands.
+    for (const b of data.buildings) {
+      if (b.isPart || b.minHeight >= 2) continue;
+      m.colliders.push({ ring: b.polygon[0].map((pt) => proj.project(pt)), height: b.height });
+    }
+    for (const c of centralParkColliders(data, proj)) {
+      m.colliders.push({ ring: c.ring.map((v) => [v.x, v.y] as XZ), height: c.height });
+    }
+
+    const plaza = data.areas.find((a) => a.id === 'manual/star-plaza');
+    const centre = proj.project(plaza!.polygon[0][0]);
+    // The park is the LARGEST park-kind area containing the
+    // plaza (smaller green patches can contain the point too).
+    const ringArea = (ring: XZ[]) => Math.abs(ring.reduce((acc, pt, i) => {
+      const q = ring[(i + 1) % ring.length];
+      return acc + pt[0] * q[1] - q[0] * pt[1];
+    }, 0)) / 2;
+    const parkRing = data.areas
+      .filter((a) => a.kind === 'park')
+      .map((a) => a.polygon[0].map((pt) => proj.project(pt)) as XZ[])
+      .filter((ring) => pointInRing(centre[0], centre[1], ring))
+      .sort((a, b) => ringArea(b) - ringArea(a))[0] ?? null;
+
+    const routeOf = (line: [number, number][]): XZ[] => line.map((pt) => proj.project(pt));
+    const lengthOf = (r: XZ[]) => r.reduce((acc, pt, i) => (i ? acc + Math.hypot(pt[0] - r[i - 1][0], pt[1] - r[i - 1][1]) : 0), 0);
+
+    // Park routes: the park's OWN traced paths (manual ids),
+    // or any path lying wholly inside the park ring. Generic
+    // 'path'-class roads elsewhere in town are NOT park paths.
+    const parkRoutes = data.roads
+      .filter((r) => r.cls === 'path')
+      .map((r) => ({ id: r.id, route: routeOf(r.line) }))
+      .filter(({ id, route }) => lengthOf(route) >= 25 && (id.startsWith('manual/park-path') || (parkRing ? route.every((pt) => pointInRing(pt[0], pt[1], parkRing)) : false)))
+      .map(({ route }) => route);
+    const streetRoutes = data.roads
+      .filter((r) => r.cls !== 'path')
+      .map((r) => routeOf(r.line))
+      .filter((r) => lengthOf(r) >= 120)
+      .filter((r) => parkRing ? r.every((pt) => !pointInRing(pt[0], pt[1], parkRing)) : true)
+      .filter((r) => Math.hypot(r[Math.floor(r.length / 2)][0] - centre[0], r[Math.floor(r.length / 2)][1] - centre[1]) < 320)
+      .slice(0, 4);
+
+    let seed = 7;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    const addWalker = (spec: CastSpec, route: XZ[], speed: number) => {
+      if (route.length < 2) return;
+      const body = makeBody(spec);
+      const cum = [0];
+      for (let i = 1; i < route.length; i++) cum.push(cum[i - 1] + Math.hypot(route[i][0] - route[i - 1][0], route[i][1] - route[i - 1][1]));
+      const person: Person = {
+        body, mode: 'walk', route, cum, total: cum[cum.length - 1], dist: 0, dir: rnd() > .5 ? 1 : -1,
+        speed, blend: 0, offset: (rnd() - .5) * 1.1,
+        yaw: 0, baseYaw: 0, seed: rnd() * 10, pos: new THREE.Vector3(),
+      };
+      person.dist = rnd() * person.total;
+      const start = m.sample(person, person.dist); // place at the start spot
+      person.pos.set(start.x, 0, start.z);
+      person.yaw = Math.atan2(-start.ux * person.dir, -start.uz * person.dir);
+      body.root.position.copy(person.pos);
+      body.root.rotation.y = person.yaw;
+      m.people.push(person);
+      m.group.add(body.root);
+    };
+    const addIdler = (spec: CastSpec, at: XZ, face: XZ) => {
+      const body = makeBody(spec);
+      const yaw = Math.atan2(-(face[0] - at[0]), -(face[1] - at[1]));
+      body.root.position.set(at[0], 0, at[1]);
+      body.root.rotation.y = yaw;
+      m.people.push({
+        body, mode: 'idle', route: [], cum: [0], total: 0, dist: 0, dir: 1, speed: 0, blend: 0,
+        offset: 0, yaw, baseYaw: yaw, seed: rnd() * 10, pos: new THREE.Vector3(at[0], 0, at[1]),
+      });
+      m.group.add(body.root);
+    };
+
+    PARK_CAST.forEach((spec, i) => {
+      addWalker(spec, parkRoutes[i % parkRoutes.length], spec.speed ?? .95 + rnd() * .35);
+    });
+    STREET_CAST.forEach((spec, i) => {
+      if (streetRoutes.length) addWalker(spec, streetRoutes[i % streetRoutes.length], spec.speed ?? 1.0 + rnd() * .35);
+    });
+    // Idlers: one at the plaza facing the star, one by the
+    // pool, one at the memorial — all facing the park centre.
+    const memorial = data.buildings.find((b) => b.id === 'manual/memorial');
+    // Memorial idler stands EAST of the memorial's centroid,
+    // clear of its railing square (bands reach ±2.5 m).
+    const memorialSpot: XZ = memorial
+      ? (() => {
+          const pts = memorial.polygon[0].map((pt) => proj.project(pt));
+          const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length;
+          const cz = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+          return [cx + 4.2, cz];
+        })()
+      : [centre[0] - 6, centre[1] - 5];
+    const idleSpots: XZ[] = [
+      [centre[0] + 6, centre[1] + 4],
+      proj.project([80.178395, 28.963315]).map((v, i) => i === 0 ? v + 5.5 : v + 1) as XZ,
+      memorialSpot,
+    ];
+    IDLE_CAST.forEach((spec, i) => addIdler(spec, idleSpots[i], centre));
+
+    scene.add(m.group);
+    return m;
+  }
+
+  get count(): number { return this.people.length; }
+
+  /** Test/debug view of where everyone is. */
+  debugPositions(): { x: number; z: number; mode: string }[] {
+    return this.people.map((p) => ({ x: p.pos.x, z: p.pos.z, mode: p.mode }));
+  }
+
+  private blocked(x: number, z: number): boolean {
+    for (const c of this.colliders) {
+      if (c.height < .9) continue;
+      if (pointInRing(x, z, c.ring)) return true;
+    }
+    return false;
+  }
+
+  update(dt: number, camPos: THREE.Vector3): void {
+    const step = Math.min(dt, .05);
+    const now = performance.now() / 1000;
+    for (const person of this.people) {
+      const root = person.body.root;
+      if (person.mode === 'idle') {
+        person.blend = Math.max(0, person.blend - step * 3);
+        root.rotation.y = person.baseYaw + Math.sin(now * .3 + person.seed) * .05;
+        person.body.update(step, 0);
+      } else {
+        person.blend = Math.min(1, person.blend + step * 3);
+        this.advance(person, step);
+        person.body.update(step, person.speed * person.blend);
+        root.position.copy(person.pos);
+        root.rotation.y = person.yaw;
+      }
+      root.visible = camPos.distanceToSquared(person.pos) < 280 * 280;
+    }
+  }
+
+  /** Position (with lateral offset) and heading at a route distance. */
+  private sample(person: Person, dist: number): { x: number; z: number; ux: number; uz: number } {
+    const { route, cum } = person;
+    let i = 0;
+    while (i < cum.length - 2 && cum[i + 1] < dist) i++;
+    const segLen = Math.max(.0001, cum[i + 1] - cum[i]);
+    const f = THREE.MathUtils.clamp((dist - cum[i]) / segLen, 0, 1);
+    const ux = (route[i + 1][0] - route[i][0]) / segLen;
+    const uz = (route[i + 1][1] - route[i][1]) / segLen;
+    return {
+      x: route[i][0] + ux * segLen * f - uz * person.offset,
+      z: route[i][1] + uz * segLen * f + ux * person.offset,
+      ux, uz,
+    };
+  }
+
+  private advance(person: Person, dt: number): void {
+    let next = person.dist + person.dir * person.speed * dt;
+    if (next >= person.total) { next = person.total; person.dir = -1; }
+    else if (next <= 0) { next = 0; person.dir = 1; }
+    const cand = this.sample(person, next);
+    if (this.blocked(cand.x, cand.z)) {
+      // Blocked: try the route line without the lateral
+      // offset; if that is blocked too, turn around.
+      const noOffset = { ...person, offset: 0 };
+      const line = this.sample(noOffset as Person, next);
+      if (!this.blocked(line.x, line.z)) {
+        person.pos.set(line.x, 0, line.z);
+        person.dist = next;
+      } else {
+        person.dir = (person.dir * -1) as 1 | -1;
+        return;
+      }
+    } else {
+      person.pos.set(cand.x, 0, cand.z);
+      person.dist = next;
+    }
+    const targetYaw = Math.atan2(-cand.ux * person.dir, -cand.uz * person.dir);
+    let dy = targetYaw - person.yaw;
+    while (dy > Math.PI) dy -= Math.PI * 2;
+    while (dy < -Math.PI) dy += Math.PI * 2;
+    person.yaw += dy * Math.min(1, dt * 6);
+  }
+
+  dispose(): void {
+    for (const person of this.people) person.body.dispose();
+    this.group.removeFromParent();
+    this.people = [];
+  }
+}
