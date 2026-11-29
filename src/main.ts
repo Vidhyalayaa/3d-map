@@ -877,9 +877,9 @@ $('btn-space').addEventListener('click', async () => {
     spaceBusy = false;
   }
 });
-/** Warms the globe up in the background once a model is on screen (#29). */
+/** Keep the optional globe warm in builder mode; the fixed world loads it on demand. */
 async function prepareSpace() {
-  if (!city?.data || PREVIEW || BENCH) return;
+  if (!city?.data || PREVIEW || BENCH || document.body.classList.contains('game-world')) return;
   const pose = city.mapPose();
   if (!pose) return;
  try {

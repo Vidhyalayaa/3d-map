@@ -3,8 +3,8 @@ import { Map as MapLibreMap, Marker } from 'maplibre-gl';
 /**
  * Space view (#24, #29): from the 3D model up to orbit and back in one continuous move.
  *
- * The globe (MapLibre, globe projection) is created and warmed up in the background after a
- * build, so nothing loads at the moment of the switch. It starts exactly at the 3D camera
+ * In the builder flow, the globe (MapLibre, globe projection) is created and warmed up in the
+ * background after a build. Fixed-world mode loads it only on demand. It starts at the 3D camera
  * (same centre, distance, pitch, bearing and field of view); while it flies out, the 3D camera
  * follows it frame by frame and the model cross-fades into satellite imagery of the same place.
  * Coming back runs the same in reverse and ends on the saved camera.

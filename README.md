@@ -216,6 +216,7 @@ bench/                    # benchmark + ngân sách hiệu năng cho CI
 
 ## Phiên bản
 
+- [v0.0.7](docs/releases/v0.0.7.md) (2026-11-29): checkpoint tối ưu khởi động OSM, tải scene/globe theo nhu cầu và không chặn scene vì mô hình người.
 - [v0.0.6](docs/releases/v0.0.6.md) (2026-11-29): checkpoint cục bộ Phase 2 cho dữ liệu Bhimdatta; chưa gắn tag hoặc deploy.
 - [v0.0.5](docs/releases/v0.0.5.md) (2026-10-27): bản Google 3D ở `/`, bản OSM ở `/openstreetmap/`; hết nhà chồng lấn, bó vỉa, xe vào ở nút giao, chọn vùng, ghim vị trí.
 - [v0.0.4](docs/releases/v0.0.4.md) (2026-10-27): địa chỉ toà nhà, vật liệu bớt nhựa, xe thật hơn, giao thông Google, Space view liền mạch.
