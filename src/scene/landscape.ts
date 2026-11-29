@@ -63,6 +63,9 @@ export function buildLandscape(
   const greens: THREE.BufferGeometry[] = [];
   const waters: THREE.BufferGeometry[] = [];
   const parkRings: XZ[][] = [];
+  // Every park-kind ring (Central Park included): used only to give park
+  // trees mature scale, never for scatter.
+  const allParkRings: XZ[][] = [];
   const grassRings: XZ[][] = [];
   // Earthen bunds outlining real farmland polygons (paddy field edges), capped by segments.
   const bunds = new MeshBuilder().setColor('#c9b088');
@@ -100,6 +103,7 @@ export function buildLandscape(
     // Central Park (Bhimdatta) is planted by hand from measured rows, so the
     // generic park scatter must not add random trees on its lawns.
     if ((a.kind === 'park' || a.kind === 'forest') && a.id !== 'overture/lu/b915fbee-7831-3a06-beff-1e16250c089d') parkRings.push(rings[0]);
+    if (a.kind === 'park') allParkRings.push(rings[0]);
     if (a.kind === 'grass') grassRings.push(rings[0]);
   }
   // Sand/gravel banks under the wide waterways (rivers/canals): a wider pale ribbon
@@ -154,7 +158,19 @@ export function buildLandscape(
     // flag its trees so buildTrees narrows their crowns
     // (park audit, 29 Nov).
     const slim = t[1] >= 28.9635 && t[1] <= 28.9636 && t[0] >= 80.1772 && t[0] <= 80.1793;
-    if (free(x, z, 0)) spots.push([x, z, 0.8 + r() * 0.6, slim]);
+    if (free(x, z, 0)) {
+      // Park trees are mature specimens: stretch the same scale draw so
+      // their crowns run bigger than street trees, largest near the park
+      // boundary where they shade the perimeter paths.
+      let k = 0.8 + r() * 0.6;
+      for (const ring of allParkRings) {
+        if (!pointInRing(x, z, ring)) continue;
+        k = 1.05 + (k - 0.8) * 1.1;
+        if (distToRing(x, z, ring) < 5) k += 0.15;
+        break;
+      }
+      spots.push([x, z, k, slim]);
+    }
   }
   for (const p of roads) {
     const c = p.road.cls;
@@ -276,6 +292,20 @@ export function buildLandscape(
   }
 
   return { group, water, treeCount: spots.length, lamps, lampBulbs };
+}
+
+/** Shortest distance from a point to a polygon ring's edges (metres). */
+function distToRing(x: number, z: number, ring: XZ[]): number {
+  let best = Infinity;
+  for (let i = 0; i < ring.length; i++) {
+    const [ax, az] = ring[i];
+    const [bx, bz] = ring[(i + 1) % ring.length];
+    const dx = bx - ax, dz = bz - az;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+    const d = Math.hypot(x - (ax + dx * t), z - (az + dz * t));
+    if (d < best) best = d;
+  }
+  return best;
 }
 
 /** Coarse raster of road surfaces so trees are not planted on the carriageway. */

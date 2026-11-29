@@ -18,7 +18,7 @@ export function litShare(hour: number): number {
  * the camera instead of every lamp in the city (the shared material lives on `group.userData`).
  * Children keep the name `lampPools` so spatialGraphics leaves them unmanaged, as before.
  */
-export function createLampPools(bulbs: THREE.InstancedMesh, lampHeight = 6): THREE.Group {
+export function createLampPools(bulbs: THREE.InstancedMesh, lampHeight = 6, radiusScale = 1): THREE.Group {
   const geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
   const mat = new THREE.ShaderMaterial({
     uniforms: { uIntensity: { value: 0 } },
@@ -60,7 +60,7 @@ export function createLampPools(bulbs: THREE.InstancedMesh, lampHeight = 6): THR
   for (let i = 0; i < n; i++) {
     bulbs.getMatrixAt(i, m);
     m.decompose(p, q, s);
-    const radius = 9 + ((i * 7919) % 5);
+    const radius = (9 + ((i * 7919) % 5)) * radiusScale;
     const mat4 = new THREE.Matrix4().compose(
       new THREE.Vector3(p.x, p.y - lampHeight + 0.09, p.z),
       new THREE.Quaternion(),

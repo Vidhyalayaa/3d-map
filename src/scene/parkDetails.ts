@@ -34,14 +34,19 @@ const MAX_BIKES = 12;
 const MAX_POLES = 8;
 const MAX_FLAGS = 140;
 
-/** Simple bench: two leg blocks, a seat slab and a backrest, facing +z. */
+/** Bench: two leg blocks, three seat slats and two back slats with real gaps, facing +z. */
 function benchGeometry(): THREE.BufferGeometry {
   const leg = (x: number) => new THREE.BoxGeometry(0.12, 0.45, 0.5).translate(x, 0.225, 0);
+  const seatSlat = (z: number) => new THREE.BoxGeometry(1.8, 0.06, 0.13).translate(0, 0.47, z);
+  const backSlat = (y: number) => new THREE.BoxGeometry(1.8, 0.15, 0.05).translate(0, y, -0.24);
   return mergeGeometries([
     leg(-0.75),
     leg(0.75),
-    new THREE.BoxGeometry(1.8, 0.08, 0.5).translate(0, 0.47, 0),
-    new THREE.BoxGeometry(1.8, 0.45, 0.07).translate(0, 0.78, -0.24),
+    seatSlat(-0.17),
+    seatSlat(0),
+    seatSlat(0.17),
+    backSlat(0.72),
+    backSlat(0.92),
   ])!;
 }
 
@@ -79,6 +84,32 @@ function bikeGeometry(): THREE.BufferGeometry {
   ])!;
 }
 
+/** Paint every vertex of a geometry one flat colour (for merged vertex-coloured props). */
+function paintGeo(g: THREE.BufferGeometry, hex: string): THREE.BufferGeometry {
+  const c = new THREE.Color(hex);
+  const n = g.getAttribute('position').count;
+  const col = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return g;
+}
+
+/** Flower bed: dark soil block with a low green foliage layer on top. */
+function flowerBedGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    paintGeo(new THREE.BoxGeometry(1, 0.22, 0.7).translate(0, 0.11, 0), '#5a4632'),
+    paintGeo(new THREE.BoxGeometry(0.94, 0.14, 0.6).translate(0, 0.27, 0), '#4a7d3a'),
+  ])!;
+}
+
+/** Signboard: dark frame box with a lighter face panel standing proud of it. */
+function signboardGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    paintGeo(new THREE.BoxGeometry(1.0, 0.65, 0.05).translate(0, 1.45, 0), '#737373'),
+    paintGeo(new THREE.BoxGeometry(0.86, 0.52, 0.02).translate(0, 1.45, 0.035), '#ffffff'),
+  ])!;
+}
+
 /**
  * Phase 4 park dressing: benches, dustbins, lamps, flower beds, signboards,
  * bicycle stands and gate bunting for Central Park. Everything is instanced
@@ -92,9 +123,11 @@ export function buildParkDetails(data: CityData, proj: LocalProjection, a: ParkD
   const r = rng(0x9a7c41);
 
   const benches: THREE.Matrix4[] = [];
+  const benchColors: THREE.Color[] = [];
   const bins: THREE.Matrix4[] = [];
   const lamps: THREE.Matrix4[] = [];
   const beds: THREE.Matrix4[] = [];
+  const bedColors: THREE.Color[] = [];
   const flowers: THREE.Matrix4[] = [];
   const flowerColors: THREE.Color[] = [];
   const signs: THREE.Matrix4[] = [];
@@ -125,7 +158,10 @@ export function buildParkDetails(data: CityData, proj: LocalProjection, a: ParkD
   const faceYaw = (x: number, z: number, tx: number, tz: number) => Math.atan2(tx - x, tz - z);
 
   const addBench = (x: number, z: number, yaw: number) => {
-    if (benches.length < MAX_BENCHES && ok(x, z)) place(benches, x, 0, z, yaw);
+    if (benches.length >= MAX_BENCHES || !ok(x, z)) return;
+    place(benches, x, 0, z, yaw);
+    // Painted slats weather unevenly: each bench fades a little differently.
+    benchColors.push(new THREE.Color('#8fb89b').offsetHSL(0, (r() - 0.5) * 0.06, (r() - 0.5) * 0.1));
   };
   const addBin = (x: number, z: number) => {
     if (bins.length < MAX_BINS && ok(x, z)) place(bins, x, 0, z, r() * Math.PI * 2);
@@ -137,12 +173,18 @@ export function buildParkDetails(data: CityData, proj: LocalProjection, a: ParkD
   const addBed = (x: number, z: number, yaw: number, len: number) => {
     if (beds.length >= MAX_BEDS || !ok(x, z)) return;
     place(beds, x, 0, z, yaw, len, 1, 1);
+    // Soil/foliage tone drifts a little from bed to bed.
+    const tone = 0.92 + r() * 0.14;
+    bedColors.push(new THREE.Color(tone, tone, tone));
     const cos = Math.cos(yaw), sin = Math.sin(yaw);
     const dots = 4 + Math.floor(r() * 4);
+    // Real beds are planted in colour blocks: one main colour per bed,
+    // with the odd accent flower mixed in.
+    const main = pick(r, FLOWER_COLORS);
     for (let i = 0; i < dots && flowers.length < MAX_FLOWERS; i++) {
       const lx = (r() - 0.5) * (len - 0.3), lz = (r() - 0.5) * 0.45;
-      place(flowers, x + lx * cos + lz * sin, 0.3, z - lx * sin + lz * cos, r() * Math.PI);
-      flowerColors.push(new THREE.Color(pick(r, FLOWER_COLORS)));
+      place(flowers, x + lx * cos + lz * sin, 0.42, z - lx * sin + lz * cos, r() * Math.PI);
+      flowerColors.push(new THREE.Color(r() < 0.72 ? main : pick(r, FLOWER_COLORS)));
     }
   };
   const addSign = (x: number, z: number, yaw: number) => {
@@ -287,14 +329,15 @@ export function buildParkDetails(data: CityData, proj: LocalProjection, a: ParkD
     group.add(inst);
   };
 
-  add('detail-park-benches', benchGeometry(), new THREE.MeshLambertMaterial({ color: '#8fb89b' }), benches);
+  add('detail-park-benches', benchGeometry(), new THREE.MeshLambertMaterial(), benches, benchColors);
   add('detail-park-dustbins', binGeometry(), new THREE.MeshLambertMaterial({ color: '#546e5a' }), bins);
-  add('detail-park-lamps', lampPostGeometry(), new THREE.MeshLambertMaterial({ color: '#3c4046' }), lamps);
+  // Lamp posts in dark metal finish (a little specular life vs flat Lambert).
+  add('detail-park-lamps', lampPostGeometry(), new THREE.MeshStandardMaterial({ color: '#2e3138', metalness: 0.5, roughness: 0.45 }), lamps);
   add('detail-park-lamp-bulbs', new THREE.SphereGeometry(0.2, 8, 6).translate(0, 3.28, 0), new THREE.MeshLambertMaterial({ color: '#f5e6c8' }), lamps);
-  add('detail-park-flowerbeds', new THREE.BoxGeometry(1, 0.22, 0.7).translate(0, 0.11, 0), new THREE.MeshLambertMaterial({ color: '#5a4632' }), beds);
+  add('detail-park-flowerbeds', flowerBedGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), beds, bedColors);
   add('detail-park-flowers', new THREE.BoxGeometry(0.13, 0.16, 0.13), new THREE.MeshLambertMaterial(), flowers, flowerColors);
   add('detail-park-signposts', new THREE.BoxGeometry(0.09, 1.7, 0.09).translate(0, 0.85, 0), new THREE.MeshLambertMaterial({ color: '#5a4632' }), signs);
-  add('detail-park-signboards', new THREE.BoxGeometry(1.0, 0.65, 0.05).translate(0, 1.45, 0), new THREE.MeshLambertMaterial(), signs, signColors);
+  add('detail-park-signboards', signboardGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), signs, signColors);
   add('detail-park-bikestands', standGeometry(), new THREE.MeshLambertMaterial({ color: '#9aa0a4' }), stands);
   add('detail-park-bikes', bikeGeometry(), new THREE.MeshLambertMaterial(), bikes, bikeColors);
   add('detail-park-bunting-poles', new THREE.CylinderGeometry(0.05, 0.07, 3.5, 6).translate(0, 1.75, 0), new THREE.MeshLambertMaterial({ color: '#6b4a2f' }), poles);

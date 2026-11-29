@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { applyTint } from './traffic';
-import { patchCrownSway } from './visualPatches';
+import { lin3, patchCrownSway } from './visualPatches';
 
 /**
  * "Siêu thực" view (#19): swaps every material of the built city for a physically based one
@@ -109,6 +109,8 @@ const SURFACES = {
   greens: /* glsl */ `
     vec2 p = vWPos.xz;
     float greenness = diffuseColor.g - max(diffuseColor.r, diffuseColor.b);
+    // Park lawns (exact park area colour) get mow stripes, as in the stylised view.
+    float parkMask = 1.0 - smoothstep(0.04, 0.09, distance(diffuseColor.rgb, ${lin3('#82bf5f')}));
     if (greenness > 0.05) {
       // Lawn: two scales of colour variation, dry patches, blade grain.
       float n = rFbm(p * 0.12);
@@ -117,6 +119,7 @@ const SURFACES = {
       grass *= 0.75 + 0.5 * n;
       float blade = mix(0.5, rNoise(p * 16.0), rAA(p.x * 16.0));
       diffuseColor.rgb = mix(diffuseColor.rgb * 0.45, grass, 0.75) * (0.85 + 0.3 * blade);
+      diffuseColor.rgb *= mix(1.0, 0.93 + 0.12 * (0.5 + 0.5 * sin(p.x * 2.62)), parkMask);
       rRough = 0.97;
       rH = blade * 0.04;
     } else {

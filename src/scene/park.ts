@@ -14,6 +14,7 @@ import type { CityData } from '../data/types';
 import { pointInRing, type LocalProjection } from '../geo/projection';
 import { flatPolygon, MeshBuilder, sampleAlong, type XZ } from './geometry';
 import { buildParkDetails } from './parkDetails';
+import { patchParkStone, patchWaterGlint } from './visualPatches';
 
 type P = [number, number]; // lon, lat
 
@@ -22,6 +23,8 @@ const RAIL = '#1d1f24'; // black metal
 const GATE_BLUE = '#2470d8';
 const BOWL_BLUE = '#a8d4f0';
 const RIM = '#cfd4d6';
+const TILE_BLUE = '#3f7f9e'; // pool coping tiles
+const COPING = '#c4beb2'; // wall-top coping stones
 const POOL_DARK = '#2e4a55';
 const POOL_DISC = '#f4f6f6';
 const CREAM = '#ece5d3';
@@ -134,6 +137,7 @@ export function buildCentralPark(data: CityData, proj: LocalProjection): THREE.G
     solidProps.push({height,ring:[[-width/2,-depth/2],[width/2,-depth/2],[width/2,depth/2],[-width/2,depth/2]].map(([lx,lz])=>new THREE.Vector2(x+lx*c-lz*s,z+lx*s+lz*c))});
   };
   const b = new MeshBuilder();
+  const bb = new MeshBuilder(); // memorial bust, own polished-bronze material
   const centre = centroid(parkRing);
   const P2 = (p: P): XZ => proj.project(p);
   // Anchors handed to the Phase 4 dressing pass (parkDetails.ts).
@@ -178,6 +182,8 @@ export function buildCentralPark(data: CityData, proj: LocalProjection): THREE.G
       const rot = Math.atan2(dz, dx);
       b.setColor(WALL_BASE);
       box(b, x, 0.45, z, 2.5, 0.9, 0.28, rot);
+      b.setColor(COPING);
+      box(b, x, 0.945, z, 2.5, 0.09, 0.38, rot); // coping stones capping the wall
       b.setColor(RAIL);
       box(b, x, 1.13, z, 2.5, 0.05, 0.05, rot);
       box(b, x, 1.42, z, 2.5, 0.05, 0.05, rot);
@@ -191,7 +197,8 @@ export function buildCentralPark(data: CityData, proj: LocalProjection): THREE.G
   }
   // Gates: blue bowl pillars + open-bar leaves on pivots (animated by
   // updateParkGates); red marker pillar at the west gate.
-  const leafMat = new THREE.MeshStandardMaterial({ color: '#14161a', roughness: .55, metalness: .45 });
+  // Weathered gate iron: warm-dark with a rust tint, matte from years of sun and rain.
+  const leafMat = new THREE.MeshStandardMaterial({ color: '#201b16', roughness: .68, metalness: .35 });
   const gatesAnim: GateAnim[] = [];
   gateOnRing.forEach((g, gi) => {
     // Edge direction at the gate: use the nearest ring edge's direction.
@@ -254,10 +261,22 @@ export function buildCentralPark(data: CityData, proj: LocalProjection): THREE.G
     poolA = { c: [cx, cz], r: Math.max(4.1, ...poolRing.map((p) => Math.hypot(p[0] - cx, p[1] - cz))) };
     b.setColor(RIM);
     prism(b, cx, cz, 4.1, 0, 0.34, 28);
+    // Blue tile band on the rim's top edge (tiled pool coping).
+    b.setColor(TILE_BLUE);
+    prism(b, cx, cz, 4.1, 0.34, 0.38, 28);
     b.setColor(POOL_DARK);
-    prism(b, cx, cz, 3.35, 0.34, 0.4, 28);
+    prism(b, cx, cz, 3.35, 0.38, 0.42, 28);
     b.setColor(POOL_DISC);
     prism(b, cx, cz, 1.75, 0, 0.62, 24);
+    // Animated water surface over the dark pool floor, glinting like the
+    // city water (shared patch; uTime already drives it).
+    const waterMat = new THREE.MeshStandardMaterial({ color: '#3d8ab5', roughness: 0.12, metalness: 0.05 });
+    patchWaterGlint(waterMat);
+    const waterDisc = new THREE.Mesh(new THREE.CircleGeometry(3.32, 28).rotateX(-Math.PI / 2), waterMat);
+    waterDisc.position.set(cx, 0.425, cz);
+    waterDisc.receiveShadow = true;
+    waterDisc.name = 'park-pool-water';
+    group.add(waterDisc);
   }
 
   // ---------- Obelisk on its stepped platform ----------
@@ -328,9 +347,9 @@ export function buildCentralPark(data: CityData, proj: LocalProjection): THREE.G
     box(b, cx, 1.85, cz, 0.58, 1.7, 0.58); // tall pedestal above the base block
     b.setColor(PLAQUE);
     box(b, cx, 2.0, cz + 0.31, 0.44, 0.6, 0.04); // white plaque, front
-    b.setColor(BRONZE);
-    box(b, cx, 2.85, cz, 0.72, 0.32, 0.42); // shoulders
-    prism(b, cx, cz, 0.27, 3.0, 3.55, 10); // head
+    bb.setColor(BRONZE);
+    box(bb, cx, 2.85, cz, 0.72, 0.32, 0.42); // shoulders
+    prism(bb, cx, cz, 0.27, 3.0, 3.55, 10); // head
     b.setColor(GARLAND);
     prism(b, cx, cz, 0.34, 2.68, 2.8, 10); // marigold garland ring
   }
@@ -520,11 +539,18 @@ export function buildCentralPark(data: CityData, proj: LocalProjection): THREE.G
   }
 
   const staticGeo = b.build();
-  const staticMesh = new THREE.Mesh(staticGeo, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  const staticMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  patchParkStone(staticMat); // stone/plaster grain, ground grime, rain streaks
+  const staticMesh = new THREE.Mesh(staticGeo, staticMat);
   staticMesh.castShadow = true;
   staticMesh.receiveShadow = true;
   staticMesh.name = 'park-static';
   group.add(staticMesh);
+  // The bust gets polished bronze: a touch of metalness so the sun catches it.
+  const bustMesh = new THREE.Mesh(bb.build(), new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.3, roughness: 0.42 }));
+  bustMesh.castShadow = true;
+  bustMesh.name = 'park-bust';
+  group.add(bustMesh);
   group.userData.gates = gatesAnim;
   // Phase 4 dressing: benches, lamps, flower beds, signs, bike stands and
   // gate bunting (parkDetails.ts). Visual only; no colliders registered.

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { type BuildingUniforms, createBuildingMaterial } from './buildings';
 import { patchKerbStripes, patchRoadWear } from './roads';
-import { patchCrownSway, patchGroundTone, patchWaterGlint } from './visualPatches';
+import { patchCrownSway, patchGroundTone, patchParkStone, patchWaterGlint } from './visualPatches';
 
 /**
  * Plain-data description of the meshes built in the worker. Typed arrays are transferred,
@@ -119,6 +119,7 @@ function createMaterial(d: MaterialDesc, shared: { buildings?: BuildingUniforms 
   if (d.userData.roadWear) patchRoadWear(m);
   // Visual patches (visualPatches.ts) — same treatment.
   if (d.userData.groundTone) patchGroundTone(m);
+  if (d.userData.parkStone) patchParkStone(m);
   if (d.userData.waterGlint) patchWaterGlint(m);
   if (d.userData.crownSway) patchCrownSway(m, d.userData.crownSwayBase ?? 2.2, d.userData.crownSwaySpan ?? 3.5, d.userData.crownSwayAmp ?? 0.07);
   // Exact and prototype buildings share one set of uniforms (night, selection…).

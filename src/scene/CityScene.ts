@@ -131,6 +131,8 @@ export class CityScene {
   private details: THREE.Object3D[] = [];
   private buildingUniforms: { uNight: { value: number }; uSourceView: { value: number }; uSelected: { value: number }; uLit: { value: number } } | null = null;
   private lampPools: THREE.Group | null = null;
+  /** Ground light pools for Central Park's own lamps (parkDetails), driven with the street pools. */
+  private parkLampPools: THREE.Group[] = [];
   /** Share of peak traffic shown; stepped down/up with FPS like the pixel ratio. */
   private trafficScale = 1;
   /** Last applied detail-visibility state per detail list (two distance tiers). */
@@ -772,6 +774,11 @@ export class CityScene {
       this.lampPools.visible = s.night > 0.3;
       (this.lampPools.userData.material as THREE.ShaderMaterial).uniforms.uIntensity.value = THREE.MathUtils.smoothstep(s.night, 0.3, 0.8) * (this.colorMode === 'real' ? 0.75 : 0.45);
     }
+    this.parkLampPools = this.parkLampPools.filter((p) => this.inScene(p));
+    for (const p of this.parkLampPools) {
+      p.visible = s.night > 0.3;
+      (p.userData.material as THREE.ShaderMaterial).uniforms.uIntensity.value = THREE.MathUtils.smoothstep(s.night, 0.3, 0.8) * (this.colorMode === 'real' ? 0.75 : 0.45);
+    }
     if (this.buildingUniforms) this.buildingUniforms.uLit.value = litShare(localHour);
     this.traffic?.setHour(localHour);
     this.traffic?.setNight(s.night);
@@ -1086,6 +1093,10 @@ export class CityScene {
     if(parkGroup&&this.proj){
       this.parkCollisions.register(parkGroup,centralParkColliders(data,this.proj),centralParkGateBands(data,this.proj));
       this.parkGateWatch.push({group:parkGroup,sig:''});
+      // Warm pools under the park's own lamps so its paths glow at dusk
+      // like the streets do (bulbs sit at instance origin, hence height 0).
+      const parkBulbs=parkGroup.getObjectByName('detail-park-lamp-bulbs') as THREE.InstancedMesh|undefined;
+      if(parkBulbs){const pools=createLampPools(parkBulbs,0,0.55);parkGroup.add(pools);this.parkLampPools.push(pools);}
     }
     this.syncParkColliders();
   }

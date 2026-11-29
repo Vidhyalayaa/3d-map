@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Rail, Road, RoadClass } from '../data/types';
 import type { LocalProjection } from '../geo/projection';
 import { MeshBuilder, ribbon, sampleAlong, type XZ } from './geometry';
+import { lin3 } from './visualPatches';
 
 export interface RoadPath {
   road: Road;
@@ -132,6 +133,7 @@ export function patchRoadWear(mat: THREE.Material) {
         `#include <color_fragment>
         {
           vec2 rp = vRoadWPos.xz;
+          vec3 baseCol = diffuseColor.rgb;
           // Large tonal drift so no two stretches of road match.
           diffuseColor.rgb *= 0.90 + 0.16 * roadFbm(rp * 0.06);
           // Darker repaired patches.
@@ -150,6 +152,19 @@ export function patchRoadWear(mat: THREE.Material) {
           // Faint polished wheel tracks where tyres run, either side of centre.
           float track = smoothstep(0.22, 0.38, abs(vRoadLat)) * (1.0 - smoothstep(0.52, 0.68, abs(vRoadLat)));
           diffuseColor.rgb *= 1.0 - 0.06 * track;
+          // Footpaths (path class colour, ±6% per-road tint included in the
+          // band): stone pavers with joints, per-paver tone and a
+          // foot-polished worn centre line.
+          float pathMask = 1.0 - smoothstep(0.055, 0.10, distance(baseCol, ${lin3(ROAD_COLORS.path)}));
+          if (pathMask > 0.001) {
+            vec2 pc = rp / 0.42;
+            vec2 pf = fract(pc);
+            float joint = smoothstep(0.0, 0.07, min(min(pf.x, 1.0 - pf.x), min(pf.y, 1.0 - pf.y)));
+            float paverTone = 0.9 + 0.18 * roadHash(floor(pc));
+            diffuseColor.rgb *= mix(1.0, mix(0.76, paverTone, joint), pathMask);
+            float wornCentre = 1.0 - smoothstep(0.15, 0.5, abs(vRoadLat));
+            diffuseColor.rgb *= 1.0 - 0.09 * wornCentre * pathMask;
+          }
         }`,
       );
   };
