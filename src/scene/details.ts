@@ -299,7 +299,18 @@ export class DetailCollector {
       new THREE.BoxGeometry(0.07, 0.4, 0.07).translate(0.55, 0.2, 0.38),
     ])!;
     add('detail-solar-heaters', heater, new THREE.MeshStandardMaterial({ color: '#2c3e50', metalness: 0.35, roughness: 0.4 }), this.solarHeaters);
-    add('detail-ac-units', box.clone(), new THREE.MeshLambertMaterial({ color: '#d9d9d3' }), this.acBoxes);
+    // AC units sit flat against the wall: the back (-z) and bottom (-y) faces are
+    // never seen, so drop them (8 tris instead of 12). BoxGeometry non-indexed face
+    // order is +x, -x, +y, -y, +z, -z (6 verts each).
+    const acBox = (() => {
+      const full = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0).toNonIndexed();
+      const keep = (a: Float32Array) => new Float32Array([...a.slice(0, 18 * 3), ...a.slice(24 * 3, 30 * 3)]);
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(keep(full.getAttribute('position').array as Float32Array), 3));
+      g.setAttribute('normal', new THREE.BufferAttribute(keep(full.getAttribute('normal').array as Float32Array), 3));
+      return g;
+    })();
+    add('detail-ac-units', acBox, new THREE.MeshLambertMaterial({ color: '#d9d9d3' }), this.acBoxes);
     add('detail-solar-panels', box.clone(), new THREE.MeshStandardMaterial({ color: '#16283f', metalness: 0.4, roughness: 0.35 }), this.panels);
     // Satellite dish: shallow spherical cap opening upwards, tilted by the instance matrix.
     const dish = new THREE.SphereGeometry(0.45, 8, 4, 0, Math.PI * 2, 0, 1.0).rotateX(Math.PI * 0.85);

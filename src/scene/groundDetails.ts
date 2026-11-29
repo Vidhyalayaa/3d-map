@@ -317,7 +317,9 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
     group.add(inst);
   };
 
-  const bush = new THREE.IcosahedronGeometry(0.55, 0);
+  // Octahedron (8 tris) instead of icosahedron (20): at shrub size the squashed
+  // diamond reads the same and saves 12 tris per bush.
+  const bush = new THREE.OctahedronGeometry(0.55, 0);
   add('detail-bushes', bush, new THREE.MeshLambertMaterial({ flatShading: true }), bushes, bushColors);
   const wallBox = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
   add('detail-walls', wallBox, new THREE.MeshLambertMaterial(), walls, wallColors);

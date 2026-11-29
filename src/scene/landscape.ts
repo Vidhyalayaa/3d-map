@@ -6,6 +6,7 @@ import { flatPolygon, merge, MeshBuilder, ribbon, sampleAlong, type XZ } from '.
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildGroundDetails } from './groundDetails';
 import { buildLandmarkDetails } from './landmarkDetails';
+import { minAreaRect } from './roofs';
 import type { RoadPath } from './roads';
 import type { SpatialGrid } from './spatial';
 
@@ -16,6 +17,7 @@ const AREA_COLORS: Record<AreaFeature['kind'], string> = {
   forest: '#6aa752',
   plaza: '#e2d8c2',
   parking: '#b9b4aa',
+  field: '#a8bf74',
 };
 /** Dry-season Terai earth: grey-brown tan (satellite), a touch darker/greyer than beach sand. */
 export const GROUND_COLOR = '#ded0ac';
@@ -58,11 +60,39 @@ export function buildLandscape(
   const waters: THREE.BufferGeometry[] = [];
   const parkRings: XZ[][] = [];
   const grassRings: XZ[][] = [];
+  // Earthen bunds outlining real farmland polygons (paddy field edges), capped by segments.
+  const bunds = new MeshBuilder().setColor('#c9b088');
+  let bundSegments = 0;
+  const MAX_BUND_SEGMENTS = 6000;
   for (const a of data.areas) {
     const rings = a.polygon.map((r) => r.map((p) => proj.project(p)));
     const g = flatPolygon(rings, 0, AREA_COLORS[a.kind]);
     if (!g) continue;
     (a.kind === 'water' ? waters : greens).push(g);
+    // Cricket pitch: a worn dirt strip down the middle of a real leisure=pitch polygon.
+    if (a.sub === 'pitch' && rings[0].length >= 3) {
+      const rect = minAreaRect(rings[0]);
+      const hl = Math.min(rect.long * 0.3, 11);
+      const hw = 1.5;
+      const [ax, az] = rect.axis;
+      const nx = -az, nz = ax;
+      const [cx, cz] = rect.centre;
+      const strip: XZ[] = [
+        [cx - ax * hl - nx * hw, cz - az * hl - nz * hw],
+        [cx + ax * hl - nx * hw, cz + az * hl - nz * hw],
+        [cx + ax * hl + nx * hw, cz + az * hl + nz * hw],
+        [cx - ax * hl + nx * hw, cz - az * hl + nz * hw],
+      ];
+      const sg = flatPolygon([strip], 0.04, '#c8a878');
+      if (sg) greens.push(sg);
+    }
+    if (a.kind === 'field' && bundSegments < MAX_BUND_SEGMENTS) {
+      for (const ring of rings) {
+        if (ring.length < 3 || bundSegments >= MAX_BUND_SEGMENTS) continue;
+        bundSegments += ring.length;
+        ribbon(bunds, [...ring, ring[0]], ring.map(() => 0.02).concat(0.02), 0.5);
+      }
+    }
     // Central Park (Bhimdatta) is planted by hand from measured rows, so the
     // generic park scatter must not add random trees on its lawns.
     if ((a.kind === 'park' || a.kind === 'forest') && a.id !== 'overture/lu/b915fbee-7831-3a06-beff-1e16250c089d') parkRings.push(rings[0]);
@@ -77,6 +107,7 @@ export function buildLandscape(
     ribbon(sb, pts, pts.map(() => 0), w.width * 1.7);
   }
   if (!sb.empty) greens.push(sb.build());
+  if (!bunds.empty) greens.push(bunds.build());
   const wb = new MeshBuilder().setColor(AREA_COLORS.water);
   for (const w of data.waterways) {
     const pts = w.line.map((p) => proj.project(p));
@@ -262,25 +293,36 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
   if (!spots.length) return null;
   const g = new THREE.Group();
   g.name = 'trees';
-  const crown = new THREE.IcosahedronGeometry(1.9, 0).translate(0, 4.2, 0);
+  const crown = crownGeometry();
   // Open-ended trunk: caps sit underground / inside the crown, so they are pure cost.
-  const trunk = new THREE.CylinderGeometry(0.18, 0.25, 2.8, 5, 1, true).translate(0, 1.4, 0);
+  // 4 radial segments are plenty at trunk thickness and save 2 tris per tree.
+  const trunk = new THREE.CylinderGeometry(0.18, 0.25, 2.8, 4, 1, true).translate(0, 1.4, 0);
   const trunks = new THREE.InstancedMesh(trunk, new THREE.MeshLambertMaterial({ color: '#7a5a3c' }), spots.length);
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
+  const tilt = new THREE.Quaternion();
   const s = new THREE.Vector3();
   const p = new THREE.Vector3();
-  const greens = ['#4f9d3a', '#5cae45', '#69b84d', '#3f8a35', '#78c25a'].map((c) => new THREE.Color(c));
-  const mangoGreens = ['#2f7a33', '#357f3a', '#2a6e30', '#3d8a42'].map((c) => new THREE.Color(c));
+  // Terai canopy range: deep shade green through to dry-season yellow-green, so a
+  // street of trees never reads as one flat colour. Mango stays darker and denser.
+  const greens = ['#4f9d3a', '#5cae45', '#69b84d', '#3f8a35', '#78c25a', '#8fbf4d', '#a8c256', '#2e7d32', '#558b2f'].map((c) => new THREE.Color(c));
+  const mangoGreens = ['#2f7a33', '#357f3a', '#2a6e30', '#3d8a42', '#27632b'].map((c) => new THREE.Color(c));
   // Split deterministically: ~35% of non-slim trees get the mango crown. Both crown
-  // shapes now share one icosahedron geometry (mango just scales wider/flatter), so
-  // plain and mango crowns live in ONE InstancedMesh — one draw call for all crowns.
+  // shapes share one multi-lobe geometry (mango just scales wider/flatter), so plain
+  // and mango crowns live in ONE InstancedMesh — one draw call for all crowns.
   const isMango = spots.map(([, , , slim]) => !slim && r() < 0.35);
-  const crowns = new THREE.InstancedMesh(crown, new THREE.MeshLambertMaterial({ flatShading: true }), Math.max(1, spots.length));
+  // Vertex colours carry the crown's own shading (dark underside, lit top); the
+  // instance colour carries the green tone. The two multiply in the shader.
+  const crowns = new THREE.InstancedMesh(crown, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), Math.max(1, spots.length));
   // One shared transform per tree so trunk and crown stay aligned; mango crowns only
-  // widen/squash horizontally, keeping the same height scale as their trunk.
+  // widen/squash horizontally, keeping the same height scale as their trunk. A slight
+  // per-tree lean and non-uniform crown scale keep silhouettes from reading as balls.
   spots.forEach(([x, z, k, slim], i) => {
     q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), r() * Math.PI * 2);
+    // Lean up to ~3° around a random horizontal axis (old Terai trees rarely grow plumb).
+    const leanAxis = r() * Math.PI * 2;
+    tilt.setFromAxisAngle(new THREE.Vector3(Math.sin(leanAxis), 0, Math.cos(leanAxis)), (r() - 0.5) * 0.1);
+    q.multiply(tilt);
     const kx = slim ? k * 0.55 : k;
     const ky = k * (0.9 + r() * 0.3);
     p.set(x, 0, z);
@@ -291,12 +333,15 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
       // The old mango crown was a radius-2.1 sphere centred at y 4.0 vs the plain
       // icosahedron at 1.9 / y 4.2; fold the radius ratio into the scale and nudge
       // the centre down so the silhouette stays where it was.
-      s.set(k * 1.25 * (2.1 / 1.9), ky * 0.8, k * 1.25 * (2.1 / 1.9));
+      s.set(k * 1.25 * (2.1 / 1.9), ky * 0.8, k * 1.25 * (2.1 / 1.9) * (0.88 + r() * 0.24));
       p.set(x, -0.2 * ky * 0.8, z);
       m.compose(p, q, s);
       crowns.setMatrixAt(i, m);
       crowns.setColorAt(i, mangoGreens[Math.floor(r() * mangoGreens.length)]);
     } else {
+      // Crown slightly wider/narrower across one axis so no two trees match.
+      s.set(kx, ky, kx * (0.86 + r() * 0.28));
+      m.compose(p, q, s);
       crowns.setMatrixAt(i, m);
       crowns.setColorAt(i, greens[Math.floor(r() * greens.length)]);
     }
@@ -308,4 +353,38 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
   crowns.receiveShadow = true;
   g.add(trunks, crowns);
   return g;
+}
+
+/**
+ * Multi-lobe crown: a displaced icosahedron (20 tris) plus two small octahedron
+ * side lobes (8 tris each) — 36 tris total, so canopies read as clustered foliage
+ * instead of perfect balls. Vertex colours bake in self-shadowing: dark at the
+ * underside, sunlit at the top. The realistic view swaps in its own finer crown.
+ */
+function crownGeometry(): THREE.BufferGeometry {
+  const v = new THREE.Vector3();
+  const lobe = (geo: THREE.BufferGeometry, cx: number, cy: number, cz: number, squash: number, phase: number) => {
+    const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+    const colors = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i);
+      // Gentle lumpiness so the silhouette is irregular, deterministic per lobe.
+      const k = 1 + 0.13 * Math.sin(v.x * 2.9 + phase) * Math.sin(v.y * 3.4 - phase) * Math.sin(v.z * 3.1 + phase * 2);
+      v.multiplyScalar(k);
+      v.y *= squash;
+      v.x += cx; v.y += cy; v.z += cz;
+      pos.setXYZ(i, v.x, v.y, v.z);
+      const shade = THREE.MathUtils.clamp(0.5 + (v.y - 2.4) / 3.4, 0.48, 1.08);
+      colors.set([shade, shade, shade], i * 3);
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.deleteAttribute('uv');
+    geo.computeVertexNormals();
+    return geo;
+  };
+  return mergeGeometries([
+    lobe(new THREE.IcosahedronGeometry(1.9, 0), 0, 4.2, 0, 1, 0),
+    lobe(new THREE.OctahedronGeometry(1.05, 0), 1.05, 3.75, 0.35, 0.8, 1.7),
+    lobe(new THREE.OctahedronGeometry(0.95, 0), -0.95, 3.95, -0.55, 0.8, 3.4),
+  ])!;
 }

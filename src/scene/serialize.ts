@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { type BuildingUniforms, createBuildingMaterial } from './buildings';
+import { patchKerbStripes, patchRoadWear } from './roads';
 
 /**
  * Plain-data description of the meshes built in the worker. Typed arrays are transferred,
@@ -111,6 +112,10 @@ function createMaterial(d: MaterialDesc, shared: { buildings?: BuildingUniforms 
   m.setValues(d.params as THREE.MaterialParameters);
   (m as THREE.MeshLambertMaterial).color?.setRGB(d.color[0], d.color[1], d.color[2]);
   Object.assign(m.userData, d.userData);
+  // Black/white kerb striping shader (roads.ts) — re-applied after the worker boundary.
+  if (d.userData.kerbStripes) patchKerbStripes(m);
+  // Road wear shader (roads.ts) — same treatment.
+  if (d.userData.roadWear) patchRoadWear(m);
   // Exact and prototype buildings share one set of uniforms (night, selection…).
   if (d.kind === 'buildings') shared.buildings = m.userData.uniforms;
   return m;

@@ -55,7 +55,7 @@ const POI_CLASSES = new Set([
   'park','restaurant','cafe','fast_food','bus','bus_stop','bus_station','station','railway',
   'town','village','hamlet','neighbourhood','suburb','quarter','shop','supermarket','mall',
   'police','fire_station','post','post_office','library','sports_centre','clinic','doctor',
-  'lodging','hotel','guest_house','fuel','place','transportation',
+  'lodging','hotel','guest_house','fuel','charging_station','place','transportation',
 ]);
 
 export function ofmPlaceName(p: Record<string, unknown>): string | undefined {

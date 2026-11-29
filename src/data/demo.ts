@@ -126,10 +126,33 @@ export function generateDemoCity(bbox: BBox, seed = 7): CityData {
     buildings,
     roads,
     rails: [{ id: 'demo/rail/0', line: metro.map(([x, z]) => ll(x, z)), kind: 'light_rail', layer: 2, bridge: true, tunnel: false }],
-    areas: [],
+    areas: [
+      {
+        id: 'demo/pitch',
+        polygon: [[ll(W * 0.18, D * 0.18), ll(W * 0.18 + 70, D * 0.18), ll(W * 0.18 + 70, D * 0.18 + 45), ll(W * 0.18, D * 0.18 + 45)]],
+        kind: 'grass',
+        sub: 'pitch',
+      },
+      {
+        id: 'demo/field',
+        polygon: [[ll(x0 + 20, z1 - 120), ll(x0 + 180, z1 - 120), ll(x0 + 180, z1 - 20), ll(x0 + 20, z1 - 20)]],
+        kind: 'field',
+      },
+    ],
     waterways: [{ id: 'demo/river', line: river.map(([x, z]) => ll(x, z)), width: riverWidth }],
     trees,
-    pois: [{ id: 'demo/poi', pos: ll(W * 0.3, -D * 0.3), name: 'Phuc Khanh Temple', kind: 'place_of_worship' }],
+    pois: [
+      { id: 'demo/poi', pos: ll(W * 0.3, -D * 0.3), name: 'Phuc Khanh Temple', kind: 'place_of_worship' },
+      { id: 'demo/fuel/0', pos: ll(-W * 0.2, 18), name: 'Demo Petrol Pump', kind: 'fuel' },
+      { id: 'demo/fuel/1', pos: ll(W * 0.25, -18), name: 'Demo Fuel Station', kind: 'fuel' },
+      { id: 'demo/ev/0', pos: ll(-W * 0.05, 16), name: 'Demo EV Charging', kind: 'charging_station' },
+      { id: 'demo/ev/1', pos: ll(W * 0.35, 16), name: 'Demo Fast Charging', kind: 'charging_station' },
+      { id: 'demo/school/0', pos: ll(-W * 0.3, -D * 0.25), name: 'Demo Secondary School', kind: 'school' },
+      { id: 'demo/school/1', pos: ll(W * 0.1, D * 0.3), name: 'Demo Primary School', kind: 'school' },
+      { id: 'demo/school/2', pos: ll(W * 0.4, -D * 0.35), name: 'Demo College', kind: 'college' },
+      { id: 'demo/bus/0', pos: ll(W * 0.05, 28), name: 'Demo Bus Park', kind: 'bus_station' },
+      { id: 'demo/market/0', pos: ll(-W * 0.15, -25), name: 'Demo Vegetable Market', kind: 'marketplace' },
+    ],
     source: 'Demo (offline)',
   };
 }

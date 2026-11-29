@@ -7,6 +7,7 @@ import { buildBuildings } from './buildings';
 import { buildLandscape } from './landscape';
 import { sampleAlong } from './geometry';
 import { buildPowerDetails } from './powerDetails';
+import { buildPoiDetails, type PoiSpot } from './poiDetails';
 import { buildRoads, type RailPath, type RoadPath } from './roads';
 import { buildStreetDetails, type VendorSpot } from './streetDetails';
 
@@ -29,6 +30,7 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
   group.add(roads.group);
   const roadDist = roadDistanceField(roads.paths);
   group.add(buildStreetDetails(roads.paths, vendorAnchors(data, proj, roadDist)));
+  group.add(buildPoiDetails(poiSpots(data, proj)));
   group.add(buildPowerDetails(roads.paths));
   onProgress(0.3, 'Buildings');
   const b = buildBuildings(data.buildings, proj, {
@@ -42,6 +44,21 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
   const land = buildLandscape(data, proj, roads.paths, b.footprints, roads.lampSpots);
   group.add(land.group);
   return { group, paths: roads.paths, railPaths: roads.railPaths, buildings: b.count, trees: land.treeCount, buildingIds: b.ids };
+}
+
+/** POI kinds (OSM amenity / OpenFreeMap class) that anchor street-level detail in poiDetails. */
+const POI_DETAIL_KINDS = new Set(['fuel', 'charging_station', 'school', 'college', 'university', 'kindergarten', 'bus_station', 'station', 'marketplace']);
+
+/** Projected POI anchors for poiDetails: real POIs only, deterministic yaw per POI id. */
+function poiSpots(data: CityData, proj: LocalProjection): PoiSpot[] {
+  const spots: PoiSpot[] = [];
+  for (const poi of data.pois) {
+    if (!POI_DETAIL_KINDS.has(poi.kind)) continue;
+    const [x, z] = proj.project(poi.pos);
+    const seed = hashString(poi.id);
+    spots.push({ x, z, yaw: rng(seed ^ 0x9e37)() * Math.PI * 2, seed, kind: poi.kind });
+  }
+  return spots;
 }
 
 /** Building kinds that count as real retail frontages for vendor carts. */

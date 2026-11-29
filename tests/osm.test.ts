@@ -73,4 +73,24 @@ describe('parseOverpass', () => {
     expect(data.rails[0]).toMatchObject({ kind: 'light_rail', bridge: true, layer: 2 });
     expect(data.pois[0].name).toBe('Chùa Phúc Khánh');
   });
+
+  it('fetches service POIs, fields, pitches and the airstrip', () => {
+    const d = parseOverpass(bbox, {
+      elements: [
+        { type: 'node', id: 11, lat: 21.002, lon: 105.802, tags: { amenity: 'fuel', name: 'Bipin Petrol Pump' } },
+        { type: 'node', id: 12, lat: 21.003, lon: 105.803, tags: { public_transport: 'station', name: 'Mahendranagar Bus Park' } },
+        { type: 'way', id: 13, tags: { amenity: 'school', name: 'Sunrise School' }, geometry: sq(105.804, 21.004) },
+        { type: 'way', id: 14, tags: { landuse: 'farmland' }, geometry: sq(105.805, 21.005, 0.001) },
+        { type: 'way', id: 15, tags: { leisure: 'pitch' }, geometry: sq(105.806, 21.006, 0.001) },
+        { type: 'way', id: 16, tags: { aeroway: 'runway', width: '30' }, geometry: [{ lat: 21.001, lon: 105.801 }, { lat: 21.009, lon: 105.801 }] },
+        { type: 'way', id: 17, tags: { landuse: 'aquaculture' }, geometry: sq(105.807, 21.007, 0.001) },
+      ],
+    });
+    expect(d.pois.map((p) => p.kind)).toEqual(['fuel', 'bus_station', 'school']);
+    expect(d.areas.find((a) => a.kind === 'field')).toBeTruthy();
+    expect(d.areas.find((a) => a.sub === 'pitch')?.kind).toBe('grass');
+    expect(d.areas.filter((a) => a.kind === 'water')).toHaveLength(1);
+    expect(d.roads).toHaveLength(1);
+    expect(d.roads[0]).toMatchObject({ cls: 'path', width: 30, surface: 'dirt' });
+  });
 });

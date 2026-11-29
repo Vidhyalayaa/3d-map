@@ -187,10 +187,12 @@ export async function loadOvertureContext(bbox: BBox, signal?: AbortSignal): Pro
           sub === 'park' || cls === 'recreation_ground' || cls === 'garden' ? 'park'
           : cls === 'grass' || cls === 'pitch' || cls === 'playground' || sub === 'cemetery' ? 'grass'
           : cls === 'parking' ? 'parking'
+          : cls === 'farmland' || cls === 'orchard' || cls === 'vineyard' || sub === 'agriculture' ? 'field'
           : null;
         if (!kind) return;
+        const areaSub = cls === 'pitch' ? 'pitch' : undefined;
         for (const polygon of polygons(f, x, y, 13))
-          if (polygon[0].some((q) => inBox(bbox, q))) out.areas.push({ id: `overture/lu/${p['id']}`, polygon, kind });
+          if (polygon[0].some((q) => inBox(bbox, q))) out.areas.push({ id: `overture/lu/${p['id']}`, polygon, kind, sub: areaSub });
       });
       each('land', (f, p) => {
         const sub = String(p['subtype'] ?? '');

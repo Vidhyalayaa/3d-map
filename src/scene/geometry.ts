@@ -31,6 +31,11 @@ export class MeshBuilder {
   }
 
   tri(a: THREE.Vector3Like, b: THREE.Vector3Like, c: THREE.Vector3Like) {
+    this.triS(a, b, c, this.seed, this.seed, this.seed);
+  }
+
+  /** Triangle with a per-vertex seed (aSeed), e.g. distance along a kerb for shader striping. */
+  triS(a: THREE.Vector3Like, b: THREE.Vector3Like, c: THREE.Vector3Like, sa: number, sb: number, sc: number) {
     const ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z;
     const vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
     let nx = uy * vz - uz * vy;
@@ -38,11 +43,14 @@ export class MeshBuilder {
     let nz = ux * vy - uy * vx;
     const l = Math.hypot(nx, ny, nz) || 1;
     nx /= l; ny /= l; nz /= l;
-    for (const p of [a, b, c]) {
+    const pts = [a, b, c];
+    const ss = [sa, sb, sc];
+    for (let i = 0; i < 3; i++) {
+      const p = pts[i];
       this.positions.push(p.x, p.y, p.z);
       this.normals.push(nx, ny, nz);
       this.colors.push(this.color.r, this.color.g, this.color.b);
-      this.seeds.push(this.seed);
+      this.seeds.push(ss[i]);
       this.bids.push(this.bid);
     }
   }
@@ -77,6 +85,12 @@ export class MeshBuilder {
     this.tri(a, c, d);
   }
 
+  /** Quad with per-vertex seeds (see triS). */
+  quadS(a: THREE.Vector3Like, b: THREE.Vector3Like, c: THREE.Vector3Like, d: THREE.Vector3Like, sa: number, sb: number, sc: number, sd: number) {
+    this.triS(a, b, c, sa, sb, sc);
+    this.triS(a, c, d, sa, sc, sd);
+  }
+
   get empty() {
     return this.positions.length === 0;
   }
@@ -104,7 +118,7 @@ export function ribbon(
   pts: XZ[],
   heights: number[],
   width: number,
-  opts: { offset?: number; skirt?: number } = {},
+  opts: { offset?: number; skirt?: number; seeds?: number[] } = {},
 ) {
   if (pts.length < 2) return;
   const half = width / 2;
@@ -122,6 +136,19 @@ export function ribbon(
   }
   for (let i = 0; i < pts.length - 1; i++) {
     // The miter normal points to the right of travel, so left→right→right'→left' faces up.
+    const sa = opts.seeds?.[i];
+    const sb = opts.seeds?.[i + 1];
+    if (sa != null && sb != null) {
+      mb.quadS(left[i], right[i], right[i + 1], left[i + 1], sa, sa, sb, sb);
+      if (opts.skirt) {
+        const s = opts.skirt;
+        const lb = (p: THREE.Vector3Like) => v(p.x, p.y - s, p.z);
+        mb.quadS(left[i], left[i + 1], lb(left[i + 1]), lb(left[i]), sa, sb, sb, sa);
+        mb.quadS(right[i], lb(right[i]), lb(right[i + 1]), right[i + 1], sa, sa, sb, sb);
+        mb.quadS(lb(left[i]), lb(left[i + 1]), lb(right[i + 1]), lb(right[i]), sa, sb, sb, sa);
+      }
+      continue;
+    }
     mb.quad(left[i], right[i], right[i + 1], left[i + 1]);
     if (opts.skirt) {
       const s = opts.skirt;

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { RegionProfile } from '../regions';
-import { MovingObstacleIndex, shouldYieldToPlayer, type TrafficPlayer } from './movingObstacles';
+import { MovingObstacleIndex, shouldYieldToPlayerAt, type TrafficPlayer } from './movingObstacles';
 import { vehiclePathOffset } from './trafficSide';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { rng } from '../data/rand';
@@ -33,6 +33,8 @@ interface Vehicle {
   /** 0–1, eased towards `shown` so the few that do change in place fade instead of pop. */
   fade: number;
   color: THREE.Color;
+  /** Beyond ~160 m from the focus last frame: integrated at half rate (2×dt). */
+  far?: boolean;
 }
 
 interface Walker {
@@ -43,7 +45,15 @@ interface Walker {
   speed: number;
   threshold: number;
   color: THREE.Color;
+  /** Skin-tone variant (index into WALKER_SKINS). */
+  skin: number;
+  /** Height scale (0.92–1.08) and build/width scale (0.9–1.12). */
+  hScale: number;
+  wScale: number;
 }
+
+/** Skin tones across the local range; walkers are split across one mesh per tone. */
+const WALKER_SKINS = ['#b07a52', '#8a5a3b'];
 
 /** Length (m) of each kind, for headlights and spacing. */
 const LENGTH: Record<VehicleKind, number> = { moto: 1.9, car: 4.3, bus: 11, truck: 7.5, bicycle: 1.7, tempu: 2.5 };
@@ -60,7 +70,15 @@ function box(w: number, h: number, l: number, y0: number, z = 0, shade = 1): THR
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.BufferAttribute(keep(pos), 3));
   out.setAttribute('normal', new THREE.BufferAttribute(keep(nor), 3));
-  out.setAttribute('color', new THREE.BufferAttribute(new Float32Array((out.getAttribute('position').count) * 3).fill(shade), 3));
+  // Road dust: vertices near the base are darkened so bodies look used, not showroom-new.
+  const kept = out.getAttribute('position');
+  const col = new Float32Array(kept.count * 3);
+  for (let i = 0; i < kept.count; i++) {
+    const t = Math.min(1, Math.max(0, (kept.getY(i) - y0) / Math.max(h * 0.6, 0.01)));
+    const s = shade * (0.8 + 0.2 * t);
+    col.set([s, s, s], i * 3);
+  }
+  out.setAttribute('color', new THREE.BufferAttribute(col, 3));
   out.setAttribute('tint', new THREE.BufferAttribute(new Float32Array(out.getAttribute('position').count).fill(1), 1));
   return out;
 }
@@ -102,7 +120,7 @@ export function applyTint(mat: THREE.Material) {
   return mat;
 }
 
-const GLASS = '#1a2029', TYRE = '#1c1c1f', SKIN = '#c99a7a', HELMET = '#e6e6e6';
+const GLASS = '#10141c', TYRE = '#131315', SKIN = '#c99a7a', HELMET = '#e6e6e6';
 
 /** Low-poly models, one per kind; the instance colour tints the shade 1 parts. */
 export function vehicleGeometry(kind: VehicleKind): THREE.BufferGeometry {
@@ -128,7 +146,9 @@ export function vehicleGeometry(kind: VehicleKind): THREE.BufferGeometry {
         fixed(1.9, 0.6, 3.32, 0.0, 0, TYRE),
       ])!;
     case 'bus':
-      return mergeGeometries([box(2.5, 1.3, 11, 0.35), fixed(2.52, 1.0, 10.4, 1.65, 0.1, GLASS), box(2.5, 0.4, 11, 2.65)])!;
+      // Two-tone like Nepal's local buses: painted lower body, dark window band,
+      // pale roof that stays pale whatever the livery colour is.
+      return mergeGeometries([box(2.5, 1.3, 11, 0.35), fixed(2.52, 1.0, 10.4, 1.65, 0.1, GLASS), fixed(2.5, 0.4, 11, 2.65, 0, '#e9e7e0')])!;
     case 'truck':
       return mergeGeometries([box(2.3, 1.2, 2.1, 0.5, 2.65), fixed(2.32, 0.7, 1.9, 1.7, 2.7, GLASS), fixed(2.4, 2.6, 5.2, 0.55, -1.2, '#d9d8d2'), fixed(2.5, 0.75, 7.0, 0.0, 0.4, TYRE)])!;
     case 'tempu':
@@ -153,17 +173,41 @@ export function vehicleGeometry(kind: VehicleKind): THREE.BufferGeometry {
 }
 
 const PALETTE: Record<VehicleKind, string[]> = {
-  moto: ['#e9e9e9', '#1f2024', '#c0392b', '#2e86de', '#8e44ad', '#d35400', '#7f8c8d', '#e84393'],
-  bicycle: ['#2d3436', '#0984e3', '#00b894', '#fdcb6e', '#d63031'],
-  car: ['#f2f2f2', '#2b2d33', '#bdc3c7', '#c0392b', '#2e86de', '#7f8c8d', '#ffffff', '#1e3799'],
-  bus: ['#27ae60', '#2e86de', '#16a085', '#e67e22'],
-  truck: ['#f0f0f0', '#2980b9', '#c0392b', '#f39c12'],
-  tempu: ['#1f9d55', '#f5c542', '#2e86de', '#e74c3c', '#f2f2f2', '#e67e22'],
+  moto: ['#e9e9e9', '#1f2024', '#c0392b', '#2e86de', '#8e44ad', '#d35400', '#7f8c8d', '#e84393', '#16a085', '#f39c12'],
+  bicycle: ['#2d3436', '#0984e3', '#00b894', '#fdcb6e', '#d63031', '#6c5ce7'],
+  car: ['#f2f2f2', '#2b2d33', '#bdc3c7', '#c0392b', '#2e86de', '#7f8c8d', '#ffffff', '#1e3799', '#7b241c', '#b7950b', '#145a32', '#5d6d7e'],
+  bus: ['#27ae60', '#2e86de', '#16a085', '#e67e22', '#c0392b', '#f5f5f5', '#7d3c98'],
+  truck: ['#f0f0f0', '#2980b9', '#c0392b', '#f39c12', '#1e8449', '#e67e22'],
+  tempu: ['#1f9d55', '#f5c542', '#2e86de', '#e74c3c', '#f2f2f2', '#e67e22', '#12a5a0'],
 };
-const CLOTHES = ['#2d3436', '#0984e3', '#d63031', '#fdcb6e', '#00b894', '#e17055', '#f5f6fa', '#6c5ce7'];
+const CLOTHES = ['#2d3436', '#0984e3', '#d63031', '#fdcb6e', '#00b894', '#e17055', '#f5f6fa', '#6c5ce7', '#b03a5b', '#1abc9c', '#e67e22', '#8e6e53', '#34495e', '#c2185b'];
+
+/** Parked cars are static dressing: same silhouette as the traffic car minus the
+ * separate roof slab (30 tris instead of 40), which funds richer tree crowns. */
+export function parkedCarGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    box(1.8, 0.62, 4.3, 0.32),
+    fixed(1.62, 0.62, 2.25, 0.94, -0.2, GLASS),
+    fixed(1.9, 0.6, 3.32, 0.0, 0, TYRE),
+  ])!;
+}
 
 /** Free-flow speed for the kind on a road class, m/s. */
 const speedOf = (kind: VehicleKind, cls: RoadClass) => (kind === 'bicycle' ? 4 : FREE_SPEED[cls] * PACE[kind]);
+
+/** Writes an instance colour only when it differs from the buffer's current value;
+ * returns true when the buffer changed, so callers can flag the GPU upload only then.
+ * In steady state (same vehicles packed in the same order) colours never change, so
+ * the per-frame instanceColor re-upload disappears. */
+function writeInstanceColor(mesh: THREE.InstancedMesh, slot: number, c: THREE.Color): boolean {
+  const attr = mesh.instanceColor;
+  if (!attr) { mesh.setColorAt(slot, c); return true; }
+  const a = attr.array as Float32Array;
+  const i = slot * 3;
+  if (a[i] === c.r && a[i + 1] === c.g && a[i + 2] === c.b) return false;
+  a[i] = c.r; a[i + 1] = c.g; a[i + 2] = c.b;
+  return true;
+}
 
 const SIDEWALK_ROADS = new Set<RoadClass>(['primary', 'secondary', 'tertiary', 'residential']);
 
@@ -171,7 +215,8 @@ export class Traffic {
   readonly group = new THREE.Group();
   readonly bodies = new Map<VehicleKind, THREE.InstancedMesh>();
   readonly lights: THREE.InstancedMesh;
-  readonly walkers: THREE.InstancedMesh | null = null;
+  /** One instanced mesh per skin tone (WALKER_SKINS), indexed by tone; null when a tone has no walkers. */
+  readonly walkers: (THREE.InstancedMesh | null)[] = [];
   readonly trains: THREE.InstancedMesh | null = null;
   readonly overlay: THREE.Mesh | null = null;
   private vehicles: Vehicle[] = [];
@@ -190,6 +235,12 @@ export class Traffic {
   private tmp = new THREE.Object3D();
   private pos = new THREE.Vector3();
   private dir = new THREE.Vector3();
+  private localFocus = new THREE.Vector3();
+  /** Frame counter for half-rate integration of far vehicles. */
+  private frame = 0;
+  /** Per-kind packed-instance counters, reset each frame (no per-frame Map). */
+  private writtenCount = Object.fromEntries(VEHICLE_KINDS.map((k) => [k, 0])) as Record<VehicleKind, number>;
+  private colorChanged = Object.fromEntries(VEHICLE_KINDS.map((k) => [k, false])) as Record<VehicleKind, boolean>;
   private obstaclePosition=new THREE.Vector3();
   private obstacleDirection=new THREE.Vector3();
   private obstacleScale=new THREE.Vector3();
@@ -302,17 +353,25 @@ export class Traffic {
       for (let c = 0; c < count; c++) {
         const side = r() < 0.5 ? -1 : 1;
         const lateral = p.road.cls === 'path' ? (r() - 0.5) * 1.2 : side * (p.road.width / 2 + 0.7 + r() * 1.1);
-        this.people.push({ path: i, d: r() * p.length, dir: r() < 0.5 ? 1 : -1, lateral, speed: 1.1 + r() * 0.5, threshold: r(), color: new THREE.Color(CLOTHES[Math.floor(r() * CLOTHES.length)]) });
+        this.people.push({ path: i, d: r() * p.length, dir: r() < 0.5 ? 1 : -1, lateral, speed: 1.1 + r() * 0.5, threshold: r(), color: new THREE.Color(CLOTHES[Math.floor(r() * CLOTHES.length)]), skin: r() < 0.5 ? 0 : 1, hScale: 0.92 + r() * 0.16, wScale: 0.9 + r() * 0.22 });
       }
     });
     if (this.people.length) {
-      const body = mergeGeometries([fixed(0.4, 0.85, 0.26, 0.0, 0, '#2d3138'), box(0.46, 0.6, 0.28, 0.85, 0), fixed(0.24, 0.26, 0.24, 1.47, 0, SKIN)])!;
-      this.walkers = new THREE.InstancedMesh(body, applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), this.people.length);
-      this.walkers.name = 'pedestrians';
-      this.walkers.castShadow = false;
-      this.walkers.frustumCulled = false;
-      this.people.forEach((w, k) => this.walkers!.setColorAt(k, w.color));
-      this.group.add(this.walkers);
+      // One mesh per skin tone so heads/hands vary across the crowd; shirts take the
+      // instance colour, trousers stay dark. Trouser tones vary a little per tone mesh.
+      const trousers = ['#2d3138', '#3d3428'];
+      WALKER_SKINS.forEach((skin, si) => {
+        const mine = this.people.filter((w) => w.skin === si);
+        if (!mine.length) { this.walkers.push(null); return; }
+        const body = mergeGeometries([fixed(0.4, 0.85, 0.26, 0.0, 0, trousers[si]), box(0.46, 0.6, 0.28, 0.85, 0), fixed(0.24, 0.26, 0.24, 1.47, 0, skin)])!;
+        const mesh = new THREE.InstancedMesh(body, applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), mine.length);
+        mesh.name = 'pedestrians';
+        mesh.castShadow = false;
+        mesh.frustumCulled = false;
+        mine.forEach((w, k) => mesh.setColorAt(k, w.color));
+        this.walkers.push(mesh);
+        this.group.add(mesh);
+      });
     }
 
     // Trains on rail lines longer than 200 m.
@@ -461,6 +520,7 @@ export class Traffic {
   }
 
   update(dt: number, focus?: THREE.Vector3, player?:TrafficPlayer) {
+    this.frame++;
     this.obstacles.clear();
     this.group.updateWorldMatrix(true,false);
     this.group.getWorldScale(this.obstacleScale);
@@ -471,47 +531,59 @@ export class Traffic {
     const t = this.tmp;
     // Visible instances are packed at the front of each mesh and `count` is set to them, so
     // hidden vehicles cost nothing on the GPU (#22).
-    const written = new Map<VehicleKind, number>(VEHICLE_KINDS.map((k) => [k, 0]));
+    const written = this.writtenCount;
+    const changed = this.colorChanged;
+    for (const k of VEHICLE_KINDS) { written[k] = 0; changed[k] = false; }
     let lit = 0;
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i];
       if (!this.peak[v.path]) continue;
       let p = this.paths[v.path];
-      const step=speedOf(v.kind,p.road.cls)*v.pace*this.speedRatio[v.path]*dt;
+      // Far vehicles (>160 m from the focus) integrate on alternate frames with 2×dt:
+      // half the junction/yield work for traffic nobody can see move smoothly anyway.
+      // Their matrix is still written every frame from the unchanged position.
+      const slow = !!v.far && ((this.frame + i) & 1) === 1;
+      const step = slow ? 0 : speedOf(v.kind,p.road.cls)*v.pace*this.speedRatio[v.path]*dt*(v.far ? 2 : 1);
       let yieldToPlayer=false;
-      if(player&&trafficVisible&&v.fade>.6&&this.bodies.get(v.kind)!.visible){
+      let posFresh=false;
+      if(!slow&&player&&trafficVisible&&v.fade>.6&&this.bodies.get(v.kind)!.visible){
         pointAt(p,v.d,vehiclePathOffset(v.lateral,v.dir,this.drivingSide),this.pos,this.dir);
+        posFresh=true;
         this.obstaclePosition.copy(this.pos).applyMatrix4(this.group.matrixWorld);
         this.obstacleDirection.copy(this.dir).multiplyScalar(v.dir).transformDirection(this.group.matrixWorld);
         if(this.pos.y>=TUNNEL_COVERED&&Math.abs(this.obstaclePosition.y-(player.y??0))<3){
-          yieldToPlayer=shouldYieldToPlayer({x:this.obstaclePosition.x,z:this.obstaclePosition.z,dx:this.obstacleDirection.x,dz:this.obstacleDirection.z,length:LENGTH[v.kind]*v.fade*horizontalScale,width:WIDTH[v.kind]*v.fade*horizontalScale},player,step*horizontalScale);
+          yieldToPlayer=shouldYieldToPlayerAt(this.obstaclePosition.x,this.obstaclePosition.z,this.obstacleDirection.x,this.obstacleDirection.z,LENGTH[v.kind]*v.fade*horizontalScale,WIDTH[v.kind]*v.fade*horizontalScale,player,step*horizontalScale);
         }
       }
-      if(!yieldToPlayer)v.d+=step*v.dir;
+      if(!yieldToPlayer&&step!==0){ v.d+=step*v.dir; posFresh=false; }
       if (v.d > p.length || v.d < 0) {
         this.advance(v);
         p = this.paths[v.path];
+        posFresh=false;
       }
       v.fade = v.shown ? Math.min(1, v.fade + dt * 2) : Math.max(0, v.fade - dt * 2);
       if (v.fade <= 0) continue;
-      pointAt(p, v.d, vehiclePathOffset(v.lateral, v.dir, this.drivingSide), this.pos, this.dir);
+      if (!posFresh) pointAt(p, v.d, vehiclePathOffset(v.lateral, v.dir, this.drivingSide), this.pos, this.dir);
       this.obstaclePosition.copy(this.pos).applyMatrix4(this.group.matrixWorld);
-      if (focus && this.obstaclePosition.distanceToSquared(focus) > 220 * 220) continue;
+      if (focus) {
+        const distSq = this.obstaclePosition.distanceToSquared(focus);
+        v.far = distSq > 160 * 160;
+        if (distSq > 220 * 220) continue;
+      } else v.far = false;
       if (v.dir < 0) this.dir.negate();
       // Inside a covered tunnel: not visible from above.
       if (this.pos.y < TUNNEL_COVERED) continue;
       const mesh = this.bodies.get(v.kind)!;
-      const k = written.get(v.kind)!;
-      written.set(v.kind, k + 1);
+      const k = written[v.kind]++;
       t.position.copy(this.pos).setY(this.pos.y + 0.05);
       t.rotation.set(0, Math.atan2(this.dir.x, this.dir.z), 0);
       t.scale.setScalar(v.fade);
       t.updateMatrix();
       mesh.setMatrixAt(k, t.matrix);
-      mesh.setColorAt(k, v.color);
+      if (writeInstanceColor(mesh, k, v.color)) changed[v.kind] = true;
       if(trafficVisible&&mesh.visible&&v.fade>.6&&(!player||Math.abs(this.obstaclePosition.y-(player.y??0))<3)){
         this.obstacleDirection.copy(this.dir).transformDirection(this.group.matrixWorld);
-        this.obstacles.add({x:this.obstaclePosition.x,z:this.obstaclePosition.z,dx:this.obstacleDirection.x,dz:this.obstacleDirection.z,length:LENGTH[v.kind]*v.fade*horizontalScale,width:WIDTH[v.kind]*v.fade*horizontalScale});
+        this.obstacles.addCapsule(this.obstaclePosition.x,this.obstaclePosition.z,this.obstacleDirection.x,this.obstacleDirection.z,LENGTH[v.kind]*v.fade*horizontalScale,WIDTH[v.kind]*v.fade*horizontalScale);
       }
       if (showLights) {
         const l = LENGTH[v.kind];
@@ -532,23 +604,24 @@ export class Traffic {
       }
     }
     for (const [kind, m] of this.bodies) {
-      m.count = written.get(kind)!;
+      m.count = written[kind];
       m.instanceMatrix.needsUpdate = true;
-      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+      if (changed[kind] && m.instanceColor) m.instanceColor.needsUpdate = true;
     }
     if (showLights) {
       this.lights.count = lit * 2;
       this.lights.instanceMatrix.needsUpdate = true;
     }
-    this.updateWalkers(dt,focus?this.group.worldToLocal(focus.clone()):undefined);
+    this.updateWalkers(dt, focus ? this.group.worldToLocal(this.localFocus.copy(focus)) : undefined);
     this.updateTrains(dt);
   }
 
   private updateWalkers(dt: number, focus?: THREE.Vector3) {
-    if (!this.walkers) return;
+    if (!this.walkers.length) return;
     const t = this.tmp;
     const active = this.walk * (1 - this.night * 0.6);
-    let k = 0;
+    const counts = this.walkers.map(() => 0);
+    const dirty = this.walkers.map(() => false);
     for (const w of this.people) {
       if (w.threshold >= active) continue;
       const p = this.paths[w.path];
@@ -560,16 +633,22 @@ export class Traffic {
       pointAt(p, w.d, w.lateral, this.pos, this.dir);
       if (focus && this.pos.distanceToSquared(focus) > 140 * 140) continue;
       if (w.dir < 0) this.dir.negate();
+      const mesh = this.walkers[w.skin];
+      if (!mesh) continue;
+      const k = counts[w.skin]++;
       t.position.copy(this.pos);
       t.rotation.set(0, Math.atan2(this.dir.x, this.dir.z), 0);
-      t.scale.setScalar(1);
+      t.scale.set(w.wScale, w.hScale, w.wScale);
       t.updateMatrix();
-      this.walkers.setMatrixAt(k, t.matrix);
-      this.walkers.setColorAt(k++, w.color);
+      mesh.setMatrixAt(k, t.matrix);
+      if (writeInstanceColor(mesh, k, w.color)) dirty[w.skin] = true;
     }
-    this.walkers.count = k;
-    if (this.walkers.instanceColor) this.walkers.instanceColor.needsUpdate = true;
-    this.walkers.instanceMatrix.needsUpdate = true;
+    this.walkers.forEach((mesh, si) => {
+      if (!mesh) return;
+      mesh.count = counts[si];
+      if (dirty[si] && mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.instanceMatrix.needsUpdate = true;
+    });
   }
 
   /** At a junction, continue on a connected road, preferring busier (bigger) ones. */

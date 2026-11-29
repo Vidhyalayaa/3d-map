@@ -42,7 +42,7 @@ export const MOBILE = typeof matchMedia !== 'undefined' && matchMedia('(pointer:
 
 const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 
-/** Smallest street dressing: hidden beyond ~250 m even when the rest of the detail shows. */
+/** Smallest street dressing: hidden beyond ~200 m even when the rest of the detail shows. */
 const SMALL_DETAILS = new Set([
   'detail-flowers',
   'detail-park-flowers',
@@ -55,6 +55,11 @@ const SMALL_DETAILS = new Set([
   'detail-temple-bells',
   'detail-hand-pumps',
   'detail-milestones',
+  'detail-manholes',
+  'detail-ev-chargers',
+  'detail-dustbins',
+  'detail-park-dustbins',
+  'detail-speed-breakers',
 ]);
 
 interface WorldSceneChunk {
@@ -108,6 +113,10 @@ export class CityScene {
   private wet = 0;
   private lightDirty = false;
   private lastLightUpdate = 0;
+  /** Visibility-driven shadow refreshes are coalesced (≤1 per 150 ms) so camera
+   * movement through streamed cells doesn't re-render the shadow map every frame. */
+  private shadowPending = false;
+  private lastShadowFlush = 0;
   private light = lighting(sunState(new Date(), 10.8, 106.7), 0);
   private sun = new THREE.DirectionalLight('#ffffff', 2.5);
   private hemi = new THREE.HemisphereLight('#bcd8ff', '#d8c9a8', 1.2);
@@ -447,7 +456,7 @@ export class CityScene {
 
     this.placePin();
     const ext = Math.max(this.size.width, this.size.depth);
-    const mapSize = ext > 1200 || MOBILE ? 2048 : 4096;
+    const mapSize = MOBILE ? 1024 : ext > 1200 ? 2048 : 4096;
     if (this.sun.shadow.mapSize.x !== mapSize) {
       this.sun.shadow.mapSize.set(mapSize, mapSize);
       this.sun.shadow.map?.dispose();
@@ -1068,11 +1077,11 @@ export class CityScene {
     realUniforms.uWet.value += (this.wet - realUniforms.uWet.value) * Math.min(1, dt * 0.5);
     if (this.realism.sky.visible) this.realism.sky.position.copy(this.camera.position);
     // Two detail tiers: everything within 700 m (or any non-map mode), and the smallest
-    // dressing only within 250 m of the focus. In walk/ride modes the camera sits at the
+    // dressing only within 200 m of the focus. In walk/ride modes the camera sits at the
     // player, so ground-level detail stays; flying high hides the tiny items again.
     const focusDist = this.camera.position.distanceTo(this.exploration.position ?? this.controls.target);
     const detailNear = this.exploration.mode !== 'map' || focusDist < 700;
-    const detailNearSmall = focusDist < 250;
+    const detailNearSmall = focusDist < 200;
     const detailKey = `${detailNear}/${detailNearSmall}`;
     const applyDetails = (list: THREE.Object3D[]): boolean => {
       if (!list.length || this.detailApplied.get(list) === detailKey) return false;
@@ -1080,7 +1089,7 @@ export class CityScene {
       for (const d of list) d.visible = detailNear && (!SMALL_DETAILS.has(d.name) || detailNearSmall);
       return true;
     };
-    if (applyDetails(this.details)) this.renderer.shadowMap.needsUpdate = true;
+    if (applyDetails(this.details)) this.shadowPending = true;
     if (this.spatialGraphics) {
       const previous = this.graphicsStats.visible;
       const nearMode = this.exploration.mode !== 'map';
@@ -1101,7 +1110,12 @@ export class CityScene {
         this.scene.fog.near = nearMode ? Math.max(flying?550:320, this.camera.position.y * 1.1) : extent * 1.6;
         this.scene.fog.far = nearMode ? Math.max(flying?1100:750, this.camera.position.y * 1.5) : extent * 5;
       }
-      if (previous !== this.graphicsStats.visible) this.renderer.shadowMap.needsUpdate = true;
+      if (previous !== this.graphicsStats.visible) this.shadowPending = true;
+    }
+    if (this.shadowPending && now - this.lastShadowFlush > 150) {
+      this.shadowPending = false;
+      this.lastShadowFlush = now;
+      this.renderer.shadowMap.needsUpdate = true;
     }
     this.recenterWorldLighting();
     if (this.rain) {
@@ -1132,12 +1146,16 @@ export class CityScene {
     this.renderer.shadowMap.needsUpdate = true;
   }
 
-  /** Lower the pixel ratio step by step while FPS stays under 40 (#8). */
+  /**
+   * Adaptive quality, re-evaluated every second: weak devices step the pixel ratio
+   * (and traffic density) down quickly — bigger steps the worse the FPS — and creep
+   * back up slowly once there is headroom, so the settings don't oscillate.
+   */
   private adaptPixelRatio() {
     const w = this.fpsWindow;
     w.frames++;
     const now = performance.now();
-    if (now - w.start < 2000) return;
+    if (now - w.start < 1000) return;
     this.fps = (w.frames * 1000) / (now - w.start);
     w.start = now;
     w.frames = 0;
@@ -1145,20 +1163,26 @@ export class CityScene {
     // Traffic density follows the same FPS signal: thin the streets out on slow devices,
     // bring vehicles back when there is headroom (vehicles fade, never pop).
     if (this.traffic) {
-      if (this.fps < 40 && this.trafficScale > 0.35) {
-        this.trafficScale = Math.max(0.35, this.trafficScale - 0.15);
+      if (this.fps < 25 && this.trafficScale > 0.35) {
+        this.trafficScale = Math.max(0.35, this.trafficScale - 0.2);
+        this.traffic.setDensityScale(this.trafficScale);
+      } else if (this.fps < 40 && this.trafficScale > 0.35) {
+        this.trafficScale = Math.max(0.35, this.trafficScale - 0.1);
         this.traffic.setDensityScale(this.trafficScale);
       } else if (this.fps > 58 && this.trafficScale < 1) {
-        this.trafficScale = Math.min(1, this.trafficScale + 0.15);
+        this.trafficScale = Math.min(1, this.trafficScale + 0.1);
         this.traffic.setDensityScale(this.trafficScale);
       }
     }
     if (this.pixelMode || !this.data) return;
-    if (this.fps < 40 && this.pixelRatio > 1) {
-      this.pixelRatio = Math.max(1, this.pixelRatio - 0.25);
+    if (this.fps < 25 && this.pixelRatio > 1) {
+      this.pixelRatio = Math.max(1, this.pixelRatio - 0.35);
+      this.resize();
+    } else if (this.fps < 40 && this.pixelRatio > 1) {
+      this.pixelRatio = Math.max(1, this.pixelRatio - 0.15);
       this.resize();
     } else if (this.fps > 58 && this.pixelRatio < this.maxPixelRatio) {
-      this.pixelRatio = Math.min(this.maxPixelRatio, this.pixelRatio + 0.25);
+      this.pixelRatio = Math.min(this.maxPixelRatio, this.pixelRatio + 0.15);
       this.resize();
     }
   }

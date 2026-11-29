@@ -4,7 +4,7 @@ import { hashString, pick, rng } from '../data/rand';
 import type { RoadClass } from '../data/types';
 import { sampleAlong } from './geometry';
 import type { RoadPath } from './roads';
-import { applyTint, vehicleGeometry } from './traffic';
+import { applyTint, parkedCarGeometry } from './traffic';
 
 /** Muted colours for parked cars, as in the traffic palette but duller. */
 const PARKED_COLORS = ['#d8d8d8', '#3a3d44', '#9aa0a6', '#7d2e2e', '#33506e', '#5d6d5a', '#8a7a5b', '#4c4c4c'] as const;
@@ -23,6 +23,7 @@ const MAX_BREAKERS = 120;
 const MAX_BILLBOARDS = 60;
 const MAX_MILESTONES = 80;
 const MAX_DIR_SIGNS = 60;
+const MAX_MANHOLES = 250;
 
 /** A real retail frontage or food POI where vendor carts cluster (computed in buildCity). */
 export interface VendorSpot {
@@ -163,6 +164,11 @@ function directionSignGeometry(): THREE.BufferGeometry {
   ])!;
 }
 
+/** Manhole cover: flat dark octagon sitting just above the asphalt. */
+function manholeGeometry(): THREE.BufferGeometry {
+  return new THREE.CircleGeometry(0.35, 8).rotateX(-Math.PI / 2).translate(0, 0.05, 0);
+}
+
 /** Bus stop shelter: roof on two back posts with a bench, open side facing +z (the road). */
 function busStopGeometry(): THREE.BufferGeometry {
   return mergeGeometries([
@@ -205,6 +211,7 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
   const billboardColors: THREE.Color[] = [];
   const milestones: THREE.Matrix4[] = [];
   const dirSigns: THREE.Matrix4[] = [];
+  const manholes: THREE.Matrix4[] = [];
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
   const place = (list: THREE.Matrix4[], x: number, z: number, yaw: number) =>
@@ -328,6 +335,16 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
       });
     }
 
+    // Manhole covers in the carriageway of the highway-class roads (seen on NH01).
+    if (road.cls === 'primary' && manholes.length < MAX_MANHOLES) {
+      sampleAlong(pts, 60, (x, z, dx, dz, _i, d) => {
+        if (manholes.length >= MAX_MANHOLES || !clearOfEnds(d)) return;
+        const side = r() < 0.5 ? 1 : -1;
+        const off = side * road.width * 0.25;
+        place(manholes, x - dz * off, z + dx * off, r() * Math.PI);
+      });
+    }
+
     // Direction signs at junctions on through roads: a green board pair on the
     // approach corner, facing traffic coming into the chowk.
     if ((road.cls === 'primary' || road.cls === 'secondary') && dirSigns.length < MAX_DIR_SIGNS && pts.length >= 2) {
@@ -424,7 +441,7 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
   };
   add('detail-benches', benchGeometry(), new THREE.MeshLambertMaterial({ color: '#6d5a44' }), benches);
   add('detail-dustbins', binGeometry(), new THREE.MeshLambertMaterial({ color: '#4a5560' }), bins);
-  add('detail-parked-cars', vehicleGeometry('car'), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), cars, carColors);
+  add('detail-parked-cars', parkedCarGeometry(), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), cars, carColors);
   add('detail-parked-bikes', bikeGeometry(), new THREE.MeshLambertMaterial(), bikes, bikeColors);
   add('detail-bus-stops', busStopGeometry(), new THREE.MeshLambertMaterial({ color: '#5f6a72' }), busStops);
   add('detail-vendor-carts', cartGeometry(), new THREE.MeshLambertMaterial(), carts, cartColors);
@@ -435,5 +452,6 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
   add('detail-billboards', billboardGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), billboards, billboardColors);
   add('detail-milestones', milestoneGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), milestones);
   add('detail-direction-signs', directionSignGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), dirSigns);
+  add('detail-manholes', manholeGeometry(), new THREE.MeshLambertMaterial({ color: '#2e2e30' }), manholes);
   return group;
 }

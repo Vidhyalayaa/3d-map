@@ -27,9 +27,13 @@ import { centralParkColliders } from './park';
 type Body = CharacterBody;
 
 interface CastSpec { model: CharacterModel; height: number; speed?: number }
-function makeBody(spec: CastSpec): Body {
-  return createCharacterBody(spec.model, spec.height);
+function makeBody(spec: CastSpec, tint?: { top?: string; trousers?: string }): Body {
+  return createCharacterBody(spec.model, spec.height, tint);
 }
+
+/** Everyday clothing colours for the cast (deterministic per person at spawn). */
+const TOP_TINTS = ['#b03a5b', '#1abc9c', '#e67e22', '#34495e', '#c2185b', '#f5f6fa', '#2e86de', '#27ae60', '#8e6e53', '#fdcb6e', '#7d3c98', '#c0392b'];
+const TROUSER_TINTS = ['#2d3138', '#3d3428', '#1f3a5f', '#4a4a4a', '#5d4037'];
 
 type XZ = [number, number];
 
@@ -64,10 +68,32 @@ const IDLE_CAST: CastSpec[] = [
   { model: 'farmer', height: 1.74 }, { model: 'anne', height: 1.66 }, { model: 'casual', height: 1.80 },
 ];
 
+interface Collider { ring: XZ[]; height: number; minX: number; maxX: number; minZ: number; maxZ: number }
+const COLLIDER_CELL = 40;
+
 export class PeopleManager {
   private people: Person[] = [];
-  private colliders: { ring: XZ[]; height: number }[] = [];
+  private colliders: Collider[] = [];
+  /** Colliders binned by 40 m cell so blocked() tests a handful, not every building. */
+  private colliderGrid = new Map<string, Collider[]>();
   private group = new THREE.Group();
+
+  private addCollider(ring: XZ[], height: number): void {
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const [x, z] of ring) {
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+    }
+    const c: Collider = { ring, height, minX, maxX, minZ, maxZ };
+    this.colliders.push(c);
+    for (let cx = Math.floor(minX / COLLIDER_CELL); cx <= Math.floor(maxX / COLLIDER_CELL); cx++)
+      for (let cz = Math.floor(minZ / COLLIDER_CELL); cz <= Math.floor(maxZ / COLLIDER_CELL); cz++) {
+        const key = `${cx},${cz}`;
+        let list = this.colliderGrid.get(key);
+        if (!list) this.colliderGrid.set(key, (list = []));
+        list.push(c);
+      }
+  }
 
   private constructor() { /* use spawn() */ }
 
@@ -80,10 +106,10 @@ export class PeopleManager {
     // only, the player's rule) + the park's own bands.
     for (const b of data.buildings) {
       if (b.isPart || b.minHeight >= 2) continue;
-      m.colliders.push({ ring: b.polygon[0].map((pt) => proj.project(pt)), height: b.height });
+      m.addCollider(b.polygon[0].map((pt) => proj.project(pt)), b.height);
     }
     for (const c of centralParkColliders(data, proj)) {
-      m.colliders.push({ ring: c.ring.map((v) => [v.x, v.y] as XZ), height: c.height });
+      m.addCollider(c.ring.map((v) => [v.x, v.y] as XZ), c.height);
     }
 
     const plaza = data.areas.find((a) => a.id === 'manual/star-plaza');
@@ -123,7 +149,7 @@ export class PeopleManager {
     const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
     const addWalker = (spec: CastSpec, route: XZ[], speed: number) => {
       if (route.length < 2) return;
-      const body = makeBody(spec);
+      const body = makeBody(spec, { top: TOP_TINTS[Math.floor(rnd() * TOP_TINTS.length)], trousers: TROUSER_TINTS[Math.floor(rnd() * TROUSER_TINTS.length)] });
       const cum = [0];
       for (let i = 1; i < route.length; i++) cum.push(cum[i - 1] + Math.hypot(route[i][0] - route[i - 1][0], route[i][1] - route[i - 1][1]));
       const person: Person = {
@@ -141,7 +167,7 @@ export class PeopleManager {
       m.group.add(body.root);
     };
     const addIdler = (spec: CastSpec, at: XZ, face: XZ) => {
-      const body = makeBody(spec);
+      const body = makeBody(spec, { top: TOP_TINTS[Math.floor(rnd() * TOP_TINTS.length)], trousers: TROUSER_TINTS[Math.floor(rnd() * TROUSER_TINTS.length)] });
       const yaw = Math.atan2(-(face[0] - at[0]), -(face[1] - at[1]));
       body.root.position.set(at[0], 0, at[1]);
       body.root.rotation.y = yaw;
@@ -190,8 +216,11 @@ export class PeopleManager {
   }
 
   private blocked(x: number, z: number): boolean {
-    for (const c of this.colliders) {
+    const list = this.colliderGrid.get(`${Math.floor(x / COLLIDER_CELL)},${Math.floor(z / COLLIDER_CELL)}`);
+    if (!list) return false;
+    for (const c of list) {
       if (c.height < .9) continue;
+      if (x < c.minX || x > c.maxX || z < c.minZ || z > c.maxZ) continue;
       if (pointInRing(x, z, c.ring)) return true;
     }
     return false;
@@ -202,18 +231,20 @@ export class PeopleManager {
     const now = performance.now() / 1000;
     for (const person of this.people) {
       const root = person.body.root;
+      const visible = camPos.distanceToSquared(person.pos) < 280 * 280;
       if (person.mode === 'idle') {
         person.blend = Math.max(0, person.blend - step * 3);
         root.rotation.y = person.baseYaw + Math.sin(now * .3 + person.seed) * .05;
-        person.body.update(step, 0);
+        // Skip the skeletal animation while off-screen; it resumes on return.
+        if (visible) person.body.update(step, 0);
       } else {
         person.blend = Math.min(1, person.blend + step * 3);
         this.advance(person, step);
-        person.body.update(step, person.speed * person.blend);
+        if (visible) person.body.update(step, person.speed * person.blend);
         root.position.copy(person.pos);
         root.rotation.y = person.yaw;
       }
-      root.visible = camPos.distanceToSquared(person.pos) < 280 * 280;
+      root.visible = visible;
     }
   }
 

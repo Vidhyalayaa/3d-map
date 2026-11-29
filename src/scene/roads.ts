@@ -73,6 +73,77 @@ export function roadColor(road: Road): string {
 const SIDEWALK = '#d9cfb8';
 const KERB = '#eeeae0';
 const KERB_H = 0.15;
+/** aSeed values at/above this mark kerb vertices; the remainder is distance along the road. */
+export const KERB_SEED_MARK = 100000;
+
+/**
+ * Paints alternating black/white kerb stones (ubiquitous in Mahendranagar's bazaar and
+ * on Hospital Link / NH01 junctions) from the per-vertex road distance in aSeed.
+ * Zero extra triangles; non-kerb vertices (seed below the mark) are untouched.
+ */
+export function patchKerbStripes(mat: THREE.Material) {
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aSeed;\nvarying float vKerbSeed;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvKerbSeed = aSeed;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vKerbSeed;')
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        if (vKerbSeed > ${KERB_SEED_MARK - 1}.0) {
+          float band = step(0.5, fract((vKerbSeed - ${KERB_SEED_MARK}.0) / 1.0));
+          vec3 kerb = mix(vec3(0.03, 0.03, 0.035), vec3(0.88, 0.87, 0.83), band);
+          // At distance the 1 m bands would shimmer; fade them towards their average
+          // grey as a pixel starts covering a whole stone.
+          float fade = clamp(fwidth(vKerbSeed) * 1.4, 0.0, 1.0);
+          diffuseColor.rgb = mix(kerb, vec3(0.44, 0.44, 0.43), fade * 0.75);
+        }`,
+      );
+  };
+  mat.customProgramCacheKey = () => 'kerbStripes';
+}
+
+/**
+ * Road surface wear for the stylised view: patched repairs, tonal variation and
+ * dusty light patches on dirt lanes, all from world position (no textures, no
+ * extra triangles). The realistic view has its own asphalt shader.
+ */
+export function patchRoadWear(mat: THREE.Material) {
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRoadWPos;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvRoadWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vRoadWPos;
+        float roadHash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+        float roadNoise(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(mix(roadHash(i), roadHash(i + vec2(1, 0)), u.x), mix(roadHash(i + vec2(0, 1)), roadHash(i + vec2(1, 1)), u.x), u.y); }
+        float roadFbm(vec2 p) { return 0.65 * roadNoise(p) + 0.35 * roadNoise(p * 2.3 + 5.0); }`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        {
+          vec2 rp = vRoadWPos.xz;
+          // Large tonal drift so no two stretches of road match.
+          diffuseColor.rgb *= 0.90 + 0.16 * roadFbm(rp * 0.06);
+          // Darker repaired patches.
+          float repair = smoothstep(0.62, 0.67, roadFbm(rp * 0.045 + 7.0));
+          diffuseColor.rgb *= 1.0 - 0.13 * repair;
+          // Fine surface grain.
+          diffuseColor.rgb *= 0.96 + 0.08 * roadNoise(rp * 3.0);
+          // Dirt lanes (light surfaces): pale dust patches drifting across them.
+          float dirt = smoothstep(0.28, 0.42, dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)));
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.07, 1.0, 0.87), dirt * roadFbm(rp * 0.35 + 2.0) * 0.55);
+        }`,
+      );
+  };
+  mat.customProgramCacheKey = () => 'roadWear';
+}
 const PARAPET = '#cfc9be';
 /** Depth of covered tunnels below the street (m). */
 export const TUNNEL_DEPTH = 6.5;
@@ -148,8 +219,8 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection):
   const sidewalks = new MeshBuilder().setColor(SIDEWALK);
   const ground = new MeshBuilder();
   const elevated = new MeshBuilder();
-  const marks = new MeshBuilder().setColor('#f3f1e8');
-  const elevMarks = new MeshBuilder().setColor('#f3f1e8');
+  const marks = new MeshBuilder().setColor('#faf8f1');
+  const elevMarks = new MeshBuilder().setColor('#faf8f1');
   const pillars: [number, number, number, number][] = [];
   /** Cross beams on top of flyover pillars: x, z, top y, length, heading. */
   const caps: [number, number, number, number, number][] = [];
@@ -191,7 +262,10 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection):
           [a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0],
           [a[0] + (b[0] - a[0]) * t1, a[1] + (b[1] - a[1]) * t1],
         ];
-        for (const side of [-1, 1]) ribbon(elevated.setColor(KERB), seg, [KERB_H, KERB_H], 0.25, { offset: side * (road.width / 2 + 0.12), skirt: KERB_H });
+        // aSeed carries distance along the road (offset by a marker) so the kerb
+        // shader can paint alternating black/white stones with no extra triangles.
+        const seeds = [KERB_SEED_MARK + dist[i] + t0 * L, KERB_SEED_MARK + dist[i] + t1 * L];
+        for (const side of [-1, 1]) ribbon(elevated.setColor(KERB), seg, [KERB_H, KERB_H], 0.25, { offset: side * (road.width / 2 + 0.12), skirt: KERB_H, seeds });
       }
       // Open drainage channels just outside the kerb, on the sidewalk ribbon (0 extra draw
       // calls: they ride in the merged ground mesh, drawn after the sidewalks).
@@ -300,6 +374,8 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection):
     if (mb.empty) return;
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true, depthWrite: false });
     mat.userData.streetGlow = glow;
+    // Road wear shader (re-applied after the worker boundary via this flag).
+    if (name === 'roads') { mat.userData.roadWear = 1; patchRoadWear(mat); }
     const m = new THREE.Mesh(mb.build(), mat);
     m.renderOrder = order;
     m.receiveShadow = true;
@@ -316,7 +392,9 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection):
   if (!elevated.empty) {
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
     mat.userData.streetGlow = 0.35;
-    const m = new THREE.Mesh(elevated.build(), mat);
+    mat.userData.kerbStripes = 1;
+    patchKerbStripes(mat);
+    const m = new THREE.Mesh(elevated.build(true), mat);
     m.castShadow = true;
     m.receiveShadow = true;
     m.name = 'elevated';

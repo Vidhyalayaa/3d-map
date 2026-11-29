@@ -34,12 +34,18 @@ export function buildOverpassQuery(b: BBox): string {
   relation["natural"="water"](${bb});
   way["waterway"~"^(river|canal|stream|drain|riverbank)$"](${bb});
   way["landuse"~"^(grass|forest|recreation_ground|meadow|village_green|cemetery)$"](${bb});
+  way["landuse"~"^(farmland|orchard|vineyard|plant_nursery|aquaculture)$"](${bb});
+  way["aeroway"~"^(runway|airstrip|taxiway)$"](${bb});
   way["leisure"~"^(park|garden|pitch|playground)$"](${bb});
   relation["leisure"="park"](${bb});
   way["amenity"="parking"](${bb});
   node["natural"="tree"](${bb});
   node["amenity"~"^(place_of_worship|hospital|university|marketplace)$"]["name"](${bb});
   way["amenity"~"^(place_of_worship|hospital|university|marketplace)$"]["name"](${bb});
+  node["amenity"~"^(fuel|school|college|bus_station|charging_station)$"]["name"](${bb});
+  way["amenity"~"^(fuel|school|college|bus_station|charging_station)$"]["name"](${bb});
+  node["public_transport"="station"]["name"](${bb});
+  way["public_transport"="station"]["name"](${bb});
 );
 out geom qt;`;
 }
@@ -200,6 +206,7 @@ const KEPT_TAGS = new Set([
   'roof:shape', 'roof:height', 'roof:levels', 'roof:colour', 'roof:material', 'roof:direction', 'roof:orientation',
   'building:colour', 'building:material', 'name', 'amenity', 'religion', 'highway', 'lanes', 'width', 'oneway',
   'junction', 'layer', 'bridge', 'tunnel', 'area', 'railway', 'waterway', 'natural', 'landuse', 'leisure', 'shop', 'surface',
+  'public_transport', 'aeroway',
   'addr:housenumber', 'addr:street', 'addr:district', 'addr:city',
 ]);
 
@@ -284,6 +291,9 @@ const LANE_W: Record<RoadClass, number> = {
   motorway: 3.5, primary: 3.4, secondary: 3.3, tertiary: 3.2, residential: 2.8, service: 2.8, path: 2,
 };
 
+/** Amenity kinds fetched as named service POIs (anchors for street-level detail). */
+const SERVICE_POI_KINDS = new Set(['fuel', 'school', 'college', 'bus_station', 'charging_station']);
+
 export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
   const out: CityData = {
     bbox, buildings: [], roads: [], rails: [], areas: [], waterways: [], trees: [], pois: [],
@@ -298,7 +308,7 @@ export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
     if (el.type === 'node') {
       if (el.lat == null || el.lon == null) continue;
       if (t['natural'] === 'tree') out.trees.push([el.lon, el.lat]);
-      else if (t['name']) addPoi(out.pois, poiSeen, { id, pos: [el.lon, el.lat], name: t['name'], kind: t['amenity'] ?? '' });
+      else if (t['name']) addPoi(out.pois, poiSeen, { id, pos: [el.lon, el.lat], name: t['name'], kind: t['amenity'] ?? (t['public_transport'] === 'station' ? 'bus_station' : '') });
       continue;
     }
 
@@ -356,14 +366,51 @@ export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
       continue;
     }
 
+    if (t['aeroway'] && el.type === 'way' && el.geometry) {
+      const polys = polygonsOf(el);
+      if (polys.length) {
+        for (const polygon of polys) out.areas.push({ id, polygon, kind: 'plaza' });
+      } else {
+        // Runway / airstrip mapped as a centreline: a wide dirt strip (paths carry no traffic).
+        out.roads.push({
+          id,
+          line: toLL(el.geometry),
+          cls: 'path',
+          lanes: 1,
+          width: Math.min(Math.max(parseNumber(t['width']) ?? 30, 8), 60),
+          oneway: false,
+          layer: 0,
+          bridge: false,
+          tunnel: false,
+          name: t['name'],
+          surface: 'dirt',
+        });
+      }
+      continue;
+    }
+
+    // Named service POIs (fuel, schools, bus stations, chargers) mapped as grounds
+    // polygons: a point anchor for street-level detail. (Nodes are handled above;
+    // named amenity buildings already became POIs in the building branch.)
+    const poiKind = t['amenity'] ?? (t['public_transport'] === 'station' ? 'bus_station' : undefined);
+    if (poiKind && SERVICE_POI_KINDS.has(poiKind) && t['name']) {
+      const p = polygonsOf(el)[0]?.[0] ?? (el.geometry ? toLL(el.geometry) : undefined);
+      if (p?.length) addPoi(out.pois, poiSeen, { id, pos: centroid(p), name: t['name'], kind: poiKind });
+      continue;
+    }
+
     let kind: AreaFeature['kind'] | null = null;
-    if (t['natural'] === 'water') kind = 'water';
+    let sub: string | undefined;
+    if (t['natural'] === 'water' || t['landuse'] === 'aquaculture') kind = 'water';
     else if (t['leisure'] === 'park' || t['leisure'] === 'garden' || t['landuse'] === 'recreation_ground' || t['landuse'] === 'village_green') kind = 'park';
     else if (t['landuse'] === 'forest') kind = 'forest';
-    else if (t['landuse'] === 'grass' || t['landuse'] === 'meadow' || t['landuse'] === 'cemetery' || t['leisure'] === 'pitch' || t['leisure'] === 'playground') kind = 'grass';
+    else if (t['landuse'] === 'grass' || t['landuse'] === 'meadow' || t['landuse'] === 'cemetery' || t['leisure'] === 'pitch' || t['leisure'] === 'playground') {
+      kind = 'grass';
+      if (t['leisure'] === 'pitch') sub = 'pitch';
+    } else if (t['landuse'] === 'farmland' || t['landuse'] === 'orchard' || t['landuse'] === 'vineyard' || t['landuse'] === 'plant_nursery') kind = 'field';
     else if (t['amenity'] === 'parking') kind = 'parking';
     if (kind) {
-      for (const polygon of polygonsOf(el)) out.areas.push({ id, polygon, kind });
+      for (const polygon of polygonsOf(el)) out.areas.push({ id, polygon, kind, sub });
       if (t['name'] && t['amenity']) {
         const p = polygonsOf(el)[0]?.[0];
         if (p) addPoi(out.pois, poiSeen, { id, pos: centroid(p), name: t['name'], kind: t['amenity'] });

@@ -9,7 +9,7 @@ describe('OpenFreeMap named destinations',()=>{
     expect(ofmPlaceName({'name:en':'   '})).toBeUndefined();
   });
   it('includes common destinations omitted by the old landmark-only filter',()=>{
-    for(const cls of ['school','bank','pharmacy','park','restaurant','bus_stop','station','neighbourhood'])expect(includeOfmPlace('poi',{class:cls})).toBe(true);
+    for(const cls of ['school','bank','pharmacy','park','restaurant','bus_stop','station','neighbourhood','fuel','bus_station','charging_station'])expect(includeOfmPlace('poi',{class:cls})).toBe(true);
     expect(includeOfmPlace('poi',{class:'unknown',subclass:'clinic'})).toBe(true);
     expect(includeOfmPlace('poi',{class:'unknown'})).toBe(false);
   });
