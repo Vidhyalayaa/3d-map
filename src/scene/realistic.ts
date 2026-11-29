@@ -472,7 +472,13 @@ function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
             // Corrugated metal sheet (tôn) with rust.
             float wave = 0.5 + 0.5 * sin(a * 6.2831 / 0.19) * rAA(a / 0.19);
             float rust = smoothstep(0.55, 0.85, rFbm(vWPos.xz * 0.4 + rnd * 30.0));
-            base = mix(base, vec3(0.42, 0.22, 0.12), rust * 0.6) * (0.88 + 0.12 * wave);
+            // Rust streaks run down the slope from screws and seams; each ~0.9 m sheet
+            // weathers at its own rate, with a darker seam where sheets overlap.
+            float streak = smoothstep(0.6, 0.95, rNoise(vec2(a * 2.5, s * 0.12 + rnd * 17.0)));
+            rust = max(rust, streak * 0.55);
+            float sheet = rHash(vec2(floor(a / 0.9), rnd * 31.0));
+            float seam = smoothstep(0.0, 0.05, abs(fract(a / 0.9) - 0.5) * 2.0);
+            base = mix(base, vec3(0.42, 0.22, 0.12), rust * 0.6) * (0.88 + 0.12 * wave) * (0.92 + 0.14 * sheet) * mix(0.82, 1.0, seam);
             // Painted sheet is a dielectric; bare zinc where the paint is gone.
             rMetal = mix(0.15, 0.05, rust); rRough = mix(0.42, 0.85, rust);
             rH = wave * 0.03;

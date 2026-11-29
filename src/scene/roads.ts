@@ -41,6 +41,15 @@ export const ROAD_COLORS: Record<RoadClass, string> = {
 };
 /** Unpaved lanes: tan dust / dirt. */
 const DIRT = '#c3ab84';
+/** Deterministic per-road tint jitter (±6%) so no two stretches of asphalt match exactly. */
+function tinted(hex: string, seedKey: string): THREE.Color {
+  let h = 2166136261;
+  for (let i = 0; i < seedKey.length; i++) {
+    h ^= seedKey.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return new THREE.Color(hex).multiplyScalar(0.94 + (((h >>> 0) % 1000) / 1000) * 0.12);
+}
 /** Open drainage channels along the kerb. */
 const DRAIN = '#4a4a48';
 const PAVED_SURFACES = new Set(['asphalt', 'paved', 'concrete', 'paving_stones', 'sett', 'cobblestone', 'metal', 'wood', 'concrete:plates', 'concrete:lanes']);
@@ -203,7 +212,7 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection):
         }
       });
     } else {
-      ribbon(ground.setColor(roadColor(road)), pts, lift, road.width);
+      ribbon(ground.setColor(tinted(roadColor(road), road.id)), pts, lift, road.width);
       if (road.bridge && h > 0) {
         // Small bridges over canals: low railings.
         for (const side of [-1, 1]) {

@@ -42,6 +42,17 @@ export const MOBILE = typeof matchMedia !== 'undefined' && matchMedia('(pointer:
 
 const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 
+/** Smallest street dressing: hidden beyond ~250 m even when the rest of the detail shows. */
+const SMALL_DETAILS = new Set([
+  'detail-flowers',
+  'detail-park-flowers',
+  'detail-landmark-flowers',
+  'detail-ac-units',
+  'detail-dishes',
+  'detail-rocks',
+  'detail-grass-patches',
+]);
+
 interface WorldSceneChunk {
   id: string;
   data: CityData;
@@ -102,7 +113,11 @@ export class CityScene {
   /** Small procedural detail, only drawn when the camera is close (LOD, #5). */
   private details: THREE.Object3D[] = [];
   private buildingUniforms: { uNight: { value: number }; uSourceView: { value: number }; uSelected: { value: number }; uLit: { value: number } } | null = null;
-  private lampPools: THREE.InstancedMesh | null = null;
+  private lampPools: THREE.Group | null = null;
+  /** Share of peak traffic shown; stepped down/up with FPS like the pixel ratio. */
+  private trafficScale = 1;
+  /** Last applied detail-visibility state per detail list (two distance tiers). */
+  private detailApplied = new WeakMap<object, string>();
   private buildingsMesh: THREE.Mesh | null = null;
   private buildingIds: string[] = [];
   private buildingById = new Map<string, Building>();
@@ -253,7 +268,10 @@ export class CityScene {
   onFrame?: () => void;
 
   constructor(private readonly container: HTMLElement, private readonly labelLayer: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    // No canvas MSAA: the scene always renders through the EffectComposer's offscreen
+    // target (no samples), so the default framebuffer only ever shows the final quad.
+    // No preserveDrawingBuffer either: screenshot() renders synchronously before reading.
+    this.renderer = new THREE.WebGLRenderer({ antialias: false });
     this.renderer.setPixelRatio(this.maxPixelRatio);
     this.renderer.shadowMap.enabled = true;
     // Shadows only change with the sun or the model, so render them on demand (#8).
@@ -687,7 +705,7 @@ export class CityScene {
     if (this.lampBulbs) this.lampBulbs.visible = s.night > 0.35;
     if (this.lampPools) {
       this.lampPools.visible = s.night > 0.3;
-      (this.lampPools.material as THREE.ShaderMaterial).uniforms.uIntensity.value = THREE.MathUtils.smoothstep(s.night, 0.3, 0.8) * (this.colorMode === 'real' ? 0.75 : 0.45);
+      (this.lampPools.userData.material as THREE.ShaderMaterial).uniforms.uIntensity.value = THREE.MathUtils.smoothstep(s.night, 0.3, 0.8) * (this.colorMode === 'real' ? 0.75 : 0.45);
     }
     if (this.buildingUniforms) this.buildingUniforms.uLit.value = litShare(localHour);
     this.traffic?.setHour(localHour);
@@ -976,6 +994,9 @@ export class CityScene {
   }
 
   screenshot(): string {
+    // Render in this same task so the canvas buffer is still valid to read back
+    // (the renderer does not preserve it between frames).
+    this.composer.render();
     return this.renderer.domElement.toDataURL('image/png');
   }
 
@@ -1042,22 +1063,28 @@ export class CityScene {
     realUniforms.uTime.value = this.timer.getElapsed();
     realUniforms.uWet.value += (this.wet - realUniforms.uWet.value) * Math.min(1, dt * 0.5);
     if (this.realism.sky.visible) this.realism.sky.position.copy(this.camera.position);
-    if (this.details.length) {
-      const near = this.exploration.mode !== 'map' || this.camera.position.distanceTo(this.controls.target) < 700;
-      if (this.details[0].visible !== near) {
-        for (const d of this.details) d.visible = near;
-        this.renderer.shadowMap.needsUpdate = true;
-      }
-    }
+    // Two detail tiers: everything within 700 m (or any non-map mode), and the smallest
+    // dressing only within 250 m of the focus. In walk/ride modes the camera sits at the
+    // player, so ground-level detail stays; flying high hides the tiny items again.
+    const focusDist = this.camera.position.distanceTo(this.exploration.position ?? this.controls.target);
+    const detailNear = this.exploration.mode !== 'map' || focusDist < 700;
+    const detailNearSmall = focusDist < 250;
+    const detailKey = `${detailNear}/${detailNearSmall}`;
+    const applyDetails = (list: THREE.Object3D[]): boolean => {
+      if (!list.length || this.detailApplied.get(list) === detailKey) return false;
+      this.detailApplied.set(list, detailKey);
+      for (const d of list) d.visible = detailNear && (!SMALL_DETAILS.has(d.name) || detailNearSmall);
+      return true;
+    };
+    if (applyDetails(this.details)) this.renderer.shadowMap.needsUpdate = true;
     if (this.spatialGraphics) {
       const previous = this.graphicsStats.visible;
       const nearMode = this.exploration.mode !== 'map';
       const flying=['helicopter','jet','fly'].includes(this.exploration.mode);
       const viewDistance=flying?800:480;
       this.graphicsStats = this.spatialGraphics.update(this.camera, nearMode,viewDistance);
-      const nearDetails = nearMode || this.camera.position.distanceTo(this.controls.target) < 700;
       for (const chunk of this.worldChunks.values()) {
-        if (chunk.details.length && chunk.details[0].visible !== nearDetails) chunk.details.forEach(o => { o.visible = nearDetails; });
+        applyDetails(chunk.details);
         const stats = chunk.graphics.update(this.camera, nearMode,viewDistance);
         this.graphicsStats.visible += stats.visible; this.graphicsStats.total += stats.total;
       }
@@ -1111,6 +1138,17 @@ export class CityScene {
     w.start = now;
     w.frames = 0;
     this.adaptRealism();
+    // Traffic density follows the same FPS signal: thin the streets out on slow devices,
+    // bring vehicles back when there is headroom (vehicles fade, never pop).
+    if (this.traffic) {
+      if (this.fps < 40 && this.trafficScale > 0.35) {
+        this.trafficScale = Math.max(0.35, this.trafficScale - 0.15);
+        this.traffic.setDensityScale(this.trafficScale);
+      } else if (this.fps > 58 && this.trafficScale < 1) {
+        this.trafficScale = Math.min(1, this.trafficScale + 0.15);
+        this.traffic.setDensityScale(this.trafficScale);
+      }
+    }
     if (this.pixelMode || !this.data) return;
     if (this.fps < 40 && this.pixelRatio > 1) {
       this.pixelRatio = Math.max(1, this.pixelRatio - 0.25);

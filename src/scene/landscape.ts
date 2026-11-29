@@ -16,7 +16,8 @@ const AREA_COLORS: Record<AreaFeature['kind'], string> = {
   plaza: '#e2d8c2',
   parking: '#b9b4aa',
 };
-export const GROUND_COLOR = '#e8dcc0';
+/** Dry-season Terai earth: grey-brown tan (satellite), a touch darker/greyer than beach sand. */
+export const GROUND_COLOR = '#ded0ac';
 
 export interface LandscapeResult {
   group: THREE.Group;

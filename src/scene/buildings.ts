@@ -337,8 +337,24 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
             float streak = smoothstep(0.55, 0.95, vn(vec2(u2 * 1.4, floor(vWPos.y / 3.3) + seedOff))) * (1.0 - fy);
             diffuseColor.rgb *= 1.0 - 0.16 * streak;
             diffuseColor.rgb *= 1.0 + 0.06 * (1.0 - smoothstep(0.0, 0.06, fy));
-          } else {
+            // Terai dust splash zone: warm tan grime near the ground.
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.03, 0.96, 0.86), (1.0 - smoothstep(0.0, 1.6, vWPos.y)) * 0.45);
+          } else if (bN.y > 0.97) {
             diffuseColor.rgb *= 0.8 + 0.3 * fbm3(vWPos.xz * 0.3 + seedOff);
+          } else {
+            // Pitched roofs: corrugated tin / tile rows with rust weathering
+            // (satellite: blue tin dominant, rust patches and down-slope streaks).
+            vec2 d2 = normalize(bN.xz + vec2(1e-4));
+            vec2 ac = vec2(-d2.y, d2.x);
+            float a2 = dot(vWPos.xz, ac);
+            float s2 = dot(vWPos.xz, d2);
+            float wave = 0.5 + 0.5 * sin(a2 * 6.2831 / 0.19);
+            float aa2 = clamp(1.0 - fwidth(a2 / 0.19) * 3.0, 0.0, 1.0);
+            diffuseColor.rgb *= 0.9 + 0.1 * wave * aa2;
+            float rust = smoothstep(0.6, 0.9, fbm3(vWPos.xz * 0.45 + seedOff + 13.0));
+            float streak = smoothstep(0.6, 0.95, vn(vec2(a2 * 2.5, s2 * 0.12 + seedOff)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.38, 0.2, 0.11), max(rust * 0.5, streak * 0.28));
+            diffuseColor.rgb *= 0.82 + 0.26 * fbm3(vWPos.xz * 0.3 + seedOff);
           }
           // Ambient occlusion where walls meet the ground.
           diffuseColor.rgb *= mix(0.62, 1.0, smoothstep(0.0, 2.2, vWPos.y));

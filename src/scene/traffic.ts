@@ -364,7 +364,26 @@ export class Traffic {
   private observed = new Map<number, number>();
   private lastHour = 12;
   private dealt = false;
+  /** Extra share of the hour's traffic actually shown (adaptive quality, 1 = full). */
+  private densityScale = 1;
   observedSource = '';
+
+  /**
+   * Scale how much of the modelled traffic is on the street (slow devices thin out).
+   * Vehicles keep their per-vehicle threshold, so the same subset fades in/out and
+   * the hour profile (ratio per road) is untouched.
+   */
+  setDensityScale(scale: number) {
+    this.densityScale = Math.min(1, Math.max(0.1, scale));
+    const byKind = Object.fromEntries(VEHICLE_KINDS.map((k) => [k, 0])) as Record<VehicleKind, number>;
+    let visible = 0;
+    for (const v of this.vehicles) {
+      v.shown = v.threshold < this.ratio[v.path] * this.densityScale;
+      if (v.shown) (visible++, byKind[v.kind]++);
+    }
+    this.stats.vehicles = visible;
+    this.stats.byKind = byKind;
+  }
 
   /** Replaces the model with observed speeds on some roads; the hour profile still drives the rest. */
   setObserved(speeds: Map<number, number>, source: string) {
@@ -398,10 +417,10 @@ export class Traffic {
     const jump = first || Math.abs(hour - prev) > 0.75;
     for (const v of this.vehicles) {
       if (jump) {
-        v.shown = v.threshold < this.ratio[v.path];
+        v.shown = v.threshold < this.ratio[v.path] * this.densityScale;
         if (first) v.fade = v.shown ? 1 : 0;
       }
-      if (v.threshold < this.ratio[v.path]) (visible++, byKind[v.kind]++);
+      if (v.threshold < this.ratio[v.path] * this.densityScale) (visible++, byKind[v.kind]++);
     }
     this.stats.vehicles = visible;
     this.stats.byKind = byKind;
@@ -561,7 +580,7 @@ export class Traffic {
       v.path = o.path;
       v.dir = o.atStart ? 1 : -1;
       v.d = o.atStart ? 0.01 : np.length - 0.01;
-      v.shown = v.threshold < this.ratio[v.path];
+      v.shown = v.threshold < this.ratio[v.path] * this.densityScale;
       this.placeInLane(v);
     } else if (!p.road.oneway) {
       // Dead end: U-turn.
@@ -571,7 +590,7 @@ export class Traffic {
       // One-way dead end (usually the edge of the model): leave, and come back in at the start.
       v.d = v.dir > 0 ? 0.01 : p.length - 0.01;
       v.fade = 0;
-      v.shown = v.threshold < this.ratio[v.path];
+      v.shown = v.threshold < this.ratio[v.path] * this.densityScale;
     }
   }
 
