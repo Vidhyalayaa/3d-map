@@ -1,4 +1,5 @@
 import { MathUtils, Vector3 } from 'three';
+import { doesNotDeepen } from './ridePhysics';
 
 export interface CarInput {
   /** -1 brakes, then reverses; +1 accelerates forwards. */
@@ -73,11 +74,20 @@ export class CarPhysics {
     if (collision) {
       // Sub-sample fast motion so a narrow footprint cannot be skipped between physics ticks.
       const samples = Math.max(1, Math.ceil(Math.hypot(dx, dz) / .15));
+      let hit = false;
       for (let i = 1; i <= samples; i++) {
-        if (collision(this.position.x + dx * i / samples, this.position.z + dz * i / samples)) {
+        if (collision(this.position.x + dx * i / samples, this.position.z + dz * i / samples)) { hit = true; break; }
+      }
+      if (hit) {
+        this.collided = true;
+        this.collisions++;
+        // A step that does not deepen the overlap is always
+        // allowed (no bounce, no pin): the car's own test span
+        // reaches ~1 m around the centre, so reversing out of
+        // the span it stopped in must not keep re-tripping the
+        // impact response. Deepening steps keep the bounce.
+        if (!doesNotDeepen(collision, this.position.x, this.position.z, this.position.x + dx, this.position.z + dz)) {
           this.velocity.multiplyScalar(-.12);
-          this.collided = true;
-          this.collisions++;
           return;
         }
       }

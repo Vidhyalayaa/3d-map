@@ -258,6 +258,13 @@ export function buildCentralPark(data: CityData, proj: LocalProjection): THREE.G
     b.setColor(PLATFORM);
     box(b, mc[0], 0.09, mc[1], 7.2, 0.18, 7.2);
     box(b, mc[0], 0.34, mc[1], 6.0, 0.32, 6.0);
+    // Low perimeter wall around the platform (present in
+    // the ground photos; missing in the first build — park
+    // audit, 29 Nov).
+    box(b, mc[0], 0.175, mc[1] - 3.51, 7.2, 0.35, 0.18);
+    box(b, mc[0], 0.175, mc[1] + 3.51, 7.2, 0.35, 0.18);
+    box(b, mc[0] - 3.51, 0.175, mc[1], 0.18, 0.35, 7.2);
+    box(b, mc[0] + 3.51, 0.175, mc[1], 0.18, 0.35, 7.2);
     // Tapered square pillar: grey lower section, cream above, dark niche, flat top. Total 12 m (estimate).
     const pillar = (y0: number, y1: number, r0: number, r1: number, color: string) => {
       const geo = new THREE.CylinderGeometry(r1, r0, y1 - y0, 4, 1).rotateY(Math.PI / 4).translate(mc[0], (y0 + y1) / 2, mc[1]);
@@ -403,10 +410,14 @@ export function buildCentralPark(data: CityData, proj: LocalProjection): THREE.G
     if (t[1] < 28.96364 || t[1] > 28.96374) continue;
     const [x, z] = proj.project(t);
     if (!pointInRing(x, z, parkRing)) continue;
+    // Sleeve radii must clear the widest possible trunk:
+    // landscape trunks are radius 0.25 at scale up to 1.5
+    // (0.375 m). At the old 0.27/0.285 the paint sat INSIDE
+    // thick trunks and never showed (park audit, 29 Nov).
     b.setColor(TRUNK_WHITE);
-    prism(b, x, z, 0.27, 0, 1.15, 7);
+    prism(b, x, z, 0.40, 0, 1.15, 7);
     b.setColor(BAND_ORANGE);
-    prism(b, x, z, 0.285, 0.04, 0.44, 7);
+    prism(b, x, z, 0.415, 0.04, 0.44, 7);
   }
 
   // ---------- Palms along the west grove path + around the plaza ----------

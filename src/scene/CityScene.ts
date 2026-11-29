@@ -16,6 +16,8 @@ import { bboxSizeMeters, LocalProjection } from '../geo/projection';
 import { cityWorker } from '../worker/client';
 import { buildCity } from './buildCity';
 import { buildCentralPark, centralParkColliders, centralParkGateBands, updateParkGates } from './park';
+import { PeopleManager } from './people';
+import { loadCharacters } from './humanModel';
 import { bakeMono, type ColorMode, colorModeUniforms, monoSky, patchObject } from './colorMode';
 import type { RailPath, RoadPath } from './roads';
 import { Realism, realUniforms } from './realistic';
@@ -69,6 +71,7 @@ export class CityScene {
   readonly exploration: Explore;
   roadPaths: RoadPath[] = [];
   private parkGateWatch: { group: THREE.Group; sig: string }[] = [];
+  private people: PeopleManager | null = null;
   private parkCollisions=new ParkCollisionRegistry<THREE.Object3D>();
   private spatialGraphics: SpatialGraphics | null = null;
   graphicsStats = { visible: 0, total: 0 };
@@ -337,6 +340,10 @@ export class CityScene {
     this.data = data;
     const proj = (this.proj = new LocalProjection(data.bbox));
     this.size = bboxSizeMeters(data.bbox);
+    // Start the character downloads now so they overlap the
+    // geometry build below; the await further down only waits
+    // for whatever is still in flight by then.
+    const characters = loadCharacters().catch(() => undefined);
 
     // Geometry is generated off the main thread when module workers are available (#8).
     let built: { group: THREE.Group; paths: RoadPath[]; railPaths: RailPath[]; buildings: number; trees: number; buildingIds: string[] };
@@ -381,6 +388,29 @@ export class CityScene {
     if (parkGroup) built.group.add(parkGroup);
     this.registerPark(data, parkGroup, true);
     this.registerSceneProps(built.group);
+    // Ambient people live in the seed frame (the park and
+    // its streets); spawn() returns null away from Bhimdatta.
+    // Character models load once; a load failure leaves the
+    // world people-less rather than breaking the build.
+    // The build does NOT await the models: first frame comes
+    // first, people arrive when the downloads finish. The
+    // data-identity check drops the continuation if a newer
+    // build has superseded this one in the meantime.
+    void characters.then(() => {
+      if (this.data !== data) return;
+      // If walk mode started while the models were still
+      // loading, the player is on the procedural walker: swap
+      // in the rigged character now. This runs before the
+      // ambient-people spawn so a people error can never
+      // block the player.
+      this.exploration.refreshWalkerModel();
+      this.people?.dispose();
+      try {
+        this.people = parkGroup ? PeopleManager.spawn(this.scene, data, proj) : null;
+      } catch {
+        this.people = null;
+      }
+    });
 
     onProgress('build', 0.92, 'Traffic');
     await nextFrame();
@@ -988,6 +1018,7 @@ export class CityScene {
         if (sig !== entry.sig) { entry.sig = sig; this.syncParkColliders(entry.group,sig); }
       }
     }
+    if (this.people) this.people.update(dt, this.camera.position);
     if (this.flight) this.stepFlight(performance.now());
     // Ease towards the target colour mode over ~300 ms of wall-clock time (frame-rate independent).
     const u = colorModeUniforms.uMono;

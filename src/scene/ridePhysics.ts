@@ -10,6 +10,27 @@ export interface RideInput {
 }
 export type RideSurface='road'|'offroad';
 const STEP=1/120;
+
+/** True when moving from (x,z) to (nx,nz) does not deepen the
+ * overlap with blocked geometry. Overlap is graded by sampling
+ * the boolean collision query on a small ring around each
+ * point: the more samples blocked, the deeper the overlap.
+ * A vehicle can come to rest straddling a collider (its probe
+ * span tests blocked) or grazing one with a side probe; from
+ * there every ordinary candidate is blocked too, so a resolver
+ * that only accepts fully-free candidates cancels separating
+ * and parallel motion forever and reverse can never build
+ * speed. Approaching a wall from free space always raises the
+ * count, so forward blocking is unchanged. */
+const OVERLAP_RING:[number,number][]=[[0,0],[.22,0],[-.22,0],[0,.22],[0,-.22],[.16,.16],[.16,-.16],[-.16,.16],[-.16,-.16]];
+export function doesNotDeepen(collision:(x:number,z:number)=>boolean,x:number,z:number,nx:number,nz:number):boolean {
+  let cur=0,nxt=0;
+  for(const [ox,oz] of OVERLAP_RING){
+    if(collision(x+ox,z+oz))cur++;
+    if(collision(nx+ox,nz+oz))nxt++;
+  }
+  return nxt<=cur;
+}
 const clampInput=(value:number)=>Number.isFinite(value)?MathUtils.clamp(value,-1,1):0;
 const SETTINGS={
   tuktuk:{wheelbase:2,acceleration:3.6,braking:7,reverseAcceleration:2,reverseMax:3,roadMax:55/3.6,offroadMax:8.5,grip:13},
@@ -94,6 +115,16 @@ export class RidePhysics {
       const freeZ=Math.abs(stepZ)>1e-10&&!collision(this.position.x,nz);
       if(freeX&&(!freeZ||Math.abs(stepX)>=Math.abs(stepZ))){this.position.x=nx;this.velocity.z=0;}
       else if(freeZ){this.position.z=nz;this.velocity.x=0;}
+      // Straddled or grazing rest: allow the step when it does
+      // not deepen the overlap, and keep the velocity so
+      // reverse can build. Deepening steps stay cancelled.
+      else if(doesNotDeepen(collision,this.position.x,this.position.z,nx,nz)){this.position.x=nx;this.position.z=nz;}
+      // Boxed in (tail on a post, nose at a wall): the heading
+      // change in this step may free the span even when the
+      // full translation deepens — retry at half and quarter
+      // translation, the refinement the walker uses.
+      else if(doesNotDeepen(collision,this.position.x,this.position.z,this.position.x+stepX/2,this.position.z+stepZ/2)){this.position.x+=stepX/2;this.position.z+=stepZ/2;}
+      else if(doesNotDeepen(collision,this.position.x,this.position.z,this.position.x+stepX/4,this.position.z+stepZ/4)){this.position.x+=stepX/4;this.position.z+=stepZ/4;}
       else this.velocity.set(0,0,0);
       break;
     }

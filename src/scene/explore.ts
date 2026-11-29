@@ -14,6 +14,7 @@ import { createRideVehicle } from './rideVehicles';
 import { CarPhysics } from './carPhysics';
 import { buildRaceRoute } from './raceRoute';
 import { createWalker, animateWalker } from './walker';
+import { createCharacterBody, charactersReady, type CharacterBody, type CharacterModel, type ClothingPart, type ClothingTint } from './humanModel';
 import { findWalkSpawn, type WalkSpawn } from './walkSpawn';
 import { clipCityToBBox } from '../data/clip';
 import { buildRoads } from './roads';
@@ -65,6 +66,13 @@ export class Explore {
   private walkPhase = 0;
   private walkVelocity = new THREE.Vector3();
   private walker: THREE.Group | null = null;
+  private walkerBody: CharacterBody | null = null;
+  /** Player customisation (Settings panel): which cast
+   * member the player is, and clothing tints. Applied at
+   * walk start, on the model-load swap, and live through
+   * the setters below. */
+  playerModel: CharacterModel = 'casual';
+  playerTint: Required<ClothingTint> = { top: null, trousers: null };
   private walkEye: THREE.Vector3 | null = null;
   private walkView: 'third' | 'first' = 'first';
   private walkSnap = false;
@@ -131,11 +139,28 @@ export class Explore {
     canvas.setAttribute('aria-label', '3D city. In walk mode click to look around, use WASD to walk, Escape to exit.');
     const options = { signal: this.abort.signal };
     const editable = () => document.activeElement?.matches('input, textarea, select, [contenteditable="true"]') || !!document.querySelector('dialog[open]');
+    document.addEventListener('pointerlockchange', () => {
+      // The browser consumes the first Escape pressed in
+      // pointer lock and only releases the lock: the page
+      // never receives that keydown. Treat losing the lock
+      // in walk mode as the exit the user asked for, so a
+      // single Escape always leaves the mode and the cursor
+      // comes back with the overview, never mid-mode.
+      if (this.mode === 'walk' && document.pointerLockElement !== canvas) { this.exit(); this.onExit?.(); }
+    }, options);
     window.addEventListener('keydown', (e) => {
+      if (e.code === 'Escape') {
+        // A native dialog handles its own Escape (close or
+        // cancel). Otherwise Escape always leaves the mode,
+        // even when focus sits in a search box or panel:
+        // focus must never trap the player in a mode.
+        if (document.querySelector('dialog[open]')) return;
+        if (this.mode !== 'map') { this.exit(); this.onExit?.(); }
+        return;
+      }
       if (this.mode === 'map' || editable()) return;
       if(e.code==='KeyC'&&this.helicopter){e.preventDefault();if(!e.repeat)this.toggleHelicopterView();return;}
       if(e.code==='KeyC'&&this.mode==='walk'){e.preventDefault();if(!e.repeat){this.walkView=this.walkView==='third'?'first':'third';this.walkSnap=true;}return;}
-      if (e.code === 'Escape') { this.exit(); this.onExit?.(); return; }
       if (['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyR','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','Space'].includes(e.code)) { e.preventDefault(); this.keys.add(e.code); }
     }, options);
     window.addEventListener('keyup', e => this.keys.delete(e.code), options);
@@ -198,7 +223,11 @@ export class Explore {
       }
       this.pitch=-.06; this.walkPhase=0;
       this.walkEye=this.camera.position.clone();
-      this.walker=createWalker(); this.objects.add(this.walker);
+      // Use the rigged character when available; the procedural walker
+      // is replaced if the background model load finishes during a walk.
+      if (charactersReady()) { this.walkerBody = createCharacterBody(this.playerModel, 1.75, this.playerTint); this.walker = this.walkerBody.root; }
+      else this.walker=createWalker();
+      this.objects.add(this.walker);
       this.walkView='first'; this.walkSnap=true; this.walkerBlend=0;
     }
     if (this.mode === 'race') {
@@ -516,7 +545,8 @@ export class Explore {
     if(this.walker){
       this.walker.position.set(eye.x,0,eye.z);
       this.walker.rotation.y=this.yaw;
-      animateWalker(this.walker,this.walkPhase,this.walkerBlend,running?1:0);
+      if (this.walkerBody) this.walkerBody.update(dt, Math.hypot(this.walkVelocity.x, this.walkVelocity.z));
+      else animateWalker(this.walker,this.walkPhase,this.walkerBlend,running?1:0);
       this.walker.visible=this.walkView==='third';
     }
     const snap=this.walkSnap;this.walkSnap=false;
@@ -552,9 +582,55 @@ export class Explore {
     this.start('walk',this.latestWorld,this.latestPaths,{position:ground,yaw});
   }
 
+  refreshWalkerModel() {
+    if (this.mode !== 'walk' || this.walkerBody || !this.walker || !charactersReady()) return;
+    this.replaceWalkerBody();
+  }
+
+  /** Swap the visible walker for a fresh body built from
+   * the current player customisation, keeping position,
+   * facing and visibility. No-op outside walk mode. */
+  private replaceWalkerBody() {
+    if (this.mode !== 'walk' || !this.walker || !charactersReady()) return;
+    const previous = this.walker;
+    const position = previous.position.clone();
+    const rotation = previous.rotation.clone();
+    const visible = previous.visible;
+    if (this.walkerBody) { this.walkerBody.dispose(); this.walkerBody = null; }
+    else previous.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      mesh.geometry.dispose();
+      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      materials.forEach((material) => material.dispose());
+    });
+    this.objects.remove(previous);
+    this.walkerBody = createCharacterBody(this.playerModel, 1.75, this.playerTint);
+    this.walker = this.walkerBody.root;
+    this.walker.position.copy(position);
+    this.walker.rotation.copy(rotation);
+    this.walker.visible = visible;
+    this.objects.add(this.walker);
+  }
+
+  /** Settings panel: switch the player's character live. */
+  setPlayerCharacter(model: CharacterModel) {
+    this.playerModel = model;
+    if (this.walkerBody) this.replaceWalkerBody();
+  }
+
+  /** Settings panel: dye one clothing part live, or clear
+   * it back to the outfit's original colour with null. */
+  setPlayerTint(part: ClothingPart, colour: string | null) {
+    this.playerTint[part] = colour;
+    this.walkerBody?.setTint(part, colour);
+  }
+
   stop() {
     if(document.pointerLockElement === this.canvas) document.exitPointerLock?.();
     this.keys.clear();this.cyclic={forward:0,lateral:0};this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);this.mode='map';
+    this.walkerBody?.dispose();
+    this.walkerBody=null;
     const geometries=new Set<THREE.BufferGeometry>(),materials=new Set<THREE.Material>();
     this.objects.traverse(o=>{const m=o as THREE.Mesh;if(m.geometry)geometries.add(m.geometry);if(m.material){if(Array.isArray(m.material))m.material.forEach(x=>materials.add(x));else materials.add(m.material);}});
     this.cockpit?.userData.dispose?.();geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());this.objects.clear();

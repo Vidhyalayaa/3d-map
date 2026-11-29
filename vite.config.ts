@@ -50,12 +50,69 @@ function precacheManifest(): Plugin {
   };
 }
 
+/**
+ * Pre-compress build output with Brotli so a production host can serve
+ * .br files directly (with immutable cache headers on the hashed assets).
+ * Vite's own dev/preview servers do not negotiate .br — this is purely
+ * production-serving prep for a real static host or CDN.
+ */
+function brotliPrecompress(): Plugin {
+  return {
+    name: 'tinymap-brotli',
+    apply: 'build',
+    async closeBundle() {
+      const { brotliCompressSync, constants } = await import('node:zlib');
+      const { readdirSync, readFileSync, writeFileSync, statSync } = await import('node:fs');
+      const { join } = await import('node:path');
+      const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)]));
+      for (const file of walk('dist')) {
+        if (!/\.(js|css|html|json|svg)$/.test(file) || file.endsWith('precache.json')) continue;
+        if (statSync(file).size < 1024) continue;
+        const out = brotliCompressSync(readFileSync(file), { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } });
+        writeFileSync(`${file}.br`, out);
+      }
+    },
+  };
+}
+
 export default defineConfig({
   base: './',
-  plugins: [heightsApi(), precacheManifest()],
+  plugins: [heightsApi(), precacheManifest(), brotliPrecompress()],
+  // Pre-bundle the heavy dependencies once instead of paying
+  // per-module transform and serving costs on every cold start.
+  optimizeDeps: { include: ['three', 'maplibre-gl', '3d-tiles-renderer', 'pmtiles'] },
+  server: {
+    watch: {
+      // Build output, documentation screenshots and archives
+      // are not source: the watcher gains nothing from them.
+      ignored: ['**/dist/**', '**/docs/**/*.png', '**/*.zip'],
+    },
+    warmup: {
+      // Transform the entry files at server start so the first
+      // page load does not pay for them on demand.
+      clientFiles: ['./openstreetmap/index.html', './index.html'],
+    },
+  },
   build: {
     chunkSizeWarningLimit: 2000,
     // Google Photorealistic 3D at the root, the OpenStreetMap builder at /openstreetmap/ (v0.0.5).
-    rollupOptions: { input: { google: 'index.html', osm: 'openstreetmap/index.html' } },
+    rolldownOptions: {
+      input: { google: 'index.html', osm: 'openstreetmap/index.html' },
+      output: {
+        // Split the big vendor libraries into their own chunks
+        // so the browser downloads and parses them in parallel
+        // instead of one ~2.7 MB block before first paint, and so
+        // they stay cached across app-code changes. (Rolldown's
+        // codeSplitting is the supported form; manualChunks is
+        // the deprecated Rollup shim.)
+        codeSplitting: {
+          groups: [
+            { name: 'maplibre', test: /node_modules[\\/]maplibre-gl[\\/]/ },
+            { name: 'three', test: /node_modules[\\/]three[\\/]/ },
+            { name: 'tiles', test: /node_modules[\\/](3d-tiles-renderer|pmtiles)[\\/]/ },
+          ],
+        },
+      },
+    },
   },
 });

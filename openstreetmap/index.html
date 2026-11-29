@@ -24,6 +24,7 @@
         <select id="preview-area" class="preview-select" hidden></select>
         <a id="btn-google" class="ghost link-btn" href="../" title="Google Photorealistic 3D model and map (API key required)" hidden>Google 3D</a>
         <button id="btn-example" class="ghost" hidden>Example</button>
+        <button id="btn-settings" class="ghost" aria-haspopup="dialog" aria-controls="settings-dialog">Settings</button>
         <button id="btn-fullscreen" class="ghost"><svg class="ui-icon ui-icon-fullscreen" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 9V3h6m6 0h6v6M3 15v6h6m6 0h6v-6"/></svg></button>
       </div>
     </header>
@@ -123,6 +124,34 @@
           <div class="small"><a href="#" id="btn-gtraffic" title="Use the Google Routes API with your API key (paid service)">Get live Google traffic</a> <span class="muted" id="g-status"></span></div>
           <div class="muted small" id="i-sources"></div>
           <div class="weather" id="i-weather"><span class="w-icon"><svg class="ui-icon ui-icon-sun" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></span><b id="w-temp">--°</b><span><span id="w-label">Weather</span><br /><small class="muted" id="w-time"></small></span></div>
+        </dialog>
+        <dialog id="settings-dialog" class="info card" aria-labelledby="settings-title">
+          <div class="area-info-heading"><span class="eyebrow">SETTINGS</span><button id="btn-settings-close" class="ghost" aria-label="Close settings"><svg class="ui-icon ui-icon-close" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
+          <div class="strong" id="settings-title">Player character</div>
+          <p class="muted small">Pick who you are in walk mode. Every character is scaled to the same 1.75 m.</p>
+          <div id="settings-characters" role="group" aria-label="Player character">
+            <button data-character="casual" class="ghost">Casual</button>
+            <button data-character="businessman" class="ghost">Businessman</button>
+            <button data-character="hoodie" class="ghost">Hoodie</button>
+            <button data-character="farmer" class="ghost">Farmer</button>
+            <button data-character="worker" class="ghost">Worker</button>
+            <button data-character="adventurer" class="ghost">Adventurer</button>
+            <button data-character="woman-casual" class="ghost">Woman (casual)</button>
+            <button data-character="woman-dress" class="ghost">Woman (dress)</button>
+            <button data-character="anne" class="ghost">Anne</button>
+          </div>
+          <div class="strong">Clothes colours</div>
+          <p class="muted small">Colours dye the top and trousers materials of the outfit you picked. One-piece outfits, like the farmer's overalls, dye as a single piece.</p>
+          <div class="settings-colour-row"><label for="settings-top">Top</label><input id="settings-top" type="color" value="#4a90d9" /><button id="settings-top-default" class="ghost">Default</button></div>
+          <div class="settings-colour-row"><label for="settings-trousers">Trousers</label><input id="settings-trousers" type="color" value="#3a3f4a" /><button id="settings-trousers-default" class="ghost">Default</button></div>
+          <div class="settings-actions"><button id="settings-reset" class="ghost">Reset to default</button></div>
+          <style>
+            #settings-characters { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 14px; }
+            #settings-characters button[aria-pressed="true"] { outline: 2px solid currentColor; font-weight: 700; }
+            .settings-colour-row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+            .settings-colour-row label { min-width: 64px; }
+            .settings-actions { margin-top: 14px; }
+          </style>
         </dialog>
         <div class="toolbar card">
           <button data-explore="walk" aria-pressed="false" title="Walk at street level"><svg class="ui-icon ui-icon-walk" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="13" cy="4" r="2"/><path d="m9 21 2-6-3-4 3-4 3 1 2 5 4 1M12 10l1 6 4 5M8 11l-4 2"/></svg><span>Walk</span></button>

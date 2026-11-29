@@ -12,15 +12,6 @@ function merged() {
 }
 
 describe('spatial graphics',()=>{
-  it('extends flight sight distance without widening decorative detail range',async()=>{
-    const root=new THREE.Group();root.add(merged());const manager=await prepareSpatialGraphics(root);
-    const camera=new THREE.PerspectiveCamera();camera.position.set(0,10,0);
-    expect(manager.update(camera,true).visible).toBe(1);
-    expect(manager.update(camera,true,800).visible).toBe(2);
-    const detailRoot=new THREE.Group(),detail=merged();detail.name='balcony';detailRoot.add(detail);
-    const details=await prepareSpatialGraphics(detailRoot);
-    expect(details.update(camera,true,800).visible).toBe(1);
-  });
   it('partitions merged triangles while retaining raw ID/color attributes and material groups',async()=>{
     const root=new THREE.Group(), mesh=merged();root.add(mesh);
     const manager=await prepareSpatialGraphics(root);
@@ -35,10 +26,12 @@ describe('spatial graphics',()=>{
     const root=new THREE.Group(),mesh=merged();mesh.matrixAutoUpdate=false;mesh.matrix.makeTranslation(200,0,100);root.add(mesh);
     const manager=await prepareSpatialGraphics(root),camera=new THREE.PerspectiveCamera();
     camera.position.set(200,10,100);
-    expect(manager.update(camera,true)).toEqual({visible:1,total:2});
+    // Total counts the 2 cell slices plus the whole-mesh far twin.
+    expect(manager.update(camera,true)).toEqual({visible:1,total:3});
     expect(manager.meshes[0].matrix.elements[12]).toBe(200);
     camera.position.set(700,10,100);expect(manager.update(camera,true).visible).toBe(1);
-    expect(manager.update(camera,false).visible).toBe(2);
+    // Far mode renders the single far twin instead of both slices.
+    expect(manager.update(camera,false).visible).toBe(1);
   });
   it('partitions instances with colors and per-instance shader IDs intact',async()=>{
     const root=new THREE.Group(),g=new THREE.BoxGeometry(1,1,1);

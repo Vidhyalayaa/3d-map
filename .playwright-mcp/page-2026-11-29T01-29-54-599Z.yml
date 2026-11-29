@@ -1,0 +1,56 @@
+- generic [active] [ref=e1]:
+  - banner [ref=e2]:
+    - generic [ref=e3]:
+      - generic [ref=e4]: K
+      - text: Kanchanpur World
+    - search [ref=e5]:
+      - searchbox "Search Kanchanpur places" [ref=e6]
+      - button "Search places" [ref=e7] [cursor=pointer]
+    - button "fullscreen" [ref=e12] [cursor=pointer]
+  - main [ref=e15]:
+    - generic [ref=e16]:
+      - status: Kanchanpur · entering the world…
+      - complementary "Fixed Kanchanpur district map" [ref=e18]:
+        - img "North-up Kanchanpur map with movement direction" [ref=e19]:
+          - generic [ref=e20]: "N"
+          - generic [ref=e21]: E
+          - generic [ref=e22]: S
+          - generic [ref=e23]: W
+        - strong [ref=e27]: North-up map
+        - text: Kanchanpur district
+      - button "Area details" [ref=e28] [cursor=pointer]
+      - generic [ref=e32]:
+        - button "Walk" [ref=e33] [cursor=pointer]
+        - button "Helicopter" [ref=e38] [cursor=pointer]
+        - button "Jet" [ref=e42] [cursor=pointer]
+        - button "Tuk-tuk" [ref=e46] [cursor=pointer]
+        - button "Motorbike" [ref=e52] [cursor=pointer]
+        - button "Road race" [ref=e58] [cursor=pointer]
+        - generic [ref=e62]: 0° Ntilt 0°
+        - button "Traffic layer" [ref=e63] [cursor=pointer]
+        - button "Colour buildings by height source" [ref=e70] [cursor=pointer]
+        - button "Colour" [ref=e73] [cursor=pointer]
+        - button "Pixel" [ref=e81] [cursor=pointer]
+        - button "Toggle rain" [ref=e85] [cursor=pointer]
+        - 'button "Space view: fly out to see Earth" [ref=e88] [cursor=pointer]'
+        - button "Save PNG screenshot" [ref=e93] [cursor=pointer]
+        - button "Download .glb model (using the selected colour mode)" [ref=e97] [cursor=pointer]
+      - generic [ref=e100]:
+        - button "Zoom in" [ref=e101] [cursor=pointer]
+        - button "Zoom out" [ref=e104] [cursor=pointer]
+        - button "Rotate left" [ref=e106] [cursor=pointer]
+        - button "Rotate right" [ref=e109] [cursor=pointer]
+        - button "Top view" [ref=e112] [cursor=pointer]
+        - button "Default view" [ref=e115] [cursor=pointer]
+      - generic [ref=e120]:
+        - button "Play day/night cycle" [ref=e121] [cursor=pointer]
+        - generic [ref=e124]: 12:00
+        - generic [ref=e126]:
+          - slider [ref=e127]: "509"
+          - generic [ref=e128]:
+            - generic [ref=e129]: 0h
+            - generic [ref=e130]: 6h
+            - generic [ref=e131]: 12h
+            - generic [ref=e132]: 18h
+            - generic [ref=e133]: 24h
+        - textbox [ref=e134]: 2026-11-29

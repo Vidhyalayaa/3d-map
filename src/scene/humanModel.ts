@@ -1,0 +1,200 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { APP_ROOT } from '../config';
+import { CHARACTER_MODELS, type CharacterModel } from './characterModels';
+export { CHARACTER_MODELS, type CharacterModel } from './characterModels';
+
+/**
+ * Real rigged humans (Path B, 2026-11-29): Quaternius
+ * Ultimate Animated Character Pack (CC0 — see
+ * docs/humans/ASSET-LICENCE.md). Six everyday characters
+ * (casual, businessman, hoodie, farmer, worker, adventurer)
+ * sharing one 62-bone skeleton and one 24-clip set; each
+ * GLB embeds its own copy of the clips (Idle / Walk / Run
+ * used here). Second wave (same day): woman-casual and
+ * woman-dress from the older 31-bone Quaternius family
+ * (Female_-prefixed clips, normalised at load) and Anne
+ * (58 bones, triple-prefixed clip names ending in plain
+ * Idle/Walk/Run). Native heights differ wildly per family
+ * (the women export oversized); createCharacterBody scales
+ * every body from its measured bind-pose height, so no
+ * per-model scale constant exists. Bodies are SkeletonUtils clones of a loaded
+ * template, driven by an AnimationMixer whose clip weights
+ * cross-fade by ACTUAL speed: idle below a stroll, walk
+ * through the middle, run at the top.
+ *
+ * Models face +Z natively; the wrapper turns them PI so a
+ * body's forward is -Z, the rig convention the rest of the
+ * scene (Explore, PeopleManager) already uses.
+ */
+
+export type ClothingPart = 'top' | 'trousers';
+export interface ClothingTint {
+  top?: string | null;
+  trousers?: string | null;
+}
+
+interface Template {
+  scene: THREE.Group;
+  clips: Map<string, THREE.AnimationClip>;
+  height: number; // native units, measured in bind pose
+  /** Clothing classification by material name, from each
+   * material's median vertex height in bind pose: leg band
+   * -> trousers, torso band -> top. Skin, hair, eyes and
+   * footwear are never classified, so tints only ever dye
+   * clothing. One-piece outfits (overalls) land in a single
+   * band and dye as one piece. */
+  partByMaterial: Map<string, ClothingPart>;
+}
+
+const NON_CLOTHING = /skin|hair|eye|brow|moustache|beard|teeth|tongue/i;
+
+function classifyParts(scene: THREE.Group, height: number): Map<string, ClothingPart> {
+  scene.updateMatrixWorld(true);
+  const parts = new Map<string, ClothingPart>();
+  const v = new THREE.Vector3();
+  scene.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const pos = mesh.geometry.getAttribute('position');
+    if (!pos) return;
+    const ys: number[] = [];
+    for (let i = 0; i < pos.count; i += 7) { v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld); ys.push(v.y); }
+    ys.sort((a, b) => a - b);
+    const band = ys[Math.floor(ys.length / 2)] / height;
+    for (const mat of materials) {
+      if (!mat || parts.has(mat.name) || NON_CLOTHING.test(mat.name)) continue;
+      if (band >= 0.16 && band < 0.54) parts.set(mat.name, 'trousers');
+      else if (band >= 0.54) parts.set(mat.name, 'top');
+    }
+  });
+  return parts;
+}
+
+const templates = new Map<CharacterModel, Template>();
+let loadPromise: Promise<void> | null = null;
+
+export function loadCharacters(): Promise<void> {
+  if (!loadPromise) {
+    loadPromise = (async () => {
+      const loader = new GLTFLoader();
+      // The shipped GLBs are Meshopt-compressed (EXT_meshopt_compression).
+      loader.setMeshoptDecoder(MeshoptDecoder);
+      await Promise.all(CHARACTER_MODELS.map(async (name) => {
+        const gltf = await loader.loadAsync(new URL(`models/${name}.glb`, APP_ROOT).href);
+        const box = new THREE.Box3().setFromObject(gltf.scene);
+        const clips = new Map<string, THREE.AnimationClip>();
+        // Clip keys are the segment after the last '|' (the
+        // armature prefix). The second-wave women (older
+        // 31-bone family) name theirs Female_Idle/Walk/Run —
+        // strip the Female_ prefix so every model answers to
+        // the same Idle/Walk/Run keys. Anne's names are
+        // triple-prefixed but end in plain Idle/Walk/Run.
+        for (const clip of gltf.animations) clips.set(clip.name.split('|').pop()!.replace(/^Female_/, ''), clip);
+        const height = box.max.y - box.min.y;
+        templates.set(name, { scene: gltf.scene as THREE.Group, clips, height, partByMaterial: classifyParts(gltf.scene as THREE.Group, height) });
+      }));
+    })().catch((error: unknown) => {
+      loadPromise = null;
+      throw error;
+    });
+  }
+  return loadPromise;
+}
+
+export function charactersReady(): boolean {
+  return templates.size === CHARACTER_MODELS.length;
+}
+
+export interface CharacterBody {
+  root: THREE.Group;
+  /** Advance the animation: dt seconds, current ground speed in m/s. */
+  update: (dt: number, speed: number) => void;
+  /** Dye one clothing part, or pass null to restore its
+   * original colour. Only this body's own cloned materials
+   * change; the template and other bodies are untouched. */
+  setTint: (part: ClothingPart, colour: string | null) => void;
+  dispose: () => void;
+}
+
+// Nominal ground speeds the clips were authored at, in world
+// metres after scaling. Measured from the clips themselves
+// (foot-bone swing range over a cycle, casual at 1.75 m):
+// Walk swings 0.845 m in 1.33 s -> ~1.27 m/s; Run swings
+// 0.968 m in 0.79 s -> ~3.1 m/s allowing for the flight phase.
+const WALK_NOMINAL = 1.27;
+const RUN_NOMINAL = 3.1;
+
+export function createCharacterBody(model: CharacterModel, targetHeight: number, tint: ClothingTint = {}): CharacterBody {
+  const tpl = templates.get(model);
+  if (!tpl) throw new Error(`character template not loaded: ${model}`);
+  const root = new THREE.Group();
+  const inner = skeletonClone(tpl.scene) as THREE.Group;
+  inner.rotation.y = Math.PI;
+  inner.scale.setScalar(targetHeight / tpl.height);
+  // Clone materials per body so clothing tints never leak
+  // into the template or the other bodies sharing it.
+  const partMaterials: Record<ClothingPart, { material: THREE.MeshStandardMaterial; original: THREE.Color }[]> = { top: [], trousers: [] };
+  inner.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    mesh.castShadow = true;
+    const cloneMaterial = (mat: THREE.Material) => {
+      const cloned = mat.clone() as THREE.MeshStandardMaterial;
+      const part = tpl.partByMaterial.get(mat.name);
+      if (part) partMaterials[part].push({ material: cloned, original: cloned.color.clone() });
+      return cloned;
+    };
+    mesh.material = Array.isArray(mesh.material) ? mesh.material.map(cloneMaterial) : cloneMaterial(mesh.material);
+  });
+  root.add(inner);
+  const setTint = (part: ClothingPart, colour: string | null) => {
+    for (const entry of partMaterials[part]) {
+      if (colour) entry.material.color.set(colour);
+      else entry.material.color.copy(entry.original);
+    }
+  };
+  if (tint.top) setTint('top', tint.top);
+  if (tint.trousers) setTint('trousers', tint.trousers);
+
+  const mixer = new THREE.AnimationMixer(inner);
+  const action = (name: string) => {
+    const clip = tpl.clips.get(name);
+    if (!clip) return null;
+    const a = mixer.clipAction(clip);
+    a.play();
+    a.setEffectiveWeight(0);
+    return a;
+  };
+  const idle = action('Idle');
+  const walk = action('Walk');
+  const run = action('Run');
+  idle?.setEffectiveWeight(1);
+
+  return {
+    root,
+    setTint,
+    update(dt: number, speed: number) {
+      const moving = speed > 0.12;
+      const runW = THREE.MathUtils.clamp((speed - 3.0) / 1.2, 0, 1);
+      const targets: [THREE.AnimationAction | null, number][] = [
+        [idle, moving ? 0 : 1],
+        [walk, moving ? 1 - runW : 0],
+        [run, moving ? runW : 0],
+      ];
+      for (const [a, w] of targets) {
+        if (a) a.setEffectiveWeight(THREE.MathUtils.damp(a.getEffectiveWeight(), w, 8, dt));
+      }
+      if (walk && walk.getEffectiveWeight() > 0.01) walk.timeScale = THREE.MathUtils.clamp(speed / WALK_NOMINAL, 0.5, 2.2);
+      if (run && run.getEffectiveWeight() > 0.01) run.timeScale = THREE.MathUtils.clamp(speed / RUN_NOMINAL, 0.6, 2.0);
+      mixer.update(dt);
+    },
+    dispose() {
+      mixer.stopAllAction();
+      root.removeFromParent();
+    },
+  };
+}
