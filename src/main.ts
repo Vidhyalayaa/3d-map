@@ -537,6 +537,12 @@ async function loadData(b: BBox, signal: AbortSignal): Promise<CityData> {
 }
 
 async function build(source: 'osm' | 'demo' | 'snapshot', snapshot?: SnapshotEntry) {
+  // The demo bench (?demo&bench, CI) builds at boot, before the
+  // lazy MapView has loaded: its bbox must be awaited, or the
+  // build silently returns and the bench never starts. The
+  // pre-split code had the map synchronously; keep that
+  // guarantee for the demo path only (world boots stay lazy).
+  if (source === 'demo' && !mapView) await ensureMapView();
   const b = snapshot?.bbox ?? mapView?.bbox ?? (source === 'demo' ? mapView?.bboxAroundCenter() ?? null : null);
   if (!b || busy) return;
   busy = true;
