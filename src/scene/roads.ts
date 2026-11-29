@@ -107,18 +107,21 @@ export function patchKerbStripes(mat: THREE.Material) {
 /**
  * Road surface wear for the stylised view: patched repairs, tonal variation and
  * dusty light patches on dirt lanes, all from world position (no textures, no
- * extra triangles). The realistic view has its own asphalt shader.
+ * extra triangles). The per-vertex aLat (-1..1 across the carriageway) adds
+ * Terai dust bleeding in from the edges and faint polished wheel tracks.
+ * The realistic view has its own asphalt shader.
  */
 export function patchRoadWear(mat: THREE.Material) {
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vRoadWPos;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvRoadWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRoadWPos;\nattribute float aLat;\nvarying float vRoadLat;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvRoadWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvRoadLat = aLat;');
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
         varying vec3 vRoadWPos;
+        varying float vRoadLat;
         float roadHash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
         float roadNoise(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
           return mix(mix(roadHash(i), roadHash(i + vec2(1, 0)), u.x), mix(roadHash(i + vec2(0, 1)), roadHash(i + vec2(1, 1)), u.x), u.y); }
@@ -139,6 +142,14 @@ export function patchRoadWear(mat: THREE.Material) {
           // Dirt lanes (light surfaces): pale dust patches drifting across them.
           float dirt = smoothstep(0.28, 0.42, dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)));
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.07, 1.0, 0.87), dirt * roadFbm(rp * 0.35 + 2.0) * 0.55);
+          // Dust bleeding in from both edges (Terai roads are never swept clean):
+          // strongest right at the kerb line, patchy along the road.
+          float edge = smoothstep(0.55, 1.0, abs(vRoadLat));
+          float dustPatch = 0.55 + 0.45 * roadFbm(rp * 0.22 + 9.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.55, 0.47, 0.35), edge * dustPatch * 0.38);
+          // Faint polished wheel tracks where tyres run, either side of centre.
+          float track = smoothstep(0.22, 0.38, abs(vRoadLat)) * (1.0 - smoothstep(0.52, 0.68, abs(vRoadLat)));
+          diffuseColor.rgb *= 1.0 - 0.06 * track;
         }`,
       );
   };
@@ -286,7 +297,8 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection):
         }
       });
     } else {
-      ribbon(ground.setColor(tinted(roadColor(road), road.id)), pts, lift, road.width);
+      // aLat across the carriageway lets the wear shader bleed dust in from the edges.
+      ribbon(ground.setColor(tinted(roadColor(road), road.id)), pts, lift, road.width, { lat: true });
       if (road.bridge && h > 0) {
         // Small bridges over canals: low railings.
         for (const side of [-1, 1]) {
@@ -376,7 +388,7 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection):
     mat.userData.streetGlow = glow;
     // Road wear shader (re-applied after the worker boundary via this flag).
     if (name === 'roads') { mat.userData.roadWear = 1; patchRoadWear(mat); }
-    const m = new THREE.Mesh(mb.build(), mat);
+    const m = new THREE.Mesh(mb.build(false, false, name === 'roads'), mat);
     m.renderOrder = order;
     m.receiveShadow = true;
     m.name = name;

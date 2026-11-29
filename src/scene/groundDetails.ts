@@ -5,6 +5,7 @@ import type { CityData } from '../data/types';
 import { pointInRing, type LocalProjection } from '../geo/projection';
 import type { XZ } from './geometry';
 import type { SpatialGrid } from './spatial';
+import { patchCrownSway } from './visualPatches';
 
 /** Varied shrub greens, close to the tree crown palette but a touch deeper. */
 const BUSH_COLORS = ['#3f8a35', '#4f9d3a', '#5cae45', '#35702e', '#69b84d', '#2f6b2f'] as const;
@@ -320,7 +321,10 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
   // Octahedron (8 tris) instead of icosahedron (20): at shrub size the squashed
   // diamond reads the same and saves 12 tris per bush.
   const bush = new THREE.OctahedronGeometry(0.55, 0);
-  add('detail-bushes', bush, new THREE.MeshLambertMaterial({ flatShading: true }), bushes, bushColors);
+  const bushMat = new THREE.MeshLambertMaterial({ flatShading: true });
+  // Same wind sway as the tree crowns, scaled down to shrub size.
+  patchCrownSway(bushMat, -0.3, 1.1, 0.03);
+  add('detail-bushes', bush, bushMat, bushes, bushColors);
   const wallBox = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
   add('detail-walls', wallBox, new THREE.MeshLambertMaterial(), walls, wallColors);
   // Patches sit just above the green areas (renderOrder -9), depthWrite off like the greens.

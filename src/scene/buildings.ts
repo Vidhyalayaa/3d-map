@@ -318,6 +318,13 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
           vec3 glass = mix(vec3(0.42, 0.52, 0.62), vec3(0.08, 0.1, 0.16), uNight);
           // No two panes weather the same: per-window brightness variation.
           glass *= 0.86 + 0.28 * h21(cell * 2.3 + fract(vSeed) * 17.0);
+          // Warm curtains behind some panes, drawn towards the top of the window.
+          float curtain = step(0.62, h21(cell + 7.0)) * smoothstep(0.5, 0.85, f.y);
+          glass = mix(glass, vec3(0.45, 0.38, 0.29), curtain * 0.45 * (1.0 - uNight));
+          // Cheap sky sheen: panes brighten at grazing view angles, like real glass.
+          vec3 vDirB = normalize(vWPos - cameraPosition);
+          float fresB = pow(1.0 - abs(dot(vDirB, bN)), 3.0);
+          glass += vec3(0.30, 0.40, 0.50) * fresB * 0.4 * (1.0 - uNight);
           if (glassWall) {
             // Curtain wall: bluish, a little brighter towards the top (sky reflection).
             glass = mix(vec3(0.30, 0.45, 0.62) + 0.12 * clamp(vWPos.y / 120.0, 0.0, 1.0), vec3(0.06, 0.08, 0.14), uNight);
@@ -401,7 +408,7 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-        totalEmissiveRadiance += winColor * winMask * winLit * winBright * uNight * 0.75;
+        totalEmissiveRadiance += winColor * winMask * winLit * winBright * uNight * 0.9;
         // Selected building (#10): warm accent tint + glow.
         totalEmissiveRadiance += vec3(0.55, 0.14, 0.0) * vSelected;`,
       );

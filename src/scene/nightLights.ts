@@ -41,7 +41,7 @@ export function createLampPools(bulbs: THREE.InstancedMesh, lampHeight = 6): THR
         float r = length(vUv);
         if (r > 1.0) discard;
         // Bright core under the lamp, long soft tail.
-        float a = exp(-r * r * 4.5) * 0.85 + (1.0 - r) * 0.15;
+        float a = exp(-r * r * 3.6) * 0.8 + (1.0 - r) * (1.0 - r) * 0.22;
         gl_FragColor = vec4(vCol * a * uIntensity, 1.0);
       }`,
   });

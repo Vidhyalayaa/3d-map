@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { applyTint } from './traffic';
+import { patchCrownSway } from './visualPatches';
 
 /**
  * "Siêu thực" view (#19): swaps every material of the built city for a physically based one
@@ -158,7 +159,7 @@ const SURFACES = {
     rH = n * 0.05;
   `,
   paint: /* glsl */ `
-    rRough = 0.32; rMetal = 0.45;
+    rRough = 0.28; rMetal = 0.45;
   `,
   plain: '',
 };
@@ -492,7 +493,7 @@ function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-        totalEmissiveRadiance += winColor * winMask * winLit * winBright * uNight * 0.75;
+        totalEmissiveRadiance += winColor * winMask * winLit * winBright * uNight * 0.9;
         totalEmissiveRadiance += vec3(0.55, 0.14, 0.0) * vSelected;`,
       );
     addFade(shader);
@@ -679,8 +680,12 @@ export class Realism {
         case 'pillars':
         case 'rails':
           return surfaceMaterial(m, 'concrete');
-        case 'crowns':
-          return surfaceMaterial(m, 'foliage', { envMapIntensity: 0.6 });
+        case 'crowns': {
+          // Same gentle wind sway as the stylised crowns (visualPatches.ts).
+          const fol = surfaceMaterial(m, 'foliage', { envMapIntensity: 0.6 });
+          patchCrownSway(fol);
+          return fol;
+        }
         case 'trunks':
           return surfaceMaterial(m, 'bark');
         case 'vehicles':

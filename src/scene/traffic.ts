@@ -22,6 +22,10 @@ interface Vehicle {
   kind: VehicleKind;
   /** Index within the instanced mesh of its kind. */
   slot: number;
+  /** Skin-tone variant (index into WALKER_SKINS) for kinds with a visible rider/driver head. */
+  skin: number;
+  /** Key of the instanced body mesh this vehicle is packed into (kind + skin tone). */
+  bodyKey: string;
   /** Shown when the current road's load ratio exceeds it. */
   threshold: number;
   /**
@@ -54,6 +58,10 @@ interface Walker {
 
 /** Skin tones across the local range; walkers are split across one mesh per tone. */
 const WALKER_SKINS = ['#b07a52', '#8a5a3b'];
+
+/** Kinds whose rider/driver head is bare skin (moto riders wear helmets): split per skin tone. */
+const SKIN_KINDS = new Set<VehicleKind>(['bicycle', 'tempu']);
+const bodyKeyOf = (kind: VehicleKind, skin: number) => (SKIN_KINDS.has(kind) ? `${kind}:${skin}` : `${kind}:0`);
 
 /** Length (m) of each kind, for headlights and spacing. */
 const LENGTH: Record<VehicleKind, number> = { moto: 1.9, car: 4.3, bus: 11, truck: 7.5, bicycle: 1.7, tempu: 2.5 };
@@ -123,7 +131,7 @@ export function applyTint(mat: THREE.Material) {
 const GLASS = '#10141c', TYRE = '#131315', SKIN = '#c99a7a', HELMET = '#e6e6e6';
 
 /** Low-poly models, one per kind; the instance colour tints the shade 1 parts. */
-export function vehicleGeometry(kind: VehicleKind): THREE.BufferGeometry {
+export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.BufferGeometry {
   switch (kind) {
     case 'moto':
       // Dark bike with wheels; rider = torso in a coloured shirt, arms reaching forward
@@ -135,7 +143,7 @@ export function vehicleGeometry(kind: VehicleKind): THREE.BufferGeometry {
         fixed(0.3, 0.3, 0.32, 1.47, -0.08, HELMET),
       ])!;
     case 'bicycle':
-      return mergeGeometries([fixed(0.1, 0.8, 1.65, 0.0, 0, '#3a3a3a'), box(0.42, 0.62, 0.3, 0.85, -0.15), fixed(0.24, 0.26, 0.26, 1.47, -0.1, SKIN)])!;
+      return mergeGeometries([fixed(0.1, 0.8, 1.65, 0.0, 0, '#3a3a3a'), box(0.42, 0.62, 0.3, 0.85, -0.15), fixed(0.24, 0.26, 0.26, 1.47, -0.1, skin)])!;
     case 'car':
       // Painted body and roof, dark glass cabin, one dark underbody slab for the tyres
       // (reads the same as two axle boxes at street distance, 12 tris cheaper).
@@ -167,7 +175,7 @@ export function vehicleGeometry(kind: VehicleKind): THREE.BufferGeometry {
         fixed(1.36, 0.5, 0.45, 0.0, 0.78, TYRE),
         fixed(1.36, 0.5, 0.45, 0.0, -0.82, TYRE),
         box(0.42, 0.55, 0.3, 0.85, 0.62),
-        fixed(0.24, 0.26, 0.24, 1.42, 0.62, SKIN),
+        fixed(0.24, 0.26, 0.24, 1.42, 0.62, skin),
       ])!;
   }
 }
@@ -213,7 +221,8 @@ const SIDEWALK_ROADS = new Set<RoadClass>(['primary', 'secondary', 'tertiary', '
 
 export class Traffic {
   readonly group = new THREE.Group();
-  readonly bodies = new Map<VehicleKind, THREE.InstancedMesh>();
+  /** Instanced body meshes keyed by kind + skin tone (see bodyKeyOf). */
+  readonly bodies = new Map<string, THREE.InstancedMesh>();
   readonly lights: THREE.InstancedMesh;
   /** One instanced mesh per skin tone (WALKER_SKINS), indexed by tone; null when a tone has no walkers. */
   readonly walkers: (THREE.InstancedMesh | null)[] = [];
@@ -238,9 +247,9 @@ export class Traffic {
   private localFocus = new THREE.Vector3();
   /** Frame counter for half-rate integration of far vehicles. */
   private frame = 0;
-  /** Per-kind packed-instance counters, reset each frame (no per-frame Map). */
-  private writtenCount = Object.fromEntries(VEHICLE_KINDS.map((k) => [k, 0])) as Record<VehicleKind, number>;
-  private colorChanged = Object.fromEntries(VEHICLE_KINDS.map((k) => [k, false])) as Record<VehicleKind, boolean>;
+  /** Per body-mesh packed-instance counters, reset each frame (no per-frame Map). */
+  private writtenCount: Record<string, number> = {};
+  private colorChanged: Record<string, boolean> = {};
   private obstaclePosition=new THREE.Vector3();
   private obstacleDirection=new THREE.Vector3();
   private obstacleScale=new THREE.Vector3();
@@ -291,7 +300,7 @@ export class Traffic {
     const total = want.reduce((a, b) => a + b, 0);
     const scale = total > maxVehicles ? maxVehicles / total : 1;
     const r = this.r;
-    const perKind = Object.fromEntries(VEHICLE_KINDS.map((k) => [k, 0])) as Record<VehicleKind, number>;
+    const perKey = new Map<string, number>();
     drivable.forEach(({ p, i }, j) => {
       const count = Math.floor(want[j] * scale + r());
       const mix = kindMix(p.road.cls);
@@ -306,25 +315,38 @@ export class Traffic {
           roll -= mix[k];
         }
         const dir: 1 | -1 = p.road.oneway || r() < 0.5 ? 1 : -1;
-        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot: perKind[kind]++, threshold: r(), shown: false, fade: 0, color: new THREE.Color() });
+        // Skin tone from the spawn index hash, not the shared RNG stream (keeps the
+        // deterministic spawn sequence — and its tests — exactly as before).
+        const skin = ((this.vehicles.length * 2654435761) >>> 8) % 2;
+        const bodyKey = bodyKeyOf(kind, skin);
+        const slot = perKey.get(bodyKey) ?? 0;
+        perKey.set(bodyKey, slot + 1);
+        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color() });
         this.placeInLane(this.vehicles[this.vehicles.length - 1]);
       }
     });
 
     for (const kind of VEHICLE_KINDS) {
-      const m = new THREE.InstancedMesh(vehicleGeometry(kind), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), Math.max(1, perKind[kind]));
-      m.count = perKind[kind];
-      // Shadow maps are rendered on demand, so moving vehicles must not cast shadows.
-      m.castShadow = false;
-      m.name = 'vehicles';
-      m.frustumCulled = false;
-      this.bodies.set(kind, m);
-      this.group.add(m);
+      const tones = SKIN_KINDS.has(kind) ? [0, 1] : [0];
+      for (const tone of tones) {
+        const key = bodyKeyOf(kind, tone);
+        const cap = perKey.get(key) ?? 0;
+        const m = new THREE.InstancedMesh(vehicleGeometry(kind, WALKER_SKINS[tone]), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), Math.max(1, cap));
+        m.count = cap;
+        // Shadow maps are rendered on demand, so moving vehicles must not cast shadows.
+        m.castShadow = false;
+        m.name = 'vehicles';
+        m.frustumCulled = false;
+        this.bodies.set(key, m);
+        this.writtenCount[key] = 0;
+        this.colorChanged[key] = false;
+        this.group.add(m);
+      }
     }
     for (const v of this.vehicles) {
       const pal = v.kind === 'moto' || v.kind === 'bicycle' ? CLOTHES : PALETTE[v.kind];
       v.color.set(pal[Math.floor(r() * pal.length)]);
-      this.bodies.get(v.kind)!.setColorAt(v.slot, v.color);
+      this.bodies.get(v.bodyKey)!.setColorAt(v.slot, v.color);
     }
 
     // One flat quad per lamp (2 tris instead of a 12-tri box), facing local +z;
@@ -533,7 +555,7 @@ export class Traffic {
     // hidden vehicles cost nothing on the GPU (#22).
     const written = this.writtenCount;
     const changed = this.colorChanged;
-    for (const k of VEHICLE_KINDS) { written[k] = 0; changed[k] = false; }
+    for (const k of Object.keys(written)) { written[k] = 0; changed[k] = false; }
     let lit = 0;
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i];
@@ -546,7 +568,7 @@ export class Traffic {
       const step = slow ? 0 : speedOf(v.kind,p.road.cls)*v.pace*this.speedRatio[v.path]*dt*(v.far ? 2 : 1);
       let yieldToPlayer=false;
       let posFresh=false;
-      if(!slow&&player&&trafficVisible&&v.fade>.6&&this.bodies.get(v.kind)!.visible){
+      if(!slow&&player&&trafficVisible&&v.fade>.6&&this.bodies.get(v.bodyKey)!.visible){
         pointAt(p,v.d,vehiclePathOffset(v.lateral,v.dir,this.drivingSide),this.pos,this.dir);
         posFresh=true;
         this.obstaclePosition.copy(this.pos).applyMatrix4(this.group.matrixWorld);
@@ -573,14 +595,14 @@ export class Traffic {
       if (v.dir < 0) this.dir.negate();
       // Inside a covered tunnel: not visible from above.
       if (this.pos.y < TUNNEL_COVERED) continue;
-      const mesh = this.bodies.get(v.kind)!;
-      const k = written[v.kind]++;
+      const mesh = this.bodies.get(v.bodyKey)!;
+      const k = written[v.bodyKey]++;
       t.position.copy(this.pos).setY(this.pos.y + 0.05);
       t.rotation.set(0, Math.atan2(this.dir.x, this.dir.z), 0);
       t.scale.setScalar(v.fade);
       t.updateMatrix();
       mesh.setMatrixAt(k, t.matrix);
-      if (writeInstanceColor(mesh, k, v.color)) changed[v.kind] = true;
+      if (writeInstanceColor(mesh, k, v.color)) changed[v.bodyKey] = true;
       if(trafficVisible&&mesh.visible&&v.fade>.6&&(!player||Math.abs(this.obstaclePosition.y-(player.y??0))<3)){
         this.obstacleDirection.copy(this.dir).transformDirection(this.group.matrixWorld);
         this.obstacles.addCapsule(this.obstaclePosition.x,this.obstaclePosition.z,this.obstacleDirection.x,this.obstacleDirection.z,LENGTH[v.kind]*v.fade*horizontalScale,WIDTH[v.kind]*v.fade*horizontalScale);
@@ -603,10 +625,10 @@ export class Traffic {
         lit++;
       }
     }
-    for (const [kind, m] of this.bodies) {
-      m.count = written[kind];
+    for (const [key, m] of this.bodies) {
+      m.count = written[key] ?? 0;
       m.instanceMatrix.needsUpdate = true;
-      if (changed[kind] && m.instanceColor) m.instanceColor.needsUpdate = true;
+      if (changed[key] && m.instanceColor) m.instanceColor.needsUpdate = true;
     }
     if (showLights) {
       this.lights.count = lit * 2;

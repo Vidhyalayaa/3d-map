@@ -9,6 +9,7 @@ import { buildLandmarkDetails } from './landmarkDetails';
 import { minAreaRect } from './roofs';
 import type { RoadPath } from './roads';
 import type { SpatialGrid } from './spatial';
+import { patchCrownSway, patchGroundTone, patchWaterGlint } from './visualPatches';
 
 const AREA_COLORS: Record<AreaFeature['kind'], string> = {
   water: '#5fa8d8',
@@ -42,11 +43,14 @@ export function buildLandscape(
   const { width, depth } = bboxSizeMeters(data.bbox);
 
   // Ground slab with a little thickness so the model reads as a "tiny" diorama.
+  // The top face gets world-space tonal variation so bare earth is never one flat colour.
+  const slabTop = new THREE.MeshLambertMaterial({ color: GROUND_COLOR, depthWrite: false });
+  patchGroundTone(slabTop);
   const slab = new THREE.Mesh(
     new THREE.BoxGeometry(width, 6, depth).translate(0, -3.01, 0),
     [
       ...Array(2).fill(new THREE.MeshLambertMaterial({ color: '#b9a98a' })),
-      new THREE.MeshLambertMaterial({ color: GROUND_COLOR, depthWrite: false }),
+      slabTop,
       ...Array(3).fill(new THREE.MeshLambertMaterial({ color: '#b9a98a' })),
     ],
   );
@@ -117,7 +121,9 @@ export function buildLandscape(
 
   const greenGeo = merge(greens);
   if (greenGeo) {
-    const m = new THREE.Mesh(greenGeo, new THREE.MeshLambertMaterial({ vertexColors: true, depthWrite: false }));
+    const greenMat = new THREE.MeshLambertMaterial({ vertexColors: true, depthWrite: false });
+    patchGroundTone(greenMat);
+    const m = new THREE.Mesh(greenGeo, greenMat);
     m.renderOrder = -9;
     m.receiveShadow = true;
     m.name = 'greens';
@@ -126,10 +132,9 @@ export function buildLandscape(
   let water: THREE.Mesh | null = null;
   const waterGeo = merge(waters);
   if (waterGeo) {
-    water = new THREE.Mesh(
-      waterGeo,
-      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.15, metalness: 0.1, depthWrite: false }),
-    );
+    const waterMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.15, metalness: 0.1, depthWrite: false });
+    patchWaterGlint(waterMat);
+    water = new THREE.Mesh(waterGeo, waterMat);
     water.renderOrder = -8;
     water.receiveShadow = true;
     water.name = 'water';
@@ -313,7 +318,10 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
   const isMango = spots.map(([, , , slim]) => !slim && r() < 0.35);
   // Vertex colours carry the crown's own shading (dark underside, lit top); the
   // instance colour carries the green tone. The two multiply in the shader.
-  const crowns = new THREE.InstancedMesh(crown, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), Math.max(1, spots.length));
+  const crownMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  // Gentle wind sway so the canopy feels alive (realistic view re-applies it to its own crown material).
+  patchCrownSway(crownMat);
+  const crowns = new THREE.InstancedMesh(crown, crownMat, Math.max(1, spots.length));
   // One shared transform per tree so trunk and crown stay aligned; mango crowns only
   // widen/squash horizontally, keeping the same height scale as their trunk. A slight
   // per-tree lean and non-uniform crown scale keep silhouettes from reading as balls.

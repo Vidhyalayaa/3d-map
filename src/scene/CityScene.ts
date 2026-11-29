@@ -18,7 +18,7 @@ import { buildCity } from './buildCity';
 import { buildCentralPark, centralParkColliders, centralParkGateBands, updateParkGates } from './park';
 import { PeopleManager } from './people';
 import { loadCharacters } from './humanModel';
-import { bakeMono, type ColorMode, colorModeUniforms, monoSky, patchObject } from './colorMode';
+import { bakeMono, type ColorMode, colorModeUniforms, monoSky, patchObject, visualUniforms } from './colorMode';
 import type { RailPath, RoadPath } from './roads';
 import { Realism, realUniforms } from './realistic';
 import { deserializeObjects } from './serialize';
@@ -107,6 +107,9 @@ export class CityScene {
   /** Ambient occlusion, only in the realistic view (#19). */
   private gtao: GTAOPass;
   private realism: Realism;
+  /** Gradient sky dome for the stylised modes (the realistic view has its own scattering sky). */
+  private skyDome: THREE.Mesh;
+  private skyDomeMat: THREE.ShaderMaterial;
   private hemiBase = 1.2;
   private sunDir = new THREE.Vector3(0, 1, 0);
   private night = 0;
@@ -290,9 +293,9 @@ export class CityScene {
     // Shadows only change with the sun or the model, so render them on demand (#8).
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.08;
     container.appendChild(this.renderer.domElement);
 
     this.camera = new THREE.PerspectiveCamera(35, 1, 1, 20000);
@@ -331,6 +334,30 @@ export class CityScene {
     this.composer.addPass(new OutputPass());
     this.realism = new Realism(this.renderer);
     this.scene.add(this.realism.sky);
+    // Stylised gradient sky: deeper zenith, pale warm horizon (Terai haze), so the
+    // flat background colour never reads as a solid wall of blue. Drawn first
+    // (ground layers do not write depth), follows the camera like the real sky.
+    this.skyDomeMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: {
+        uZenith: { value: new THREE.Color('#7fb5e8') },
+        uHorizon: { value: new THREE.Color('#e8ddc2') },
+        uGround: { value: new THREE.Color('#cbb99a') },
+      },
+      vertexShader: 'varying vec3 vDir; void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: `uniform vec3 uZenith, uHorizon, uGround; varying vec3 vDir;
+        void main() {
+          vec3 d = normalize(vDir);
+          vec3 c = d.y > 0.0 ? mix(uHorizon, uZenith, pow(d.y, 0.55)) : mix(uHorizon, uGround, pow(-d.y, 0.5));
+          gl_FragColor = vec4(c, 1.0);
+        }`,
+    });
+    this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(8000, 24, 12), this.skyDomeMat);
+    this.skyDome.name = 'skyDome';
+    this.skyDome.renderOrder = -100;
+    this.skyDome.frustumCulled = false;
+    this.scene.add(this.skyDome);
 
     new ResizeObserver(() => this.resize()).observe(container);
     // Click (not drag) on the model picks a building.
@@ -734,7 +761,16 @@ export class CityScene {
   private applySky() {
     const sky = monoSky(this.lastSky, colorModeUniforms.uMono.value);
     this.scene.background = sky;
-    (this.scene.fog as THREE.Fog).color.copy(sky);
+    // Terai haze: by day the fog warms towards a pale dusty tone so distance
+    // fades into warm air instead of flat blue; at night it matches the sky.
+    const haze = new THREE.Color('#e6d3a8');
+    const fogCol = sky.clone().lerp(haze, 0.38 * (1 - this.night) * (1 - colorModeUniforms.uMono.value));
+    (this.scene.fog as THREE.Fog).color.copy(fogCol);
+    // Gradient dome: deeper zenith, horizon at the haze colour, earthy below.
+    const u = this.skyDomeMat.uniforms;
+    (u.uZenith.value as THREE.Color).copy(sky).multiplyScalar(0.78);
+    (u.uHorizon.value as THREE.Color).copy(fogCol);
+    (u.uGround.value as THREE.Color).copy(this.hemi.groundColor).multiplyScalar(0.85);
   }
 
   setColorMode(mode: ColorMode) {
@@ -748,6 +784,8 @@ export class CityScene {
 
   /** Switches between the stylised and the physically based look (#19). */
   private applyRealism(on: boolean) {
+    // The stylised gradient dome and the scattering sky never show together.
+    this.skyDome.visible = !on;
     if (on) {
       this.realism.apply(this.city);
       if (this.traffic) this.realism.apply(this.traffic.group);
@@ -1074,8 +1112,10 @@ export class CityScene {
       if (this.colorMode === 'real') this.realism.update(this.scene, this.sunDir, this.night, this.cloud, this.light);
     }
     realUniforms.uTime.value = this.timer.getElapsed();
+    visualUniforms.uTime.value = realUniforms.uTime.value;
     realUniforms.uWet.value += (this.wet - realUniforms.uWet.value) * Math.min(1, dt * 0.5);
     if (this.realism.sky.visible) this.realism.sky.position.copy(this.camera.position);
+    if (this.skyDome.visible) this.skyDome.position.copy(this.camera.position);
     // Two detail tiers: everything within 700 m (or any non-map mode), and the smallest
     // dressing only within 200 m of the focus. In walk/ride modes the camera sits at the
     // player, so ground-level detail stays; flying high hides the tiny items again.

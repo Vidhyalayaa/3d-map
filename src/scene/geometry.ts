@@ -10,8 +10,10 @@ export class MeshBuilder {
   colors: number[] = [];
   seeds: number[] = [];
   bids: number[] = [];
+  lats: number[] = [];
   private seed = 0;
   private bid = -1;
+  private lat = 0;
   private color = new THREE.Color();
 
   setColor(c: THREE.ColorRepresentation) {
@@ -36,6 +38,11 @@ export class MeshBuilder {
 
   /** Triangle with a per-vertex seed (aSeed), e.g. distance along a kerb for shader striping. */
   triS(a: THREE.Vector3Like, b: THREE.Vector3Like, c: THREE.Vector3Like, sa: number, sb: number, sc: number) {
+    this.triFull(a, b, c, sa, sb, sc, this.lat, this.lat, this.lat);
+  }
+
+  /** Triangle with per-vertex seeds and lateral offsets (aLat: -1..1 across a ribbon). */
+  triFull(a: THREE.Vector3Like, b: THREE.Vector3Like, c: THREE.Vector3Like, sa: number, sb: number, sc: number, la: number, lb: number, lc: number) {
     const ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z;
     const vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
     let nx = uy * vz - uz * vy;
@@ -45,6 +52,7 @@ export class MeshBuilder {
     nx /= l; ny /= l; nz /= l;
     const pts = [a, b, c];
     const ss = [sa, sb, sc];
+    const ls = [la, lb, lc];
     for (let i = 0; i < 3; i++) {
       const p = pts[i];
       this.positions.push(p.x, p.y, p.z);
@@ -52,6 +60,7 @@ export class MeshBuilder {
       this.colors.push(this.color.r, this.color.g, this.color.b);
       this.seeds.push(ss[i]);
       this.bids.push(this.bid);
+      this.lats.push(ls[i]);
     }
   }
 
@@ -91,17 +100,24 @@ export class MeshBuilder {
     this.triS(a, c, d, sa, sc, sd);
   }
 
+  /** Quad with per-vertex lateral offsets (aLat) and the builder's current seed. */
+  quadL(a: THREE.Vector3Like, b: THREE.Vector3Like, c: THREE.Vector3Like, d: THREE.Vector3Like, la: number, lb: number, lc: number, ld: number) {
+    this.triFull(a, b, c, this.seed, this.seed, this.seed, la, lb, lc);
+    this.triFull(a, c, d, this.seed, this.seed, this.seed, la, lc, ld);
+  }
+
   get empty() {
     return this.positions.length === 0;
   }
 
-  build(withSeed = false, withBid = false): THREE.BufferGeometry {
+  build(withSeed = false, withBid = false, withLat = false): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.positions, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.normals, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.colors, 3));
     if (withSeed) g.setAttribute('aSeed', new THREE.Float32BufferAttribute(this.seeds, 1));
     if (withBid) g.setAttribute('aBid', new THREE.Float32BufferAttribute(this.bids, 1));
+    if (withLat) g.setAttribute('aLat', new THREE.Float32BufferAttribute(this.lats, 1));
     g.computeBoundingSphere();
     return g;
   }
@@ -118,11 +134,17 @@ export function ribbon(
   pts: XZ[],
   heights: number[],
   width: number,
-  opts: { offset?: number; skirt?: number; seeds?: number[] } = {},
+  opts: { offset?: number; skirt?: number; seeds?: number[]; lat?: boolean } = {},
 ) {
   if (pts.length < 2) return;
   const half = width / 2;
   const off = opts.offset ?? 0;
+  // Normalised lateral position for shaders (road-edge dust): -1 at one edge,
+  // +1 at the other, 0 on the centreline. Normalised by half-width + |offset|
+  // so offset ribbons (drains, parapets) also stay inside ±1.
+  const latNorm = half + Math.abs(off) || 1;
+  const latL = (off - half) / latNorm;
+  const latR = (off + half) / latNorm;
   const left: THREE.Vector3Like[] = [];
   const right: THREE.Vector3Like[] = [];
   for (let i = 0; i < pts.length; i++) {
@@ -146,6 +168,17 @@ export function ribbon(
         mb.quadS(left[i], left[i + 1], lb(left[i + 1]), lb(left[i]), sa, sb, sb, sa);
         mb.quadS(right[i], lb(right[i]), lb(right[i + 1]), right[i + 1], sa, sa, sb, sb);
         mb.quadS(lb(left[i]), lb(left[i + 1]), lb(right[i + 1]), lb(right[i]), sa, sb, sb, sa);
+      }
+      continue;
+    }
+    if (opts.lat) {
+      mb.quadL(left[i], right[i], right[i + 1], left[i + 1], latL, latR, latR, latL);
+      if (opts.skirt) {
+        const s = opts.skirt;
+        const lb = (p: THREE.Vector3Like) => v(p.x, p.y - s, p.z);
+        mb.quadL(left[i], left[i + 1], lb(left[i + 1]), lb(left[i]), latL, latL, latL, latL);
+        mb.quadL(right[i], lb(right[i]), lb(right[i + 1]), right[i + 1], latR, latR, latR, latR);
+        mb.quadL(lb(left[i]), lb(left[i + 1]), lb(right[i + 1]), lb(right[i]), latL, latL, latR, latR);
       }
       continue;
     }
