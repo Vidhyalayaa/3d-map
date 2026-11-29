@@ -10,8 +10,8 @@ import type { RoadClass } from '../data/types';
  * thousand vehicles per hour at peak.
  */
 
-export type VehicleKind = 'moto' | 'car' | 'bus' | 'truck' | 'bicycle';
-export const VEHICLE_KINDS: VehicleKind[] = ['moto', 'car', 'bus', 'truck', 'bicycle'];
+export type VehicleKind = 'moto' | 'car' | 'bus' | 'truck' | 'bicycle' | 'tempu';
+export const VEHICLE_KINDS: VehicleKind[] = ['moto', 'car', 'bus', 'truck', 'bicycle', 'tempu'];
 
 /**
  * Peak-hour vehicles (not PCU) per lane per hour. Motorbikes take a quarter of a car's road
@@ -37,11 +37,15 @@ export function walkProfile(hour: number): number {
   return Math.min(1, 0.03 + 0.7 * g(7, 1.5) + 0.6 * g(12, 3) + 0.9 * g(18.5, 4));
 }
 
-/** Vehicle mix by road class. */
+/**
+ * Vehicle mix by road class. Tempus (e-rickshaws) are a large share of local traffic in
+ * Mahendranagar, especially on residential and tertiary streets; they do not use motorways.
+ */
 export function kindMix(cls: RoadClass): Record<VehicleKind, number> {
-  if (cls === 'motorway') return { moto: 0.3, car: 0.46, bus: 0.08, truck: 0.16, bicycle: 0 };
-  if (cls === 'residential' || cls === 'service') return { moto: 0.86, car: 0.05, bus: 0, truck: 0.01, bicycle: 0.08 };
-  return { moto: 0.76, car: 0.16, bus: 0.035, truck: 0.025, bicycle: 0.02 };
+  if (cls === 'motorway') return { moto: 0.3, car: 0.46, bus: 0.08, truck: 0.16, bicycle: 0, tempu: 0 };
+  if (cls === 'residential' || cls === 'service') return { moto: 0.6, car: 0.04, bus: 0, truck: 0.01, bicycle: 0.08, tempu: 0.27 };
+  if (cls === 'tertiary') return { moto: 0.66, car: 0.08, bus: 0.02, truck: 0.02, bicycle: 0.02, tempu: 0.2 };
+  return { moto: 0.72, car: 0.1, bus: 0.02, truck: 0.02, bicycle: 0.02, tempu: 0.12 };
 }
 
 export interface RoadLoad {

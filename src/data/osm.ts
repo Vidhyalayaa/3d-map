@@ -199,7 +199,7 @@ const KEPT_TAGS = new Set([
   'building', 'building:part', 'building:levels', 'building:min_level', 'building:height', 'height', 'min_height',
   'roof:shape', 'roof:height', 'roof:levels', 'roof:colour', 'roof:material', 'roof:direction', 'roof:orientation',
   'building:colour', 'building:material', 'name', 'amenity', 'religion', 'highway', 'lanes', 'width', 'oneway',
-  'junction', 'layer', 'bridge', 'tunnel', 'area', 'railway', 'waterway', 'natural', 'landuse', 'leisure', 'shop',
+  'junction', 'layer', 'bridge', 'tunnel', 'area', 'railway', 'waterway', 'natural', 'landuse', 'leisure', 'shop', 'surface',
   'addr:housenumber', 'addr:street', 'addr:district', 'addr:city',
 ]);
 
@@ -325,6 +325,7 @@ export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
         bridge: !!t['bridge'] && t['bridge'] !== 'no',
         tunnel: !!t['tunnel'] && t['tunnel'] !== 'no',
         name: t['name'],
+        surface: t['surface'],
       });
       continue;
     }

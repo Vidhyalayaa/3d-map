@@ -28,7 +28,7 @@ describe('rendered NPC traffic collisions',()=>{
   it('stops a visible vehicle before the player and continues when the player is behind it',()=>{
     const t=traffic();
     try{
-      t.update(0);const before=first(t),length={moto:1.9,car:4.3,bus:11,truck:7.5,bicycle:1.7}[before.kind];
+      t.update(0);const before=first(t),length={moto:1.9,car:4.3,bus:11,truck:7.5,bicycle:1.7,tempu:2.5}[before.kind];
       const ahead=before.position.clone().addScaledVector(before.direction,length/2+.75);
       t.update(.1,undefined,{x:ahead.x,z:ahead.z,radius:.4,y:0});
       expect(first(t).position.distanceTo(before.position)).toBeLessThan(1e-5);

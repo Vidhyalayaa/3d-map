@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { pick, rng } from '../data/rand';
 import type { XZ } from './geometry';
 
@@ -19,6 +20,8 @@ export class DetailCollector {
   private huts: THREE.Matrix4[] = [];
   private hutColors: THREE.Color[] = [];
   private tanks: THREE.Matrix4[] = [];
+  private blackTanks: THREE.Matrix4[] = [];
+  private solarHeaters: THREE.Matrix4[] = [];
   private acBoxes: THREE.Matrix4[] = [];
   private awnings: THREE.Matrix4[] = [];
   private awningColors: THREE.Color[] = [];
@@ -131,13 +134,20 @@ export class DetailCollector {
   rooftop(centre: XZ, back: XZ, axisYaw: number, roofY: number, facade: THREE.Color, seed: number) {
     const r = rng(seed ^ 0x5bd1e995);
     const bx = back[0] - centre[0], bz = back[1] - centre[1];
+    // Rooftop water tank at base height y: the black Sintex-style plastic tank is the common
+    // variant on Mahendranagar flat roofs (satellite imagery); the horizontal stainless tank
+    // is the older style. The stainless geometry is centred, hence the +0.55 lift.
+    const addTank = (x: number, y: number, z: number) => {
+      if (r() < 0.62) this.place(this.blackTanks, x, y, z, axisYaw, 1, 1, 1);
+      else this.place(this.tanks, x, y + 0.55, z, axisYaw, 1, 1, 1);
+    };
     if (r() < 0.75) {
       const hx = centre[0] + bx * 0.45, hz = centre[1] + bz * 0.45;
       this.place(this.huts, hx, roofY, hz, axisYaw, 2.6, 2.7, 2.8);
       this.hutColors.push(facade.clone().multiplyScalar(0.92));
-      if (r() < 0.85) this.place(this.tanks, hx, roofY + 2.7 + 0.55, hz, axisYaw, 1, 1, 1);
+      if (r() < 0.85) addTank(hx, roofY + 2.7, hz);
     } else if (r() < 0.8) {
-      this.place(this.tanks, centre[0] + bx * 0.3, roofY + 0.55, centre[1] + bz * 0.3, axisYaw, 1, 1, 1);
+      addTank(centre[0] + bx * 0.3, roofY, centre[1] + bz * 0.3);
     }
     // Extra rooftop variety, each uncommon so roofs stay uncluttered. Positions are spread
     // sideways from the hut/tank spot using the perpendicular of the centre→back direction.
@@ -164,10 +174,16 @@ export class DetailCollector {
       this.place(this.antennas, dx, roofY, dz, axisYaw, 0.07, 0.6, 0.07);
       this.placeSloped(this.dishes, dx, roofY + 0.55, dz, axisYaw, 0.5, 1, 1, 1);
     }
+    if (this.solarHeaters.length < 400 && r() < 0.18) {
+      // Solar water heater: horizontal tank over a tilted collector, towards the front.
+      const off = (r() - 0.5) * 1.8;
+      this.place(this.solarHeaters, centre[0] - bx * 0.05 + px * off, roofY, centre[1] - bz * 0.05 + pz * off, axisYaw, 1, 1, 1);
+    }
   }
 
   get count() {
     return this.slabs.length + this.rails.length + this.huts.length + this.tanks.length
+      + this.blackTanks.length + this.solarHeaters.length
       + this.acBoxes.length + this.awnings.length + this.signs.length + this.canopies.length
       + this.parapets.length + this.panels.length + this.antennas.length + this.dishes.length;
   }
@@ -192,6 +208,17 @@ export class DetailCollector {
     // Horizontal stainless tank (bồn nước inox) on a small stand.
     const tank = new THREE.CylinderGeometry(0.55, 0.55, 1.7, 10).rotateZ(Math.PI / 2);
     add('detail-tanks', tank, new THREE.MeshStandardMaterial({ color: '#dfe3e8', metalness: 0.6, roughness: 0.3 }), this.tanks);
+    // Black plastic water tank (Sintex-style): short wide cylinder, base at y=0.
+    const blackTank = new THREE.CylinderGeometry(0.55, 0.58, 1.05, 10).translate(0, 0.525, 0);
+    add('detail-black-tanks', blackTank, new THREE.MeshLambertMaterial({ color: '#1d1f24' }), this.blackTanks);
+    // Solar water heater: tilted collector panel with a horizontal tank along its top edge.
+    const heater = mergeGeometries([
+      new THREE.BoxGeometry(1.3, 0.06, 1.0).rotateX(-0.5).translate(0, 0.42, 0),
+      new THREE.CylinderGeometry(0.26, 0.26, 1.3, 10).rotateZ(Math.PI / 2).translate(0, 0.78, -0.32),
+      new THREE.BoxGeometry(0.07, 0.4, 0.07).translate(-0.55, 0.2, 0.38),
+      new THREE.BoxGeometry(0.07, 0.4, 0.07).translate(0.55, 0.2, 0.38),
+    ])!;
+    add('detail-solar-heaters', heater, new THREE.MeshStandardMaterial({ color: '#2c3e50', metalness: 0.35, roughness: 0.4 }), this.solarHeaters);
     add('detail-ac-units', box.clone(), new THREE.MeshLambertMaterial({ color: '#d9d9d3' }), this.acBoxes);
     add('detail-awnings', box.clone(), new THREE.MeshLambertMaterial(), this.awnings, this.awningColors);
     add('detail-signboards', box.clone(), new THREE.MeshLambertMaterial(), this.signs, this.signColors);

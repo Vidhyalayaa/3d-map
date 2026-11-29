@@ -1,0 +1,120 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { hashString, rng } from '../data/rand';
+import { MeshBuilder, sampleAlong } from './geometry';
+import type { RoadPath } from './roads';
+
+const MAX_POLES = 900;
+const POLE_SPACING = 35;
+const POLE_H = 9;
+/** Wire attach heights at the two crossarms. */
+const WIRE_Y = [8.55, 7.85] as const;
+/** Crossarm half-length: wires run at both ends of the top crossarm. */
+const ARM_HALF = 0.75;
+const SAG = 0.45;
+
+/** Concrete pole: tapered shaft with two crossarms (local x = crossarm direction). */
+function poleGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    new THREE.CylinderGeometry(0.13, 0.19, POLE_H, 6).translate(0, POLE_H / 2, 0),
+    new THREE.BoxGeometry(1.7, 0.12, 0.12).translate(0, 8.6, 0),
+    new THREE.BoxGeometry(1.3, 0.1, 0.1).translate(0, 7.9, 0),
+  ])!;
+}
+
+/** Pole transformer: grey cylindrical can, base at y=0. */
+function transformerGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    new THREE.CylinderGeometry(0.42, 0.42, 1.15, 10).translate(0, 0.575, 0),
+    new THREE.CylinderGeometry(0.46, 0.46, 0.08, 10).translate(0, 1.19, 0),
+  ])!;
+}
+
+interface PoleSpot {
+  x: number;
+  z: number;
+  dx: number;
+  dz: number;
+}
+
+/**
+ * Electricity poles with sagging wire spans and pole transformers along ground-level roads —
+ * the overhead wiring seen on every street in Mahendranagar. Poles sit on the sidewalk side
+ * (one side per road), wires connect consecutive poles of the same road. Everything is
+ * instanced or merged ('detail-' names, so the distance toggling in CityScene applies),
+ * deterministic per road id, and hard-capped. Visual only — no colliders.
+ */
+export function buildPowerDetails(paths: RoadPath[]): THREE.Group {
+  const group = new THREE.Group();
+  group.name = 'powerDetails';
+  const poles: THREE.Matrix4[] = [];
+  const transformers: THREE.Matrix4[] = [];
+  const wires = new MeshBuilder().setColor('#26282c');
+  const q = new THREE.Quaternion();
+  const up = new THREE.Vector3(0, 1, 0);
+  const place = (list: THREE.Matrix4[], x: number, y: number, z: number, yaw: number) =>
+    list.push(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q.setFromAxisAngle(up, yaw), new THREE.Vector3(1, 1, 1)));
+
+  // One sagging wire span between two attach points (thin vertical ribbon, 3 segments).
+  const span = (ax: number, az: number, bx: number, bz: number, y: number) => {
+    const pts: { x: number; y: number; z: number }[] = [];
+    for (let i = 0; i <= 3; i++) {
+      const t = i / 3;
+      pts.push({ x: ax + (bx - ax) * t, y: y - SAG * 4 * t * (1 - t), z: az + (bz - az) * t });
+    }
+    for (let i = 0; i < 3; i++) {
+      const a = pts[i], b = pts[i + 1];
+      wires.quad(
+        { x: a.x, y: a.y, z: a.z },
+        { x: b.x, y: b.y, z: b.z },
+        { x: b.x, y: b.y - 0.05, z: b.z },
+        { x: a.x, y: a.y - 0.05, z: a.z },
+      );
+    }
+  };
+
+  for (const { road, pts, heights, length } of paths) {
+    if (poles.length >= MAX_POLES) break;
+    if (road.tunnel || heights.some((y) => y > 0.8)) continue;
+    if (road.cls === 'path' || road.cls === 'service' || road.cls === 'motorway') continue;
+    const r = rng(hashString(road.id) ^ 0x5eed90);
+    const side = r() < 0.5 ? 1 : -1;
+    const off = side * (road.width / 2 + 0.9);
+    let prev: PoleSpot | null = null;
+    sampleAlong(pts, POLE_SPACING, (x, z, dx, dz, _i, d) => {
+      if (poles.length >= MAX_POLES || d <= 5 || d >= length - 5) return;
+      const px = x - dz * off, pz = z + dx * off;
+      // Crossarm (local x) ends up perpendicular to the road with this yaw.
+      place(poles, px, 0, pz, Math.atan2(dx, dz));
+      if (r() < 0.12) {
+        // Transformer can mounted on the road-facing side of the pole, ~1 in 8 poles.
+        place(transformers, px + dz * side * 0.35, 6.3, pz - dx * side * 0.35, Math.atan2(dx, dz));
+      }
+      if (prev) {
+        for (const end of [-ARM_HALF, ARM_HALF]) {
+          span(prev.x - prev.dz * end, prev.z + prev.dx * end, px - dz * end, pz + dx * end, WIRE_Y[0]);
+        }
+        span(prev.x, prev.z, px, pz, WIRE_Y[1]);
+      }
+      prev = { x: px, z: pz, dx, dz };
+    });
+  }
+
+  const add = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[]) => {
+    if (!list.length) return;
+    const inst = new THREE.InstancedMesh(geo, mat, list.length);
+    list.forEach((mm, i) => inst.setMatrixAt(i, mm));
+    inst.castShadow = true;
+    inst.receiveShadow = true;
+    inst.name = name;
+    group.add(inst);
+  };
+  add('detail-power-poles', poleGeometry(), new THREE.MeshLambertMaterial({ color: '#a9a49a' }), poles);
+  add('detail-transformers', transformerGeometry(), new THREE.MeshLambertMaterial({ color: '#7d848c' }), transformers);
+  if (!wires.empty) {
+    const m = new THREE.Mesh(wires.build(), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+    m.name = 'detail-power-wires';
+    group.add(m);
+  }
+  return group;
+}

@@ -29,15 +29,38 @@ export interface RoadsResult {
 }
 
 const ORDER: RoadClass[] = ['path', 'service', 'residential', 'tertiary', 'secondary', 'primary', 'motorway'];
+/** Paved surfaces: light grey asphalt (satellite imagery of Mahendranagar). */
 export const ROAD_COLORS: Record<RoadClass, string> = {
-  motorway: '#3b3f48',
-  primary: '#40444d',
-  secondary: '#454953',
-  tertiary: '#4a4e57',
-  residential: '#50545c',
-  service: '#5d6068',
+  motorway: '#565b64',
+  primary: '#5c616a',
+  secondary: '#626771',
+  tertiary: '#686d77',
+  residential: '#6e737d',
+  service: '#767b85',
   path: '#cbbf9f',
 };
+/** Unpaved lanes: tan dust / dirt. */
+const DIRT = '#c3ab84';
+/** Open drainage channels along the kerb. */
+const DRAIN = '#4a4a48';
+const PAVED_SURFACES = new Set(['asphalt', 'paved', 'concrete', 'paving_stones', 'sett', 'cobblestone', 'metal', 'wood', 'concrete:plates', 'concrete:lanes']);
+const UNPAVED_SURFACES = new Set(['unpaved', 'dirt', 'earth', 'ground', 'gravel', 'sand', 'mud', 'grass', 'compacted', 'fine_gravel', 'pebblestone', 'rock']);
+
+/**
+ * Surface colour for a road. Uses the OSM `surface` tag when the data carries one; older
+ * snapshots have none, so fall back to a conservative class inference: service lanes and
+ * narrow residential lanes in Mahendranagar are usually unpaved dirt, everything else paved.
+ */
+export function roadColor(road: Road): string {
+  const s = road.surface?.toLowerCase();
+  if (s) {
+    if (UNPAVED_SURFACES.has(s)) return DIRT;
+    if (PAVED_SURFACES.has(s)) return ROAD_COLORS[road.cls];
+  }
+  if (road.cls === 'service') return DIRT;
+  if (road.cls === 'residential' && (road.lanes <= 1 || road.width < 5.5)) return DIRT;
+  return ROAD_COLORS[road.cls];
+}
 const SIDEWALK = '#d9cfb8';
 const KERB = '#eeeae0';
 const KERB_H = 0.15;
@@ -161,6 +184,9 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection):
         ];
         for (const side of [-1, 1]) ribbon(elevated.setColor(KERB), seg, [KERB_H, KERB_H], 0.25, { offset: side * (road.width / 2 + 0.12), skirt: KERB_H });
       }
+      // Open drainage channels just outside the kerb, on the sidewalk ribbon (0 extra draw
+      // calls: they ride in the merged ground mesh, drawn after the sidewalks).
+      for (const side of [-1, 1]) ribbon(ground.setColor(DRAIN), pts, lift.map((y) => y + 0.005), 0.45, { offset: side * (road.width / 2 + 0.62) });
     }
     if (isElevated) {
       ribbon(elevated.setColor(DECK), pts, lift.map((y) => y - 0.01), road.width + 1.2, { skirt: 1.3 });
@@ -177,7 +203,7 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection):
         }
       });
     } else {
-      ribbon(ground.setColor(ROAD_COLORS[road.cls]), pts, lift, road.width);
+      ribbon(ground.setColor(roadColor(road)), pts, lift, road.width);
       if (road.bridge && h > 0) {
         // Small bridges over canals: low railings.
         for (const side of [-1, 1]) {

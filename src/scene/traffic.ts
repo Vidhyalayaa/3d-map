@@ -46,9 +46,9 @@ interface Walker {
 }
 
 /** Length (m) of each kind, for headlights and spacing. */
-const LENGTH: Record<VehicleKind, number> = { moto: 1.9, car: 4.3, bus: 11, truck: 7.5, bicycle: 1.7 };
-const WIDTH: Record<VehicleKind, number> = { moto: .46, car: 1.9, bus: 2.52, truck: 2.5, bicycle: .42 };
-const PACE: Record<VehicleKind, number> = { moto: 1, car: 1.05, bus: 0.75, truck: 0.8, bicycle: 0.45 };
+const LENGTH: Record<VehicleKind, number> = { moto: 1.9, car: 4.3, bus: 11, truck: 7.5, bicycle: 1.7, tempu: 2.5 };
+const WIDTH: Record<VehicleKind, number> = { moto: .46, car: 1.9, bus: 2.52, truck: 2.5, bicycle: .42, tempu: 1.35 };
+const PACE: Record<VehicleKind, number> = { moto: 1, car: 1.05, bus: 0.75, truck: 0.8, bicycle: 0.45, tempu: 0.7 };
 
 /** Box with its base at y0, centred on x/z, with one vertex colour; no bottom face (never seen). */
 function box(w: number, h: number, l: number, y0: number, z = 0, shade = 1): THREE.BufferGeometry {
@@ -123,6 +123,24 @@ export function vehicleGeometry(kind: VehicleKind): THREE.BufferGeometry {
       return mergeGeometries([box(2.5, 1.3, 11, 0.35), fixed(2.52, 1.0, 10.4, 1.65, 0.1, GLASS), box(2.5, 0.4, 11, 2.65)])!;
     case 'truck':
       return mergeGeometries([box(2.3, 1.2, 2.1, 0.5, 2.65), fixed(2.32, 0.7, 1.9, 1.7, 2.7, GLASS), fixed(2.4, 2.6, 5.2, 0.55, -1.2, '#d9d8d2'), fixed(2.5, 0.75, 7.0, 0.0, 0.4, TYRE)])!;
+    case 'tempu':
+      // E-rickshaw: boxy three-wheeler, open sides under a canopy, driver up front (+z).
+      // Proportions follow the player tuktuk in rideVehicles.ts (1.3 m wide, ~2.4 m long,
+      // canopy top ~1.95 m).
+      return mergeGeometries([
+        box(1.3, 0.5, 2.2, 0.35, -0.05),
+        box(0.78, 0.38, 0.4, 0.5, 1.12),
+        fixed(1.1, 0.5, 0.06, 1.05, 0.92, GLASS),
+        box(1.42, 0.09, 1.95, 1.86, -0.12, 0.8),
+        fixed(0.05, 0.85, 0.05, 0.85, 0.8, '#2f3238').translate(-0.62, 0, 0),
+        fixed(0.05, 0.85, 0.05, 0.85, 0.8, '#2f3238').translate(0.62, 0, 0),
+        fixed(0.05, 0.85, 0.05, 0.85, -1.0, '#2f3238').translate(-0.62, 0, 0),
+        fixed(0.05, 0.85, 0.05, 0.85, -1.0, '#2f3238').translate(0.62, 0, 0),
+        fixed(1.36, 0.5, 0.45, 0.0, 0.78, TYRE),
+        fixed(1.36, 0.5, 0.45, 0.0, -0.82, TYRE),
+        box(0.42, 0.55, 0.3, 0.85, 0.62),
+        fixed(0.24, 0.26, 0.24, 1.42, 0.62, SKIN),
+      ])!;
   }
 }
 
@@ -132,6 +150,7 @@ const PALETTE: Record<VehicleKind, string[]> = {
   car: ['#f2f2f2', '#2b2d33', '#bdc3c7', '#c0392b', '#2e86de', '#7f8c8d', '#ffffff', '#1e3799'],
   bus: ['#27ae60', '#2e86de', '#16a085', '#e67e22'],
   truck: ['#f0f0f0', '#2980b9', '#c0392b', '#f39c12'],
+  tempu: ['#1f9d55', '#f5c542', '#2e86de', '#e74c3c', '#f2f2f2', '#e67e22'],
 };
 const CLOTHES = ['#2d3436', '#0984e3', '#d63031', '#fdcb6e', '#00b894', '#e17055', '#f5f6fa', '#6c5ce7'];
 
@@ -469,7 +488,7 @@ export class Traffic {
         const l = LENGTH[v.kind];
         const fx = this.dir.x * (l / 2 + 0.05);
         const fz = this.dir.z * (l / 2 + 0.05);
-        const w = v.kind === 'moto' || v.kind === 'bicycle' ? 0.25 : 1.6;
+        const w = v.kind === 'moto' || v.kind === 'bicycle' ? 0.25 : v.kind === 'tempu' ? 1.1 : 1.6;
         const hy = v.kind === 'bus' || v.kind === 'truck' ? 0.9 : 0.6;
         t.scale.set(w, 0.22, 0.12);
         t.position.set(this.pos.x + fx, this.pos.y + hy, this.pos.z + fz);
@@ -529,7 +548,7 @@ export class Traffic {
     const options = (this.ends.get(endKey(end)) ?? []).filter((o) => {
       if (o.path === v.path) return false;
       const road = this.paths[o.path].road;
-      if (road.cls === 'motorway' && (v.kind === 'bicycle' || v.kind === 'moto')) return false;
+      if (road.cls === 'motorway' && (v.kind === 'bicycle' || v.kind === 'moto' || v.kind === 'tempu')) return false;
       return o.atStart || !road.oneway;
     });
     if (options.length) {

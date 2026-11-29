@@ -61,6 +61,8 @@ export interface Road {
   bridge: boolean;
   tunnel: boolean;
   name?: string;
+  /** OSM `surface` tag when mapped (asphalt, dirt, gravel…); absent in older snapshots. */
+  surface?: string;
 }
 
 export interface Rail {

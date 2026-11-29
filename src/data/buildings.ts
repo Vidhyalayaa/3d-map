@@ -4,15 +4,28 @@ import type { Archetype, Building, FacadeMaterial, LngLat, Polygon, RoofShape } 
 
 export const LEVEL_H = 3.3;
 
-/** Pastel facade palette reminiscent of Hanoi tube houses. */
+/**
+ * Facade palette from Mahendranagar satellite imagery: white / cream / light-yellow Terai
+ * plaster dominates, with a few brighter painted accents.
+ */
 export const FACADE_COLORS = [
-  '#f4b6c2', '#c9b6f0', '#f7e08a', '#b9e4c9', '#f5ecd7', '#a9d4f5', '#f7c59f',
-  '#e8e8e8', '#fde2a7', '#d7c4f2', '#f2a7a7', '#c5e3a5', '#fff4d6', '#b6d0e2',
+  '#f6f2e7', '#f3ecda', '#efe4c8', '#f8f4ea', '#faefc9', '#f4e6ba', '#eef0e4', '#f6e9d4',
+  '#eae3d1', '#f5eccf', '#f2b879', '#a8c8e8', '#f0b7c4', '#cfe0b2',
 ];
-export const ROOF_COLORS = ['#d9533b', '#e0663f', '#c44536', '#4f9a6a', '#e07a3f', '#b8453a'];
-export const FLAT_ROOF_COLORS = ['#d8d2c4', '#cfc8b8', '#bdb7ab', '#e4dccb', '#c9c2b5'];
-/** Corrugated metal ("mái tôn") colours common on workshops and suburban houses. */
-export const TON_COLORS = ['#3f7fbf', '#2f6aa3', '#c0473a', '#a83a32', '#4f8f6a', '#8a9099'];
+/** Pitched roofs on larger houses: terracotta / rusty tin tones with the odd faded blue-grey. */
+export const ROOF_COLORS = ['#b0563a', '#a04a32', '#c06a42', '#8a5a3c', '#9a4a38', '#7d93ad'];
+/** Flat concrete roofs, weathered light grey (satellite: ~30% of roofs). */
+export const FLAT_ROOF_COLORS = ['#c7c4bc', '#bcb9b1', '#cfccc2', '#b3b0a8', '#c2bfb6'];
+/**
+ * Corrugated tin ("mái tôn") colours, weighted by repetition (pick is uniform) to the
+ * satellite mix: ~40% bright royal blue, then rust, silver galvanised and a little green.
+ */
+export const TON_COLORS = [
+  '#1f5fd6', '#2b6fd9', '#1c4fb8', '#3a7bd5',
+  '#8a5a3c', '#7a4a32', '#b06a3a',
+  '#b9bec4', '#a8aeb5',
+  '#3f7d5a', '#7d93ad',
+];
 const TOWER_COLORS = ['#7d9bbd', '#9fb6c9', '#e8d98a', '#c9d3dc', '#a9b8c6', '#d8d0c0'];
 
 export function parseNumber(v: string | undefined): number | undefined {
@@ -182,9 +195,18 @@ function styleFor(id: string, arch: Archetype, height: number, polygon: Polygon,
   }
   const tall = height > 30;
   const color = t.color ?? (tall && arch !== 'apartment' ? pick(r, TOWER_COLORS) : pick(r, FACADE_COLORS));
+  // Pitched roofs on small houses are corrugated tin in Mahendranagar (mostly royal blue);
+  // larger pitched roofs keep the terracotta palette.
+  const smallHouse = height <= LEVEL_H * 3.2 && (arch === 'villa' || arch === 'generic' || arch === 'tube' || arch === 'shophouse');
   const roofColor =
     t.roofColor ??
-    (arch === 'industrial' || ((arch === 'tube' || arch === 'shophouse') && roof !== 'flat') ? pick(r, TON_COLORS) : arch === 'temple' ? pick(r, ['#c4462f', '#b8562f', '#d9a441']) : roof === 'flat' ? pick(r, FLAT_ROOF_COLORS) : pick(r, ROOF_COLORS));
+    (arch === 'temple'
+      ? pick(r, ['#c4462f', '#b8562f', '#d9a441'])
+      : roof === 'flat'
+        ? pick(r, FLAT_ROOF_COLORS)
+        : arch === 'industrial' || smallHouse
+          ? pick(r, TON_COLORS)
+          : pick(r, ROOF_COLORS));
   const material = t.material ?? (tall && (arch === 'office' || r() < 0.3) ? 'glass' : undefined);
   return { roof, color, roofColor, material };
 }
