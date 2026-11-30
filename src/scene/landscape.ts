@@ -22,6 +22,7 @@ import { distToParkRing, mahendraParkAnchors, mahendraParksZone } from './mahend
 import { madannChowkAnchors, madannChowkZone } from './madannChowk';
 import { eyeHospitalAnchors, eyeHospitalZone } from './eyeHospital';
 import { highwayAnchors, highwayDistance, highwayZone } from './highwayFrontage';
+import { airportRoadAnchors, airportRoadDistance, airportRoadZone } from './airportRoad';
 import { templeCentre, TEMPLE_RADIUS } from './temple';
 import { centralParkRing } from './park';
 
@@ -119,6 +120,7 @@ export function buildLandscape(
   // the Governments Parking forecourt) get mature scale via
   // the boost chain below. Null without an Airport-named
   // road.
+  const arZone = airportRoadZone(data, proj, airportRoadAnchors(data, proj));
   const ringCentre = (ring: XZ[]): XZ => {
     let x = 0, z = 0;
     for (const [px, pz] of ring) { x += px; z += pz; }
@@ -418,6 +420,22 @@ export function buildLandscape(
         if (d < hwZone.halfWidth) {
           const parkK = 1.05 + (k - 0.8) * 1.1;
           k += (parkK - k) * (1 - d / hwZone.halfWidth);
+          boosted = true;
+        }
+      }
+      if (!boosted && arZone) {
+        // MAH-010: real OSM trees along the Airport Road
+        // corridor (imagery: scattered mature trees at the
+        // Khula Manch walls, the compounds and the
+        // Governments Parking forecourt): mature scale
+        // tapering across the corridor band. No trees are
+        // invented. Runs after every earlier area's boost —
+        // MAH-002/006/007 keep theirs where the corridor
+        // overlaps them.
+        const d = airportRoadDistance(x, z, arZone);
+        if (d < arZone.halfWidth) {
+          const parkK = 1.05 + (k - 0.8) * 1.1;
+          k += (parkK - k) * (1 - d / arZone.halfWidth);
           boosted = true;
         }
       }

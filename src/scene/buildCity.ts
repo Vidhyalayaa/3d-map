@@ -16,6 +16,7 @@ import { mahendraParkAnchors, mahendraParkYaw, mahendraParksZone } from './mahen
 import { madannChowkAnchors, madannChowkYaw, madannChowkZone } from './madannChowk';
 import { eyeHospitalAnchors, eyeHospitalZone } from './eyeHospital';
 import { highwayAnchors, highwayZone } from './highwayFrontage';
+import { airportRoadAnchors, airportRoadZone } from './airportRoad';
 import { buildBuildings } from './buildings';
 import { buildLandscape } from './landscape';
 import { sampleAlong } from './geometry';
@@ -112,12 +113,20 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
   // Mahendra-named highway (the bundled snapshot stops south
   // of NH01 — the corridor lives in the streamed world + demo).
   const hwZone = highwayZone(data, proj, highwayAnchors(data, proj));
+  // MAH-010 Airport Road (see airportRoad.ts): the bazaar's
+  // northern-edge corridor Madann Chowk → Hospital Link,
+  // name-classified (एअरपोर्ट सडक / Airport Road). The
+  // bundled snapshot carries the named road west of Madann
+  // Chowk (the east arm is unnamed there — no continuity
+  // grab); the full segment derives in the streamed world.
+  // Null when the dataset carries no Airport-named road.
+  const arZone = airportRoadZone(data, proj, airportRoadAnchors(data, proj));
   const roads = buildRoads(data.roads, data.rails, proj, bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone);
   group.add(roads.group);
   const roadDist = roadDistanceField(roads.paths);
-  group.add(buildStreetDetails(roads.paths, vendorAnchors(data, proj, roadDist, bazaar, lanes), centralParkRing(data, proj), bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone, mahParksZone, chowkZone, eyeZone, hwZone));
-  group.add(buildPoiDetails(poiSpots(data, proj), temple, campus, station, busPark, muZone, municipal, daZone, districtAdmin, mahParksZone, mahParks, chowkZone, chowk, eyeZone, eye, hwZone));
-  group.add(buildPowerDetails(roads.paths, bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone, hwZone));
+  group.add(buildStreetDetails(roads.paths, vendorAnchors(data, proj, roadDist, bazaar, lanes), centralParkRing(data, proj), bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone, mahParksZone, chowkZone, eyeZone, hwZone, arZone));
+  group.add(buildPoiDetails(poiSpots(data, proj), temple, campus, station, busPark, muZone, municipal, daZone, districtAdmin, mahParksZone, mahParks, chowkZone, chowk, eyeZone, eye, hwZone, arZone));
+  group.add(buildPowerDetails(roads.paths, bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone, hwZone, arZone));
   onProgress(0.3, 'Buildings');
   const b = buildBuildings(data.buildings, proj, {
     // Preserve mapped footprint corners in neighborhood models; retain instancing for large areas.

@@ -8,6 +8,7 @@ import { statueParkLayout, triangularParkLayout, type MahendraParkAnchors, type 
 import { madannChowkLayout, type MadannChowkAnchors, type MadannChowkZone } from './madannChowk';
 import { eyeHospitalLayout, type EyeHospitalAnchors, type EyeHospitalZone } from './eyeHospital';
 import { highwayLayout, inHighwayFrontage, type HighwayZone } from './highwayFrontage';
+import { airportRoadLayout, type AirportRoadZone } from './airportRoad';
 import { pointInRing } from '../geo/projection';
 import type { XZ } from './geometry';
 import { applyTint, vehicleGeometry } from './traffic';
@@ -642,6 +643,41 @@ function cityHallFoyerGeometry(len: number, wid: number): THREE.BufferGeometry {
 /** MAH-004 City Hall dirt access strip (no marked parking observed). */
 function dirtAccessGeometry(w: number, d: number): THREE.BufferGeometry {
   return tintGeo(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2).translate(0, 0.03, 0), '#c9b088');
+}
+
+/**
+ * MAH-010 Governments Parking forecourt (verified: labelled
+ * parking on the north side of Airport Rd at Street-1 —
+ * cobbled forecourt with benches/trees; the trees are real
+ * OSM trees boosted in landscape.ts, never invented):
+ * cobble-grey slab with two simple benches along its road
+ * edge. Local +z faces the carriageway.
+ */
+function forecourtGeometry(w: number, d: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(w, 0.08, d).translate(0, 0.04, 0), '#9a948a'),
+  ];
+  for (const bx of [-w / 4, w / 4]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(1.9, 0.07, 0.45).translate(bx, 0.46, d / 2 - 1.1), '#6d5a44'));
+    parts.push(tintGeo(new THREE.BoxGeometry(1.9, 0.4, 0.06).translate(bx, 0.72, d / 2 - 1.35), '#6d5a44'));
+    for (const lx of [-0.8, 0.8]) {
+      parts.push(tintGeo(new THREE.BoxGeometry(0.08, 0.44, 0.4).translate(bx + lx, 0.22, d / 2 - 1.15), '#4a4238'));
+    }
+  }
+  return mergeGeometries(parts)!;
+}
+
+/**
+ * MAH-010 junction centre marker (verified: small centre
+ * marker at the Hospital Link × Airport Rd crossroads):
+ * a short tapered concrete post with a lighter cap band.
+ * Form generic — no lettering.
+ */
+function centreMarkerGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.CylinderGeometry(0.16, 0.24, 0.85, 8).translate(0, 0.425, 0), '#b9b4aa'),
+    tintGeo(new THREE.CylinderGeometry(0.18, 0.18, 0.12, 8).translate(0, 0.79, 0), '#e8e4da'),
+  ])!;
 }
 
 /**
@@ -1336,7 +1372,7 @@ function eyeWallGeometry(len: number): THREE.BufferGeometry {
  * campus.ts), never at every place of worship or school.
  * Everything is instanced ('detail-' names), deterministic per POI seed, and capped.
  */
-export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null, chowkZone: MadannChowkZone | null = null, chowkAnchors: MadannChowkAnchors | null = null, eyeZone: EyeHospitalZone | null = null, eyeAnchors: EyeHospitalAnchors | null = null, highwayZone: HighwayZone | null = null): THREE.Group {
+export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null, chowkZone: MadannChowkZone | null = null, chowkAnchors: MadannChowkAnchors | null = null, eyeZone: EyeHospitalZone | null = null, eyeAnchors: EyeHospitalAnchors | null = null, highwayZone: HighwayZone | null = null, airportZone: AirportRoadZone | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'poiDetails';
   const fuel: THREE.Matrix4[] = [];
@@ -1415,6 +1451,7 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   const fuelDark: THREE.Matrix4[] = [];
   const fuelRusty: THREE.Matrix4[] = [];
   const hwGeos: THREE.BufferGeometry[] = [];
+  const arGeos: THREE.BufferGeometry[] = [];
   const hwTempus: THREE.Matrix4[] = [];
   const hwTempuColors: THREE.Color[] = [];
   const q = new THREE.Quaternion();
@@ -1782,6 +1819,18 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
     }
   }
 
+  // MAH-010 corridor structures (airportRoad.ts): built
+  // once from the derived zone, not per POI — the
+  // Governments Parking cobbled forecourt at the Street-1
+  // junction and the centre marker at the Hospital Link
+  // crossroads. Name-gated: absent where the data carries
+  // no such junction names. Empty without a zone.
+  if (airportZone) {
+    const lay = airportRoadLayout(airportZone);
+    if (lay.forecourt) arGeos.push(xform(forecourtGeometry(lay.forecourt.w, lay.forecourt.d), lay.forecourt.x, lay.forecourt.z, lay.forecourt.yaw));
+    if (lay.centreMarker) arGeos.push(xform(centreMarkerGeometry(), lay.centreMarker.x, lay.centreMarker.z, lay.centreMarker.yaw));
+  }
+
   const add = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[], colors?: THREE.Color[]) => {
     if (!list.length) return;
     const inst = new THREE.InstancedMesh(geo, mat, list.length);
@@ -1863,6 +1912,8 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   // MAH-009 Mahendra Highway meshes (empty lists add nothing).
   addMerged('detail-mahendra-highway', nonIndexed(hwGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
   add('detail-highway-tempus', vehicleGeometry('tempu'), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), hwTempus, hwTempuColors);
+  // MAH-010 Airport Road mesh (empty list adds nothing).
+  addMerged('detail-airport-road', nonIndexed(arGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
   add('detail-fuel-stations-dark', fuelGeometryDark(), new THREE.MeshLambertMaterial({ vertexColors: true }), fuelDark);
   add('detail-fuel-stations-rusty', fuelGeometryRusty(), new THREE.MeshLambertMaterial({ vertexColors: true }), fuelRusty);
   return group;

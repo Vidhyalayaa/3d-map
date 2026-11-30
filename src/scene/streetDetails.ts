@@ -14,6 +14,7 @@ import { inStatuePark, type MahendraParksZone } from './mahendraParks';
 import { inMadannChowk, type MadannChowkZone } from './madannChowk';
 import { inEyeHospital, type EyeHospitalZone } from './eyeHospital';
 import { inHighwayFrontage, type HighwayZone } from './highwayFrontage';
+import { inAirportRoad, type AirportRoadZone } from './airportRoad';
 import { pointInRing } from '../geo/projection';
 import { inTemple } from './temple';
 import { sampleAlong, type XZ } from './geometry';
@@ -206,7 +207,7 @@ function busStopGeometry(): THREE.BufferGeometry {
  * Everything is instanced ('detail-' names, so the distance toggling in CityScene
  * applies), deterministic per road id / spot seed, and capped so huge scenes stay cheap.
  */
-export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] = [], parkRing: XZ[] | null = null, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null, busStationZone: BusStationZone | null = null, municipalZone: MunicipalZone | null = null, districtAdminZone: DistrictAdminZone | null = null, mahParksZone: MahendraParksZone | null = null, chowkZone: MadannChowkZone | null = null, eyeZone: EyeHospitalZone | null = null, highwayZone: HighwayZone | null = null): THREE.Group {
+export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] = [], parkRing: XZ[] | null = null, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null, busStationZone: BusStationZone | null = null, municipalZone: MunicipalZone | null = null, districtAdminZone: DistrictAdminZone | null = null, mahParksZone: MahendraParksZone | null = null, chowkZone: MadannChowkZone | null = null, eyeZone: EyeHospitalZone | null = null, highwayZone: HighwayZone | null = null, airportZone: AirportRoadZone | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'streetDetails';
   // Central Park surroundings band (~120 m from the boundary ring): the
@@ -267,6 +268,7 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
   // Yields to every earlier band (the MAH-002 lanes and the
   // MAH-007 chowk keep their own treatment where the
   // corridor overlaps them).
+  const inAr = (x: number, z: number) => inAirportRoad(x, z, airportZone);
   // MAH-006 parks (see mahendraParks.ts): the statue park's ring
   // always counts; the triangular park's ring counts only when
   // AREA-002's centralParkRing is absent (in the bundled snapshot
@@ -360,7 +362,7 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
         const inBand = pd !== null && pd.d < PARK_BAND;
         const md = mahNearPt(x, z);
         const inMahBand = md !== null && md.d < PARK_BAND;
-        if (r() > (inBand || inMahBand || inBp(x, z) || inBs(x, z) || inHs(x, z) || inTm(x, z) || inCm(x, z) || inMu(x, z) || inDa(x, z) || inMc(x, z) || inEh(x, z) || inHw(x, z) ? 0.8 : 0.35)) return;
+        if (r() > (inBand || inMahBand || inBp(x, z) || inBs(x, z) || inHs(x, z) || inTm(x, z) || inCm(x, z) || inMu(x, z) || inDa(x, z) || inMc(x, z) || inEh(x, z) || inHw(x, z) || inAr(x, z) ? 0.8 : 0.35)) return;
         const side = r() < 0.5 ? 1 : -1;
         const off = side * (road.width / 2 + 1.15);
         const bx = x - dz * off, bz = z + dx * off;
@@ -388,7 +390,7 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
         if (bins.length >= 700 || !clearOfEnds(d)) return;
         const pd = parkNear(x, z);
         const md = mahNearPt(x, z);
-        if (r() > ((pd !== null && pd.d < PARK_BAND) || (md !== null && md.d < PARK_BAND) || inBz(x, z) || inMl(x, z) || inBp(x, z) || inBs(x, z) || inHs(x, z) || inTm(x, z) || inCm(x, z) || inMu(x, z) || inDa(x, z) || inMc(x, z) || inEh(x, z) || inHw(x, z) ? 0.65 : 0.3)) return;
+        if (r() > ((pd !== null && pd.d < PARK_BAND) || (md !== null && md.d < PARK_BAND) || inBz(x, z) || inMl(x, z) || inBp(x, z) || inBs(x, z) || inHs(x, z) || inTm(x, z) || inCm(x, z) || inMu(x, z) || inDa(x, z) || inMc(x, z) || inEh(x, z) || inHw(x, z) || inAr(x, z) ? 0.65 : 0.3)) return;
         const side = r() < 0.5 ? 1 : -1;
         const off = side * (road.width / 2 + 0.75);
         place(bins, x - dz * off, z + dx * off, r() * Math.PI * 2);
@@ -525,7 +527,8 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
     const roadInMc = inMc(roadMid[0], roadMid[1]);
     const roadInEh = inEh(roadMid[0], roadMid[1]);
     const roadInHw = inHw(roadMid[0], roadMid[1]);
-    if (roadInBz || roadInMl || roadInMc || roadInEh || roadInHw || inBp(roadMid[0], roadMid[1]) || inBs(roadMid[0], roadMid[1]) || inHs(roadMid[0], roadMid[1]) || inTm(roadMid[0], roadMid[1]) || inCm(roadMid[0], roadMid[1]) || inMu(roadMid[0], roadMid[1]) || inDa(roadMid[0], roadMid[1])) {
+    const roadInAr = inAr(roadMid[0], roadMid[1]);
+    if (roadInBz || roadInMl || roadInMc || roadInEh || roadInHw || roadInAr || inBp(roadMid[0], roadMid[1]) || inBs(roadMid[0], roadMid[1]) || inHs(roadMid[0], roadMid[1]) || inTm(roadMid[0], roadMid[1]) || inCm(roadMid[0], roadMid[1]) || inMu(roadMid[0], roadMid[1]) || inDa(roadMid[0], roadMid[1])) {
       // MAH-002: a lanes-qualified road may cross the MAH-001 disc;
       // keep the disc's own kerb treatment untouched by skipping disc
       // sample points on such roads.
@@ -553,12 +556,23 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
         && !inBp(roadMid[0], roadMid[1]) && !inBs(roadMid[0], roadMid[1]) && !inHs(roadMid[0], roadMid[1])
         && !inTm(roadMid[0], roadMid[1]) && !inCm(roadMid[0], roadMid[1]) && !inMu(roadMid[0], roadMid[1]) && !inDa(roadMid[0], roadMid[1]);
       const inEarlier009 = (x: number, z: number) => inEarlier008(x, z) || inEh(x, z);
+      // MAH-010: an Airport-Road-qualified road may cross the
+      // MAH-002 lanes (south frontage block), the MAH-007
+      // chowk disc (west end) or other earlier zones along
+      // the corridor; keep those areas' own kerb treatment
+      // untouched by skipping their sample points on such
+      // roads.
+      const skipEarlier010 = roadInAr && !roadInBz && !roadInMl && !roadInMc && !roadInEh && !roadInHw
+        && !inBp(roadMid[0], roadMid[1]) && !inBs(roadMid[0], roadMid[1]) && !inHs(roadMid[0], roadMid[1])
+        && !inTm(roadMid[0], roadMid[1]) && !inCm(roadMid[0], roadMid[1]) && !inMu(roadMid[0], roadMid[1]) && !inDa(roadMid[0], roadMid[1]);
+      const inEarlier010 = (x: number, z: number) => inEarlier009(x, z) || inHw(x, z);
       if (road.width >= 5.5 && bikes.length < MAX_BIKES) {
         sampleAlong(pts, 9, (x, z, dx, dz, _i, d) => {
           if (skipDisc && inBz(x, z)) return;
           if (skipEarlier && (inMl(x, z) || inBz(x, z))) return;
           if (skipEarlier008 && inEarlier008(x, z)) return;
           if (skipEarlier009 && inEarlier009(x, z)) return;
+          if (skipEarlier010 && inEarlier010(x, z)) return;
           if (bikes.length >= MAX_BIKES || !clearOfEnds(d) || r() > 0.18) return;
           const side = r() < 0.5 ? 1 : -1;
           const off = side * (road.width / 2 - 0.45);
@@ -573,6 +587,7 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
           if (skipEarlier && (inMl(x, z) || inBz(x, z))) return;
           if (skipEarlier008 && inEarlier008(x, z)) return;
           if (skipEarlier009 && inEarlier009(x, z)) return;
+          if (skipEarlier010 && inEarlier010(x, z)) return;
           if (kerbStones.length >= MAX_KERB_STONES || !clearOfEnds(d) || r() > 0.25) return;
           const side = r() < 0.5 ? 1 : -1;
           const off = side * (road.width / 2 + 0.35);

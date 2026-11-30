@@ -44,8 +44,29 @@ export function generateDemoCity(bbox: BBox, seed = 7): CityData {
 
   // Residential grid.
   const step = 70;
-  for (let x = x0 + 35; x < x1; x += step) addRoad([[x, z0], [x, z1]], 'residential', 2);
-  for (let z = z0 + 35; z < z1; z += step) addRoad([[x0, z], [x1, z]], 'residential', 2);
+  // MAH-010 Airport Road (see airportRoad.ts): the E–W grid
+  // road through the demo Madann Chowk carries the Airport
+  // Road name so the demo exercises the MAH-010 corridor
+  // pipeline (the real Airport Rd passes Madann Chowk), and
+  // the first N–S grid road east of the chowk is "Demo
+  // Street 1" so the Governments Parking forecourt derives
+  // there. Road ids/order unchanged — names only.
+  let street1Idx = -1;
+  for (let x = x0 + 35; x < x1; x += step) {
+    const idx = roads.length;
+    addRoad([[x, z0], [x, z1]], 'residential', 2);
+    if (street1Idx < 0 && x > W * 0.086 + 20) street1Idx = idx;
+  }
+  if (street1Idx >= 0) roads[street1Idx].name = 'Demo Street 1';
+  let airportIdx = -1;
+  let airportDist = Infinity;
+  for (let z = z0 + 35; z < z1; z += step) {
+    const idx = roads.length;
+    addRoad([[x0, z], [x1, z]], 'residential', 2);
+    const d = Math.abs(z + D * 0.026);
+    if (d < airportDist) { airportDist = d; airportIdx = idx; }
+  }
+  if (airportIdx >= 0) roads[airportIdx].name = 'Demo Airport Road';
 
   // Bridges across the river for the arterials happen naturally (roads drawn over water).
 

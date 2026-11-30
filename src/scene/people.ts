@@ -13,6 +13,7 @@ import { inStatuePark, mahendraParkAnchors, mahendraParksZone, statueParkLayout,
 import { inMadannChowk, madannChowkAnchors, madannChowkLayout, madannChowkZone } from './madannChowk';
 import { eyeHospitalAnchors, eyeHospitalLayout, eyeHospitalZone, inEyeHospital } from './eyeHospital';
 import { highwayAnchors, highwayLayout, highwayZone, inHighwayFrontage } from './highwayFrontage';
+import { airportRoadAnchors, airportRoadLayout, airportRoadZone, inAirportRoad } from './airportRoad';
 
 /**
  * Ambient people: locals who live in the scene — walking
@@ -138,6 +139,17 @@ const EYE_IDLE_CAST: CastSpec[] = [
 const HIGHWAY_IDLE_CAST: CastSpec[] = [
   { model: 'casual', height: 1.71 }, { model: 'woman-casual', height: 1.63 }, { model: 'worker', height: 1.76 },
 ];
+// MAH-010: people along Airport Road — sitting at the
+// Governments Parking forecourt, at the Hospital Link
+// crossroads corner, and outside the bazaar shopfronts
+// (ordinary public activity only). Appended after the
+// highway cast so the rnd() stream for every existing
+// person is unchanged. Fictional background characters
+// only — no real person's identity is modelled.
+const AIRPORT_IDLE_CAST: CastSpec[] = [
+  { model: 'woman-casual', height: 1.62 }, { model: 'casual', height: 1.74 }, { model: 'worker', height: 1.7 },
+];
+
 interface Collider { ring: XZ[]; height: number; minX: number; maxX: number; minZ: number; maxZ: number }
 const COLLIDER_CELL = 40;
 
@@ -363,13 +375,30 @@ export class PeopleManager {
       }
       return false;
     };
-    const routeScore = (route: XZ[]) => (touchesBazaar(route) ? 2 : touchesLanes(route) ? 1 : touchesStation(route) ? 0.5 : touchesMunicipal(route) ? 0.25 : touchesDistrictAdmin(route) ? 0.125 : touchesMahParks(route) ? 0.0625 : touchesChowk(route) ? 0.03125 : touchesEye(route) ? 0.015625 : touchesHighway(route) ? 0.0078125 : 0);
+    // MAH-010: routes touching the Airport Road corridor
+    // rank tenth — below every earlier tier — and are exempt
+    // from the 320 m park-centre filter. The corridor idlers
+    // appended at the end populate the forecourt and the
+    // shopfronts.
+    const arZone = airportRoadZone(data, proj, airportRoadAnchors(data, proj));
+    const touchesAirport = (route: XZ[]): boolean => {
+      if (!arZone) return false;
+      for (let i = 0; i < route.length; i++) {
+        if (inAirportRoad(route[i][0], route[i][1], arZone)) return true;
+        if (i > 0) {
+          const mx = (route[i - 1][0] + route[i][0]) / 2, mz = (route[i - 1][1] + route[i][1]) / 2;
+          if (inAirportRoad(mx, mz, arZone)) return true;
+        }
+      }
+      return false;
+    };
+    const routeScore = (route: XZ[]) => (touchesBazaar(route) ? 2 : touchesLanes(route) ? 1 : touchesStation(route) ? 0.5 : touchesMunicipal(route) ? 0.25 : touchesDistrictAdmin(route) ? 0.125 : touchesMahParks(route) ? 0.0625 : touchesChowk(route) ? 0.03125 : touchesEye(route) ? 0.015625 : touchesHighway(route) ? 0.0078125 : touchesAirport(route) ? 0.00390625 : 0);
     const streetRoutes = data.roads
       .filter((r) => r.cls !== 'path')
       .map((r) => routeOf(r.line))
       .filter((r) => lengthOf(r) >= 120)
       .filter((r) => parkRing ? r.every((pt) => !pointInRing(pt[0], pt[1], parkRing)) : true)
-      .filter((r) => touchesStation(r) || touchesMunicipal(r) || touchesDistrictAdmin(r) || touchesMahParks(r) || touchesChowk(r) || touchesEye(r) || touchesHighway(r) || Math.hypot(r[Math.floor(r.length / 2)][0] - centre[0], r[Math.floor(r.length / 2)][1] - centre[1]) < 320)
+      .filter((r) => touchesStation(r) || touchesMunicipal(r) || touchesDistrictAdmin(r) || touchesMahParks(r) || touchesChowk(r) || touchesEye(r) || touchesHighway(r) || touchesAirport(r) || Math.hypot(r[Math.floor(r.length / 2)][0] - centre[0], r[Math.floor(r.length / 2)][1] - centre[1]) < 320)
       .sort((r1, r2) => routeScore(r2) - routeScore(r1))
       .slice(0, 4);
 
@@ -546,6 +575,22 @@ export class PeopleManager {
     if (hwZone) {
       const spots = highwayLayout(hwZone, stationCentre, 0x9009).idlerSpots;
       HIGHWAY_IDLE_CAST.forEach((spec, i) => {
+        const spot = spots[i];
+        if (spot) addIdler(spec, spot.at, spot.face);
+      });
+    }
+
+    // MAH-010 Airport Road idlers: at the Governments
+    // Parking forecourt, at the Hospital Link crossroads
+    // corner, and outside the bazaar shopfronts (spots from
+    // the same layout the geometry uses, airportRoad.ts).
+    // Ordinary public activity only. Appended after the
+    // highway idlers so the rnd() stream for every existing
+    // person is unchanged. Fictional background characters
+    // only.
+    if (arZone) {
+      const spots = airportRoadLayout(arZone).idlerSpots;
+      AIRPORT_IDLE_CAST.forEach((spec, i) => {
         const spot = spots[i];
         if (spot) addIdler(spec, spot.at, spot.face);
       });
