@@ -11,6 +11,7 @@ import { highwayLayout, inHighwayFrontage, type HighwayZone } from './highwayFro
 import { airportRoadLayout, type AirportRoadZone } from './airportRoad';
 import { hospitalRoadLayout, type HospitalRoadZone } from './hospitalRoad';
 import { universityRoadLayout, type UniversityRoadZone } from './universityRoad';
+import { residentialBlockLayout, type ResidentialBlockZone } from './residentialBlocks';
 import { pointInRing } from '../geo/projection';
 import type { XZ } from './geometry';
 import { applyTint, vehicleGeometry } from './traffic';
@@ -848,6 +849,107 @@ function schoolFrontageGeometry(): THREE.BufferGeometry {
 }
 
 /**
+ * MAH-013 plot compound wall segment (verified character:
+ * concrete/brick compound walls around detached houses in
+ * walled plots — satellite + Street View): a masonry wall
+ * with a concrete coping cap. Generic — no per-plot design
+ * is invented (the rectangle follows each footprint's own
+ * dominant-axis frame in residentialBlocks.ts).
+ */
+function plotWallGeometry(len: number): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(len, 1.6, 0.25).translate(0, 0.8, 0), '#c9b8a3'),
+    tintGeo(new THREE.BoxGeometry(len, 0.08, 0.32).translate(0, 1.64, 0), '#b9b4aa'),
+  ])!;
+}
+
+/**
+ * MAH-013 plot gate (verified character: metal gates in
+ * the compound walls): two concrete posts + a dark metal
+ * gate leaf spanning the 3 m wall gap. No lettering.
+ */
+function plotGateGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(0.3, 1.9, 0.3).translate(-1.5, 0.95, 0), '#b9b4aa'),
+    tintGeo(new THREE.BoxGeometry(0.3, 1.9, 0.3).translate(1.5, 0.95, 0), '#b9b4aa'),
+    tintGeo(new THREE.BoxGeometry(2.8, 1.3, 0.06).translate(0, 0.75, 0), '#3d444b'),
+    tintGeo(new THREE.BoxGeometry(2.8, 0.08, 0.08).translate(0, 1.44, 0), '#5a5e63'),
+  ])!;
+}
+
+/**
+ * MAH-013 rooftop water tank (verified in 19z satellite —
+ * black rooftop tanks are common on the flat concrete
+ * roofs): a black cylinder tank on a low plinth with a
+ * lid. Placed at the data building height (heuristic).
+ */
+function waterTankGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(1.4, 0.25, 1.4).translate(0, 0.12, 0), '#b9b4aa'),
+    tintGeo(new THREE.CylinderGeometry(0.55, 0.55, 1.1, 12).translate(0, 0.8, 0), '#1c1e20'),
+    tintGeo(new THREE.CylinderGeometry(0.58, 0.58, 0.08, 12).translate(0, 1.39, 0), '#2e2e30'),
+  ])!;
+}
+
+/**
+ * MAH-013 corner-shop frontage (verified: small shops only
+ * on main-road edges — kirana/cosmetics/store frontages):
+ * a paved slab + awning on two posts + a counter block.
+ * Local +z faces the carriageway. No lettering, no
+ * business identity invented.
+ */
+function cornerShopGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(7, 0.08, 3).translate(0, 0.04, 0), '#9a948a'),
+    tintGeo(new THREE.BoxGeometry(6.6, 0.08, 1.7).translate(0, 2.4, 0.35), '#b03a30'),
+    tintGeo(new THREE.BoxGeometry(5.6, 0.9, 0.5).translate(0, 0.45, -0.8), '#e8e4da'),
+  ];
+  for (const sx of [-3, 3]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.1, 2.4, 0.1).translate(sx, 1.2, 1.1), '#5a5e63'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/**
+ * MAH-013 unfinished concrete frame (verified existence:
+ * one bare concrete frame in the west block, 19z
+ * satellite): columns + two floor slabs + rebar stubs, no
+ * walls. Form generic — the exact structure is not
+ * surveyed; the spot is data-derived (residentialBlocks.ts).
+ */
+function unfinishedFrameGeometry(w: number, d: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(w, 0.25, d).translate(0, 3.1, 0), '#b9b4aa'),
+    tintGeo(new THREE.BoxGeometry(w, 0.25, d).translate(0, 6.1, 0), '#c9c4b8'),
+  ];
+  for (const sx of [-w / 2 + 0.4, 0, w / 2 - 0.4]) {
+    for (const sz of [-d / 2 + 0.4, d / 2 - 0.4]) {
+      parts.push(tintGeo(new THREE.BoxGeometry(0.35, 6.2, 0.35).translate(sx, 3.1, sz), '#a8a29a'));
+      parts.push(tintGeo(new THREE.BoxGeometry(0.06, 0.9, 0.06).translate(sx, 6.6, sz), '#6e6257'));
+    }
+  }
+  return mergeGeometries(parts)!;
+}
+
+/**
+ * MAH-013 vacant-plot patch (verified: vacant/dirt plots
+ * in the west block, incl. the large dirt plot near Hope
+ * Community Church): a flat dirt patch with a low mound
+ * and scattered stones. Placed only on data grass/field
+ * areas.
+ */
+function vacantPlotGeometry(w: number, d: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(w, 0.06, d).translate(0, 0.03, 0), '#b09a72'),
+    tintGeo(new THREE.BoxGeometry(w * 0.3, 0.35, d * 0.25).translate(-w * 0.2, 0.17, d * 0.15), '#a8906a'),
+  ];
+  for (const [sx, sz] of [[-0.35, -0.3], [0.3, 0.25], [0.1, -0.35]] as const) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.4, 0.2, 0.32).rotateY(sx * 2).translate(sx * w, 0.1, sz * d), '#8a8478'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/**
  * MAH-004 Multipurpose Building: 1-storey yellow/cream hall with
  * blue trim under a red gabled roof (triangular prism), verandah on
  * posts, paved forecourt, metal gate + railing on the +z (road)
@@ -1539,7 +1641,7 @@ function eyeWallGeometry(len: number): THREE.BufferGeometry {
  * campus.ts), never at every place of worship or school.
  * Everything is instanced ('detail-' names), deterministic per POI seed, and capped.
  */
-export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null, chowkZone: MadannChowkZone | null = null, chowkAnchors: MadannChowkAnchors | null = null, eyeZone: EyeHospitalZone | null = null, eyeAnchors: EyeHospitalAnchors | null = null, highwayZone: HighwayZone | null = null, airportZone: AirportRoadZone | null = null, hospitalRoadZone: HospitalRoadZone | null = null, universityZone: UniversityRoadZone | null = null): THREE.Group {
+export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null, chowkZone: MadannChowkZone | null = null, chowkAnchors: MadannChowkAnchors | null = null, eyeZone: EyeHospitalZone | null = null, eyeAnchors: EyeHospitalAnchors | null = null, highwayZone: HighwayZone | null = null, airportZone: AirportRoadZone | null = null, hospitalRoadZone: HospitalRoadZone | null = null, universityZone: UniversityRoadZone | null = null, residentialZone: ResidentialBlockZone | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'poiDetails';
   const fuel: THREE.Matrix4[] = [];
@@ -1628,6 +1730,11 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   // markings, Sunrise compound, stream parapets and school
   // frontages merge into one mesh.
   const urGeos: THREE.BufferGeometry[] = [];
+  // MAH-013 Central Residential Blocks (residentialBlocks.ts):
+  // plot walls/gates, rooftop tanks, corner shops, the
+  // unfinished frame and vacant-plot patches merge into one
+  // mesh.
+  const rbGeos: THREE.BufferGeometry[] = [];
   const hwTempus: THREE.Matrix4[] = [];
   const hwTempuColors: THREE.Color[] = [];
   const q = new THREE.Quaternion();
@@ -2051,6 +2158,25 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
     for (const f of lay.schoolFrontages) urGeos.push(xform(schoolFrontageGeometry(), f.x, f.z, f.yaw));
   }
 
+  // MAH-013 residential-block structures
+  // (residentialBlocks.ts): built once from the derived
+  // zone, not per POI — compound walls + metal gates at
+  // detached plots (complementing groundDetails' generic
+  // walls, never doubling them), rooftop water tanks on
+  // flat-roof plots, corner-shop frontages on main-road
+  // edges only, one unfinished concrete frame at its
+  // data-derived spot, and vacant-plot dirt patches on
+  // data grass/field areas. Empty without a zone.
+  if (residentialZone) {
+    const lay = residentialBlockLayout(residentialZone);
+    for (const wseg of lay.plotWalls) rbGeos.push(xform(plotWallGeometry(wseg.len), wseg.x, wseg.z, wseg.yaw));
+    for (const g of lay.plotGates) rbGeos.push(xform(plotGateGeometry(), g.x, g.z, g.yaw));
+    for (const t of lay.waterTanks) rbGeos.push(xform(waterTankGeometry().translate(0, t.y, 0), t.x, t.z, 0));
+    for (const s of lay.cornerShops) rbGeos.push(xform(cornerShopGeometry(), s.x, s.z, s.yaw));
+    if (lay.unfinishedFrame) rbGeos.push(xform(unfinishedFrameGeometry(lay.unfinishedFrame.w, lay.unfinishedFrame.d), lay.unfinishedFrame.x, lay.unfinishedFrame.z, lay.unfinishedFrame.yaw));
+    for (const v of lay.vacantPlots) rbGeos.push(xform(vacantPlotGeometry(v.w, v.d), v.x, v.z, v.yaw));
+  }
+
   const add = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[], colors?: THREE.Color[]) => {
     if (!list.length) return;
     const inst = new THREE.InstancedMesh(geo, mat, list.length);
@@ -2138,6 +2264,8 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   addMerged('detail-hospital-road', nonIndexed(hrGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
   // MAH-012 University Road + Science Campus Road mesh (empty list adds nothing).
   addMerged('detail-university-road', nonIndexed(urGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
+  // MAH-013 Central Residential Blocks mesh (empty list adds nothing).
+  addMerged('detail-residential-blocks', nonIndexed(rbGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
   add('detail-fuel-stations-dark', fuelGeometryDark(), new THREE.MeshLambertMaterial({ vertexColors: true }), fuelDark);
   add('detail-fuel-stations-rusty', fuelGeometryRusty(), new THREE.MeshLambertMaterial({ vertexColors: true }), fuelRusty);
   return group;

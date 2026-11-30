@@ -25,6 +25,7 @@ import { highwayAnchors, highwayDistance, highwayZone } from './highwayFrontage'
 import { airportRoadAnchors, airportRoadDistance, airportRoadZone } from './airportRoad';
 import { hospitalRoadAnchors, hospitalRoadDistance, hospitalRoadZone } from './hospitalRoad';
 import { universityRoadAnchors, universityRoadDistance, universityRoadZone } from './universityRoad';
+import { residentialBlockAnchors, residentialBlockDistance, residentialBlockZone } from './residentialBlocks';
 import { templeCentre, TEMPLE_RADIUS } from './temple';
 import { centralParkRing } from './park';
 
@@ -137,6 +138,13 @@ export function buildLandscape(
   // via the boost chain below. Null without a named
   // corridor road.
   const urZone = universityRoadZone(data, proj, universityRoadAnchors(data, proj));
+  // MAH-013 Central Residential Blocks (see
+  // residentialBlocks.ts): the real OSM trees in the
+  // residential plots (imagery: west block dense plot
+  // trees in larger greener plots, south block moderate
+  // plot trees) get mature scale via the boost chain
+  // below. Null without the named boundary roads.
+  const rbZone = residentialBlockZone(data, proj, residentialBlockAnchors(data, proj));
   const ringCentre = (ring: XZ[]): XZ => {
     let x = 0, z = 0;
     for (const [px, pz] of ring) { x += px; z += pz; }
@@ -484,6 +492,21 @@ export function buildLandscape(
         if (d < 45) {
           const parkK = 1.05 + (k - 0.8) * 1.1;
           k += (parkK - k) * (1 - d / 45);
+          boosted = true;
+        }
+      }
+      if (!boosted && rbZone) {
+        // MAH-013: real OSM trees in the residential plots
+        // (imagery: mature plot trees — denser in the west
+        // block's greener plots, moderate in the south
+        // block): mature scale tapering across the block
+        // bands. No trees are invented. Runs after every
+        // earlier area's boost — the corridor and park
+        // boosts keep theirs where the blocks overlap them.
+        const d = residentialBlockDistance(x, z, rbZone);
+        if (d < 40) {
+          const parkK = 1.05 + (k - 0.8) * 1.1;
+          k += (parkK - k) * (1 - d / 40);
           boosted = true;
         }
       }

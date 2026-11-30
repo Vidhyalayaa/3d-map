@@ -106,6 +106,7 @@ export function generateDemoCity(bbox: BBox, seed = 7): CityData {
   if (hospitalIdx >= 0) roads[hospitalIdx].name = 'Demo Hospital Road';
   const eyeMargIdx = nearestEw(airportZ + step * 2, new Set([airportIdx, hospitalIdx]));
   if (eyeMargIdx >= 0) roads[eyeMargIdx].name = 'Demo Eye Hospital Marg';
+  const eyeMargZ = ewRoads.find((e) => e.idx === eyeMargIdx)?.z ?? 0;
 
   // Bridges across the river for the arterials happen naturally (roads drawn over water).
 
@@ -300,6 +301,17 @@ export function generateDemoCity(bbox: BBox, seed = 7): CityData {
       { id: 'demo/edu/3', pos: ll(scienceX + 25, D * 0.05), name: 'Demo Sunrise School', kind: 'education' },
       { id: 'demo/edu/4', pos: ll(universityX + 25, -D * 0.15), name: 'Demo Academy School', kind: 'education' },
       { id: 'demo/edu/5', pos: ll(scienceX - 25, D * 0.35), name: 'Demo Girls Hostel', kind: 'education' },
+      // MAH-013 corner-shop anchors (see residentialBlocks.ts):
+      // verified shops sit only on main-road edges (Campus Rd,
+      // Shalghadi Rd) — one on the west block's Campus Rd edge,
+      // one on the south block's Science Campus Road edge, and
+      // a decoy deep inside the south lanes that must never
+      // become a corner shop. Kind 'convenience' is inert for
+      // every earlier system (not a POI-detail kind, not a
+      // traffic attractor, not a vendor food kind).
+      { id: 'demo/shop/0', pos: ll(universityX - 12, airportZ + 40), name: 'Demo Kirana Store', kind: 'convenience' },
+      { id: 'demo/shop/1', pos: ll(scienceX + 12, eyeMargZ + 40), name: 'Demo Corner Store', kind: 'convenience' },
+      { id: 'demo/shop/2', pos: ll(scienceX + 60, eyeMargZ + 200), name: 'Demo Lane Kirana', kind: 'convenience' },
     ],
     source: 'Demo (offline)',
   };
