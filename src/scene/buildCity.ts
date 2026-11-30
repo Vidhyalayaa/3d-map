@@ -168,7 +168,7 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
   // lives in the streamed world + demo. Null when
   // neither sub-zone derives.
   const wfZone = westernFrontageZone(data, proj, westernFrontageAnchors(data, proj));
-  const roads = buildRoads(data.roads, data.rails, proj, bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone);
+  const roads = buildRoads(data.roads, data.rails, proj, bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone, data.waterways);
   group.add(roads.group);
   const roadDist = roadDistanceField(roads.paths);
   group.add(buildStreetDetails(roads.paths, vendorAnchors(data, proj, roadDist, bazaar, lanes), centralParkRing(data, proj), bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone, mahParksZone, chowkZone, eyeZone, hwZone, arZone, hrZone, urZone, rbZone, wfZone));

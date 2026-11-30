@@ -288,6 +288,19 @@ const SURFACES = {
     diffuseColor.rgb *= 1.0 - 0.35 * uWet;
     rRough = mix(0.93, 0.22 + 0.2 * n, uWet);
     rH = grain * 0.025;
+    // DETAIL ROUND 2 — dirt/gravel lanes share the roads mesh (their vertex
+    // colour is pale tan, not asphalt grey): pale dust drift across the lane
+    // and darker damp patches with a wet sheen. Luminance-gated, so asphalt
+    // vertices keep exactly the treatment above.
+    float baseLum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+    float dirtM = smoothstep(0.20, 0.30, baseLum);
+    if (dirtM > 0.001) {
+      float dust = rFbm(p * 0.35 + 2.0);
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.08, 1.01, 0.88), dirtM * dust * 0.5);
+      float damp = smoothstep(0.55, 0.75, rFbm(p * 0.09 + 17.0));
+      diffuseColor.rgb *= 1.0 - 0.16 * damp * dirtM;
+      rRough = mix(rRough, 0.55, damp * dirtM * 0.6);
+    }
   `,
   pavers: /* glsl */ `
     vec2 p = vWPos.xz / 0.42;

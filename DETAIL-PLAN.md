@@ -207,9 +207,9 @@ count + upward normals; tank/dish geometry triangle budgets; balcony pot cap.
 
 ## Rounds 2–5 checklist (later, one by one)
 
-- [ ] **Round 2 — Roads & lanes:** surface-tag-driven lane materials; open drains (parametric,
+- [x] **Round 2 — Roads & lanes:** surface-tag-driven lane materials; open drains (parametric,
       flagged); culvert slabs; footpath slabs; junction aprons; real-mode damp/puddle
-      darkening; width fidelity re-check vs MAH notes.
+      darkening; width fidelity re-check vs MAH notes. (Done 2026-11-30; QC note at end.)
 - [ ] **Round 3 — Vegetation & ground:** neem/peepal crown variants; in-plot garden shrubs;
       soil/gravel plot surfaces; ground moisture variation; crown cost held ≤36 tris.
 - [ ] **Round 4 — People & vehicles:** clothing palette widening; cyclist/rider variety;
@@ -302,3 +302,128 @@ this is engine-ceiling detail from real data.
     furniture/materials/lighting (power-pole trim 106→~40 tris, wire sag + service
     drops, double-arm lamps, house meter boxes, real-mode triangle investigation).
     MAH-014 still waits until the user names it.
+
+---
+
+## DETAIL ROUND 2 — QC note (appended at build completion, 2026-11-30)
+
+12-point inspection, same style as Round 1. Status: **QUALITY INSPECTION complete;
+FULLY COMPLETED not claimed** (engine/data limits below). No photorealism is claimed —
+this is engine-ceiling detail from real data. Round 2 ran after MAH-014 (579bfdd);
+bench baseline below is the post-MAH-014 demo.
+
+1. **Scope held.** Round 2 only (roads & lanes). Rounds 3–5 not started. Files
+   changed this session (mtime evidence, session start epoch 1796040904):
+   `src/scene/roads.ts`, `src/scene/buildCity.ts` (one append-last argument),
+   `src/scene/realistic.ts` (append-last dirt branch in the asphalt fragment
+   only — facade systems untouched), new `tests/detailRound2.test.ts`, and this
+   file. Protected-file mtime diff vs pre-session snapshot: identical for all
+   13 MAH modules + `hospital.ts` + `park.ts` + `explore.ts` (controls) +
+   `buildings.ts`/`details.ts`/`roofs.ts` (Round 1 systems); `realistic.ts` is
+   the single intentional change. Hand pumps (`groundDetails.ts`) untouched,
+   per user rule. `streetDetails.ts` untouched (manholes unchanged — see 6).
+2. **Audit delta.** Already present before this round: surface-tag colours
+   (two buckets: paved class greys / one dirt tan), black-white kerb stones,
+   open drain ribbons, edge lines + centre dashes, zebra crossings at
+   junctions, wear shader (tonal drift, repairs, dust edges, wheel tracks,
+   band cracks/potholes), speed breakers, manholes (primary only). Added by
+   this round: seven surface kinds, dirt shoulders, grass verges, drain-cover
+   slabs, culvert slabs, junction aprons, dirt-rut shader treatment, global
+   wet-drain darkening, real-mode dirt branch, marking tint jitter.
+3. **Surface kinds (data-driven).** `roadSurfaceKind()` maps the OSM `surface`
+   tag to asphalt / concrete / paving / dirt / gravel / sand / grass, each
+   with its own colour (`SURFACE_COLORS`); asphalt keeps the per-class greys.
+   Compound tags take the first value. No tag → the pre-existing class
+   inference (service + narrow residential = dirt), so **untagged roads render
+   exactly as before** (pinned by test). Gobralya-18 honesty: its surface is
+   UNVERIFIED in imagery; the data tag governs (OSM tags the north segment
+   `unpaved` → dirt; untagged segments fall to plain inference) — never
+   presented as definitively paved (pinned by test). New colours are pinned
+   to the correct side of the wear shader's dirt-luminance branch and clear
+   of the path/sidewalk/drain colour masks (numeric test).
+4. **Dirt shoulders + grass verges.** Unpaved lanes sit in a wider pale dust
+   apron (width + 2.2 m, per-kind shoulder colour, merged into the roads
+   mesh, 0 new draw calls). Paved residential/tertiary lanes get grass
+   verges outside the drain on a hash-gated ~55% of roads (Street View
+   verified as a class — concrete curb/drain + grass verge, MAH-013 west
+   point; which lanes carry them is **parametric, flagged**), capped at
+   4,000 segments.
+5. **Drains.** The wear shader now darkens the drain colour globally (wet
+   channel) instead of only inside the MAH bands (bands add their stronger
+   darkening on top). Concrete drain-cover slabs at ~15 m intervals on paved
+   residential/tertiary/secondary lanes, hash-gated ~40%, capped at 1,500 —
+   **parametric, flagged**. The drainage *network* remains UNVERIFIED
+   (MAH-013/014 notes): no topology, flow or connectivity is invented;
+   covers are surface dressing only. Manholes were left as-is (primary
+   roads, `streetDetails.ts` untouched) to avoid shifting established
+   placement streams.
+6. **Culvert slabs (data-gated).** Where a ground-level, non-bridge road
+   crosses a narrow data waterway (width < 8 m — the same threshold
+   `landscape.ts` uses for river banks), a concrete slab + two headwall
+   beams are emitted along the waterway line (capped at 300). Rivers/canals
+   keep their bridge treatment; tunnels/elevated ways excluded. Honest
+   limit: the OSM query fetches `waterway=river|canal|stream|drain` but not
+   `waterway=ditch`, so culverts derive at stream/drain crossings only —
+   the ditch west of Janaki Tol (OSM way 256949097) is not in the fetched
+   data and gets no slab. Recorded, not forced.
+7. **Junction aprons.** A flat disc of the higher-class road's asphalt at
+   every data-derived junction — shared graph vertices (degree ≥ 3, the
+   kerb cut-back nodes) plus geometric segment crossings (demo grid and
+   some streamed ways cross without a shared vertex) — radius from the
+   widest arm, deduped on a 2 m grid, capped at 500, merged into the roads
+   mesh (0 new draw calls). Pure helpers `collectJunctions()` /
+   `culvertCrossings()` / `segmentCrossing()` exported and unit-tested.
+8. **Markings.** Per-road paint tint jitter only (worn lines, zero
+   triangles). Edge lines + centre dashes already existed on main roads.
+   **No zebra crossings were added** — the ones in the scene pre-date this
+   round (junction arms in `roads.ts`); imagery shows no zebras in
+   satellite (MAH notes), so they remain pre-existing parametric dressing,
+   recorded here rather than extended. No readable text anywhere.
+9. **Width fidelity re-check.** Rendered carriageway width equals the data
+   width exactly (pinned by test: 6.6 m fixture → 3.3 m half-extent).
+   The known discrepancy is data-side, not rendering: untagged residential
+   lanes derive `lanes × 2.8 + 1 = 6.6 m` in `osm.ts` (width tag honoured
+   when present), vs imagery EST 3–6 m (MAH-013: south lanes 5±1 m, west
+   N–S 3–5 m; MAH-014: Gobralya-18 5–7 m, Harit Tole 3–5 m, Kiran Tol
+   3–4 m). The derivation was **not** changed: it feeds traffic offsets,
+   parked-car placement, lamp spots and zone bands city-wide, so retuning
+   it inside a detail round would shift completed areas' derivations.
+   Recorded honestly, not forced.
+10. **Tests.** `npm test`: **463/463 pass** (445 pre-existing + 18 new in
+    `tests/detailRound2.test.ts` — tag→kind mapping, inference preservation,
+    Gobralya data-governs rule, legacy colour pinning, shader-mask colour
+    distances, segment crossing, junction collection incl. 576-crossing
+    grid + cap, culvert gating incl. river/bridge/tunnel exclusions,
+    shoulder/verge/cover presence + determinism, apron triangles, width
+    fidelity). `npm run typecheck` clean; `npm run build` clean.
+11. **Bench (demo, budget ≤40 calls / ≤300k tris).** Before (post-MAH-014
+    dist): 35 calls / 207,275 tris. After (fresh build): **35 calls /
+    209,497 tris** (+2,222 rendered, 0 new draw calls; ±1–2k run variance
+    from animated people/traffic as in Round 1). buildMs ~4.3k /
+    mainThreadMaxMs ~143 remain over timing budgets — pre-existing
+    SwiftShader/VM artefacts, unchanged in character.
+12. **GLSL.** 0 shader compile/link errors in all 4 modes (color / mono /
+    real / pixel), verified by loading the demo city in each mode and
+    collecting console errors. The single recurring message in every mode
+    is the pre-existing `PCFSoftShadowMap` deprecation warning
+    (`CityScene.ts:326`, three r186) — not a shader error, unrelated to
+    this round. The real-mode dirt branch is luminance-gated so asphalt
+    vertices keep exactly their previous treatment.
+
+**Honest limits.** No drainage network (unverified — covers are parametric
+surface dressing); no zebra crossings added (pre-existing ones recorded, not
+extended); Gobralya-18 surface stays data-governed, never asserted paved;
+lane widths stay data-governed with the 6.6 m default discrepancy recorded
+(not forced); ditch-tagged waterways are outside the fetched data, so
+culverts derive at stream/drain crossings only; grass verges and drain
+covers are hash-gated parametric placements matching verified character as
+a class, not per-lane surveyed facts. Earlier areas' derivations and
+asserted counts unchanged (all 445 prior tests pass unmodified).
+
+**Remaining (Rounds 3–5, one by one, each verified + pushed as its own
+commit):** Round 3 vegetation/ground (neem/peepal crowns, in-plot shrubs,
+soil/gravel plots); Round 4 people/vehicles (clothing palette, cyclist
+variety, verified densities — faces beyond engine, recorded); Round 5
+furniture/materials/lighting (power-pole trim 106→~40 tris, wire sag +
+service drops, double-arm lamps, house meter boxes, real-mode triangle
+investigation). MAH-015 waits until the user names it.

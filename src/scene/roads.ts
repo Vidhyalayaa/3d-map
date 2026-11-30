@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import type { Rail, Road, RoadClass } from '../data/types';
+import type { Rail, Road, RoadClass, Waterway } from '../data/types';
+import { hashString } from '../data/rand';
 import type { LocalProjection } from '../geo/projection';
 import { BAZAAR_RADIUS } from './bazaar';
 import { BUS_PARK_RADIUS } from './busPark';
@@ -62,23 +63,63 @@ function tinted(hex: string, seedKey: string): THREE.Color {
 }
 /** Open drainage channels along the kerb. */
 const DRAIN = '#4a4a48';
-const PAVED_SURFACES = new Set(['asphalt', 'paved', 'concrete', 'paving_stones', 'sett', 'cobblestone', 'metal', 'wood', 'concrete:plates', 'concrete:lanes']);
-const UNPAVED_SURFACES = new Set(['unpaved', 'dirt', 'earth', 'ground', 'gravel', 'sand', 'mud', 'grass', 'compacted', 'fine_gravel', 'pebblestone', 'rock']);
 
 /**
- * Surface colour for a road. Uses the OSM `surface` tag when the data carries one; older
- * snapshots have none, so fall back to a conservative class inference: service lanes and
- * narrow residential lanes in Mahendranagar are usually unpaved dirt, everything else paved.
+ * DETAIL ROUND 2 — surface kinds. The OSM `surface` tag (when the data carries one)
+ * selects a material kind; each kind has its own colour so concrete lanes, stone
+ * paving, gravel tracks and sand read differently from asphalt and dirt instead of
+ * collapsing into two buckets. Colours are chosen to stay on the correct side of the
+ * wear shader's dirt-luminance branch (paved kinds dark, unpaved kinds pale) and clear
+ * of the path/sidewalk/drain colour masks — pinned by tests/detailRound2.test.ts.
  */
+export type RoadSurfaceKind = 'asphalt' | 'concrete' | 'paving' | 'dirt' | 'gravel' | 'sand' | 'grass';
+const SURFACE_KINDS: Record<string, RoadSurfaceKind> = {
+  asphalt: 'asphalt', paved: 'asphalt', metal: 'asphalt', wood: 'asphalt',
+  concrete: 'concrete', 'concrete:plates': 'concrete', 'concrete:lanes': 'concrete',
+  paving_stones: 'paving', sett: 'paving', cobblestone: 'paving',
+  unpaved: 'dirt', dirt: 'dirt', earth: 'dirt', ground: 'dirt', mud: 'dirt', rock: 'dirt',
+  gravel: 'gravel', fine_gravel: 'gravel', pebblestone: 'gravel', compacted: 'gravel',
+  sand: 'sand',
+  grass: 'grass',
+};
+/** Fixed colours per surface kind ('asphalt' keeps the per-class greys above). */
+export const SURFACE_COLORS: Record<Exclude<RoadSurfaceKind, 'asphalt'>, string> = {
+  concrete: '#7d828c',
+  paving: '#6f6a61',
+  dirt: DIRT,
+  gravel: '#b7a586',
+  sand: '#dec38a',
+  grass: '#a3a874',
+};
+/** Paler dust shoulder colour per unpaved kind (Round 2 dirt shoulders). */
+export const SHOULDER_COLORS: Partial<Record<RoadSurfaceKind, string>> = {
+  dirt: '#dcb87f', gravel: '#d2b183', sand: '#e8d3a4', grass: '#b5b98c',
+};
+export const UNPAVED_KINDS: ReadonlySet<RoadSurfaceKind> = new Set(['dirt', 'gravel', 'sand', 'grass']);
+
+/**
+ * Surface kind for a road. Uses the OSM `surface` tag when the data carries one
+ * (compound values like `asphalt;concrete` take the first); older snapshots have
+ * none, so fall back to the conservative class inference used since the first
+ * rounds: service lanes and narrow residential lanes in Mahendranagar are usually
+ * unpaved dirt, everything else paved. The inference is unchanged from the
+ * pre-Round-2 `roadColor`, so untagged roads render exactly as before. A road
+ * whose surface is unverified in imagery (e.g. Gobralya-18) is never forced:
+ * the data tag (or this inference) governs, and the derivation is recorded in
+ * DETAIL-PLAN.md.
+ */
+export function roadSurfaceKind(road: Road): RoadSurfaceKind {
+  const s = road.surface?.toLowerCase().split(';')[0].trim();
+  if (s && SURFACE_KINDS[s]) return SURFACE_KINDS[s];
+  if (road.cls === 'service') return 'dirt';
+  if (road.cls === 'residential' && (road.lanes <= 1 || road.width < 5.5)) return 'dirt';
+  return 'asphalt';
+}
+
+/** Surface colour for a road (see roadSurfaceKind). */
 export function roadColor(road: Road): string {
-  const s = road.surface?.toLowerCase();
-  if (s) {
-    if (UNPAVED_SURFACES.has(s)) return DIRT;
-    if (PAVED_SURFACES.has(s)) return ROAD_COLORS[road.cls];
-  }
-  if (road.cls === 'service') return DIRT;
-  if (road.cls === 'residential' && (road.lanes <= 1 || road.width < 5.5)) return DIRT;
-  return ROAD_COLORS[road.cls];
+  const kind = roadSurfaceKind(road);
+  return kind === 'asphalt' ? ROAD_COLORS[road.cls] : SURFACE_COLORS[kind];
 }
 const SIDEWALK = '#d9cfb8';
 const KERB = '#eeeae0';
@@ -267,6 +308,19 @@ export function patchRoadWear(mat: THREE.Material, bazaarCentre: XZ | null = nul
           // Faint polished wheel tracks where tyres run, either side of centre.
           float track = smoothstep(0.22, 0.38, abs(vRoadLat)) * (1.0 - smoothstep(0.52, 0.68, abs(vRoadLat)));
           diffuseColor.rgb *= 1.0 - 0.06 * track;
+          // DETAIL ROUND 2 — dirt lanes: twin wheel ruts worn darker than the
+          // lane, with a pale, sometimes grassy centre ridge between them
+          // (the classic unpaved Terai track profile). Keyed on the dirt
+          // luminance mask above, so paved carriageways are untouched.
+          float rut = smoothstep(0.25, 0.42, abs(vRoadLat)) * (1.0 - smoothstep(0.55, 0.72, abs(vRoadLat)));
+          diffuseColor.rgb *= 1.0 - 0.10 * rut * dirt;
+          float ridge = 1.0 - smoothstep(0.05, 0.22, abs(vRoadLat));
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.92, 1.02, 0.82), ridge * dirt * 0.35 * roadFbm(rp * 0.5 + 13.0));
+          // DETAIL ROUND 2 — open drains read wet everywhere, not only in
+          // the MAH bands (which add their own stronger darkening below):
+          // the channel colour darkens as if holding standing water.
+          float drainWet = 1.0 - smoothstep(0.04, 0.09, distance(baseCol, ${lin3(DRAIN)}));
+          diffuseColor.rgb *= 1.0 - 0.18 * drainWet;
           // Footpaths (path class colour, ±6% per-road tint included in the
           // band): stone pavers with joints, per-paver tone and a
           // foot-polished worn centre line.
@@ -509,6 +563,166 @@ export function patchRoadWear(mat: THREE.Material, bazaarCentre: XZ | null = nul
   };
   mat.customProgramCacheKey = () => `roadWear${bazaarCentre ? 'Bz' : ''}${busParkCentre ? 'Bp' : ''}${hospitalCentre ? 'Hs' : ''}${templeCentre ? 'Tm' : ''}${campusCentre ? 'Cm' : ''}${lanes ? 'Ml' : ''}${busStationZone ? 'Bs' : ''}${municipalZone ? 'Mu' : ''}${districtAdminZone ? 'Da' : ''}`;
 }
+/** DETAIL ROUND 2 — grass verge tones (Street View verified as a class: concrete
+ *  curb/drain + grass verge on residential lanes; placement parametric, flagged). */
+export const VERGE_COLORS = ['#7fae56', '#74a34e', '#8ab864'] as const;
+/** DETAIL ROUND 2 — concrete drain-cover slab tone (parametric, flagged). */
+export const COVER_COLOR = '#b9b4a8';
+/** DETAIL ROUND 2 — culvert slab tone (data-gated on waterway crossings). */
+export const CULVERT_COLOR = '#a8a49a';
+/** DETAIL ROUND 2 caps: bounded streamed-world cost, deterministic order. */
+export const MAX_JUNCTION_APRONS = 500;
+export const MAX_CULVERTS = 300;
+export const MAX_DRAIN_COVERS = 1500;
+export const MAX_VERGE_SEGS = 4000;
+/** Waterways at/above this width are rivers/canals (bridges), not culverts —
+ *  the same threshold landscape.ts uses for sand banks. */
+export const CULVERT_MAX_WATER_WIDTH = 8;
+
+/** Proper segment intersection point, or null (parallel/collinear/no touch). */
+export function segmentCrossing(a: XZ, b: XZ, c: XZ, d: XZ): XZ | null {
+  const r: XZ = [b[0] - a[0], b[1] - a[1]];
+  const s: XZ = [d[0] - c[0], d[1] - c[1]];
+  const denom = r[0] * s[1] - r[1] * s[0];
+  if (Math.abs(denom) < 1e-12) return null;
+  const q: XZ = [c[0] - a[0], c[1] - a[1]];
+  const t = (q[0] * s[1] - q[1] * s[0]) / denom;
+  const u = (q[0] * r[1] - q[1] * r[0]) / denom;
+  if (t < -1e-9 || t > 1 + 1e-9 || u < -1e-9 || u > 1 + 1e-9) return null;
+  const tc = Math.min(1, Math.max(0, t));
+  return [a[0] + r[0] * tc, a[1] + r[1] * tc];
+}
+
+export interface JunctionApron { x: number; z: number; r: number; cls: RoadClass }
+
+/**
+ * DETAIL ROUND 2 — junction points for paved aprons: shared graph vertices
+ * (degree ≥ 3, the same nodes the kerb cut-backs use) plus geometric crossings
+ * between different ground-level roads (the demo grid and some streamed ways
+ * cross without a shared vertex). Radius follows the widest arm. Deterministic
+ * insertion order; deduped on a 2 m grid keeping the larger radius.
+ */
+export function collectJunctions(paths: RoadPath[]): JunctionApron[] {
+  const byKey = new Map<string, JunctionApron>();
+  const jkey = (x: number, z: number) => `${Math.round(x / 2)},${Math.round(z / 2)}`;
+  const add = (x: number, z: number, r: number, cls: RoadClass) => {
+    const k = jkey(x, z);
+    const e = byKey.get(k);
+    if (!e || r > e.r) byKey.set(k, { x, z, r, cls: e && ORDER.indexOf(e.cls) > ORDER.indexOf(cls) ? e.cls : cls });
+  };
+  const ground = paths.filter((p) => !p.road.tunnel && !p.heights.some((y) => y > 0.8) && p.road.cls !== 'path');
+  // Shared vertices.
+  const deg = new Map<string, { n: number; r: number; x: number; z: number; cls: RoadClass }>();
+  for (const { road, pts } of ground) {
+    pts.forEach((p, i) => {
+      const k = `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
+      const e = deg.get(k) ?? { n: 0, r: 0, x: p[0], z: p[1], cls: road.cls };
+      e.n += i === 0 || i === pts.length - 1 ? 1 : 2;
+      e.r = Math.max(e.r, road.width / 2 + 2.5);
+      if (ORDER.indexOf(road.cls) > ORDER.indexOf(e.cls)) e.cls = road.cls;
+      deg.set(k, e);
+    });
+  }
+  for (const e of deg.values()) if (e.n >= 3) add(e.x, e.z, e.r, e.cls);
+  // Geometric crossings via a 40 m grid bucket over segments.
+  const CELL = 40;
+  const buckets = new Map<string, number[]>();
+  const segs: { a: XZ; b: XZ; path: number; w: number; cls: RoadClass }[] = [];
+  ground.forEach((p, pi) => {
+    for (let i = 0; i + 1 < p.pts.length; i++) segs.push({ a: p.pts[i], b: p.pts[i + 1], path: pi, w: p.road.width, cls: p.road.cls });
+  });
+  segs.forEach((s, si) => {
+    const minX = Math.min(s.a[0], s.b[0]), maxX = Math.max(s.a[0], s.b[0]);
+    const minZ = Math.min(s.a[1], s.b[1]), maxZ = Math.max(s.a[1], s.b[1]);
+    for (let cx = Math.floor(minX / CELL); cx <= Math.floor(maxX / CELL); cx++)
+      for (let cz = Math.floor(minZ / CELL); cz <= Math.floor(maxZ / CELL); cz++) {
+        const k = `${cx},${cz}`;
+        const arr = buckets.get(k) ?? [];
+        arr.push(si);
+        buckets.set(k, arr);
+      }
+  });
+  const tested = new Set<string>();
+  segs.forEach((s, si) => {
+    // Query every cell the segment's bbox overlaps (long grid roads cross
+    // far from their midpoint).
+    const cand = new Set<number>();
+    const minX = Math.min(s.a[0], s.b[0]), maxX = Math.max(s.a[0], s.b[0]);
+    const minZ = Math.min(s.a[1], s.b[1]), maxZ = Math.max(s.a[1], s.b[1]);
+    for (let cx = Math.floor(minX / CELL); cx <= Math.floor(maxX / CELL); cx++)
+      for (let cz = Math.floor(minZ / CELL); cz <= Math.floor(maxZ / CELL); cz++)
+        for (const sj of buckets.get(`${cx},${cz}`) ?? []) cand.add(sj);
+    for (const sj of cand) {
+      if (sj <= si) continue;
+      const o = segs[sj];
+      if (o.path === s.path) continue;
+      const pk = `${si}:${sj}`;
+      if (tested.has(pk)) continue;
+      tested.add(pk);
+      const hit = segmentCrossing(s.a, s.b, o.a, o.b);
+      if (!hit) continue;
+      // A crossing exactly at a shared vertex is already counted above.
+      const r = Math.max(s.w, o.w) / 2 + 1.0;
+      add(hit[0], hit[1], r, ORDER.indexOf(s.cls) > ORDER.indexOf(o.cls) ? s.cls : o.cls);
+    }
+  });
+  return [...byKey.values()];
+}
+
+export interface CulvertCrossing { x: number; z: number; dx: number; dz: number; roadWidth: number; waterWidth: number }
+
+/**
+ * DETAIL ROUND 2 — culvert crossings: ground-level, non-bridge roads crossing
+ * narrow data waterways (ditches/streams/drains, width < CULVERT_MAX_WATER_WIDTH;
+ * rivers/canals keep their bridge treatment). Pure geometry over projected
+ * points — data-gated, no invented drainage network.
+ */
+export function culvertCrossings(paths: RoadPath[], waterways: Waterway[], proj: LocalProjection): CulvertCrossing[] {
+  const out: CulvertCrossing[] = [];
+  const waters = waterways
+    .filter((w) => w.width < CULVERT_MAX_WATER_WIDTH && w.line.length >= 2)
+    .map((w) => ({ pts: w.line.map((p) => proj.project(p)), width: w.width }));
+  if (!waters.length) return out;
+  const CELL = 40;
+  const buckets = new Map<string, { a: XZ; b: XZ; w: number }[]>();
+  for (const w of waters) {
+    for (let i = 0; i + 1 < w.pts.length; i++) {
+      const a = w.pts[i], b = w.pts[i + 1];
+      const seg = { a, b, w: w.width };
+      const minX = Math.min(a[0], b[0]), maxX = Math.max(a[0], b[0]);
+      const minZ = Math.min(a[1], b[1]), maxZ = Math.max(a[1], b[1]);
+      for (let cx = Math.floor(minX / CELL); cx <= Math.floor(maxX / CELL); cx++)
+        for (let cz = Math.floor(minZ / CELL); cz <= Math.floor(maxZ / CELL); cz++) {
+          const k = `${cx},${cz}`;
+          const arr = buckets.get(k) ?? [];
+          arr.push(seg);
+          buckets.set(k, arr);
+        }
+    }
+  }
+  for (const p of paths) {
+    if (out.length >= MAX_CULVERTS) break;
+    if (p.road.tunnel || p.road.bridge || p.road.cls === 'path' || p.heights.some((y) => y > 0.8)) continue;
+    for (let i = 0; i + 1 < p.pts.length && out.length < MAX_CULVERTS; i++) {
+      const a = p.pts[i], b = p.pts[i + 1];
+      const seen = new Set<object>();
+      const minX = Math.min(a[0], b[0]), maxX = Math.max(a[0], b[0]);
+      const minZ = Math.min(a[1], b[1]), maxZ = Math.max(a[1], b[1]);
+      for (let cx = Math.floor(minX / CELL); cx <= Math.floor(maxX / CELL); cx++)
+        for (let cz = Math.floor(minZ / CELL); cz <= Math.floor(maxZ / CELL); cz++)
+          for (const ws of buckets.get(`${cx},${cz}`) ?? []) {
+            if (seen.has(ws) || out.length >= MAX_CULVERTS) continue;
+            seen.add(ws);
+            const hit = segmentCrossing(a, b, ws.a, ws.b);
+            if (!hit) continue;
+            const wl = Math.hypot(ws.b[0] - ws.a[0], ws.b[1] - ws.a[1]) || 1;
+            out.push({ x: hit[0], z: hit[1], dx: (ws.b[0] - ws.a[0]) / wl, dz: (ws.b[1] - ws.a[1]) / wl, roadWidth: p.road.width, waterWidth: ws.w });
+          }
+    }
+  }
+  return out;
+}
+
 const PARAPET = '#cfc9be';
 /** Depth of covered tunnels below the street (m). */
 export const TUNNEL_DEPTH = 6.5;
@@ -543,7 +757,7 @@ export function elevationOf(r: { bridge: boolean; layer: number }, length: numbe
   return length < 90 ? Math.min(h, 1 + length * 0.04) : h;
 }
 
-export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null, busStationZone: BusStationZone | null = null, municipalZone: MunicipalZone | null = null, districtAdminZone: DistrictAdminZone | null = null): RoadsResult {
+export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null, busStationZone: BusStationZone | null = null, municipalZone: MunicipalZone | null = null, districtAdminZone: DistrictAdminZone | null = null, waterways: Waterway[] = []): RoadsResult {
   const group = new THREE.Group();
   group.name = 'roads';
   const paths: RoadPath[] = [];
@@ -567,13 +781,14 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection, 
   });
 
   // Street junctions (graph degree ≥ 3): kerbs stop short of them so crossings stay open.
-  const degree = new Map<string, { n: number; r: number }>();
+  const degree = new Map<string, { n: number; r: number; x: number; z: number; cls: RoadClass }>();
   for (const { road, pts, h } of pre) {
     if (road.tunnel || h > 3 || road.cls === 'path') continue;
     pts.forEach((p, i) => {
-      const e = degree.get(key(p)) ?? { n: 0, r: 0 };
+      const e = degree.get(key(p)) ?? { n: 0, r: 0, x: p[0], z: p[1], cls: road.cls };
       e.n += i === 0 || i === pts.length - 1 ? 1 : 2;
       e.r = Math.max(e.r, road.width / 2 + 2.5);
+      if (ORDER.indexOf(road.cls) > ORDER.indexOf(e.cls)) e.cls = road.cls;
       degree.set(key(p), e);
     });
   }
@@ -591,6 +806,9 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection, 
   const caps: [number, number, number, number, number][] = [];
   const tunnelCover = new MeshBuilder().setColor('#1d2027');
   const lampSpots: number[][] = [];
+  // DETAIL ROUND 2 counters/caps (deterministic path order; see DETAIL-PLAN.md).
+  let vergeSegs = 0;
+  let drainCovers = 0;
 
   for (const { road, pts, dist, h } of pre) {
     if (road.tunnel) {
@@ -635,6 +853,40 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection, 
       // Open drainage channels just outside the kerb, on the sidewalk ribbon (0 extra draw
       // calls: they ride in the merged ground mesh, drawn after the sidewalks).
       for (const side of [-1, 1]) ribbon(ground.setColor(DRAIN), pts, lift.map((y) => y + 0.005), 0.45, { offset: side * (road.width / 2 + 0.62) });
+      // DETAIL ROUND 2 — grass verges on paved residential/tertiary lanes
+      // (Street View verified as a class: concrete curb/drain + grass verge;
+      // which lanes carry them is parametric, hash-gated per road, flagged
+      // in DETAIL-PLAN.md). Rides in the sidewalks mesh outside the drain.
+      const kind = roadSurfaceKind(road);
+      if (!UNPAVED_KINDS.has(kind) && (road.cls === 'residential' || road.cls === 'tertiary') && hashString(road.id) % 100 < 55 && vergeSegs < MAX_VERGE_SEGS) {
+        const vc = VERGE_COLORS[hashString(road.id) % VERGE_COLORS.length];
+        for (const side of [-1, 1]) ribbon(sidewalks.setColor(tinted(vc, road.id)), pts, lift.map((y) => y + 0.004), 0.8, { offset: side * (road.width / 2 + 1.3) });
+        sidewalks.setColor(SIDEWALK);
+        vergeSegs += (pts.length - 1) * 2;
+      }
+      // DETAIL ROUND 2 — concrete drain-cover slabs over the open drain at
+      // intervals on paved lanes (parametric, flagged; the drainage network
+      // itself stays unverified — no topology is invented). Flat quads in
+      // the ground mesh, hash-gated per sample, capped.
+      if (!UNPAVED_KINDS.has(kind) && (road.cls === 'residential' || road.cls === 'tertiary' || road.cls === 'secondary') && drainCovers < MAX_DRAIN_COVERS) {
+        sampleAlong(pts, 15, (x, z, dx, dz, _i, d) => {
+          if (drainCovers >= MAX_DRAIN_COVERS) return;
+          const hsh = hashString(`${road.id}#${Math.round(d)}`);
+          if (hsh % 100 >= 40) return;
+          const side = (hsh >> 8) % 2 ? 1 : -1;
+          const off = side * (road.width / 2 + 0.62);
+          const cx = x - dz * off, cz = z + dx * off;
+          const hx = dx * 0.45, hz = dz * 0.45, nx = -dz * 0.275, nz = dx * 0.275;
+          ground.setColor(tinted(COVER_COLOR, road.id));
+          ground.quad(
+            { x: cx - hx - nx, y: 0.012, z: cz - hz - nz },
+            { x: cx - hx + nx, y: 0.012, z: cz - hz + nz },
+            { x: cx + hx + nx, y: 0.012, z: cz + hz + nz },
+            { x: cx + hx - nx, y: 0.012, z: cz + hz - nz },
+          );
+          drainCovers++;
+        });
+      }
     }
     if (isElevated) {
       ribbon(elevated.setColor(DECK), pts, lift.map((y) => y - 0.01), road.width + 1.2, { skirt: 1.3 });
@@ -651,6 +903,13 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection, 
         }
       });
     } else {
+      // DETAIL ROUND 2 — dirt shoulders: unpaved lanes sit in a wider pale
+      // dust apron (the worn track edge where wheels and feet spill off the
+      // carriageway). Emitted first so the carriageway draws over it.
+      const kind = roadSurfaceKind(road);
+      if (UNPAVED_KINDS.has(kind) && !road.bridge) {
+        ribbon(ground.setColor(tinted(SHOULDER_COLORS[kind]!, road.id)), pts, lift.map((y) => y - 0.01), road.width + 2.2);
+      }
       // aLat across the carriageway lets the wear shader bleed dust in from the edges.
       ribbon(ground.setColor(tinted(roadColor(road), road.id)), pts, lift, road.width, { lat: true });
       if (road.bridge && h > 0) {
@@ -663,6 +922,9 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection, 
 
     if (road.lanes >= 2 && road.cls !== 'path' && road.cls !== 'service') {
       const mm = isElevated ? elevMarks : marks;
+      // DETAIL ROUND 2 — worn markings: per-road paint tint jitter so no two
+      // stretches of line are equally fresh (zero extra triangles).
+      mm.setColor(tinted('#faf8f1', road.id));
       // Solid edge lines on through roads, just inside the kerb.
       if (road.cls !== 'residential') {
         const edgeY = lift.map((y) => y + 0.04);
@@ -702,6 +964,36 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection, 
         }
       });
     }
+  }
+
+  // DETAIL ROUND 2 — paved junction aprons: a flat disc of the higher-class
+  // road's asphalt at every data-derived junction (shared vertices + geometric
+  // crossings), filling the corner gaps where ribbons meet. Rides in the
+  // ground mesh after the carriageways (buffer order = on top), capped.
+  for (const ap of collectJunctions(paths).slice(0, MAX_JUNCTION_APRONS)) {
+    ground.setColor(ROAD_COLORS[ap.cls]);
+    const SEG = 10;
+    const c = { x: ap.x, y: 0.002, z: ap.z };
+    for (let s = 0; s < SEG; s++) {
+      const a0 = (s / SEG) * Math.PI * 2, a1 = ((s + 1) / SEG) * Math.PI * 2;
+      ground.triUp(c, { x: ap.x + Math.cos(a0) * ap.r, y: 0.002, z: ap.z + Math.sin(a0) * ap.r }, { x: ap.x + Math.cos(a1) * ap.r, y: 0.002, z: ap.z + Math.sin(a1) * ap.r });
+    }
+  }
+
+  // DETAIL ROUND 2 — culvert slabs where ground roads cross narrow data
+  // waterways (ditches/streams/drains): a concrete slab across the
+  // carriageway along the waterway line, flanked by low headwall beams.
+  // Data-gated (see culvertCrossings); rides in the elevated mesh, capped.
+  for (const cv of culvertCrossings(paths, waterways, proj)) {
+    const half = cv.roadWidth / 2 + 0.7;
+    const hw = cv.waterWidth / 2 + 0.25;
+    const nx = -cv.dz, nz = cv.dx;
+    const corner = (along: number, across: number) => ({ x: cv.x + cv.dx * along + nx * across, y: 0.015, z: cv.z + cv.dz * along + nz * across });
+    elevated.setColor(CULVERT_COLOR);
+    elevated.triUp(corner(-half, -hw), corner(-half, hw), corner(half, hw));
+    elevated.triUp(corner(-half, -hw), corner(half, hw), corner(half, -hw));
+    const segPts: XZ[] = [[cv.x - cv.dx * half, cv.z - cv.dz * half], [cv.x + cv.dx * half, cv.z + cv.dz * half]];
+    for (const side of [-1, 1]) ribbon(elevated.setColor(PARAPET), segPts, [0.32, 0.32], 0.35, { offset: side * (hw + 0.18), skirt: 0.32 });
   }
 
   // Zebra crossings on each arm of a junction (degree ≥ 3), set back just outside the
