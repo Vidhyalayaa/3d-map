@@ -26,6 +26,8 @@ const MAX_KIOSKS = 24;
 const MAX_MARKET_SHEDS = 40;
 const MAX_HOSPITALS = 4;
 const MAX_TEMPLES = 1;
+/** Completeness Round: generic shrines at mapped places of worship without a temple building. */
+const MAX_SHRINES = 120;
 const MAX_CAMPUSES = 1;
 const MAX_STATION_MOTOS = 24;
 const MAX_DA_CARS = 16;
@@ -44,6 +46,12 @@ export interface PoiSpot {
   yaw: number;
   seed: number;
   kind: string;
+  /** Completeness Round: worship POI from an OFM religion subclass — a real
+   *  temple, but never the Siddhanath anchor sanctum. */
+  generic?: boolean;
+  /** Completeness Round: a worship building already stands at this POI, so
+   *  no generic shrine is added on top of it. */
+  hasBuilding?: boolean;
 }
 
 /** Paint every vertex of a geometry one colour (for merged multi-part props). */
@@ -391,6 +399,28 @@ function templeSanctumGeometry(): THREE.BufferGeometry {
   for (const bx of [-1.15, 1.15]) {
     parts.push(tintGeo(new THREE.BoxGeometry(0.35, 2.6, 0.3).translate(bx, 1.6, 3.15), '#b03a30'));
   }
+  return mergeGeometries(parts)!;
+}
+
+/**
+ * Completeness Round — generic village shrine for mapped places of worship
+ * that have no temple building in the data (the common case: OSM/OFM carry
+ * the POI, Overture footprints rarely carry a temple class). A small
+ * plinth, plain walls and a two-tier pyramidal roof with a finial — the
+ * generic temple silhouette, no name, no iconography. ~84 tris.
+ */
+function genericShrineGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(3.6, 0.5, 3.6).translate(0, 0.25, 0), '#cbbfa8'),
+    tintGeo(new THREE.BoxGeometry(2.8, 2.0, 2.8).translate(0, 1.5, 0), '#e8e0cc'),
+    tintGeo(new THREE.BoxGeometry(3.4, 0.25, 3.4).translate(0, 2.62, 0), '#b8562f'),
+    tintGeo(new THREE.ConeGeometry(2.2, 1.1, 4).rotateY(Math.PI / 4).translate(0, 3.3, 0), '#c4462f'),
+    tintGeo(new THREE.BoxGeometry(2.2, 0.22, 2.2).translate(0, 3.95, 0), '#b8562f'),
+    tintGeo(new THREE.ConeGeometry(1.4, 0.9, 4).rotateY(Math.PI / 4).translate(0, 4.5, 0), '#8a4a34'),
+    tintGeo(new THREE.ConeGeometry(0.28, 0.7, 8).translate(0, 5.3, 0), '#c9a227'),
+    // Dark doorway recess on the +z front.
+    tintGeo(new THREE.BoxGeometry(0.9, 1.5, 0.15).translate(0, 1.25, 1.42), '#2b2f36'),
+  ];
   return mergeGeometries(parts)!;
 }
 
@@ -1815,6 +1845,7 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   const gardens: THREE.Matrix4[] = [];
   const sanctums: THREE.Matrix4[] = [];
   const courtyards: THREE.Matrix4[] = [];
+  const shrines: THREE.Matrix4[] = [];
   const pitches: THREE.Matrix4[] = [];
   const pavilions: THREE.Matrix4[] = [];
   // MAH-004 municipal layouts (municipal.ts): the executive compound
@@ -2061,15 +2092,22 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
     } else if (spot.kind === 'place_of_worship') {
       // Only the band's anchor temple gets the Siddhanath sanctum —
       // the spot that computed the temple centre (within 6 m of it),
-      // never every mapped place of worship.
-      if (!templeCentre || temples >= MAX_TEMPLES) continue;
-      if (Math.hypot(spot.x - templeCentre[0], spot.z - templeCentre[1]) > 6) continue;
-      temples++;
-      // Sanctum at the anchor, checkered courtyard in front of the
-      // mandapa (local +z) — the real layout (catalogue: 3-arch
-      // mandapa, checkered courtyard).
-      place(sanctums, spot.x, spot.z, spot.yaw);
-      place(courtyards, spot.x + rx * 9, spot.z + rz * 9, spot.yaw);
+      // never every mapped place of worship. OFM religion-subclass POIs
+      // (spot.generic) are never the anchor.
+      const anchor = templeCentre !== null && !spot.generic && Math.hypot(spot.x - templeCentre[0], spot.z - templeCentre[1]) <= 6;
+      if (anchor && temples < MAX_TEMPLES) {
+        temples++;
+        // Sanctum at the anchor, checkered courtyard in front of the
+        // mandapa (local +z) — the real layout (catalogue: 3-arch
+        // mandapa, checkered courtyard).
+        place(sanctums, spot.x, spot.z, spot.yaw);
+        place(courtyards, spot.x + rx * 9, spot.z + rz * 9, spot.yaw);
+      } else if (!spot.hasBuilding && shrines.length < MAX_SHRINES) {
+        // Completeness Round: every other mapped place of worship without
+        // a temple building gets the small generic shrine (previously
+        // these POIs rendered nothing at all).
+        place(shrines, spot.x, spot.z, spot.yaw);
+      }
     } else if (spot.kind === 'townhall' || spot.kind === 'town_hall') {
       // MAH-004: only the three classified municipal anchors build
       // (the spot that computed each anchor, within 6 m of it) —
@@ -2376,6 +2414,7 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   add('detail-hospital-gardens', circularGardenGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), gardens);
   add('detail-temple-sanctum', templeSanctumGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), sanctums);
   add('detail-temple-courtyards', checkeredCourtyardGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), courtyards);
+  add('detail-shrine', genericShrineGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), shrines);
   add('detail-campus-pitches', cricketPitchGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), pitches);
   add('detail-campus-pavilions', pavilionGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), pavilions);
   // MAH-003 anchor-station meshes (empty lists add nothing).

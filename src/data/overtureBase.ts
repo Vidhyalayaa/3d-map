@@ -22,6 +22,9 @@ const ROAD_CLASS: Record<string, RoadClass | null> = {
   service: 'service', footway: 'path', pedestrian: 'path', steps: 'path', path: 'path', cycleway: 'path',
   // Farm/field tracks are real dirt routes (paddy bunds, fire lines) — keep them as paths.
   track: 'path', bridleway: 'path',
+  // Completeness Round: a road under construction exists on the ground as
+  // a dirt track — keep it as a path instead of dropping the segment.
+  construction: 'path',
 };
 const DEFAULT_LANES: Record<RoadClass, number> = { motorway: 4, primary: 4, secondary: 2, tertiary: 2, residential: 2, service: 1, path: 1 };
 const LANE_W: Record<RoadClass, number> = { motorway: 3.5, primary: 3.4, secondary: 3.3, tertiary: 3.2, residential: 2.8, service: 2.8, path: 2 };
@@ -123,6 +126,30 @@ export function sliceLine(line: LngLat[], f0: number, f1: number): LngLat[] {
 const inBox = (b: BBox, p: LngLat, pad = 0.002) =>
   p[0] >= b.west - pad && p[0] <= b.east + pad && p[1] >= b.south - pad && p[1] <= b.north + pad;
 
+/** Completeness Round: tree points every ~8 m along a mapped tree-row line (capped). */
+export function sampleTreeRow(line: LngLat[], bbox: BBox): LngLat[] {
+  if (line.length < 2) return [];
+  const lat0 = line[0][1];
+  const mLat = 111320;
+  const mLon = 111320 * Math.cos((lat0 * Math.PI) / 180);
+  const pts: LngLat[] = [];
+  let carry = 0;
+  for (let i = 1; i < line.length && pts.length < 200; i++) {
+    const [ax, ay] = line[i - 1], [bx, by] = line[i];
+    const seg = Math.hypot((bx - ax) * mLon, (by - ay) * mLat);
+    if (!seg) continue;
+    let d = 8 - carry;
+    while (d <= seg && pts.length < 200) {
+      const t = d / seg;
+      const p: LngLat = [ax + (bx - ax) * t, ay + (by - ay) * t];
+      if (inBox(bbox, p, 0)) pts.push(p);
+      d += 8;
+    }
+    carry = (carry + seg) % 8;
+  }
+  return pts;
+}
+
 export async function loadOvertureContext(bbox: BBox, signal?: AbortSignal): Promise<OvertureContext> {
   const out: OvertureContext = { roads: [], rails: [], areas: [], waterways: [], trees: [] };
 
@@ -199,9 +226,26 @@ export async function loadOvertureContext(bbox: BBox, signal?: AbortSignal): Pro
         if (f.type === 1 && sub === 'tree') {
           const g = f.toGeoJSON(x, y, 13).geometry;
           if (g.type === 'Point' && inBox(bbox, g.coordinates as LngLat, 0)) out.trees.push(g.coordinates as LngLat);
-        } else if (f.type === 3 && (sub === 'forest' || sub === 'grass')) {
+        } else if (f.type === 2 && sub === 'tree' && String(p['class'] ?? '') === 'tree_row') {
+          // Completeness Round: mapped tree rows (OSM natural=tree_row) —
+          // sample tree points along the real line instead of dropping it.
+          for (const line of lines(f, x, y, 13)) {
+            if (!line.some((q) => inBox(bbox, q))) continue;
+            out.trees.push(...sampleTreeRow(line, bbox));
+          }
+        } else if (f.type === 3) {
+          // Completeness Round: shrub (scrub/heath) and wetland are real
+          // vegetated ground, sand is the mapped river bars — all were
+          // dropped before, leaving bare ground colour in the jungles and
+          // on the Mahakali bars.
+          const kind: AreaFeature['kind'] | null =
+            sub === 'forest' ? 'forest'
+            : sub === 'grass' || sub === 'shrub' || sub === 'wetland' ? 'grass'
+            : sub === 'sand' ? 'sand'
+            : null;
+          if (!kind) return;
           for (const polygon of polygons(f, x, y, 13))
-            if (polygon[0].some((q) => inBox(bbox, q))) out.areas.push({ id: `overture/l/${p['id']}`, polygon, kind: sub === 'forest' ? 'forest' : 'grass' });
+            if (polygon[0].some((q) => inBox(bbox, q))) out.areas.push({ id: `overture/l/${p['id']}`, polygon, kind });
         }
       });
     }

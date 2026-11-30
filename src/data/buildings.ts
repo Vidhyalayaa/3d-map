@@ -81,8 +81,10 @@ export function footprintMetrics(ring: LngLat[]): { area: number; elongation: nu
 /** Vietnamese building archetype from tags and footprint shape (drives heuristics and procedural detail, #5). */
 export function archetypeOf(kind: string, tags: Record<string, string>, m: { area: number; elongation: number }, levels?: number): Archetype {
   const k = kind.toLowerCase();
-  if (tags['amenity'] === 'place_of_worship' || ['temple', 'pagoda', 'shrine', 'church', 'cathedral', 'religious'].includes(k)) {
-    return tags['religion'] === 'christian' || k === 'church' || k === 'cathedral' ? 'church' : 'temple';
+  // Completeness Round: mosque/chapel/synagogue are places of worship too —
+  // they previously fell through to tube/generic house archetypes.
+  if (tags['amenity'] === 'place_of_worship' || ['temple', 'pagoda', 'shrine', 'church', 'cathedral', 'chapel', 'mosque', 'synagogue', 'religious'].includes(k)) {
+    return tags['religion'] === 'christian' || k === 'church' || k === 'cathedral' || k === 'chapel' ? 'church' : 'temple';
   }
   if (['industrial', 'warehouse', 'factory', 'manufacture', 'hangar', 'shed', 'storage_tank'].includes(k)) return 'industrial';
   if (['office', 'commercial', 'hotel'].includes(k) && (levels ?? 0) >= 8) return 'office';
@@ -183,12 +185,14 @@ interface Tagged {
 }
 
 /** Default roof, colours and material for an archetype and height (deterministic per id). */
-function styleFor(id: string, arch: Archetype, height: number, polygon: Polygon, t: Tagged) {
+function styleFor(id: string, arch: Archetype, height: number, polygon: Polygon, t: Tagged, kind = '') {
   const r = rng(hashString(id) ^ 0x9e3779b9);
   let roof = t.roof;
   if (!roof) {
     const quad = polygon.length === 1 && polygon[0].length <= 6;
-    if (arch === 'temple') roof = 'pagoda';
+    // Completeness Round: a mosque's silhouette is its dome, not a pagoda.
+    if (kind.toLowerCase() === 'mosque') roof = 'dome';
+    else if (arch === 'temple') roof = 'pagoda';
     else if (arch === 'industrial') roof = quad ? 'gabled' : 'flat';
     // Vietnamese tube houses: mostly flat concrete roofs with a stair hut, some low metal sheets.
     else if (arch === 'tube' || arch === 'shophouse') roof = quad && r() < 0.25 ? 'gabled' : 'flat';
@@ -237,7 +241,7 @@ export function makeBuilding(i: Input): Building {
     minHeight,
     kind: i.kind,
     roofHeight: i.roofHeight,
-    ...styleFor(i.id, arch, height, i.polygon, tagged),
+    ...styleFor(i.id, arch, height, i.polygon, tagged, i.kind),
     archetype: arch,
     heightSource: heightSource ?? 'heuristic',
     footprintSource: i.footprintSource,
@@ -255,7 +259,7 @@ export function restyle(b: Building) {
   const m = footprintMetrics(b.polygon[0]);
   const arch = archetypeOf(b.kind, b.tags ?? {}, m, b.levels ?? b.height / LEVEL_H);
   b.archetype = arch;
-  Object.assign(b, styleFor(b.id, arch, b.height, b.polygon, b.tagged ?? {}));
+  Object.assign(b, styleFor(b.id, arch, b.height, b.polygon, b.tagged ?? {}, b.kind));
 }
 
 /** Building from OSM tags (building=* or building:part=*). */

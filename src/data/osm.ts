@@ -32,8 +32,11 @@ export function buildOverpassQuery(b: BBox): string {
   way["railway"~"^(rail|subway|light_rail|tram|monorail|narrow_gauge)$"](${bb});
   way["natural"="water"](${bb});
   relation["natural"="water"](${bb});
-  way["waterway"~"^(river|canal|stream|drain|riverbank)$"](${bb});
+  way["waterway"~"^(river|canal|stream|drain|ditch|riverbank)$"](${bb});
   way["landuse"~"^(grass|forest|recreation_ground|meadow|village_green|cemetery)$"](${bb});
+  relation["landuse"="forest"](${bb});
+  way["natural"~"^(wood|scrub|sand|beach|wetland)$"](${bb});
+  relation["natural"="wood"](${bb});
   way["landuse"~"^(farmland|orchard|vineyard|plant_nursery|aquaculture)$"](${bb});
   way["aeroway"~"^(runway|airstrip|taxiway)$"](${bb});
   way["leisure"~"^(park|garden|pitch|playground)$"](${bb});
@@ -278,7 +281,15 @@ function roadClassOf(hw: string): RoadClass | null {
     // fire lines) — render them as narrow paths instead of dropping them.
     case 'track':
     case 'bridleway':
+    // Completeness Round: a ford is the real at-grade water crossing of a
+    // road, and a road under construction exists on the ground as a dirt
+    // track — both render as narrow paths instead of leaving a gap.
+    case 'ford':
+    case 'construction':
       return 'path';
+    // Completeness Round: bus-only carriageways are real paved roads.
+    case 'busway':
+      return 'service';
     default:
       return null;
   }
@@ -323,7 +334,13 @@ export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
     }
 
     if (t['highway'] && el.type === 'way' && el.geometry) {
-      if (t['area'] === 'yes') continue;
+      // Completeness Round: pedestrian/road areas (market squares, paved
+      // forecourts) are real ground surfaces — render as plaza polygons
+      // instead of dropping them.
+      if (t['area'] === 'yes') {
+        for (const polygon of polygonsOf(el)) out.areas.push({ id, polygon, kind: 'plaza' });
+        continue;
+      }
       const cls = roadClassOf(t['highway']);
       if (!cls) continue;
       const lanes = Math.max(1, Math.round(parseNumber(t['lanes']) ?? DEFAULT_LANES[cls]));
@@ -360,7 +377,7 @@ export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
       if (t['waterway'] === 'riverbank') {
         for (const polygon of polygonsOf(el)) out.areas.push({ id, polygon, kind: 'water' });
       } else if (!t['tunnel']) {
-        const w = parseNumber(t['width']) ?? ({ river: 25, canal: 12, stream: 4, drain: 3 }[t['waterway']] ?? 4);
+        const w = parseNumber(t['width']) ?? ({ river: 25, canal: 12, stream: 4, drain: 3, ditch: 3 }[t['waterway']] ?? 4);
         out.waterways.push({ id, line: toLL(el.geometry), width: w } satisfies Waterway);
       }
       continue;
@@ -403,7 +420,13 @@ export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
     let sub: string | undefined;
     if (t['natural'] === 'water' || t['landuse'] === 'aquaculture') kind = 'water';
     else if (t['leisure'] === 'park' || t['leisure'] === 'garden' || t['landuse'] === 'recreation_ground' || t['landuse'] === 'village_green') kind = 'park';
-    else if (t['landuse'] === 'forest') kind = 'forest';
+    // Completeness Round: natural=wood is the same tree cover as
+    // landuse=forest (jungle polygons in Kanchanpur use both tags, often
+    // as multipolygon relations); scrub and wetland are vegetated ground;
+    // sand/beach are the mapped river bars.
+    else if (t['landuse'] === 'forest' || t['natural'] === 'wood') kind = 'forest';
+    else if (t['natural'] === 'sand' || t['natural'] === 'beach') kind = 'sand';
+    else if (t['natural'] === 'scrub' || t['natural'] === 'wetland') kind = 'grass';
     else if (t['landuse'] === 'grass' || t['landuse'] === 'meadow' || t['landuse'] === 'cemetery' || t['leisure'] === 'pitch' || t['leisure'] === 'playground') {
       kind = 'grass';
       if (t['leisure'] === 'pitch') sub = 'pitch';

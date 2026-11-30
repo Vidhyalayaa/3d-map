@@ -251,7 +251,10 @@ describe('DETAIL ROUND 2 — culvert crossings (data-gated)', () => {
     const river = mkWater([[10, -40], [10, 40]], 25);
     const withRiver = buildRoads([r], [], proj, null, null, null, null, null, null, null, null, null, [river]);
     expect(triCount(meshByName(withDitch.group, 'elevated'))).toBeGreaterThan(triCount(meshByName(without.group, 'elevated')));
-    expect(triCount(meshByName(withRiver.group, 'elevated'))).toBe(triCount(meshByName(without.group, 'elevated')));
+    // Completeness Round: a river crossing is not a culvert, but it now
+    // gets a bridge deck (deck slab + parapets + abutments) instead of a
+    // flat ribbon over water — so the river case also adds geometry.
+    expect(triCount(meshByName(withRiver.group, 'elevated'))).toBeGreaterThan(triCount(meshByName(without.group, 'elevated')));
     expect(hasTintedColor(meshByName(withDitch.group, 'elevated'), CULVERT_COLOR)).toBe(true);
   });
 });

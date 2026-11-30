@@ -38,12 +38,18 @@ const unculledTris = (root: THREE.Object3D) => {
 
 // Baseline measured on this fixture before Vegetation Round 1
 // (44c7424): the round changes LOOK only — counts must not move.
+// Completeness Round re-baseline: bridge ways are now densified so
+// 2-point bridge ways actually rise (the demo flyover previously sat
+// at height 0, so roadMask treated it as ground road and roadside
+// trees were planted along it). With the flyover elevated, the mask
+// and roadside rows skip it: crowns/trunks +24, bushes +13, lane
+// tufts +7 on this fixture. Hand pumps unchanged (19).
 const BASELINE_COUNTS: Record<string, number> = {
-  crowns: 1682,
-  trunks: 1682,
-  'detail-bushes': 580,
+  crowns: 1706,
+  trunks: 1706,
+  'detail-bushes': 593,
   'detail-plot-shrubs': 278,
-  'detail-lane-tufts': 455,
+  'detail-lane-tufts': 462,
   'detail-grass-patches': 56,
   'detail-plot-pots': 64,
   'detail-hand-pumps': 19,
@@ -72,12 +78,15 @@ describe('VEGETATION ROUND 1 — counts and geometry unchanged (look only)', () 
     expect(tris(crownGeometry())).toBe(36);
     expect(tris(realCrownGeometry())).toBe(180);
     const { group } = buildCity(generateDemoCity(bbox));
-    expect(unculledTris(group)).toBe(411811);
+    // Completeness Round: bridge decks at the demo river crossings
+    // (+448 tris in the elevated mesh) plus the re-baselined tree
+    // counts above (flyover now elevated, mask/roadside rows skip it).
+    expect(unculledTris(group)).toBe(415075);
     const realism = new Realism({} as THREE.WebGLRenderer);
     realism.apply(group);
-    expect(unculledTris(group)).toBe(654019);
+    expect(unculledTris(group)).toBe(660739);
     realism.restore();
-    expect(unculledTris(group)).toBe(411811);
+    expect(unculledTris(group)).toBe(415075);
   });
 });
 

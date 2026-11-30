@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Rail, Road, RoadClass, Waterway } from '../data/types';
 import { hashString } from '../data/rand';
-import type { LocalProjection } from '../geo/projection';
+import { pointInRing, type LocalProjection } from '../geo/projection';
 import { BAZAAR_RADIUS } from './bazaar';
 import { BUS_PARK_RADIUS } from './busPark';
 import { CAMPUS_RADIUS } from './campus';
@@ -723,6 +723,110 @@ export function culvertCrossings(paths: RoadPath[], waterways: Waterway[], proj:
   return out;
 }
 
+export interface BridgeCrossing { x: number; z: number; dx: number; dz: number; roadWidth: number; span: number }
+
+/** Completeness Round cap: bounded streamed-world cost, deterministic order. */
+export const MAX_BRIDGE_CROSSINGS = 250;
+
+/**
+ * COMPLETENESS ROUND — untagged bridge crossings: ground-level, non-bridge
+ * roads that cross wide data water (rivers/canals ≥ CULVERT_MAX_WATER_WIDTH,
+ * or water polygons). In the data such a road must cross somehow; Overture
+ * flags most of them `is_bridge`, but the demo river and some OSM ways are
+ * unflagged and rendered as a flat ribbon over the water. Narrow water
+ * keeps the culvert treatment above. Pure geometry over projected points —
+ * data-gated, no invented bridges (a crossing exists only where a data
+ * road actually crosses data water).
+ */
+export function bridgeCrossings(paths: RoadPath[], waterways: Waterway[], waterRings: XZ[][], proj: LocalProjection): BridgeCrossing[] {
+  const out: BridgeCrossing[] = [];
+  const seen = new Set<string>();
+  const add = (c: BridgeCrossing) => {
+    if (out.length >= MAX_BRIDGE_CROSSINGS) return;
+    const k = `${Math.round(c.x / 10)},${Math.round(c.z / 10)}`;
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push(c);
+  };
+  const waters = waterways
+    .filter((w) => w.width >= CULVERT_MAX_WATER_WIDTH && w.line.length >= 2)
+    .map((w) => ({ pts: w.line.map((p) => proj.project(p)), width: w.width }));
+  const CELL = 40;
+  const buckets = new Map<string, { a: XZ; b: XZ; w: number }[]>();
+  const bucket = (a: XZ, b: XZ, seg: { a: XZ; b: XZ; w: number }) => {
+    const minX = Math.min(a[0], b[0]), maxX = Math.max(a[0], b[0]);
+    const minZ = Math.min(a[1], b[1]), maxZ = Math.max(a[1], b[1]);
+    for (let cx = Math.floor(minX / CELL); cx <= Math.floor(maxX / CELL); cx++)
+      for (let cz = Math.floor(minZ / CELL); cz <= Math.floor(maxZ / CELL); cz++) {
+        const k = `${cx},${cz}`;
+        const arr = buckets.get(k) ?? [];
+        arr.push(seg);
+        buckets.set(k, arr);
+      }
+  };
+  for (const w of waters) for (let i = 0; i + 1 < w.pts.length; i++) bucket(w.pts[i], w.pts[i + 1], { a: w.pts[i], b: w.pts[i + 1], w: w.width });
+  const ringBuckets = new Map<string, { ring: XZ[] }[]>();
+  for (const ring of waterRings) {
+    if (ring.length < 3) continue;
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const p of ring) { minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]); minZ = Math.min(minZ, p[1]); maxZ = Math.max(maxZ, p[1]); }
+    for (let cx = Math.floor(minX / CELL); cx <= Math.floor(maxX / CELL); cx++)
+      for (let cz = Math.floor(minZ / CELL); cz <= Math.floor(maxZ / CELL); cz++) {
+        const k = `${cx},${cz}`;
+        const arr = ringBuckets.get(k) ?? [];
+        arr.push({ ring });
+        ringBuckets.set(k, arr);
+      }
+  }
+  if (!buckets.size && !ringBuckets.size) return out;
+  for (const p of paths) {
+    if (out.length >= MAX_BRIDGE_CROSSINGS) break;
+    if (p.road.tunnel || p.road.bridge || p.heights.some((y) => y > 0.8)) continue;
+    for (let i = 0; i + 1 < p.pts.length && out.length < MAX_BRIDGE_CROSSINGS; i++) {
+      const a = p.pts[i], b = p.pts[i + 1];
+      const rl = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (!rl) continue;
+      const dx = (b[0] - a[0]) / rl, dz = (b[1] - a[1]) / rl;
+      const minX = Math.min(a[0], b[0]), maxX = Math.max(a[0], b[0]);
+      const minZ = Math.min(a[1], b[1]), maxZ = Math.max(a[1], b[1]);
+      const seenSeg = new Set<object>();
+      for (let cx = Math.floor(minX / CELL); cx <= Math.floor(maxX / CELL); cx++)
+        for (let cz = Math.floor(minZ / CELL); cz <= Math.floor(maxZ / CELL); cz++) {
+          for (const ws of buckets.get(`${cx},${cz}`) ?? []) {
+            if (seenSeg.has(ws)) continue;
+            seenSeg.add(ws);
+            const hit = segmentCrossing(a, b, ws.a, ws.b);
+            if (!hit) continue;
+            const wl = Math.hypot(ws.b[0] - ws.a[0], ws.b[1] - ws.a[1]) || 1;
+            const sin = Math.abs(dx * ((ws.b[1] - ws.a[1]) / wl) - dz * ((ws.b[0] - ws.a[0]) / wl)) || 0.25;
+            add({ x: hit[0], z: hit[1], dx, dz, roadWidth: p.road.width, span: Math.min(ws.w / sin, 160) });
+          }
+          for (const { ring } of ringBuckets.get(`${cx},${cz}`) ?? []) {
+            if (seenSeg.has(ring)) continue;
+            seenSeg.add(ring);
+            // Entry = the ring-edge crossing nearest the segment start
+            // along the road direction; span = march from the entry until
+            // outside the ring (2 m steps).
+            let entry: XZ | null = null;
+            let entryT = Infinity;
+            for (let j = 0; j < ring.length; j++) {
+              const hit = segmentCrossing(a, b, ring[j], ring[(j + 1) % ring.length]);
+              if (!hit) continue;
+              const t = (hit[0] - a[0]) * dx + (hit[1] - a[1]) * dz;
+              if (t < entryT) { entryT = t; entry = hit; }
+            }
+            if (!entry) continue;
+            let span = 0;
+            while (span < 320 && pointInRing(entry[0] + dx * span, entry[1] + dz * span, ring)) span += 2;
+            if (span < 4) continue;
+            add({ x: entry[0] + dx * (span / 2), z: entry[1] + dz * (span / 2), dx, dz, roadWidth: p.road.width, span });
+          }
+        }
+    }
+  }
+  return out;
+}
+
 const PARAPET = '#cfc9be';
 /** Depth of covered tunnels below the street (m). */
 export const TUNNEL_DEPTH = 6.5;
@@ -757,7 +861,7 @@ export function elevationOf(r: { bridge: boolean; layer: number }, length: numbe
   return length < 90 ? Math.min(h, 1 + length * 0.04) : h;
 }
 
-export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null, busStationZone: BusStationZone | null = null, municipalZone: MunicipalZone | null = null, districtAdminZone: DistrictAdminZone | null = null, waterways: Waterway[] = []): RoadsResult {
+export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null, busStationZone: BusStationZone | null = null, municipalZone: MunicipalZone | null = null, districtAdminZone: DistrictAdminZone | null = null, waterways: Waterway[] = [], waterRings: XZ[][] = []): RoadsResult {
   const group = new THREE.Group();
   group.name = 'roads';
   const paths: RoadPath[] = [];
@@ -773,6 +877,11 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection, 
     let pts = road.line.map((p) => proj.project(p));
     // Tunnels change depth along their ramps, so they need vertices every few metres (#25).
     if (road.tunnel) pts = densify(pts, 4);
+    // COMPLETENESS ROUND: bridge height profiles (ramp/hump) are evaluated
+    // per vertex — a 2-point bridge way (the common Overture shape, e.g.
+    // the NH01 canal bridge at Madan Chowk) stayed flat with floating
+    // railings. Densify so the deck actually rises.
+    if (road.bridge) pts = densify(pts, 6);
     const dist = cumulative(pts);
     const h = elevationOf(road, dist[dist.length - 1]);
     const ends = road.tunnel ? tunnelEnds : h > 3 ? elevatedEnds : null;
@@ -902,6 +1011,36 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection, 
           caps.push([x, z, y - 1.3, road.width + 1.2, Math.atan2(dx, dz)]);
         }
       });
+      if (!elevatedWay) {
+        // COMPLETENESS ROUND — small hump bridges (tagged, h ≤ 3) got a
+        // deck and parapets but floated: no supports under the span.
+        // Abutment walls where the deck leaves the ground, plus a mid
+        // pier on longer spans. Rides in the elevated mesh + the existing
+        // pillars instancing (0 new draw calls).
+        const tmpP = new THREE.Vector3(), tmpD = new THREE.Vector3();
+        const path = { pts, heights, dist };
+        pointAt(path, length / 2, 0, tmpP, tmpD);
+        const mid = { x: tmpP.x, y: 0, z: tmpP.z };
+        const hw = road.width / 2 + 0.6;
+        elevated.setColor(DECK);
+        for (const f of [0.15, 0.85]) {
+          pointAt(path, f * length, 0, tmpP, tmpD);
+          const nx = -tmpD.z, nz = tmpD.x;
+          const top = tmpP.y + 0.1;
+          elevated.triOut(
+            { x: tmpP.x - nx * hw, y: -0.2, z: tmpP.z - nz * hw },
+            { x: tmpP.x + nx * hw, y: -0.2, z: tmpP.z + nz * hw },
+            { x: tmpP.x + nx * hw, y: top, z: tmpP.z + nz * hw }, mid);
+          elevated.triOut(
+            { x: tmpP.x - nx * hw, y: -0.2, z: tmpP.z - nz * hw },
+            { x: tmpP.x + nx * hw, y: top, z: tmpP.z + nz * hw },
+            { x: tmpP.x - nx * hw, y: top, z: tmpP.z - nz * hw }, mid);
+        }
+        if (length > 28) {
+          pointAt(path, length / 2, 0, tmpP, tmpD);
+          pillars.push([tmpP.x, tmpP.z, Math.max(0.3, tmpP.y - 1.2), Math.max(1.2, road.width * 0.16)]);
+        }
+      }
     } else {
       // DETAIL ROUND 2 — dirt shoulders: unpaved lanes sit in a wider pale
       // dust apron (the worn track edge where wheels and feet spill off the
@@ -994,6 +1133,32 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection, 
     elevated.triUp(corner(-half, -hw), corner(half, hw), corner(half, -hw));
     const segPts: XZ[] = [[cv.x - cv.dx * half, cv.z - cv.dz * half], [cv.x + cv.dx * half, cv.z + cv.dz * half]];
     for (const side of [-1, 1]) ribbon(elevated.setColor(PARAPET), segPts, [0.32, 0.32], 0.35, { offset: side * (hw + 0.18), skirt: 0.32 });
+  }
+
+  // COMPLETENESS ROUND — flat decks at untagged wide-water crossings
+  // (see bridgeCrossings): a deck slab just under the carriageway ribbon,
+  // parapets on both edges and abutment faces at the banks, so a road
+  // crossing a river/canal in the data reads as a bridge instead of a
+  // ribbon painted over water. Rides in the elevated mesh, capped.
+  for (const bc of bridgeCrossings(paths, waterways, waterRings, proj)) {
+    const half = bc.span / 2 + 1.5;
+    const segPts: XZ[] = [[bc.x - bc.dx * half, bc.z - bc.dz * half], [bc.x + bc.dx * half, bc.z + bc.dz * half]];
+    ribbon(elevated.setColor(DECK), segPts, [-0.02, -0.02], bc.roadWidth + 1.2, { skirt: 0.5 });
+    for (const side of [-1, 1]) ribbon(elevated.setColor(PARAPET), segPts, [0.95, 0.95], 0.35, { offset: side * (bc.roadWidth / 2 + 0.35), skirt: 0.95 });
+    const nx = -bc.dz, nz = bc.dx, hw = bc.roadWidth / 2 + 0.6;
+    const mid = { x: bc.x, y: 0, z: bc.z };
+    elevated.setColor(DECK);
+    for (const s of [-1, 1]) {
+      const cx = bc.x + bc.dx * half * s, cz = bc.z + bc.dz * half * s;
+      elevated.triOut(
+        { x: cx - nx * hw, y: -0.3, z: cz - nz * hw },
+        { x: cx + nx * hw, y: -0.3, z: cz + nz * hw },
+        { x: cx + nx * hw, y: 0.02, z: cz + nz * hw }, mid);
+      elevated.triOut(
+        { x: cx - nx * hw, y: -0.3, z: cz - nz * hw },
+        { x: cx + nx * hw, y: 0.02, z: cz + nz * hw },
+        { x: cx - nx * hw, y: 0.02, z: cz - nz * hw }, mid);
+    }
   }
 
   // Zebra crossings on each arm of a junction (degree ≥ 3), set back just outside the

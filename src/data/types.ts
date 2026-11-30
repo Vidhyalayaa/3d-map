@@ -77,7 +77,7 @@ export interface Rail {
 export interface AreaFeature {
   id: string;
   polygon: Polygon;
-  kind: 'water' | 'park' | 'grass' | 'forest' | 'plaza' | 'parking' | 'field';
+  kind: 'water' | 'park' | 'grass' | 'forest' | 'plaza' | 'parking' | 'field' | 'sand';
   /** Finer source class kept when it drives detail (e.g. 'pitch' for a sports pitch). */
   sub?: string;
 }

@@ -38,6 +38,9 @@ const AREA_COLORS: Record<AreaFeature['kind'], string> = {
   plaza: '#e2d8c2',
   parking: '#b9b4aa',
   field: '#a2ba6c',
+  // Completeness Round: mapped river sand bars / beaches — the same pale
+  // gravel tone as the sand banks under wide waterways below.
+  sand: '#d9c9a3',
 };
 /** Dry-season Terai earth: grey-brown tan (satellite), a touch darker/greyer than beach sand. */
 export const GROUND_COLOR = '#ded0ac';

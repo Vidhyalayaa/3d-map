@@ -168,7 +168,10 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
   // lives in the streamed world + demo. Null when
   // neither sub-zone derives.
   const wfZone = westernFrontageZone(data, proj, westernFrontageAnchors(data, proj));
-  const roads = buildRoads(data.roads, data.rails, proj, bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone, data.waterways);
+  // Completeness Round: projected water-polygon rings so untagged road
+  // crossings of rivers/lakes get bridge decks (see roads.ts).
+  const waterRings = data.areas.filter((a) => a.kind === 'water' && a.polygon[0]?.length >= 3).map((a) => a.polygon[0].map((p) => proj.project(p)));
+  const roads = buildRoads(data.roads, data.rails, proj, bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone, data.waterways, waterRings);
   group.add(roads.group);
   const roadDist = roadDistanceField(roads.paths);
   group.add(buildStreetDetails(roads.paths, vendorAnchors(data, proj, roadDist, bazaar, lanes), centralParkRing(data, proj), bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone, mahParksZone, chowkZone, eyeZone, hwZone, arZone, hrZone, urZone, rbZone, wfZone));
@@ -206,6 +209,17 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
 
 /** POI kinds (OSM amenity / OpenFreeMap class) that anchor street-level detail in poiDetails. */
 const POI_DETAIL_KINDS = new Set(['fuel', 'charging_station', 'school', 'college', 'university', 'kindergarten', 'bus_station', 'station', 'marketplace', 'hospital', 'place_of_worship', 'townhall', 'town_hall', 'government', 'park', 'attraction']);
+/**
+ * Completeness Round: OpenFreeMap (OpenMapTiles schema) carries worship
+ * POIs as class 'place_of_worship' with the religion as subclass, and
+ * loadOfmPois keeps the subclass as the kind ('hindu', 'muslim', …) — so
+ * every streamed-world temple was filtered out here and rendered nothing.
+ * These kinds are normalized to 'place_of_worship' spots below, flagged
+ * `generic` so they never take the Siddhanath anchor sanctum (temple.ts
+ * reads data.pois kinds directly and is untouched).
+ */
+const WORSHIP_SUBCLASSES = new Set(['hindu', 'muslim', 'christian', 'buddhist', 'sikh', 'jewish', 'shinto', 'taoist']);
+const WORSHIP_BUILDING_KINDS = new Set(['temple', 'shrine', 'pagoda', 'mosque', 'church', 'cathedral', 'chapel', 'religious']);
 
 /** Projected POI anchors for poiDetails: real POIs only, deterministic yaw per POI id.
  *  Bus stations, hospitals, temples and schools instead align to their frontage road (see
@@ -213,15 +227,27 @@ const POI_DETAIL_KINDS = new Set(['fuel', 'charging_station', 'school', 'college
  *  gate, the mandapa and the cricket pitch sit parallel to the carriageway like the real places. */
 function poiSpots(data: CityData, proj: LocalProjection): PoiSpot[] {
   const spots: PoiSpot[] = [];
+  // Completeness Round: worship-building centroids, so a worship POI that
+  // already has a temple building does not also get a generic shrine.
+  const worshipCents: [number, number][] = [];
+  for (const b of data.buildings) {
+    if (b.isPart || !(WORSHIP_BUILDING_KINDS.has(b.kind) || b.archetype === 'temple' || b.archetype === 'church')) continue;
+    const ring = b.polygon[0];
+    if (!ring || ring.length < 3) continue;
+    let cx = 0, cz = 0;
+    for (const p of ring) { const [px, pz] = proj.project(p); cx += px; cz += pz; }
+    worshipCents.push([cx / ring.length, cz / ring.length]);
+  }
   for (const poi of data.pois) {
-    if (!POI_DETAIL_KINDS.has(poi.kind)) continue;
+    const worship = poi.kind === 'place_of_worship' || WORSHIP_SUBCLASSES.has(poi.kind);
+    if (!worship && !POI_DETAIL_KINDS.has(poi.kind)) continue;
     const [x, z] = proj.project(poi.pos);
     const seed = hashString(poi.id);
     const yaw = poi.kind === 'bus_station' || poi.kind === 'station'
       ? busParkYaw(data, proj, [x, z])
       : poi.kind === 'hospital'
         ? hospitalYaw(data, proj, [x, z])
-        : poi.kind === 'place_of_worship'
+        : worship
           ? templeYaw(data, proj, [x, z])
           : poi.kind === 'school' || poi.kind === 'college' || poi.kind === 'university' || poi.kind === 'kindergarten'
             ? campusYaw(data, proj, [x, z])
@@ -234,7 +260,17 @@ function poiSpots(data: CityData, proj: LocalProjection): PoiSpot[] {
                   : poi.kind === 'attraction'
                     ? madannChowkYaw(data, proj, [x, z])
                     : rng(seed ^ 0x9e37)() * Math.PI * 2;
-    spots.push({ x, z, yaw, seed, kind: poi.kind });
+    if (worship) {
+      spots.push({
+        x, z, yaw, seed, kind: 'place_of_worship',
+        // OFM religion-subclass POIs are real temples but never the
+        // Siddhanath anchor (see WORSHIP_SUBCLASSES note above).
+        generic: poi.kind !== 'place_of_worship',
+        hasBuilding: worshipCents.some(([cx, cz]) => Math.hypot(cx - x, cz - z) <= 18),
+      });
+    } else {
+      spots.push({ x, z, yaw, seed, kind: poi.kind });
+    }
   }
   return spots;
 }
