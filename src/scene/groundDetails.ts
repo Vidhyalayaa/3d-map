@@ -7,6 +7,7 @@ import { inBazaar } from './bazaar';
 import { BUS_PARK_RADIUS, inBusPark } from './busPark';
 import { CAMPUS_RADIUS, inCampus } from './campus';
 import { HOSPITAL_RADIUS, inHospital } from './hospital';
+import { inMarketLanes, type MarketLanesZone } from './marketLanes';
 import { TEMPLE_RADIUS, inTemple } from './temple';
 import type { XZ } from './geometry';
 import type { SpatialGrid } from './spatial';
@@ -30,6 +31,10 @@ const LITTER_COLORS = ['#8a6b3f', '#7a5c33', '#96754a', '#6e5636'] as const;
 
 const MAX_BUSHES = 1200;
 const MAX_WALLS = 2500;
+/** MAH-002 lanes walls ride in their own list/mesh with their own cap:
+ *  the shared MAX_WALLS budget is nearly saturated by the existing
+ *  bands, and lanes coping caps must never starve walls elsewhere. */
+const MAX_LANES_WALLS = 1500;
 const MAX_PATCHES = 800;
 const MAX_FLOWERS = 600;
 const MAX_ROCKS = 150;
@@ -115,6 +120,12 @@ export interface GroundDetailInput {
    *  and leaf litter gathers under the band's mature shade trees. Null
    *  disables it. */
   campusCentre?: XZ | null;
+  /** MAH-002 market-lanes zone (see marketLanes.ts): gates/walls on the
+   *  numbered lanes outside the bazaar disc get the same finished
+   *  hardware (own wall list + cap, so the shared wall budget and the
+   *  bazaar disc are untouched), and leaf litter gathers under the
+   *  lanes' mature trees. Null disables it. */
+  marketLanesZone?: MarketLanesZone | null;
 }
 
 /**
@@ -124,9 +135,11 @@ export interface GroundDetailInput {
  * Visual only — no colliders are registered.
  */
 export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
-  const { data, proj, footprints, width, depth, parkRings, grassRings, treeSpots, free, onRoad, bazaarCentre = null, busParkCentre = null, hospitalCentre = null, templeCentre = null, campusCentre = null } = input;
+  const { data, proj, footprints, width, depth, parkRings, grassRings, treeSpots, free, onRoad, bazaarCentre = null, busParkCentre = null, hospitalCentre = null, templeCentre = null, campusCentre = null, marketLanesZone = null } = input;
   /** Inside any detailed band (bazaar core, bus park, hospital area, temple area or campus area). */
   const inBand = (x: number, z: number) => inBazaar(x, z, bazaarCentre) || inBusPark(x, z, busParkCentre) || inHospital(x, z, hospitalCentre) || inTemple(x, z, templeCentre) || inCampus(x, z, campusCentre);
+  /** MAH-002: inside the planned-lanes grid but outside the bazaar disc. */
+  const inLanes = (x: number, z: number) => inMarketLanes(x, z, marketLanesZone, bazaarCentre);
   const group = new THREE.Group();
   group.name = 'groundDetails';
 
@@ -136,6 +149,8 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
   const wallColors: THREE.Color[] = [];
   const bazaarWalls: THREE.Matrix4[] = [];
   const bazaarWallColors: THREE.Color[] = [];
+  const lanesWalls: THREE.Matrix4[] = [];
+  const lanesWallColors: THREE.Color[] = [];
   const litter: THREE.Matrix4[] = [];
   const litterColors: THREE.Color[] = [];
   const patches: THREE.Matrix4[] = [];
@@ -271,12 +286,17 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
       const color = new THREE.Color(pick(r, WALL_COLORS));
       const seg = (ax: number, az: number, bx: number, bz: number) => {
         const len = Math.hypot(bx - ax, bz - az);
-        if (len < 0.8 || walls.length + bazaarWalls.length >= MAX_WALLS) return;
+        if (len < 0.8) return;
         const mx = (ax + bx) / 2, mz = (az + bz) / 2;
+        const band = inBand(mx, mz);
+        const lanesSeg = !band && inLanes(mx, mz);
+        // Lanes walls carry their own cap (see MAX_LANES_WALLS); every
+        // other segment keeps the shared budget check exactly as before.
+        if (lanesSeg ? lanesWalls.length >= MAX_LANES_WALLS : walls.length + bazaarWalls.length >= MAX_WALLS) return;
         if (pointInRing(mx, mz, ring) || footprints.contains(mx, mz, 0) || onRoad(mx, mz)) return;
         if (Math.abs(mx) > width / 2 - 1 || Math.abs(mz) > depth / 2 - 1) return;
         const yaw = Math.atan2(-(bz - az) / len, (bx - ax) / len);
-        if (inBand(mx, mz)) {
+        if (band) {
           // Band walls (bazaar gallis, bus-park lodges, hospital plots): weathered plaster
           // (stone patch) + a concrete coping cap along the top, as on real
           // compound walls. The cap rides in the same instanced mesh (same
@@ -285,6 +305,14 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
           bazaarWallColors.push(color);
           place(bazaarWalls, mx, wallH, mz, yaw, len, 0.08, 0.24);
           bazaarWallColors.push(new THREE.Color('#c9c0ac'));
+        } else if (lanesSeg) {
+          // MAH-002 lanes walls: same weathered plaster + coping as the
+          // bazaar, in their own list/mesh so the shared wall budget and
+          // the disc's walls are untouched.
+          place(lanesWalls, mx, 0, mz, yaw, len, wallH, 0.15);
+          lanesWallColors.push(color);
+          place(lanesWalls, mx, wallH, mz, yaw, len, 0.08, 0.24);
+          lanesWallColors.push(new THREE.Color('#c9c0ac'));
         } else {
           place(walls, mx, 0, mz, yaw, len, wallH, 0.15);
           wallColors.push(color);
@@ -306,7 +334,7 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
             const gmx = (a[0] + c[0]) / 2, gmz = (a[1] + c[1]) / 2;
             if (!pointInRing(gmx, gmz, ring) && !footprints.contains(gmx, gmz, 0) && !onRoad(gmx, gmz)
               && Math.abs(gmx) <= width / 2 - 1 && Math.abs(gmz) <= depth / 2 - 1) {
-              if (inBand(gmx, gmz)) {
+              if (inBand(gmx, gmz) || inLanes(gmx, gmz)) {
                 place(bazaarGates, gmx, 0, gmz, Math.atan2(-uz, ux), 1.4, 1, 1);
                 bazaarGateColors.push(new THREE.Color(pick(r, GATE_COLORS)));
               } else {
@@ -483,6 +511,17 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
       litterColors.push(new THREE.Color(pick(r, LITTER_COLORS)));
     }
   }
+  // MAH-002: same litter under the lanes' mature trees, on its own rng
+  // stream so the band loop above draws exactly as before.
+  if (marketLanesZone) {
+    const r = rng(0x11fe7 ^ 0x1a2b3);
+    for (const [x, z, s] of treeSpots) {
+      if (litter.length >= 200) break;
+      if (s < 1.0 || !inLanes(x, z)) continue;
+      place(litter, x, 0.02, z, r() * Math.PI * 2, s * 1.7, 1, s * 1.7);
+      litterColors.push(new THREE.Color(pick(r, LITTER_COLORS)));
+    }
+  }
 
   const add = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[], colors?: THREE.Color[], renderOrder?: number) => {
     if (!list.length) return;
@@ -509,6 +548,7 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
   const bazaarWallMat = new THREE.MeshLambertMaterial();
   patchParkStone(bazaarWallMat);
   add('detail-walls-bazaar', wallBox, bazaarWallMat, bazaarWalls, bazaarWallColors);
+  add('detail-walls-lanes', wallBox, bazaarWallMat, lanesWalls, lanesWallColors);
   add('detail-leaf-litter', new THREE.CircleGeometry(1, 10).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ depthWrite: false }), litter, litterColors, -8);
   // Patches sit just above the green areas (renderOrder -9), depthWrite off like the greens.
   const patchBox = new THREE.BoxGeometry(1, 1, 1);

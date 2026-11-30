@@ -3,7 +3,8 @@ import { clipCityToBBox } from '../data/clip';
 import { hashString, rng } from '../data/rand';
 import type { CityData } from '../data/types';
 import { LocalProjection } from '../geo/projection';
-import { bazaarCentre, inBazaar } from './bazaar';
+import { BAZAAR_RADIUS, bazaarCentre, inBazaar } from './bazaar';
+import { inMarketLanes, marketLanesZone, type MarketLanesZone } from './marketLanes';
 import { busParkCentre, busParkYaw } from './busPark';
 import { campusCentre, campusYaw } from './campus';
 import { hospitalCentre, hospitalYaw } from './hospital';
@@ -35,6 +36,10 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
   // The bazaar core as one place (see bazaar.ts): computed from the data,
   // null when the dataset has no bazaar anchor.
   const bazaar = bazaarCentre(data, proj);
+  // MAH-002 planned market lanes (see marketLanes.ts): the numbered-lane
+  // grid rectangle around the bazaar disc, minus the disc itself. Null
+  // when the dataset has no bazaar anchor or lacks the boundary lanes.
+  const lanes = marketLanesZone(data, proj, bazaar);
   // The bus park as one place (see busPark.ts): computed from the data,
   // null when the dataset has no bus-station POI.
   const busPark = busParkCentre(data, proj);
@@ -48,12 +53,12 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
   // campus.ts): computed from the data, null when the dataset has no
   // campus anchor.
   const campus = campusCentre(data, proj);
-  const roads = buildRoads(data.roads, data.rails, proj, bazaar, busPark, hospital, temple, campus);
+  const roads = buildRoads(data.roads, data.rails, proj, bazaar, busPark, hospital, temple, campus, lanes);
   group.add(roads.group);
   const roadDist = roadDistanceField(roads.paths);
-  group.add(buildStreetDetails(roads.paths, vendorAnchors(data, proj, roadDist, bazaar), centralParkRing(data, proj), bazaar, busPark, hospital, temple, campus));
+  group.add(buildStreetDetails(roads.paths, vendorAnchors(data, proj, roadDist, bazaar, lanes), centralParkRing(data, proj), bazaar, busPark, hospital, temple, campus, lanes));
   group.add(buildPoiDetails(poiSpots(data, proj), temple, campus));
-  group.add(buildPowerDetails(roads.paths, bazaar, busPark, hospital, temple, campus));
+  group.add(buildPowerDetails(roads.paths, bazaar, busPark, hospital, temple, campus, lanes));
   onProgress(0.3, 'Buildings');
   const b = buildBuildings(data.buildings, proj, {
     // Preserve mapped footprint corners in neighborhood models; retain instancing for large areas.
@@ -63,6 +68,7 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
     bazaarCentre: bazaar,
     busParkCentre: busPark,
     hospitalCentre: hospital,
+    marketLanesZone: lanes,
   });
   group.add(b.mesh, ...b.instanced, b.details);
   onProgress(0.7, 'Trees, rivers & streetlights');
@@ -113,7 +119,7 @@ const FOOD_POI_KINDS = new Set(['marketplace', 'cafe', 'restaurant', 'fast_food'
  * archetype + road-facing front edge). Band anchors are collected first so the
  * bazaar's street life is never starved by the global cap.
  */
-function vendorAnchors(data: CityData, proj: LocalProjection, roadDist: (x: number, z: number) => number, bazaar: [number, number] | null): VendorSpot[] {
+function vendorAnchors(data: CityData, proj: LocalProjection, roadDist: (x: number, z: number) => number, bazaar: [number, number] | null, lanes: MarketLanesZone | null = null): VendorSpot[] {
   const spots: VendorSpot[] = [];
   const added = new Set<string>();
   const frontageSpot = (b: CityData['buildings'][number]): VendorSpot | null => {
@@ -156,6 +162,34 @@ function vendorAnchors(data: CityData, proj: LocalProjection, roadDist: (x: numb
       if (spot) { spots.push(spot); added.add(b.id); }
     }
   }
+  // Pass 1b (MAH-002): market-lanes tube frontages outside the bazaar disc
+  // — the same shop signal as pass 1 (the planned grid's lanes are lined
+  // with the same wall-to-wall shops; RAM SHAH PATH-2's verge stalls sit
+  // on these frontages). Collected separately and appended AFTER the
+  // tagged-retail and POI passes below, so every pre-existing anchor
+  // keeps its exact position in the list (cart placement in
+  // streetDetails is order- and cap-sensitive; MAH-001 and outside-grid
+  // anchors must not shift).
+  const lanesSpots: VendorSpot[] = [];
+  if (lanes && bazaar) {
+    for (const b of data.buildings) {
+      if (lanesSpots.length >= 120) break;
+      if (b.isPart || b.archetype !== 'tube' || hashString(b.id) % 2 === 0 || added.has(b.id)) continue;
+      const ring = b.polygon[0];
+      if (!ring || ring.length < 3) continue;
+      let cx = 0, cz = 0;
+      for (const p of ring) { const [px, pz] = proj.project(p); cx += px; cz += pz; }
+      if (!inMarketLanes(cx / ring.length, cz / ring.length, lanes, bazaar)) continue;
+      const spot = frontageSpot(b);
+      // Cart/bike placement offsets up to ~8.5 m along the frontage from
+      // the anchor; keep lanes anchors 9 m clear of the disc boundary so
+      // no lanes cart or bike can land inside the MAH-001 disc.
+      if (spot && Math.hypot(spot.x - bazaar[0], spot.z - bazaar[1]) > BAZAAR_RADIUS + 9) {
+        lanesSpots.push(spot);
+        added.add(b.id);
+      }
+    }
+  }
   // Pass 2: tagged retail frontages anywhere (streamed world carries the tags).
   for (const b of data.buildings) {
     if (spots.length >= 250) break;
@@ -175,6 +209,12 @@ function vendorAnchors(data: CityData, proj: LocalProjection, roadDist: (x: numb
       const d = 1.5 + r() * 3;
       spots.push({ x: px + Math.cos(a) * d, z: pz + Math.sin(a) * d, yaw: a + Math.PI / 2, seed: hashString(poi.id) + i, food: true });
     }
+  }
+  // MAH-002 lanes anchors last (see pass 1b): they fill whatever cart
+  // capacity remains after the bazaar, tagged-retail and POI anchors.
+  for (const s of lanesSpots) {
+    if (spots.length >= 250) break;
+    spots.push(s);
   }
   return spots;
 }

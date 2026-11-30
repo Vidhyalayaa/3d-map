@@ -120,6 +120,42 @@ const BAZAAR_SOIL = /* glsl */ `
   }
 `;
 
+/**
+ * MAH-002 market-lanes branches: the bazaar recipe over the planned-grid
+ * rectangle, fading at the rectangle edge and excluded from the MAH-001
+ * disc (the bazaar branches above own the disc). Appended when the
+ * source material carries the lanes userData (lanesRoad / lanesGround).
+ */
+const LANES_MASK = /* glsl */ `
+    float mlEdge = min(min(vLocal.x - uLanesMin.x, uLanesMax.x - vLocal.x), min(vLocal.y - uLanesMin.y, uLanesMax.y - vLocal.y));
+    float mlM = smoothstep(-8.0, 22.0, mlEdge) * smoothstep(uBazaarRadius - 5.0, uBazaarRadius + 20.0, distance(vLocal, uBazaarCentre));`;
+const LANES_ASPHALT = /* glsl */ `
+  {${LANES_MASK}
+    if (mlM > 0.001) {
+      float crackN = abs(rFbm(p * 0.9 + 257.0) - 0.5);
+      float crack = (1.0 - smoothstep(0.0, 0.045, crackN)) * smoothstep(0.35, 0.65, rFbm(p * 0.05 + 263.0));
+      diffuseColor.rgb *= 1.0 - 0.3 * crack * mlM;
+      rH -= crack * 0.02 * mlM;
+      float pot = smoothstep(0.68, 0.74, rFbm(p * 0.55 + 269.0)) * smoothstep(0.4, 0.7, rFbm(p * 0.04 + 271.0));
+      diffuseColor.rgb *= 1.0 - 0.24 * pot * mlM;
+      rH -= pot * 0.03 * mlM;
+    }
+  }
+`;
+const LANES_SOIL = /* glsl */ `
+  {${LANES_MASK}
+    if (mlM > 0.001) {
+      float damp = smoothstep(0.5, 0.8, rFbm(p * 0.035 + 223.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.78, 0.74, 0.70), damp * mlM * 0.55);
+      float gravel = step(0.82, rHash(floor(p * 14.0) + 233.0));
+      diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.16 * mlM * rFade();
+      rH += gravel * 0.02 * mlM;
+      float weed = step(0.93, rHash(floor(p * 7.0) + 241.0)) * smoothstep(0.4, 0.7, rFbm(p * 0.08 + 251.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.26, 0.09), weed * mlM * rFade() * 0.5);
+    }
+  }
+`;
+
 /** Fragment code run right after the base colour is known. Sets rRough, rMetal and rH. */
 const SURFACES = {
   asphalt: /* glsl */ `
@@ -238,24 +274,31 @@ function surfaceMaterial(orig: THREE.Material, surface: Surface, o: SurfaceOptio
   const bzRoad = surface === 'asphalt' && !!orig.userData.bazaarRoad;
   const bzSoil = surface === 'soil' && !!orig.userData.bazaarGround;
   const bz = bzRoad || bzSoil;
-  const code = SURFACES[surface] + (bzRoad ? BAZAAR_ASPHALT : bzSoil ? BAZAAR_SOIL : '');
+  const mlRoad = surface === 'asphalt' && !!orig.userData.lanesRoad;
+  const mlSoil = surface === 'soil' && !!orig.userData.lanesGround;
+  const ml = mlRoad || mlSoil;
+  const code = SURFACES[surface] + (bzRoad ? BAZAAR_ASPHALT : bzSoil ? BAZAAR_SOIL : '') + (mlRoad ? LANES_ASPHALT : mlSoil ? LANES_SOIL : '');
   if (code) {
     mat.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, realUniforms);
-      if (bz) {
+      if (bz || ml) {
         shader.uniforms.uBazaarCentre = { value: new THREE.Vector2(orig.userData.bazaarX as number, orig.userData.bazaarZ as number) };
         shader.uniforms.uBazaarRadius = { value: BAZAAR_RADIUS };
       }
+      if (ml) {
+        shader.uniforms.uLanesMin = { value: new THREE.Vector2(orig.userData.lanesMinX as number, orig.userData.lanesMinZ as number) };
+        shader.uniforms.uLanesMax = { value: new THREE.Vector2(orig.userData.lanesMaxX as number, orig.userData.lanesMaxZ as number) };
+      }
       injectVertex(shader);
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>\n${NOISE}${bz ? '\nvarying vec2 vLocal;\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}`)
+        .replace('#include <common>', `#include <common>\n${NOISE}${bz || ml ? '\nvarying vec2 vLocal;\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${ml ? '\nuniform vec2 uLanesMin;\nuniform vec2 uLanesMax;' : ''}`)
         .replace('#include <color_fragment>', `#include <color_fragment>\nrRough = roughness; rMetal = metalness; rH = 0.0;\n{${code}}`)
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = rRough;')
         .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = rMetal;')
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\nnormal = rBump(-vViewPosition, normal, rH * rFade());`);
       addFade(shader);
     };
-    mat.customProgramCacheKey = () => `real-${surface}${bz ? 'Bz' : ''}`;
+    mat.customProgramCacheKey = () => `real-${surface}${bz ? 'Bz' : ''}${ml ? 'Ml' : ''}`;
   }
   return mat;
 }

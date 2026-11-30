@@ -14,6 +14,7 @@ import { bazaarCentre, BAZAAR_RADIUS } from './bazaar';
 import { busParkCentre, BUS_PARK_RADIUS } from './busPark';
 import { campusCentre, CAMPUS_RADIUS } from './campus';
 import { hospitalCentre, HOSPITAL_RADIUS } from './hospital';
+import { inMarketLanes, marketLanesZone, type MarketLanesZone } from './marketLanes';
 import { templeCentre, TEMPLE_RADIUS } from './temple';
 import { centralParkRing } from './park';
 
@@ -50,6 +51,10 @@ export function buildLandscape(
   // Bazaar core band (see bazaar.ts): ground micro-detail shaders, mature
   // street trees and detailed gates are gated to it. Null without an anchor.
   const bazaar = bazaarCentre(data, proj);
+  // MAH-002 market lanes (see marketLanes.ts): the planned-grid rectangle
+  // around the disc — ground micro-detail shaders, mature street trees
+  // and detailed gates extend over the lanes outside the disc.
+  const lanes = marketLanesZone(data, proj, bazaar);
   // Bus park band (see busPark.ts): the gravel-apron ground shader, mature
   // shade trees and detailed gates are gated to it. Null without a POI.
   const busPark = busParkCentre(data, proj);
@@ -69,7 +74,7 @@ export function buildLandscape(
   // Ground slab with a little thickness so the model reads as a "tiny" diorama.
   // The top face gets world-space tonal variation so bare earth is never one flat colour.
   const slabTop = new THREE.MeshLambertMaterial({ color: GROUND_COLOR, depthWrite: false });
-  patchGroundTone(slabTop, bazaar, busPark, hospital, temple, campus);
+  patchGroundTone(slabTop, bazaar, busPark, hospital, temple, campus, lanes);
   const slab = new THREE.Mesh(
     new THREE.BoxGeometry(width, 6, depth).translate(0, -3.01, 0),
     [
@@ -150,7 +155,7 @@ export function buildLandscape(
   const greenGeo = merge(greens);
   if (greenGeo) {
     const greenMat = new THREE.MeshLambertMaterial({ vertexColors: true, depthWrite: false });
-    patchGroundTone(greenMat, bazaar, busPark, hospital, temple, campus);
+    patchGroundTone(greenMat, bazaar, busPark, hospital, temple, campus, lanes);
     const m = new THREE.Mesh(greenGeo, greenMat);
     m.renderOrder = -9;
     m.receiveShadow = true;
@@ -221,6 +226,15 @@ export function buildLandscape(
           k += (parkK - k) * (1 - d / BAZAAR_RADIUS);
           boosted = true;
         }
+      }
+      if (!boosted && lanes && inMarketLanes(x, z, lanes, bazaar)) {
+        // MAH-002: real OSM trees on the planned lanes outside the disc
+        // are the same mature street specimens as the bazaar's, tapering
+        // to street scale at the grid edge. No trees are invented.
+        const edgeD = Math.min(x - lanes.minX, lanes.maxX - x, z - lanes.minZ, lanes.maxZ - z);
+        const parkK = 1.05 + (k - 0.8) * 1.1;
+        k += (parkK - k) * Math.min(1, edgeD / 60);
+        boosted = true;
       }
       if (!boosted && busPark) {
         // Real OSM trees at the bus park (shade trees at the apron edge and
@@ -298,7 +312,7 @@ export function buildLandscape(
       if (pointInRing(x, z, ring) && free(x, z) && !onRoad(x, z)) spots.push([x, z, 0.8 + r() * 0.7]);
     }
   }
-  const trees = buildTrees(spots, r, bazaar, busPark, hospital, temple, campus);
+  const trees = buildTrees(spots, r, bazaar, busPark, hospital, temple, campus, lanes);
   if (trees) group.add(trees);
 
   // Chautari resting platforms around real OSM trees near roads: a low circular
@@ -341,7 +355,7 @@ export function buildLandscape(
   }
 
   // Phase 3 ground detailing: shrubs, compound walls, grass patches, flowers, stones.
-  group.add(buildGroundDetails({ data, proj, footprints, width, depth, parkRings, grassRings, treeSpots: spots, free, onRoad, bazaarCentre: bazaar, busParkCentre: busPark, hospitalCentre: hospital, templeCentre: temple, campusCentre: campus }));
+  group.add(buildGroundDetails({ data, proj, footprints, width, depth, parkRings, grassRings, treeSpots: spots, free, onRoad, bazaarCentre: bazaar, busParkCentre: busPark, hospitalCentre: hospital, templeCentre: temple, campusCentre: campus, marketLanesZone: lanes }));
 
   // Phase 4 landmark surroundings: flag poles, garden beds, boundary pillars, prayer flags.
   group.add(buildLandmarkDetails({ data, proj, footprints, width, depth, free, onRoad }));
@@ -424,7 +438,7 @@ function roadMask(roads: RoadPath[]): (x: number, z: number) => boolean {
   return (x, z) => set.has(`${Math.round(x / cell)},${Math.round(z / cell)}`);
 }
 
-function buildTrees(spots: [number, number, number, boolean?][], r: () => number, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null): THREE.Group | null {
+function buildTrees(spots: [number, number, number, boolean?][], r: () => number, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null): THREE.Group | null {
   if (!spots.length) return null;
   const g = new THREE.Group();
   g.name = 'trees';
@@ -437,6 +451,9 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
   // around 1.0; white elsewhere so nothing outside the band changes).
   // Separate rng so the shared draw sequence is untouched.
   const barkR = rng(0xba12c);
+  // MAH-002 lanes trees draw bark tints from their own stream so the
+  // existing bands' draws (and the bazaar disc's tints) are untouched.
+  const lanesBarkR = rng(0x1a2b3c);
   const barkTint = new THREE.Color();
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
@@ -478,6 +495,9 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
       || (templeCentre && Math.hypot(x - templeCentre[0], z - templeCentre[1]) <= TEMPLE_RADIUS)
       || (campusCentre && Math.hypot(x - campusCentre[0], z - campusCentre[1]) <= CAMPUS_RADIUS)) {
       barkTint.setRGB(0.8 + barkR() * 0.4, 0.76 + barkR() * 0.32, 0.7 + barkR() * 0.3);
+      trunks.setColorAt(i, barkTint);
+    } else if (inMarketLanes(x, z, marketLanesZone, bazaarCentre)) {
+      barkTint.setRGB(0.8 + lanesBarkR() * 0.4, 0.76 + lanesBarkR() * 0.32, 0.7 + lanesBarkR() * 0.3);
       trunks.setColorAt(i, barkTint);
     } else {
       trunks.setColorAt(i, barkTint.setRGB(1, 1, 1));

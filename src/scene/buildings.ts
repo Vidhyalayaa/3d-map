@@ -6,6 +6,7 @@ import { LEVEL_H } from '../data/buildings';
 import { inBazaar } from './bazaar';
 import { inBusPark } from './busPark';
 import { inHospital } from './hospital';
+import { inMarketLanes, type MarketLanesZone } from './marketLanes';
 import { DetailCollector } from './details';
 import { MeshBuilder, type XZ } from './geometry';
 import { PrototypeCollector } from './prototypes';
@@ -86,6 +87,12 @@ export interface BuildOptions {
    *  the band are the pharmacies and clinics around the provincial hospital
    *  and get the same shopfront treatment. */
   hospitalCentre?: XZ | null;
+  /** MAH-002 market-lanes zone (see marketLanes.ts): the planned grid
+   *  rectangle around the bazaar disc. Tube houses fronting the numbered
+   *  lanes outside the disc get the same deep shopfront treatment as the
+   *  bazaar core; the disc itself is excluded by the predicate, so
+   *  MAH-001 behaviour is unchanged. */
+  marketLanesZone?: MarketLanesZone | null;
 }
 
 export interface BuildingUniforms {
@@ -148,16 +155,16 @@ export function buildBuildings(list: Building[], proj: LocalProjection, opts: Bu
     // id hash; outside the band colours are untouched. The vertex-average
     // centroid is used here because setColor copies values immediately and
     // the min-area rect is only computed afterwards.
-    const inBz = opts.bazaarCentre
-      ? inBazaar(
-          rings[0].reduce((s, p) => s + p[0], 0) / rings[0].length,
-          rings[0].reduce((s, p) => s + p[1], 0) / rings[0].length,
-          opts.bazaarCentre,
-        )
-      : false;
+    const ccx = rings[0].reduce((s, p) => s + p[0], 0) / rings[0].length;
+    const ccz = rings[0].reduce((s, p) => s + p[1], 0) / rings[0].length;
+    const inBz = opts.bazaarCentre ? inBazaar(ccx, ccz, opts.bazaarCentre) : false;
+    // MAH-002: the same per-building paint jitter on the planned lanes
+    // outside the disc (the predicate excludes the disc, so inBz buildings
+    // are untouched).
+    const inLanes = inMarketLanes(ccx, ccz, opts.marketLanesZone ?? null, opts.bazaarCentre ?? null);
     facade.set(b.color ?? '#f0e6d2');
     roofCol.set(b.roofColor ?? '#d2cbbb');
-    if (inBz) {
+    if (inBz || inLanes) {
       facade.offsetHSL(((h % 21) - 10) / 500, (((h >> 5) % 21) - 10) / 250, (((h >> 10) % 21) - 10) / 200);
       roofCol.offsetHSL((((h >> 3) % 15) - 7) / 600, (((h >> 8) % 15) - 7) / 300, (((h >> 13) % 15) - 7) / 250);
     }
@@ -234,14 +241,21 @@ export function buildBuildings(list: Building[], proj: LocalProjection, opts: Bu
       // Hospital Link (catalogue: clinics on the NH01 frontage, eye
       // hospital / Ayurved / veterinary nearby) — same treatment again.
       const inBzShop = arch === 'tube' && inBazaar(rect.centre[0], rect.centre[1], opts.bazaarCentre ?? null);
+      // MAH-002: the tube houses lining the numbered lanes outside the
+      // disc are the same wall-to-wall shops (imagery: continuous
+      // shopfronts on every lane) — same signal, same deep treatment.
+      const inLanesShop = arch === 'tube' && inMarketLanes(rect.centre[0], rect.centre[1], opts.marketLanesZone ?? null, opts.bazaarCentre ?? null);
       const bandShop = arch === 'tube'
-        && (inBzShop || inBusPark(rect.centre[0], rect.centre[1], opts.busParkCentre ?? null) || inHospital(rect.centre[0], rect.centre[1], opts.hospitalCentre ?? null))
+        && (inBzShop || inLanesShop || inBusPark(rect.centre[0], rect.centre[1], opts.busParkCentre ?? null) || inHospital(rect.centre[0], rect.centre[1], opts.hospitalCentre ?? null))
         && dist(front) <= 10;
       if (arch === 'shophouse' || RETAIL_KINDS.has(b.kind)) details.shopFront(a, c, h);
       else if (bandShop) {
-        // MAH-001 deep pass applies inside the bazaar band only; the bus-park
-        // and hospital bands keep the established treatment byte-identical.
-        const deep = inBzShop;
+        // MAH-001 deep pass applies inside the bazaar band; MAH-002 extends
+        // it to the market lanes outside the disc. The bus-park and
+        // hospital bands keep the established treatment byte-identical.
+        // (Rooftop deep stays bazaar-only below: its only effect is
+        // clotheslines, whose shared cap is already saturated city-wide.)
+        const deep = inBzShop || inLanesShop;
         details.shopFront(a, c, h, true, deep);
         const shuttered = details.rollerShutter(a, c, h, deep);
         if (deep && !shuttered) details.displayWindow(a, c, h);

@@ -9,6 +9,7 @@ import { MeshBuilder, ribbon, type XZ } from './geometry';
 import { pointAt, type RailPath, type RoadPath, TUNNEL_COVERED } from './roads';
 import { FREE_SPEED, kindMix, loadColor, roadLoad, VEHICLE_KINDS, type VehicleKind, walkProfile } from './trafficModel';
 import { BAZAAR_RADIUS } from './bazaar';
+import { inMarketLanes, type MarketLanesZone } from './marketLanes';
 
 export { hourProfile as densityAt } from './trafficModel';
 
@@ -266,7 +267,7 @@ export class Traffic {
    * @param attractors local x/z of markets, schools, hospitals… (raise traffic nearby)
    * @param maxVehicles cap on simulated vehicles (fewer on phones)
    */
-  constructor(readonly paths: RoadPath[], private readonly rails: RailPath[], attractors: XZ[] = [], maxVehicles = 2400, maxPeople = 700, private readonly drivingSide: RegionProfile['drivingSide'] = 'right', private readonly bazaarCentre: XZ | null = null) {
+  constructor(readonly paths: RoadPath[], private readonly rails: RailPath[], attractors: XZ[] = [], maxVehicles = 2400, maxPeople = 700, private readonly drivingSide: RegionProfile['drivingSide'] = 'right', private readonly bazaarCentre: XZ | null = null, private readonly marketLanesZone: MarketLanesZone | null = null) {
     this.group.name = 'traffic';
     const n = paths.length;
     this.ratio = new Float32Array(n);
@@ -292,8 +293,9 @@ export class Traffic {
       if (major.has(endKey(p.pts[0])) || major.has(endKey(p.pts[p.pts.length - 1]))) b += 0.12;
       // MAH-001 deep pass: the bazaar band is the commercial heart — streets
       // inside it carry market-level traffic even where the snapshot has no
-      // market POI to act as an attractor.
-      if (this.inBazaarBand(mid)) b += 0.24;
+      // market POI to act as an attractor. MAH-002 extends the same load
+      // to the planned market lanes outside the disc.
+      if (this.inBazaarBand(mid) || this.inLanesBand(mid)) b += 0.24;
       this.boost[i] = Math.min(1.5, b);
     }
 
@@ -379,7 +381,7 @@ export class Traffic {
     // town — denser crowds, a tighter footpath line (wall-to-wall frontages
     // leave no room for the usual sidewalk offset; measured frontages sit
     // ~4 m from the centreline), and the wider everyday clothing palette.
-    const bandOf = (p: RoadPath) => this.inBazaarBand(p.pts[Math.floor(p.pts.length / 2)]);
+    const bandOf = (p: RoadPath) => this.inBazaarBand(p.pts[Math.floor(p.pts.length / 2)]) || this.inLanesBand(p.pts[Math.floor(p.pts.length / 2)]);
     const wWant = walkable.map(({ p, i }) => (p.length / 100) * (p.road.cls === 'path' ? 3 : p.road.cls === 'residential' ? 2 : 4) * this.boost[i] ** 2 * (bandOf(p) ? 1.8 : 1));
     const wTotal = wWant.reduce((a, b) => a + b, 0);
     const wScale = wTotal > maxPeople ? maxPeople / wTotal : 1;
@@ -431,6 +433,12 @@ export class Traffic {
   /** True when a path midpoint lies inside the MAH-001 bazaar band (no band → false). */
   private inBazaarBand(mid: XZ): boolean {
     return this.bazaarCentre !== null && Math.hypot(mid[0] - this.bazaarCentre[0], mid[1] - this.bazaarCentre[1]) <= BAZAAR_RADIUS;
+  }
+
+  /** True when a path midpoint lies in the MAH-002 market lanes (grid
+   *  rectangle outside the bazaar disc; no zone → false). */
+  private inLanesBand(mid: XZ): boolean {
+    return inMarketLanes(mid[0], mid[1], this.marketLanesZone, this.bazaarCentre);
   }
 
   /** Lane position: cars and buses in lanes, motorbikes and bicycles spread towards the kerb. */

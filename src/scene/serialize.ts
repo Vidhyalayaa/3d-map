@@ -126,6 +126,7 @@ function createMaterial(d: MaterialDesc, shared: { buildings?: BuildingUniforms 
     d.userData.hospitalRoad ? [d.userData.hospitalX, d.userData.hospitalZ] : null,
     d.userData.templeRoad ? [d.userData.templeX, d.userData.templeZ] : null,
     d.userData.campusRoad ? [d.userData.campusX, d.userData.campusZ] : null,
+    d.userData.lanesRoad ? { minX: d.userData.lanesMinX, maxX: d.userData.lanesMaxX, minZ: d.userData.lanesMinZ, maxZ: d.userData.lanesMaxZ } : null,
   );
   // Visual patches (visualPatches.ts) — same treatment.
   if (d.userData.groundTone) patchGroundTone(
@@ -135,6 +136,7 @@ function createMaterial(d: MaterialDesc, shared: { buildings?: BuildingUniforms 
     d.userData.hospitalGround ? [d.userData.hospitalX, d.userData.hospitalZ] : null,
     d.userData.templeGround ? [d.userData.templeX, d.userData.templeZ] : null,
     d.userData.campusGround ? [d.userData.campusX, d.userData.campusZ] : null,
+    d.userData.lanesGround ? { minX: d.userData.lanesMinX, maxX: d.userData.lanesMaxX, minZ: d.userData.lanesMinZ, maxZ: d.userData.lanesMaxZ } : null,
   );
   if (d.userData.parkStone) patchParkStone(m);
   if (d.userData.waterGlint) patchWaterGlint(m);

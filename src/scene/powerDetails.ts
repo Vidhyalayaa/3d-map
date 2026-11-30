@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { hashString, rng } from '../data/rand';
-import { inBazaar } from './bazaar';
+import { BAZAAR_RADIUS, inBazaar } from './bazaar';
 import { inBusPark } from './busPark';
 import { inCampus } from './campus';
 import { inHospital } from './hospital';
+import { inMarketLanes, type MarketLanesZone } from './marketLanes';
 import { inTemple } from './temple';
 import { MeshBuilder, sampleAlong, type XZ } from './geometry';
 import type { RoadPath } from './roads';
@@ -22,6 +23,19 @@ const WIRE_Y = [8.55, 7.85] as const;
 /** Crossarm half-length: wires run at both ends of the top crossarm. */
 const ARM_HALF = 0.75;
 const SAG = 0.45;
+
+/** True when any segment of the road passes within the bazaar disc. */
+function roadCrossesDisc(pts: XZ[], centre: XZ): boolean {
+  const [cx, cz] = centre;
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, az] = pts[i - 1], [bx, bz] = pts[i];
+    const dx = bx - ax, dz = bz - az;
+    const l2 = dx * dx + dz * dz || 1e-9;
+    const t = Math.min(1, Math.max(0, ((cx - ax) * dx + (cz - az) * dz) / l2));
+    if (Math.hypot(cx - (ax + dx * t), cz - (az + dz * t)) <= BAZAAR_RADIUS) return true;
+  }
+  return false;
+}
 
 /** Concrete pole: tapered shaft with two crossarms (local x = crossarm direction). */
 function poleGeometry(): THREE.BufferGeometry {
@@ -75,7 +89,7 @@ interface PoleSpot {
  * instanced or merged ('detail-' names, so the distance toggling in CityScene applies),
  * deterministic per road id, and hard-capped. Visual only — no colliders.
  */
-export function buildPowerDetails(paths: RoadPath[], bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null): THREE.Group {
+export function buildPowerDetails(paths: RoadPath[], bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'powerDetails';
   const poles: THREE.Matrix4[] = [];
@@ -139,7 +153,14 @@ export function buildPowerDetails(paths: RoadPath[], bazaarCentre: XZ | null = n
     // Hospital Link carry the same tangled overhead wiring (catalogue:
     // poles on every main road).
     const mid = pts[Math.floor(pts.length / 2)];
-    const inBand = inBazaar(mid[0], mid[1], bazaarCentre) || inBusPark(mid[0], mid[1], busParkCentre) || inHospital(mid[0], mid[1], hospitalCentre) || inTemple(mid[0], mid[1], templeCentre) || inCampus(mid[0], mid[1], campusCentre);
+    // MAH-002: the lanes band wraps around the MAH-001 disc, so a road
+    // whose midpoint sits in the lanes but which crosses the disc would
+    // otherwise change pole spacing inside the disc too. Those roads
+    // keep their pre-MAH-002 treatment whole (the disc stays untouched;
+    // their lanes portions keep standard spacing).
+    const lanesBand = inMarketLanes(mid[0], mid[1], marketLanesZone, bazaarCentre)
+      && !(bazaarCentre && roadCrossesDisc(pts, bazaarCentre));
+    const inBand = inBazaar(mid[0], mid[1], bazaarCentre) || lanesBand || inBusPark(mid[0], mid[1], busParkCentre) || inHospital(mid[0], mid[1], hospitalCentre) || inTemple(mid[0], mid[1], templeCentre) || inCampus(mid[0], mid[1], campusCentre);
     const spacing = inBand ? BAZAAR_POLE_SPACING : POLE_SPACING;
     let prev: PoleSpot | null = null;
     sampleAlong(pts, spacing, (x, z, dx, dz, _i, d) => {

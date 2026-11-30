@@ -4,6 +4,7 @@ import { pointInRing, type LocalProjection } from '../geo/projection';
 import { createCharacterBody, charactersReady, type CharacterBody, type CharacterModel } from './humanModel';
 import { centralParkColliders } from './park';
 import { BAZAAR_RADIUS, bazaarCentre } from './bazaar';
+import { inMarketLanes, marketLanesZone } from './marketLanes';
 
 /**
  * Ambient people: locals who live in the scene — walking
@@ -155,13 +156,30 @@ export class PeopleManager {
       }
       return false;
     };
+    // MAH-002: routes through the planned market lanes (outside the
+    // disc) rank second — bazaar routes keep absolute priority, so the
+    // MAH-001 cast routes are unchanged whenever four bazaar routes
+    // exist; lanes routes only fill slots the bazaar cannot.
+    const lanes = marketLanesZone(data, proj, bz);
+    const touchesLanes = (route: XZ[]): boolean => {
+      if (!lanes) return false;
+      for (let i = 0; i < route.length; i++) {
+        if (inMarketLanes(route[i][0], route[i][1], lanes, bz)) return true;
+        if (i > 0) {
+          const mx = (route[i - 1][0] + route[i][0]) / 2, mz = (route[i - 1][1] + route[i][1]) / 2;
+          if (inMarketLanes(mx, mz, lanes, bz)) return true;
+        }
+      }
+      return false;
+    };
+    const routeScore = (route: XZ[]) => (touchesBazaar(route) ? 2 : touchesLanes(route) ? 1 : 0);
     const streetRoutes = data.roads
       .filter((r) => r.cls !== 'path')
       .map((r) => routeOf(r.line))
       .filter((r) => lengthOf(r) >= 120)
       .filter((r) => parkRing ? r.every((pt) => !pointInRing(pt[0], pt[1], parkRing)) : true)
       .filter((r) => Math.hypot(r[Math.floor(r.length / 2)][0] - centre[0], r[Math.floor(r.length / 2)][1] - centre[1]) < 320)
-      .sort((r1, r2) => Number(touchesBazaar(r2)) - Number(touchesBazaar(r1)))
+      .sort((r1, r2) => routeScore(r2) - routeScore(r1))
       .slice(0, 4);
 
     let seed = 7;
