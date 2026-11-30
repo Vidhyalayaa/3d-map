@@ -151,6 +151,7 @@ export function generateDemoCity(bbox: BBox, seed = 7): CityData {
       { id: 'demo/school/1', pos: ll(W * 0.1, D * 0.3), name: 'Demo Primary School', kind: 'school' },
       { id: 'demo/school/2', pos: ll(W * 0.4, -D * 0.35), name: 'Demo College', kind: 'college' },
       { id: 'demo/bus/0', pos: ll(W * 0.05, 28), name: 'Demo Bus Park', kind: 'bus_station' },
+      { id: 'demo/hospital/0', pos: ll(-W * 0.32, D * 0.05), name: 'Demo Provincial Hospital', kind: 'hospital' },
       { id: 'demo/market/0', pos: ll(-W * 0.15, -25), name: 'Demo Vegetable Market', kind: 'marketplace' },
     ],
     source: 'Demo (offline)',

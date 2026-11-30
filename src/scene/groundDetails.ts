@@ -3,9 +3,14 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { hashString, pick, rng } from '../data/rand';
 import type { CityData } from '../data/types';
 import { pointInRing, type LocalProjection } from '../geo/projection';
+import { inBazaar } from './bazaar';
+import { BUS_PARK_RADIUS, inBusPark } from './busPark';
+import { CAMPUS_RADIUS, inCampus } from './campus';
+import { HOSPITAL_RADIUS, inHospital } from './hospital';
+import { TEMPLE_RADIUS, inTemple } from './temple';
 import type { XZ } from './geometry';
 import type { SpatialGrid } from './spatial';
-import { patchCrownSway } from './visualPatches';
+import { patchCrownSway, patchParkStone } from './visualPatches';
 
 /** Varied shrub greens, close to the tree crown palette but a touch deeper. */
 const BUSH_COLORS = ['#3f8a35', '#4f9d3a', '#5cae45', '#35702e', '#69b84d', '#2f6b2f'] as const;
@@ -20,6 +25,8 @@ const ROCK_COLORS = ['#9a968e', '#8a867e', '#a8a49a', '#7d7a72'] as const;
 const PUMP_COLORS = ['#4a5a52', '#5a6a62', '#3f4a44', '#6a7a72'] as const;
 /** Painted metal gate colours seen in Mahendranagar: blue, red, maroon, green, dark grey. */
 const GATE_COLORS = ['#1e5aa8', '#b03a30', '#6e2434', '#2f6e46', '#3f444b', '#27548a'] as const;
+/** Dry fallen-leaf browns for litter discs under mature trees. */
+const LITTER_COLORS = ['#8a6b3f', '#7a5c33', '#96754a', '#6e5636'] as const;
 
 const MAX_BUSHES = 1200;
 const MAX_WALLS = 2500;
@@ -39,6 +46,24 @@ function gateGeometry(): THREE.BufferGeometry {
     new THREE.BoxGeometry(1, 0.07, 0.07).translate(0, 1.22, 0),
     new THREE.BoxGeometry(0.09, 1.3, 0.09).translate(-0.55, 0.65, 0),
     new THREE.BoxGeometry(0.09, 1.3, 0.09).translate(0.55, 0.65, 0),
+  ])!;
+}
+
+/**
+ * Bazaar gate: the standard panel and posts, plus concrete pillar caps on
+ * both posts, a mid rail and a handle bar — the finished gate hardware
+ * seen at street level in the gallis.
+ */
+function bazaarGateGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    new THREE.BoxGeometry(1, 1.15, 0.05).translate(0, 0.62, 0),
+    new THREE.BoxGeometry(1, 0.07, 0.07).translate(0, 1.22, 0),
+    new THREE.BoxGeometry(1, 0.06, 0.06).translate(0, 0.62, 0.02),
+    new THREE.BoxGeometry(0.09, 1.3, 0.09).translate(-0.55, 0.65, 0),
+    new THREE.BoxGeometry(0.09, 1.3, 0.09).translate(0.55, 0.65, 0),
+    new THREE.BoxGeometry(0.17, 0.09, 0.17).translate(-0.55, 1.34, 0),
+    new THREE.BoxGeometry(0.17, 0.09, 0.17).translate(0.55, 1.34, 0),
+    new THREE.BoxGeometry(0.04, 0.3, 0.04).translate(0.42, 0.75, 0.06),
   ])!;
 }
 
@@ -68,6 +93,28 @@ export interface GroundDetailInput {
   free: (x: number, z: number, margin?: number) => boolean;
   /** True when the point falls on a carriageway. */
   onRoad: (x: number, z: number) => boolean;
+  /** Bazaar-core centre (see bazaar.ts): gates inside the band get pillar
+   *  caps, a mid rail and a handle. Null disables the band treatment. */
+  bazaarCentre?: XZ | null;
+  /** Bus-park centre (see busPark.ts): gates/walls inside the band get the
+   *  same finished hardware, gravel stones scatter on the apron, and leaf
+   *  litter gathers under the band's mature trees. Null disables it. */
+  busParkCentre?: XZ | null;
+  /** Hospital centre (see hospital.ts): gates/walls inside the band get the
+   *  same finished hardware, fine gravel stones scatter on the dirt
+   *  courtyard, and leaf litter gathers under the band's mature grove
+   *  trees. Null disables it. */
+  hospitalCentre?: XZ | null;
+  /** Temple centre (see temple.ts): gates/walls inside the band get the
+   *  same finished hardware, fine stones scatter on the packed-earth
+   *  courtyard surround, and leaf litter gathers under the band's
+   *  mature peepal trees. Null disables it. */
+  templeCentre?: XZ | null;
+  /** Campus centre (see campus.ts): gates/walls inside the band get the
+   *  same finished hardware, fine stones scatter on the maidan surround,
+   *  and leaf litter gathers under the band's mature shade trees. Null
+   *  disables it. */
+  campusCentre?: XZ | null;
 }
 
 /**
@@ -77,7 +124,9 @@ export interface GroundDetailInput {
  * Visual only — no colliders are registered.
  */
 export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
-  const { data, proj, footprints, width, depth, parkRings, grassRings, treeSpots, free, onRoad } = input;
+  const { data, proj, footprints, width, depth, parkRings, grassRings, treeSpots, free, onRoad, bazaarCentre = null, busParkCentre = null, hospitalCentre = null, templeCentre = null, campusCentre = null } = input;
+  /** Inside any detailed band (bazaar core, bus park, hospital area, temple area or campus area). */
+  const inBand = (x: number, z: number) => inBazaar(x, z, bazaarCentre) || inBusPark(x, z, busParkCentre) || inHospital(x, z, hospitalCentre) || inTemple(x, z, templeCentre) || inCampus(x, z, campusCentre);
   const group = new THREE.Group();
   group.name = 'groundDetails';
 
@@ -85,6 +134,10 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
   const bushColors: THREE.Color[] = [];
   const walls: THREE.Matrix4[] = [];
   const wallColors: THREE.Color[] = [];
+  const bazaarWalls: THREE.Matrix4[] = [];
+  const bazaarWallColors: THREE.Color[] = [];
+  const litter: THREE.Matrix4[] = [];
+  const litterColors: THREE.Color[] = [];
   const patches: THREE.Matrix4[] = [];
   const patchColors: THREE.Color[] = [];
   const flowers: THREE.Matrix4[] = [];
@@ -95,6 +148,8 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
   const pumpColors: THREE.Color[] = [];
   const gates: THREE.Matrix4[] = [];
   const gateColors: THREE.Color[] = [];
+  const bazaarGates: THREE.Matrix4[] = [];
+  const bazaarGateColors: THREE.Color[] = [];
 
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
@@ -182,7 +237,7 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
   //     building are dropped, so walls stay conservative in dense blocks. ---
   {
     for (const b of data.buildings) {
-      if (walls.length >= MAX_WALLS) break;
+      if (walls.length + bazaarWalls.length >= MAX_WALLS) break;
       if (b.isPart || b.height > 15 || b.minHeight > 0.5) continue;
       const h = hashString(b.id);
       const r = rng(h ^ 0x77c3d9);
@@ -216,12 +271,24 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
       const color = new THREE.Color(pick(r, WALL_COLORS));
       const seg = (ax: number, az: number, bx: number, bz: number) => {
         const len = Math.hypot(bx - ax, bz - az);
-        if (len < 0.8 || walls.length >= MAX_WALLS) return;
+        if (len < 0.8 || walls.length + bazaarWalls.length >= MAX_WALLS) return;
         const mx = (ax + bx) / 2, mz = (az + bz) / 2;
         if (pointInRing(mx, mz, ring) || footprints.contains(mx, mz, 0) || onRoad(mx, mz)) return;
         if (Math.abs(mx) > width / 2 - 1 || Math.abs(mz) > depth / 2 - 1) return;
-        place(walls, mx, 0, mz, Math.atan2(-(bz - az) / len, (bx - ax) / len), len, wallH, 0.15);
-        wallColors.push(color);
+        const yaw = Math.atan2(-(bz - az) / len, (bx - ax) / len);
+        if (inBand(mx, mz)) {
+          // Band walls (bazaar gallis, bus-park lodges, hospital plots): weathered plaster
+          // (stone patch) + a concrete coping cap along the top, as on real
+          // compound walls. The cap rides in the same instanced mesh (same
+          // unit box, cap colour).
+          place(bazaarWalls, mx, 0, mz, yaw, len, wallH, 0.15);
+          bazaarWallColors.push(color);
+          place(bazaarWalls, mx, wallH, mz, yaw, len, 0.08, 0.24);
+          bazaarWallColors.push(new THREE.Color('#c9c0ac'));
+        } else {
+          place(walls, mx, 0, mz, yaw, len, wallH, 0.15);
+          wallColors.push(color);
+        }
       };
       for (let i = 0; i < outer.length; i++) {
         const a = outer[i], c = outer[(i + 1) % outer.length];
@@ -234,12 +301,18 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
           seg(c[0] - ux * half, c[1] - uz * half, c[0], c[1]);
           // Painted metal gate panel closing the gap (blue/red/maroon gates are
           // everywhere in Mahendranagar). Only when the gap midpoint is clear.
-          if (gates.length < MAX_GATES) {
+          // Inside a detailed band the gate gets pillar caps + handle hardware.
+          if (gates.length + bazaarGates.length < MAX_GATES) {
             const gmx = (a[0] + c[0]) / 2, gmz = (a[1] + c[1]) / 2;
             if (!pointInRing(gmx, gmz, ring) && !footprints.contains(gmx, gmz, 0) && !onRoad(gmx, gmz)
               && Math.abs(gmx) <= width / 2 - 1 && Math.abs(gmz) <= depth / 2 - 1) {
-              place(gates, gmx, 0, gmz, Math.atan2(-uz, ux), 1.4, 1, 1);
-              gateColors.push(new THREE.Color(pick(r, GATE_COLORS)));
+              if (inBand(gmx, gmz)) {
+                place(bazaarGates, gmx, 0, gmz, Math.atan2(-uz, ux), 1.4, 1, 1);
+                bazaarGateColors.push(new THREE.Color(pick(r, GATE_COLORS)));
+              } else {
+                place(gates, gmx, 0, gmz, Math.atan2(-uz, ux), 1.4, 1, 1);
+                gateColors.push(new THREE.Color(pick(r, GATE_COLORS)));
+              }
             }
           }
         } else {
@@ -306,6 +379,111 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
     }
   }
 
+  // --- Apron gravel at the bus park: loose stones scattered over the
+  //     dirt/gravel apron inside the band (catalogue: gravel apron, bare
+  //     earth lot). Anchored to the band disc; kept off roads and
+  //     footprints, and inside the shared rocks cap. ---
+  if (busParkCentre) {
+    const r = rng(0x51ab9);
+    const MAX_APRON_STONES = 70;
+    let placed = 0;
+    // Own allowance on top of the shared rocks cap: the sparse-stone and
+    // riverbank passes above can already fill MAX_ROCKS in river cities,
+    // and the apron gravel must still appear at the terminus.
+    for (let i = 0; i < MAX_APRON_STONES * 8 && placed < MAX_APRON_STONES; i++) {
+      const a = r() * Math.PI * 2;
+      const d = Math.sqrt(r()) * (BUS_PARK_RADIUS - 8);
+      const x = busParkCentre[0] + Math.cos(a) * d;
+      const z = busParkCentre[1] + Math.sin(a) * d;
+      if (Math.abs(x) > width / 2 - 2 || Math.abs(z) > depth / 2 - 2) continue;
+      if (!free(x, z, 0.5) || onRoad(x, z)) continue;
+      const s = 0.5 + r() * 1.0;
+      place(rocks, x, 0.12 * s, z, r() * Math.PI * 2, s, s * 0.55, s * (0.7 + r() * 0.5));
+      rockColors.push(new THREE.Color(pick(r, ROCK_COLORS)));
+      placed++;
+    }
+  }
+
+  // --- Courtyard gravel at the hospital: fine stones scattered over the
+  //     dirt courtyard inside the band (catalogue: dirt courtyard between
+  //     the blocks). Anchored to the band disc; kept off roads and
+  //     footprints, with its own allowance like the bus-park apron. ---
+  if (hospitalCentre) {
+    const r = rng(0x48a11);
+    const MAX_COURTYARD_STONES = 60;
+    let placed = 0;
+    for (let i = 0; i < MAX_COURTYARD_STONES * 8 && placed < MAX_COURTYARD_STONES; i++) {
+      const a = r() * Math.PI * 2;
+      const d = Math.sqrt(r()) * (HOSPITAL_RADIUS - 10);
+      const x = hospitalCentre[0] + Math.cos(a) * d;
+      const z = hospitalCentre[1] + Math.sin(a) * d;
+      if (Math.abs(x) > width / 2 - 2 || Math.abs(z) > depth / 2 - 2) continue;
+      if (!free(x, z, 0.5) || onRoad(x, z)) continue;
+      const s = 0.4 + r() * 0.8;
+      place(rocks, x, 0.12 * s, z, r() * Math.PI * 2, s, s * 0.55, s * (0.7 + r() * 0.5));
+      rockColors.push(new THREE.Color(pick(r, ROCK_COLORS)));
+      placed++;
+    }
+  }
+
+  // --- Courtyard stones at the temple: fine stones scattered over the
+  //     packed-earth surround inside the band (catalogue: checkered
+  //     courtyard with a peepal tree). Anchored to the band disc; kept
+  //     off roads and footprints, with its own allowance like the
+  //     hospital courtyard. ---
+  if (templeCentre) {
+    const r = rng(0x7e391);
+    const MAX_TEMPLE_STONES = 50;
+    let placed = 0;
+    for (let i = 0; i < MAX_TEMPLE_STONES * 8 && placed < MAX_TEMPLE_STONES; i++) {
+      const a = r() * Math.PI * 2;
+      const d = Math.sqrt(r()) * (TEMPLE_RADIUS - 10);
+      const x = templeCentre[0] + Math.cos(a) * d;
+      const z = templeCentre[1] + Math.sin(a) * d;
+      if (Math.abs(x) > width / 2 - 2 || Math.abs(z) > depth / 2 - 2) continue;
+      if (!free(x, z, 0.5) || onRoad(x, z)) continue;
+      const s = 0.4 + r() * 0.8;
+      place(rocks, x, 0.12 * s, z, r() * Math.PI * 2, s, s * 0.55, s * (0.7 + r() * 0.5));
+      rockColors.push(new THREE.Color(pick(r, ROCK_COLORS)));
+      placed++;
+    }
+  }
+
+  // --- Maidan stones at the campus: fine stones scattered over the
+  //     dirt surround inside the band (catalogue: huge grass maidan
+  //     with dirt cricket pitch). Anchored to the band disc; kept off
+  //     roads and footprints, with its own allowance like the temple
+  //     courtyard. ---
+  if (campusCentre) {
+    const r = rng(0x3c1a7);
+    const MAX_CAMPUS_STONES = 50;
+    let placed = 0;
+    for (let i = 0; i < MAX_CAMPUS_STONES * 8 && placed < MAX_CAMPUS_STONES; i++) {
+      const a = r() * Math.PI * 2;
+      const d = Math.sqrt(r()) * (CAMPUS_RADIUS - 12);
+      const x = campusCentre[0] + Math.cos(a) * d;
+      const z = campusCentre[1] + Math.sin(a) * d;
+      if (Math.abs(x) > width / 2 - 2 || Math.abs(z) > depth / 2 - 2) continue;
+      if (!free(x, z, 0.5) || onRoad(x, z)) continue;
+      const s = 0.4 + r() * 0.8;
+      place(rocks, x, 0.12 * s, z, r() * Math.PI * 2, s, s * 0.55, s * (0.7 + r() * 0.5));
+      rockColors.push(new THREE.Color(pick(r, ROCK_COLORS)));
+      placed++;
+    }
+  }
+
+  // --- Fallen-leaf litter under mature band trees: a flat brown disc at
+  //     each real tree position in a detailed band (anchored, never scattered). ---
+  if (bazaarCentre || busParkCentre || hospitalCentre || templeCentre || campusCentre) {
+    const r = rng(0x11fe7);
+    for (const [x, z, s] of treeSpots) {
+      if (litter.length >= 200) break;
+      if (s < 1.0 || !inBand(x, z)) continue;
+      place(litter, x, 0.02, z, r() * Math.PI * 2, s * 1.7, 1, s * 1.7);
+      litterColors.push(new THREE.Color(pick(r, LITTER_COLORS)));
+    }
+  }
+
   const add = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[], colors?: THREE.Color[], renderOrder?: number) => {
     if (!list.length) return;
     const inst = new THREE.InstancedMesh(geo, mat, list.length);
@@ -327,6 +505,11 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
   add('detail-bushes', bush, bushMat, bushes, bushColors);
   const wallBox = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
   add('detail-walls', wallBox, new THREE.MeshLambertMaterial(), walls, wallColors);
+  // Bazaar walls share the park stone weathering (plaster grain, base grime).
+  const bazaarWallMat = new THREE.MeshLambertMaterial();
+  patchParkStone(bazaarWallMat);
+  add('detail-walls-bazaar', wallBox, bazaarWallMat, bazaarWalls, bazaarWallColors);
+  add('detail-leaf-litter', new THREE.CircleGeometry(1, 10).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ depthWrite: false }), litter, litterColors, -8);
   // Patches sit just above the green areas (renderOrder -9), depthWrite off like the greens.
   const patchBox = new THREE.BoxGeometry(1, 1, 1);
   add('detail-grass-patches', patchBox, new THREE.MeshLambertMaterial({ depthWrite: false }), patches, patchColors, -8);
@@ -336,6 +519,7 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
   add('detail-rocks', rock, new THREE.MeshLambertMaterial({ flatShading: true }), rocks, rockColors);
   add('detail-hand-pumps', pumpGeometry(), new THREE.MeshLambertMaterial(), pumps, pumpColors);
   add('detail-gates', gateGeometry(), new THREE.MeshLambertMaterial(), gates, gateColors);
+  add('detail-gates-bazaar', bazaarGateGeometry(), new THREE.MeshLambertMaterial(), bazaarGates, bazaarGateColors);
 
   return group;
 }

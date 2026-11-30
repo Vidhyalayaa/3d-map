@@ -1,11 +1,21 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { hashString, rng } from '../data/rand';
-import { MeshBuilder, sampleAlong } from './geometry';
+import { inBazaar } from './bazaar';
+import { inBusPark } from './busPark';
+import { inCampus } from './campus';
+import { inHospital } from './hospital';
+import { inTemple } from './temple';
+import { MeshBuilder, sampleAlong, type XZ } from './geometry';
 import type { RoadPath } from './roads';
 
 const MAX_POLES = 900;
 const POLE_SPACING = 35;
+/** Bazaar core: poles closer together, plus a low telecom wire — the tangled
+ *  overhead wiring that dominates the gallis at ground level (catalogue). */
+const BAZAAR_POLE_SPACING = 24;
+const TELECOM_Y = 6.9;
+const TELECOM_SAG = 0.7;
 const POLE_H = 9;
 /** Wire attach heights at the two crossarms. */
 const WIRE_Y = [8.55, 7.85] as const;
@@ -20,6 +30,27 @@ function poleGeometry(): THREE.BufferGeometry {
     new THREE.BoxGeometry(1.7, 0.12, 0.12).translate(0, 8.6, 0),
     new THREE.BoxGeometry(1.3, 0.1, 0.1).translate(0, 7.9, 0),
   ])!;
+}
+
+/**
+ * Bazaar pole head: the standard pole plus insulator bumps on both crossarms
+ * (where the wires actually attach) and a short telecom bracket lower down —
+ * the cluttered pole tops of the gallis, readable at street level.
+ */
+function bazaarPoleGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    new THREE.CylinderGeometry(0.13, 0.19, POLE_H, 5, 1, true).translate(0, POLE_H / 2, 0),
+    // Concrete foundation block at the foot.
+    new THREE.BoxGeometry(0.55, 0.3, 0.55).translate(0, 0.15, 0),
+    new THREE.BoxGeometry(1.7, 0.12, 0.12).translate(0, 8.6, 0),
+    new THREE.BoxGeometry(1.3, 0.1, 0.1).translate(0, 7.9, 0),
+    new THREE.BoxGeometry(0.9, 0.08, 0.08).translate(0, 6.95, 0),
+  ];
+  for (const x of [-ARM_HALF, ARM_HALF]) {
+    parts.push(new THREE.BoxGeometry(0.09, 0.16, 0.09).translate(x, 8.72, 0));
+    parts.push(new THREE.BoxGeometry(0.09, 0.14, 0.09).translate(x * 0.8, 8.01, 0));
+  }
+  return mergeGeometries(parts)!;
 }
 
 /** Pole transformer: grey cylindrical can, base at y=0. */
@@ -44,11 +75,32 @@ interface PoleSpot {
  * instanced or merged ('detail-' names, so the distance toggling in CityScene applies),
  * deterministic per road id, and hard-capped. Visual only — no colliders.
  */
-export function buildPowerDetails(paths: RoadPath[]): THREE.Group {
+export function buildPowerDetails(paths: RoadPath[], bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'powerDetails';
   const poles: THREE.Matrix4[] = [];
+  const bazaarPoles: THREE.Matrix4[] = [];
   const transformers: THREE.Matrix4[] = [];
+  const poleTotal = () => poles.length + bazaarPoles.length;
+
+  // Junction vertices (graph degree ≥ 3, same counting as streetDetails):
+  // in the bazaar band, poles near a chowk carry the transformer cans.
+  const nodeDegree = new Map<string, number>();
+  const nodeKey = (p: [number, number]) => `${Math.round(p[0])},${Math.round(p[1])}`;
+  for (const { pts } of paths) {
+    if (pts.length < 2) continue;
+    pts.forEach((p, i) => {
+      const ends = i === 0 || i === pts.length - 1 ? 1 : 2;
+      nodeDegree.set(nodeKey(p), (nodeDegree.get(nodeKey(p)) ?? 0) + ends);
+    });
+  }
+  const junctions: [number, number][] = [];
+  for (const [k, deg] of nodeDegree) {
+    if (deg < 3) continue;
+    const [x, z] = k.split(',').map(Number);
+    junctions.push([x, z]);
+  }
+  const nearJunction = (x: number, z: number) => junctions.some(([jx, jz]) => Math.hypot(jx - x, jz - z) < 10);
   const wires = new MeshBuilder().setColor('#26282c');
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
@@ -56,11 +108,11 @@ export function buildPowerDetails(paths: RoadPath[]): THREE.Group {
     list.push(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q.setFromAxisAngle(up, yaw), new THREE.Vector3(1, 1, 1)));
 
   // One sagging wire span between two attach points (thin vertical ribbon, 3 segments).
-  const span = (ax: number, az: number, bx: number, bz: number, y: number) => {
+  const span = (ax: number, az: number, bx: number, bz: number, y: number, sag = SAG) => {
     const pts: { x: number; y: number; z: number }[] = [];
     for (let i = 0; i <= 3; i++) {
       const t = i / 3;
-      pts.push({ x: ax + (bx - ax) * t, y: y - SAG * 4 * t * (1 - t), z: az + (bz - az) * t });
+      pts.push({ x: ax + (bx - ax) * t, y: y - sag * 4 * t * (1 - t), z: az + (bz - az) * t });
     }
     for (let i = 0; i < 3; i++) {
       const a = pts[i], b = pts[i + 1];
@@ -74,20 +126,30 @@ export function buildPowerDetails(paths: RoadPath[]): THREE.Group {
   };
 
   for (const { road, pts, heights, length } of paths) {
-    if (poles.length >= MAX_POLES) break;
+    if (poleTotal() >= MAX_POLES) break;
     if (road.tunnel || heights.some((y) => y > 0.8)) continue;
     if (road.cls === 'path' || road.cls === 'service' || road.cls === 'motorway') continue;
     const r = rng(hashString(road.id) ^ 0x5eed90);
     const side = r() < 0.5 ? 1 : -1;
     const off = side * (road.width / 2 + 0.9);
+    // Bazaar-, bus-park-, hospital-, temple- and campus-band roads
+    // (midpoint inside a band) get the dense treatment: closer poles
+    // with detailed heads, an extra low telecom wire, and transformers
+    // anchored to junction poles. The bus park's NH01 frontage and
+    // Hospital Link carry the same tangled overhead wiring (catalogue:
+    // poles on every main road).
+    const mid = pts[Math.floor(pts.length / 2)];
+    const inBand = inBazaar(mid[0], mid[1], bazaarCentre) || inBusPark(mid[0], mid[1], busParkCentre) || inHospital(mid[0], mid[1], hospitalCentre) || inTemple(mid[0], mid[1], templeCentre) || inCampus(mid[0], mid[1], campusCentre);
+    const spacing = inBand ? BAZAAR_POLE_SPACING : POLE_SPACING;
     let prev: PoleSpot | null = null;
-    sampleAlong(pts, POLE_SPACING, (x, z, dx, dz, _i, d) => {
-      if (poles.length >= MAX_POLES || d <= 5 || d >= length - 5) return;
+    sampleAlong(pts, spacing, (x, z, dx, dz, _i, d) => {
+      if (poleTotal() >= MAX_POLES || d <= 5 || d >= length - 5) return;
       const px = x - dz * off, pz = z + dx * off;
       // Crossarm (local x) ends up perpendicular to the road with this yaw.
-      place(poles, px, 0, pz, Math.atan2(dx, dz));
-      if (r() < 0.12) {
-        // Transformer can mounted on the road-facing side of the pole, ~1 in 8 poles.
+      place(inBand ? bazaarPoles : poles, px, 0, pz, Math.atan2(dx, dz));
+      const wantsTransformer = inBand ? nearJunction(px, pz) || r() < 0.2 : r() < 0.12;
+      if (wantsTransformer) {
+        // Transformer can mounted on the road-facing side of the pole.
         place(transformers, px + dz * side * 0.35, 6.3, pz - dx * side * 0.35, Math.atan2(dx, dz));
       }
       if (prev) {
@@ -95,6 +157,10 @@ export function buildPowerDetails(paths: RoadPath[]): THREE.Group {
           span(prev.x - prev.dz * end, prev.z + prev.dx * end, px - dz * end, pz + dx * end, WIRE_Y[0]);
         }
         span(prev.x, prev.z, px, pz, WIRE_Y[1]);
+        if (inBand) {
+          // Low telecom cable with a deeper sag — the tangled layer.
+          span(prev.x, prev.z, px, pz, TELECOM_Y, TELECOM_SAG);
+        }
       }
       prev = { x: px, z: pz, dx, dz };
     });
@@ -110,6 +176,7 @@ export function buildPowerDetails(paths: RoadPath[]): THREE.Group {
     group.add(inst);
   };
   add('detail-power-poles', poleGeometry(), new THREE.MeshLambertMaterial({ color: '#a9a49a' }), poles);
+  add('detail-power-poles-bazaar', bazaarPoleGeometry(), new THREE.MeshLambertMaterial({ color: '#a9a49a' }), bazaarPoles);
   add('detail-transformers', transformerGeometry(), new THREE.MeshLambertMaterial({ color: '#7d848c' }), transformers);
   if (!wires.empty) {
     const m = new THREE.Mesh(wires.build(), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));

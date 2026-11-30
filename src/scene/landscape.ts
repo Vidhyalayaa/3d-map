@@ -10,6 +10,11 @@ import { minAreaRect } from './roofs';
 import type { RoadPath } from './roads';
 import type { SpatialGrid } from './spatial';
 import { patchCrownSway, patchGroundTone, patchWaterGlint } from './visualPatches';
+import { bazaarCentre, BAZAAR_RADIUS } from './bazaar';
+import { busParkCentre, BUS_PARK_RADIUS } from './busPark';
+import { campusCentre, CAMPUS_RADIUS } from './campus';
+import { hospitalCentre, HOSPITAL_RADIUS } from './hospital';
+import { templeCentre, TEMPLE_RADIUS } from './temple';
 import { centralParkRing } from './park';
 
 const AREA_COLORS: Record<AreaFeature['kind'], string> = {
@@ -42,11 +47,29 @@ export function buildLandscape(
   const group = new THREE.Group();
   group.name = 'landscape';
   const { width, depth } = bboxSizeMeters(data.bbox);
+  // Bazaar core band (see bazaar.ts): ground micro-detail shaders, mature
+  // street trees and detailed gates are gated to it. Null without an anchor.
+  const bazaar = bazaarCentre(data, proj);
+  // Bus park band (see busPark.ts): the gravel-apron ground shader, mature
+  // shade trees and detailed gates are gated to it. Null without a POI.
+  const busPark = busParkCentre(data, proj);
+  // Hospital band (see hospital.ts): the swept-courtyard ground shader,
+  // mature grove trees and detailed gates are gated to it. Null without
+  // a hospital anchor.
+  const hospital = hospitalCentre(data, proj);
+  // Temple band (see temple.ts): the packed-earth courtyard ground
+  // shader, mature peepal shade trees and detailed gates are gated to
+  // it. Null without a temple anchor.
+  const temple = templeCentre(data, proj);
+  // Campus band (see campus.ts): the played-on maidan ground shader,
+  // mature shade trees and detailed gates are gated to it. Null
+  // without a campus anchor.
+  const campus = campusCentre(data, proj);
 
   // Ground slab with a little thickness so the model reads as a "tiny" diorama.
   // The top face gets world-space tonal variation so bare earth is never one flat colour.
   const slabTop = new THREE.MeshLambertMaterial({ color: GROUND_COLOR, depthWrite: false });
-  patchGroundTone(slabTop);
+  patchGroundTone(slabTop, bazaar, busPark, hospital, temple, campus);
   const slab = new THREE.Mesh(
     new THREE.BoxGeometry(width, 6, depth).translate(0, -3.01, 0),
     [
@@ -127,7 +150,7 @@ export function buildLandscape(
   const greenGeo = merge(greens);
   if (greenGeo) {
     const greenMat = new THREE.MeshLambertMaterial({ vertexColors: true, depthWrite: false });
-    patchGroundTone(greenMat);
+    patchGroundTone(greenMat, bazaar, busPark, hospital, temple, campus);
     const m = new THREE.Mesh(greenGeo, greenMat);
     m.renderOrder = -9;
     m.receiveShadow = true;
@@ -149,6 +172,9 @@ export function buildLandscape(
   // Central Park's own ring (snapshot only): street trees in its ~120 m
   // surroundings band get the same mature treatment as the park trees.
   const centralRing = centralParkRing(data, proj);
+  // (Bazaar band centre computed at the top of this function: the few real
+  // trees among the gallis are mature shade specimens, tapering to street
+  // scale at the band edge — see the tree loop below.)
 
   // Trees: OSM trees + rows along roads + scatter in parks.
   const r = rng(1234);
@@ -176,6 +202,7 @@ export function buildLandscape(
         inPark = true;
         break;
       }
+      let boosted = inPark;
       if (!inPark && centralRing) {
         // Real OSM street trees around Central Park: the mature specimens
         // continue along the bordering streets, tapering back to normal
@@ -184,6 +211,62 @@ export function buildLandscape(
         if (d < 120) {
           const parkK = 1.05 + (k - 0.8) * 1.1;
           k += (parkK - k) * (1 - d / 120);
+          boosted = true;
+        }
+      }
+      if (!boosted && bazaar) {
+        const d = Math.hypot(x - bazaar[0], z - bazaar[1]);
+        if (d < BAZAAR_RADIUS) {
+          const parkK = 1.05 + (k - 0.8) * 1.1;
+          k += (parkK - k) * (1 - d / BAZAAR_RADIUS);
+          boosted = true;
+        }
+      }
+      if (!boosted && busPark) {
+        // Real OSM trees at the bus park (shade trees at the apron edge and
+        // along the frontage): mature specimens like the bazaar's, tapering
+        // to street scale at the band edge. No trees are invented — the
+        // apron itself stays bare, as in the catalogue.
+        const d = Math.hypot(x - busPark[0], z - busPark[1]);
+        if (d < BUS_PARK_RADIUS) {
+          const parkK = 1.05 + (k - 0.8) * 1.1;
+          k += (parkK - k) * (1 - d / BUS_PARK_RADIUS);
+          boosted = true;
+        }
+      }
+      if (!boosted && hospital) {
+        // Real OSM trees at the hospital (the catalogue lists a grove at
+        // the hospital, with roadside shade trees along Hospital Link):
+        // mature specimens like the bazaar's, tapering to street scale at
+        // the band edge. No trees are invented — the courtyard stays open.
+        const d = Math.hypot(x - hospital[0], z - hospital[1]);
+        if (d < HOSPITAL_RADIUS) {
+          const parkK = 1.05 + (k - 0.8) * 1.1;
+          k += (parkK - k) * (1 - d / HOSPITAL_RADIUS);
+          boosted = true;
+        }
+      }
+      if (!boosted && temple) {
+        // Real OSM trees at the temple (the catalogue lists a peepal at
+        // the Siddhanath temple): mature specimens like the bazaar's,
+        // tapering to street scale at the band edge. No trees are
+        // invented — the checkered courtyard stays open.
+        const d = Math.hypot(x - temple[0], z - temple[1]);
+        if (d < TEMPLE_RADIUS) {
+          const parkK = 1.05 + (k - 0.8) * 1.1;
+          k += (parkK - k) * (1 - d / TEMPLE_RADIUS);
+          boosted = true;
+        }
+      }
+      if (!boosted && campus) {
+        // Real OSM trees at the campus (the catalogue lists tall
+        // eucalyptus-like trees on the campus): mature specimens like
+        // the bazaar's, tapering to street scale at the band edge. No
+        // trees are invented — the maidan itself stays open.
+        const d = Math.hypot(x - campus[0], z - campus[1]);
+        if (d < CAMPUS_RADIUS) {
+          const parkK = 1.05 + (k - 0.8) * 1.1;
+          k += (parkK - k) * (1 - d / CAMPUS_RADIUS);
         }
       }
       spots.push([x, z, k, slim]);
@@ -215,7 +298,7 @@ export function buildLandscape(
       if (pointInRing(x, z, ring) && free(x, z) && !onRoad(x, z)) spots.push([x, z, 0.8 + r() * 0.7]);
     }
   }
-  const trees = buildTrees(spots, r);
+  const trees = buildTrees(spots, r, bazaar, busPark, hospital, temple, campus);
   if (trees) group.add(trees);
 
   // Chautari resting platforms around real OSM trees near roads: a low circular
@@ -258,7 +341,7 @@ export function buildLandscape(
   }
 
   // Phase 3 ground detailing: shrubs, compound walls, grass patches, flowers, stones.
-  group.add(buildGroundDetails({ data, proj, footprints, width, depth, parkRings, grassRings, treeSpots: spots, free, onRoad }));
+  group.add(buildGroundDetails({ data, proj, footprints, width, depth, parkRings, grassRings, treeSpots: spots, free, onRoad, bazaarCentre: bazaar, busParkCentre: busPark, hospitalCentre: hospital, templeCentre: temple, campusCentre: campus }));
 
   // Phase 4 landmark surroundings: flag poles, garden beds, boundary pillars, prayer flags.
   group.add(buildLandmarkDetails({ data, proj, footprints, width, depth, free, onRoad }));
@@ -341,7 +424,7 @@ function roadMask(roads: RoadPath[]): (x: number, z: number) => boolean {
   return (x, z) => set.has(`${Math.round(x / cell)},${Math.round(z / cell)}`);
 }
 
-function buildTrees(spots: [number, number, number, boolean?][], r: () => number): THREE.Group | null {
+function buildTrees(spots: [number, number, number, boolean?][], r: () => number, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null): THREE.Group | null {
   if (!spots.length) return null;
   const g = new THREE.Group();
   g.name = 'trees';
@@ -350,6 +433,11 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
   // 4 radial segments are plenty at trunk thickness and save 2 tris per tree.
   const trunk = new THREE.CylinderGeometry(0.18, 0.25, 2.8, 4, 1, true).translate(0, 1.4, 0);
   const trunks = new THREE.InstancedMesh(trunk, new THREE.MeshLambertMaterial({ color: '#7a5a3c' }), spots.length);
+  // Bark tone variation for bazaar-band trees (instance-colour multipliers
+  // around 1.0; white elsewhere so nothing outside the band changes).
+  // Separate rng so the shared draw sequence is untouched.
+  const barkR = rng(0xba12c);
+  const barkTint = new THREE.Color();
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const tilt = new THREE.Quaternion();
@@ -384,6 +472,16 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
     s.set(kx, ky, kx);
     m.compose(p, q, s);
     trunks.setMatrixAt(i, m);
+    if ((bazaarCentre && Math.hypot(x - bazaarCentre[0], z - bazaarCentre[1]) <= BAZAAR_RADIUS)
+      || (busParkCentre && Math.hypot(x - busParkCentre[0], z - busParkCentre[1]) <= BUS_PARK_RADIUS)
+      || (hospitalCentre && Math.hypot(x - hospitalCentre[0], z - hospitalCentre[1]) <= HOSPITAL_RADIUS)
+      || (templeCentre && Math.hypot(x - templeCentre[0], z - templeCentre[1]) <= TEMPLE_RADIUS)
+      || (campusCentre && Math.hypot(x - campusCentre[0], z - campusCentre[1]) <= CAMPUS_RADIUS)) {
+      barkTint.setRGB(0.8 + barkR() * 0.4, 0.76 + barkR() * 0.32, 0.7 + barkR() * 0.3);
+      trunks.setColorAt(i, barkTint);
+    } else {
+      trunks.setColorAt(i, barkTint.setRGB(1, 1, 1));
+    }
     if (isMango[i]) {
       // The old mango crown was a radius-2.1 sphere centred at y 4.0 vs the plain
       // icosahedron at 1.9 / y 4.2; fold the radius ratio into the scale and nudge

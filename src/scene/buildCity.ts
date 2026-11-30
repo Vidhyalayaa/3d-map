@@ -3,6 +3,11 @@ import { clipCityToBBox } from '../data/clip';
 import { hashString, rng } from '../data/rand';
 import type { CityData } from '../data/types';
 import { LocalProjection } from '../geo/projection';
+import { bazaarCentre, inBazaar } from './bazaar';
+import { busParkCentre, busParkYaw } from './busPark';
+import { campusCentre, campusYaw } from './campus';
+import { hospitalCentre, hospitalYaw } from './hospital';
+import { templeCentre, templeYaw } from './temple';
 import { buildBuildings } from './buildings';
 import { buildLandscape } from './landscape';
 import { sampleAlong } from './geometry';
@@ -27,18 +32,37 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
   const proj = new LocalProjection(data.bbox);
   const group = new THREE.Group();
   onProgress(0.05, 'Roads & bridges');
-  const roads = buildRoads(data.roads, data.rails, proj);
+  // The bazaar core as one place (see bazaar.ts): computed from the data,
+  // null when the dataset has no bazaar anchor.
+  const bazaar = bazaarCentre(data, proj);
+  // The bus park as one place (see busPark.ts): computed from the data,
+  // null when the dataset has no bus-station POI.
+  const busPark = busParkCentre(data, proj);
+  // The provincial hospital area as one place (see hospital.ts): computed
+  // from the data, null when the dataset has no hospital anchor.
+  const hospital = hospitalCentre(data, proj);
+  // The Siddhanath temple area as one place (see temple.ts): computed
+  // from the data, null when the dataset has no temple anchor.
+  const temple = templeCentre(data, proj);
+  // The Siddhanath Science Campus / maidan area as one place (see
+  // campus.ts): computed from the data, null when the dataset has no
+  // campus anchor.
+  const campus = campusCentre(data, proj);
+  const roads = buildRoads(data.roads, data.rails, proj, bazaar, busPark, hospital, temple, campus);
   group.add(roads.group);
   const roadDist = roadDistanceField(roads.paths);
-  group.add(buildStreetDetails(roads.paths, vendorAnchors(data, proj, roadDist), centralParkRing(data, proj)));
-  group.add(buildPoiDetails(poiSpots(data, proj)));
-  group.add(buildPowerDetails(roads.paths));
+  group.add(buildStreetDetails(roads.paths, vendorAnchors(data, proj, roadDist, bazaar), centralParkRing(data, proj), bazaar, busPark, hospital, temple, campus));
+  group.add(buildPoiDetails(poiSpots(data, proj), temple, campus));
+  group.add(buildPowerDetails(roads.paths, bazaar, busPark, hospital, temple, campus));
   onProgress(0.3, 'Buildings');
   const b = buildBuildings(data.buildings, proj, {
     // Preserve mapped footprint corners in neighborhood models; retain instancing for large areas.
     exactOnly: data.buildings.length <= 2500,
   onProgress: (f) => onProgress(0.3 + f * 0.35, 'Buildings'),
     roadDistance: roadDist,
+    bazaarCentre: bazaar,
+    busParkCentre: busPark,
+    hospitalCentre: hospital,
   });
   group.add(b.mesh, ...b.instanced, b.details);
   onProgress(0.7, 'Trees, rivers & streetlights');
@@ -48,16 +72,28 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
 }
 
 /** POI kinds (OSM amenity / OpenFreeMap class) that anchor street-level detail in poiDetails. */
-const POI_DETAIL_KINDS = new Set(['fuel', 'charging_station', 'school', 'college', 'university', 'kindergarten', 'bus_station', 'station', 'marketplace']);
+const POI_DETAIL_KINDS = new Set(['fuel', 'charging_station', 'school', 'college', 'university', 'kindergarten', 'bus_station', 'station', 'marketplace', 'hospital', 'place_of_worship']);
 
-/** Projected POI anchors for poiDetails: real POIs only, deterministic yaw per POI id. */
+/** Projected POI anchors for poiDetails: real POIs only, deterministic yaw per POI id.
+ *  Bus stations, hospitals, temples and schools instead align to their frontage road (see
+ *  busPark.ts / hospital.ts / temple.ts / campus.ts), so the shelter/bus rows, the torana
+ *  gate, the mandapa and the cricket pitch sit parallel to the carriageway like the real places. */
 function poiSpots(data: CityData, proj: LocalProjection): PoiSpot[] {
   const spots: PoiSpot[] = [];
   for (const poi of data.pois) {
     if (!POI_DETAIL_KINDS.has(poi.kind)) continue;
     const [x, z] = proj.project(poi.pos);
     const seed = hashString(poi.id);
-    spots.push({ x, z, yaw: rng(seed ^ 0x9e37)() * Math.PI * 2, seed, kind: poi.kind });
+    const yaw = poi.kind === 'bus_station' || poi.kind === 'station'
+      ? busParkYaw(data, proj, [x, z])
+      : poi.kind === 'hospital'
+        ? hospitalYaw(data, proj, [x, z])
+        : poi.kind === 'place_of_worship'
+          ? templeYaw(data, proj, [x, z])
+          : poi.kind === 'school' || poi.kind === 'college' || poi.kind === 'university' || poi.kind === 'kindergarten'
+            ? campusYaw(data, proj, [x, z])
+            : rng(seed ^ 0x9e37)() * Math.PI * 2;
+    spots.push({ x, z, yaw, seed, kind: poi.kind });
   }
   return spots;
 }
@@ -71,15 +107,18 @@ const FOOD_POI_KINDS = new Set(['marketplace', 'cafe', 'restaurant', 'fast_food'
  * Vendor cart anchors from real data only: the road-facing front edge of retail/shop
  * buildings (kind, shophouse archetype or a `shop` tag), plus small clusters at
  * marketplace / cafe / restaurant POIs. Nothing is placed at random locations.
+ * Inside the bazaar band (see bazaar.ts) the wall-to-wall tube houses fronting
+ * the gallis are the shops — the snapshot carries no retail tags, so they anchor
+ * carts by the same established signal buildings.ts uses for shopfronts (tube
+ * archetype + road-facing front edge). Band anchors are collected first so the
+ * bazaar's street life is never starved by the global cap.
  */
-function vendorAnchors(data: CityData, proj: LocalProjection, roadDist: (x: number, z: number) => number): VendorSpot[] {
+function vendorAnchors(data: CityData, proj: LocalProjection, roadDist: (x: number, z: number) => number, bazaar: [number, number] | null): VendorSpot[] {
   const spots: VendorSpot[] = [];
-  for (const b of data.buildings) {
-    if (spots.length >= 250) break;
-    if (b.isPart) continue;
-    if (!RETAIL_KINDS.has(b.kind) && b.archetype !== 'shophouse' && !b.tags?.['shop']) continue;
+  const added = new Set<string>();
+  const frontageSpot = (b: CityData['buildings'][number]): VendorSpot | null => {
     const ring = b.polygon[0]?.map((p) => proj.project(p));
-    if (!ring || ring.length < 3) continue;
+    if (!ring || ring.length < 3) return null;
     let cx = 0, cz = 0;
     for (const [x, z] of ring) { cx += x; cz += z; }
     cx /= ring.length; cz /= ring.length;
@@ -91,15 +130,39 @@ function vendorAnchors(data: CityData, proj: LocalProjection, roadDist: (x: numb
       const d = roadDist(mx, mz);
       if (!best || d < best.d) best = { mx, mz, d };
     }
-    if (!best || best.d > 25) continue; // no road nearby: not a street frontage
+    if (!best || best.d > 25) return null; // no road nearby: not a street frontage
     const ox = best.mx - cx, oz = best.mz - cz;
     const ol = Math.hypot(ox, oz) || 1;
-    spots.push({
+    return {
       x: best.mx + (ox / ol) * 1.3,
       z: best.mz + (oz / ol) * 1.3,
       yaw: Math.atan2(ox / ol, oz / ol),
       seed: hashString(b.id),
-    });
+    };
+  };
+  // Pass 1: bazaar-band tube frontages (the shops of the galli grid).
+  // About half the frontages carry a cart — vendors cluster, they do not
+  // line literally every shop — chosen deterministically by building id.
+  if (bazaar) {
+    for (const b of data.buildings) {
+      if (spots.length >= 250) break;
+      if (b.isPart || b.archetype !== 'tube' || hashString(b.id) % 2 === 0) continue;
+      const ring = b.polygon[0];
+      if (!ring || ring.length < 3) continue;
+      let cx = 0, cz = 0;
+      for (const p of ring) { const [px, pz] = proj.project(p); cx += px; cz += pz; }
+      if (!inBazaar(cx / ring.length, cz / ring.length, bazaar)) continue;
+      const spot = frontageSpot(b);
+      if (spot) { spots.push(spot); added.add(b.id); }
+    }
+  }
+  // Pass 2: tagged retail frontages anywhere (streamed world carries the tags).
+  for (const b of data.buildings) {
+    if (spots.length >= 250) break;
+    if (b.isPart || added.has(b.id)) continue;
+    if (!RETAIL_KINDS.has(b.kind) && b.archetype !== 'shophouse' && !b.tags?.['shop']) continue;
+    const spot = frontageSpot(b);
+    if (spot) { spots.push(spot); added.add(b.id); }
   }
   for (const poi of data.pois) {
     if (spots.length >= 250) break;

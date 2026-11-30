@@ -1,5 +1,11 @@
 import * as THREE from 'three';
+import { BAZAAR_RADIUS } from './bazaar';
+import { BUS_PARK_RADIUS } from './busPark';
+import { CAMPUS_RADIUS } from './campus';
+import { HOSPITAL_RADIUS } from './hospital';
+import { TEMPLE_RADIUS } from './temple';
 import { visualUniforms } from './colorMode';
+import type { XZ } from './geometry';
 
 /**
  * Small shader patches for the stylised view's materials: ground tonal variation,
@@ -34,20 +40,102 @@ const PLAZA_CREAM = lin3('#e2d8c2'); // AREA_COLORS.plaza
  * World-space tonal variation for flat ground layers (greens, earth slab): two
  * scales of noise so lawns, fields and bare earth never read as one flat colour,
  * plus a warm dry tint drifting across fields. Shader-only, no textures.
+ *
+ * With `bazaarCentre` (build-time local coords, see bazaar.ts) the patch adds
+ * the bazaar core's ground micro-detail inside the band: multi-scale soil
+ * patchiness (damp dark soil, dry dust drift), gravel/stone speckle so dirt
+ * never reads flat, and sparse weed flecks — all fading out at the band edge
+ * for a seamless transition. Band distance uses object-space position
+ * (`vBzLocal`), which equals build-time coords even after chunk transforms.
+ *
+ * With `busParkCentre` (see busPark.ts) the patch adds the bus park's dirt/
+ * gravel apron inside its band: dark oil-stained patches where buses idle,
+ * swept tyre-polish streaks, coarse gravel speckle and dust drift, with
+ * weeds creeping back at the band edge — the catalogue's bare-earth
+ * terminus surface. Same object-space band distance (`vBpLocal`).
+ *
+ * With `hospitalCentre` (see hospital.ts) the patch adds the provincial
+ * hospital's swept dirt courtyard inside its band: pale dust drift, fine
+ * gravel speckle, damp patches by the drains and weed flecks at the edges
+ * — a kept, swept institutional yard rather than the bus park's oil-
+ * stained apron. Same object-space band distance (`vHsLocal`).
+ *
+ * With `templeCentre` (see temple.ts) the patch adds the Siddhanath
+ * temple's packed-earth courtyard surround inside its band: dust drift,
+ * fine gravel speckle, damp patches and weed flecks at the edges — the
+ * swept ground around the checkered courtyard. Same object-space band
+ * distance (`vTmLocal`).
+ *
+ * With `campusCentre` (see campus.ts) the patch adds the Science
+ * Campus maidan inside its band: worn bare-earth patches where play
+ * wears the grass thin, dry-season drift, fine gravel speckle on the
+ * dirt surround and weed flecks at the edges — a played-on institutional
+ * ground rather than a kept lawn. Same object-space band distance
+ * (`vCmLocal`).
  */
-export function patchGroundTone(mat: THREE.Material) {
+export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null) {
   if (mat.userData.groundTonePatched) return;
   mat.userData.groundTonePatched = true;
   mat.userData.groundTone = 1;
+  if (bazaarCentre) {
+    mat.userData.bazaarGround = 1;
+    mat.userData.bazaarX = bazaarCentre[0];
+    mat.userData.bazaarZ = bazaarCentre[1];
+    mat.userData.bazaarR = BAZAAR_RADIUS;
+  }
+  if (busParkCentre) {
+    mat.userData.busParkGround = 1;
+    mat.userData.busParkX = busParkCentre[0];
+    mat.userData.busParkZ = busParkCentre[1];
+    mat.userData.busParkR = BUS_PARK_RADIUS;
+  }
+  if (hospitalCentre) {
+    mat.userData.hospitalGround = 1;
+    mat.userData.hospitalX = hospitalCentre[0];
+    mat.userData.hospitalZ = hospitalCentre[1];
+    mat.userData.hospitalR = HOSPITAL_RADIUS;
+  }
+  if (templeCentre) {
+    mat.userData.templeGround = 1;
+    mat.userData.templeX = templeCentre[0];
+    mat.userData.templeZ = templeCentre[1];
+    mat.userData.templeR = TEMPLE_RADIUS;
+  }
+  if (campusCentre) {
+    mat.userData.campusGround = 1;
+    mat.userData.campusX = campusCentre[0];
+    mat.userData.campusZ = campusCentre[1];
+    mat.userData.campusR = CAMPUS_RADIUS;
+  }
   const prev = mat.onBeforeCompile.bind(mat);
   const prevKey = mat.customProgramCacheKey();
   mat.onBeforeCompile = (shader, renderer) => {
     prev(shader, renderer);
+    if (bazaarCentre) {
+      shader.uniforms.uBazaarCentre = { value: new THREE.Vector2(bazaarCentre[0], bazaarCentre[1]) };
+      shader.uniforms.uBazaarRadius = { value: BAZAAR_RADIUS };
+    }
+    if (busParkCentre) {
+      shader.uniforms.uBusParkCentre = { value: new THREE.Vector2(busParkCentre[0], busParkCentre[1]) };
+      shader.uniforms.uBusParkRadius = { value: BUS_PARK_RADIUS };
+    }
+    if (hospitalCentre) {
+      shader.uniforms.uHospitalCentre = { value: new THREE.Vector2(hospitalCentre[0], hospitalCentre[1]) };
+      shader.uniforms.uHospitalRadius = { value: HOSPITAL_RADIUS };
+    }
+    if (templeCentre) {
+      shader.uniforms.uTempleCentre = { value: new THREE.Vector2(templeCentre[0], templeCentre[1]) };
+      shader.uniforms.uTempleRadius = { value: TEMPLE_RADIUS };
+    }
+    if (campusCentre) {
+      shader.uniforms.uCampusCentre = { value: new THREE.Vector2(campusCentre[0], campusCentre[1]) };
+      shader.uniforms.uCampusRadius = { value: CAMPUS_RADIUS };
+    }
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${WORLD_POS}`)
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvVpWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      .replace('#include <common>', `#include <common>\n${WORLD_POS}${bazaarCentre ? '\nvarying vec2 vBzLocal;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;' : ''}`)
+      .replace('#include <project_vertex>', `#include <project_vertex>\nvVpWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;${bazaarCentre ? '\nvBzLocal = transformed.xz;' : ''}${busParkCentre ? '\nvBpLocal = transformed.xz;' : ''}${hospitalCentre ? '\nvHsLocal = transformed.xz;' : ''}${templeCentre ? '\nvTmLocal = transformed.xz;' : ''}${campusCentre ? '\nvCmLocal = transformed.xz;' : ''}`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${WORLD_POS}\n${NOISE}`)
+      .replace('#include <common>', `#include <common>\n${WORLD_POS}\n${NOISE}${bazaarCentre ? '\nvarying vec2 vBzLocal;\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;\nuniform vec2 uBusParkCentre;\nuniform float uBusParkRadius;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;\nuniform vec2 uHospitalCentre;\nuniform float uHospitalRadius;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;\nuniform vec2 uTempleCentre;\nuniform float uTempleRadius;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;\nuniform vec2 uCampusCentre;\nuniform float uCampusRadius;' : ''}`)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -86,10 +174,108 @@ export function patchGroundTone(mat: THREE.Material) {
             float polish = smoothstep(0.55, 0.85, vpFbm(gp * 0.06 + 23.0));
             diffuseColor.rgb *= 1.0 - 0.07 * polish * plazaMask;
           }
+          ${bazaarCentre ? `
+          // Bazaar core ground micro-detail: damp soil patches, dry dust
+          // drift, gravel speckle and weed flecks, fading at the band edge.
+          float bzDist = distance(vBzLocal, uBazaarCentre);
+          float bzMask = 1.0 - smoothstep(uBazaarRadius - 35.0, uBazaarRadius, bzDist);
+          if (bzMask > 0.001) {
+            float bzFade = clamp(1.0 - length(vViewPosition) / 400.0, 0.0, 1.0);
+            float damp = smoothstep(0.5, 0.8, vpFbm(gp * 0.035 + 31.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.78, 0.74, 0.70), damp * bzMask * 0.55);
+            float dust = smoothstep(0.55, 0.85, vpFbm(gp * 0.06 + 47.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.10, 1.05, 0.94), dust * bzMask * 0.4);
+            float gravel = step(0.82, vpHash(floor(gp * 14.0)));
+            diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.16 * bzMask * bzFade;
+            float gravel2 = step(0.9, vpHash(floor(gp * 5.0) + 13.0));
+            diffuseColor.rgb *= 1.0 - gravel2 * 0.10 * bzMask * bzFade;
+            float weed = step(0.93, vpHash(floor(gp * 7.0) + 29.0)) * smoothstep(0.4, 0.7, vpFbm(gp * 0.08 + 53.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.42, 0.20), weed * bzMask * bzFade * 0.5);
+          }` : ''}
+          ${busParkCentre ? `
+          // Bus park apron: oil-stained idling patches, swept tyre polish,
+          // coarse gravel and dust over bare earth, fading at the band edge.
+          float bpDist = distance(vBpLocal, uBusParkCentre);
+          float bpMask = 1.0 - smoothstep(uBusParkRadius - 30.0, uBusParkRadius, bpDist);
+          if (bpMask > 0.001) {
+            float bpFade = clamp(1.0 - length(vViewPosition) / 400.0, 0.0, 1.0);
+            float oil = smoothstep(0.52, 0.82, vpFbm(gp * 0.03 + 61.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.70, 0.68, 0.66), oil * bpMask * 0.6);
+            float dust = smoothstep(0.55, 0.85, vpFbm(gp * 0.07 + 67.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.11, 1.06, 0.94), dust * bpMask * 0.45);
+            // Swept tyre polish: elongated streak fields along both axes,
+            // darkening where wheels run day after day.
+            float polishX = smoothstep(0.55, 0.8, vpNoise(vec2(gp.x * 0.05, gp.y * 1.1) + 71.0));
+            float polishY = smoothstep(0.55, 0.8, vpNoise(vec2(gp.x * 1.1, gp.y * 0.05) + 73.0));
+            diffuseColor.rgb *= 1.0 - 0.10 * max(polishX, polishY) * bpMask;
+            float gravel = step(0.78, vpHash(floor(gp * 16.0) + 79.0));
+            diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.20 * bpMask * bpFade;
+            float gravel2 = step(0.88, vpHash(floor(gp * 6.0) + 83.0));
+            diffuseColor.rgb *= 1.0 - gravel2 * 0.12 * bpMask * bpFade;
+            // Weeds creep back where the apron meets the band edge.
+            float edgeWeed = step(0.92, vpHash(floor(gp * 7.0) + 89.0)) * smoothstep(0.55, 0.95, bpDist / uBusParkRadius);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.42, 0.20), edgeWeed * bpMask * bpFade * 0.5);
+          }` : ''}
+          ${hospitalCentre ? `
+          // Hospital courtyard: swept pale dirt — dust drift, fine gravel,
+          // damp patches by the drains, weeds only at the band edge.
+          float hsDist = distance(vHsLocal, uHospitalCentre);
+          float hsMask = 1.0 - smoothstep(uHospitalRadius - 30.0, uHospitalRadius, hsDist);
+          if (hsMask > 0.001) {
+            float hsFade = clamp(1.0 - length(vViewPosition) / 400.0, 0.0, 1.0);
+            float dust = smoothstep(0.5, 0.85, vpFbm(gp * 0.05 + 107.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.09, 1.05, 0.94), dust * hsMask * 0.45);
+            float damp = smoothstep(0.55, 0.85, vpFbm(gp * 0.04 + 109.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.80, 0.77, 0.73), damp * hsMask * 0.5);
+            float gravel = step(0.8, vpHash(floor(gp * 15.0) + 113.0));
+            diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.16 * hsMask * hsFade;
+            float gravel2 = step(0.9, vpHash(floor(gp * 5.0) + 127.0));
+            diffuseColor.rgb *= 1.0 - gravel2 * 0.09 * hsMask * hsFade;
+            float edgeWeed = step(0.93, vpHash(floor(gp * 7.0) + 131.0)) * smoothstep(0.6, 0.95, hsDist / uHospitalRadius);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.42, 0.20), edgeWeed * hsMask * hsFade * 0.5);
+          }` : ''}
+          ${templeCentre ? `
+          // Temple courtyard surround: packed swept earth — dust drift,
+          // fine gravel speckle, damp patches, weeds only at the band edge.
+          float tmDist = distance(vTmLocal, uTempleCentre);
+          float tmMask = 1.0 - smoothstep(uTempleRadius - 25.0, uTempleRadius, tmDist);
+          if (tmMask > 0.001) {
+            float tmFade = clamp(1.0 - length(vViewPosition) / 400.0, 0.0, 1.0);
+            float dust = smoothstep(0.5, 0.85, vpFbm(gp * 0.05 + 157.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.09, 1.05, 0.94), dust * tmMask * 0.45);
+            float damp = smoothstep(0.55, 0.85, vpFbm(gp * 0.04 + 163.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.80, 0.77, 0.73), damp * tmMask * 0.5);
+            float gravel = step(0.8, vpHash(floor(gp * 15.0) + 167.0));
+            diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.16 * tmMask * tmFade;
+            float gravel2 = step(0.9, vpHash(floor(gp * 5.0) + 173.0));
+            diffuseColor.rgb *= 1.0 - gravel2 * 0.09 * tmMask * tmFade;
+            float edgeWeed = step(0.93, vpHash(floor(gp * 7.0) + 179.0)) * smoothstep(0.6, 0.95, tmDist / uTempleRadius);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.42, 0.20), edgeWeed * tmMask * tmFade * 0.5);
+          }` : ''}
+          ${campusCentre ? `
+          // Campus maidan: played-on grass — worn bare patches, dry drift,
+          // fine gravel on the dirt surround, weeds at the band edge.
+          float cmDist = distance(vCmLocal, uCampusCentre);
+          float cmMask = 1.0 - smoothstep(uCampusRadius - 30.0, uCampusRadius, cmDist);
+          if (cmMask > 0.001) {
+            float cmFade = clamp(1.0 - length(vViewPosition) / 400.0, 0.0, 1.0);
+            float worn = smoothstep(0.55, 0.85, vpFbm(gp * 0.045 + 181.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.14, 1.04, 0.76), worn * cmMask * 0.5);
+            float bare = smoothstep(0.62, 0.88, vpFbm(gp * 0.08 + 191.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.54, 0.40), bare * cmMask * 0.35);
+            float dust = smoothstep(0.5, 0.85, vpFbm(gp * 0.05 + 193.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.08, 1.04, 0.94), dust * cmMask * 0.4);
+            float gravel = step(0.8, vpHash(floor(gp * 15.0) + 197.0));
+            diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.14 * cmMask * cmFade;
+            float gravel2 = step(0.9, vpHash(floor(gp * 5.0) + 199.0));
+            diffuseColor.rgb *= 1.0 - gravel2 * 0.08 * cmMask * cmFade;
+            float edgeWeed = step(0.93, vpHash(floor(gp * 7.0) + 211.0)) * smoothstep(0.6, 0.95, cmDist / uCampusRadius);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.42, 0.20), edgeWeed * cmMask * cmFade * 0.5);
+          }` : ''}
         }`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|groundTone`;
+  mat.customProgramCacheKey = () => `${prevKey}|groundTone${bazaarCentre ? 'Bz' : ''}${busParkCentre ? 'Bp' : ''}${hospitalCentre ? 'Hs' : ''}${templeCentre ? 'Tm' : ''}${campusCentre ? 'Cm' : ''}`;
   mat.needsUpdate = true;
 }
 

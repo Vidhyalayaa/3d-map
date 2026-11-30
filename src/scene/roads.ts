@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import type { Rail, Road, RoadClass } from '../data/types';
 import type { LocalProjection } from '../geo/projection';
+import { BAZAAR_RADIUS } from './bazaar';
+import { BUS_PARK_RADIUS } from './busPark';
+import { CAMPUS_RADIUS } from './campus';
+import { HOSPITAL_RADIUS } from './hospital';
+import { TEMPLE_RADIUS } from './temple';
 import { MeshBuilder, ribbon, sampleAlong, type XZ } from './geometry';
 import { lin3 } from './visualPatches';
 
@@ -112,17 +117,67 @@ export function patchKerbStripes(mat: THREE.Material) {
  * Terai dust bleeding in from the edges and faint polished wheel tracks.
  * The realistic view has its own asphalt shader.
  */
-export function patchRoadWear(mat: THREE.Material) {
+export function patchRoadWear(mat: THREE.Material, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null) {
+  if (bazaarCentre) {
+    mat.userData.bazaarRoad = 1;
+    mat.userData.bazaarX = bazaarCentre[0];
+    mat.userData.bazaarZ = bazaarCentre[1];
+    mat.userData.bazaarR = BAZAAR_RADIUS;
+  }
+  if (busParkCentre) {
+    mat.userData.busParkRoad = 1;
+    mat.userData.busParkX = busParkCentre[0];
+    mat.userData.busParkZ = busParkCentre[1];
+    mat.userData.busParkR = BUS_PARK_RADIUS;
+  }
+  if (hospitalCentre) {
+    mat.userData.hospitalRoad = 1;
+    mat.userData.hospitalX = hospitalCentre[0];
+    mat.userData.hospitalZ = hospitalCentre[1];
+    mat.userData.hospitalR = HOSPITAL_RADIUS;
+  }
+  if (templeCentre) {
+    mat.userData.templeRoad = 1;
+    mat.userData.templeX = templeCentre[0];
+    mat.userData.templeZ = templeCentre[1];
+    mat.userData.templeR = TEMPLE_RADIUS;
+  }
+  if (campusCentre) {
+    mat.userData.campusRoad = 1;
+    mat.userData.campusX = campusCentre[0];
+    mat.userData.campusZ = campusCentre[1];
+    mat.userData.campusR = CAMPUS_RADIUS;
+  }
   mat.onBeforeCompile = (shader) => {
+    if (bazaarCentre) {
+      shader.uniforms.uBazaarCentre = { value: new THREE.Vector2(bazaarCentre[0], bazaarCentre[1]) };
+      shader.uniforms.uBazaarRadius = { value: BAZAAR_RADIUS };
+    }
+    if (busParkCentre) {
+      shader.uniforms.uBusParkCentre = { value: new THREE.Vector2(busParkCentre[0], busParkCentre[1]) };
+      shader.uniforms.uBusParkRadius = { value: BUS_PARK_RADIUS };
+    }
+    if (hospitalCentre) {
+      shader.uniforms.uHospitalCentre = { value: new THREE.Vector2(hospitalCentre[0], hospitalCentre[1]) };
+      shader.uniforms.uHospitalRadius = { value: HOSPITAL_RADIUS };
+    }
+    if (templeCentre) {
+      shader.uniforms.uTempleCentre = { value: new THREE.Vector2(templeCentre[0], templeCentre[1]) };
+      shader.uniforms.uTempleRadius = { value: TEMPLE_RADIUS };
+    }
+    if (campusCentre) {
+      shader.uniforms.uCampusCentre = { value: new THREE.Vector2(campusCentre[0], campusCentre[1]) };
+      shader.uniforms.uCampusRadius = { value: CAMPUS_RADIUS };
+    }
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vRoadWPos;\nattribute float aLat;\nvarying float vRoadLat;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvRoadWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvRoadLat = aLat;');
+      .replace('#include <common>', `#include <common>\nvarying vec3 vRoadWPos;\nattribute float aLat;\nvarying float vRoadLat;${bazaarCentre ? '\nvarying vec2 vBzLocal;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;' : ''}`)
+      .replace('#include <project_vertex>', `#include <project_vertex>\nvRoadWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvRoadLat = aLat;${bazaarCentre ? '\nvBzLocal = transformed.xz;' : ''}${busParkCentre ? '\nvBpLocal = transformed.xz;' : ''}${hospitalCentre ? '\nvHsLocal = transformed.xz;' : ''}${templeCentre ? '\nvTmLocal = transformed.xz;' : ''}${campusCentre ? '\nvCmLocal = transformed.xz;' : ''}`);
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
         varying vec3 vRoadWPos;
-        varying float vRoadLat;
+        varying float vRoadLat;${bazaarCentre ? '\nvarying vec2 vBzLocal;\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;\nuniform vec2 uBusParkCentre;\nuniform float uBusParkRadius;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;\nuniform vec2 uHospitalCentre;\nuniform float uHospitalRadius;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;\nuniform vec2 uTempleCentre;\nuniform float uTempleRadius;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;\nuniform vec2 uCampusCentre;\nuniform float uCampusRadius;' : ''}
         float roadHash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
         float roadNoise(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
           return mix(mix(roadHash(i), roadHash(i + vec2(1, 0)), u.x), mix(roadHash(i + vec2(0, 1)), roadHash(i + vec2(1, 1)), u.x), u.y); }
@@ -177,10 +232,122 @@ export function patchRoadWear(mat: THREE.Material) {
             float slabTone = 0.93 + 0.11 * roadHash(floor(sc));
             diffuseColor.rgb *= mix(1.0, mix(0.80, slabTone, sJoint), walkMask);
           }
+          ${bazaarCentre ? `
+          // Bazaar core streets: cracked and potholed carriageways, crumbling
+          // edges, weeds in the kerb line, wet open drains, dusty tyre tracks
+          // on the dirt lanes — the lived-in galli surface. Band distance uses
+          // object-space position (build-time coords); noise uses world pos.
+          float bzDist = distance(vBzLocal, uBazaarCentre);
+          float bzMask = 1.0 - smoothstep(uBazaarRadius - 35.0, uBazaarRadius, bzDist);
+          if (bzMask > 0.001) {
+            float bzFade = clamp(1.0 - length(vViewPosition) / 400.0, 0.0, 1.0);
+            float paved = (1.0 - pathMask) * (1.0 - walkMask);
+            // Crack network: thin dark lines where a ridged noise field
+            // crosses its midline, only in worn stretches.
+            float crackN = abs(roadFbm(rp * 0.9 + 61.0) - 0.5);
+            float crack = (1.0 - smoothstep(0.0, 0.045, crackN)) * smoothstep(0.35, 0.65, roadFbm(rp * 0.05 + 67.0));
+            diffuseColor.rgb *= 1.0 - 0.28 * crack * bzMask * paved * bzFade;
+            // Pothole wear spots: dark, rough-edged patches.
+            float pot = smoothstep(0.68, 0.74, roadFbm(rp * 0.55 + 71.0)) * smoothstep(0.4, 0.7, roadFbm(rp * 0.04 + 73.0));
+            diffuseColor.rgb *= 1.0 - 0.22 * pot * bzMask * paved;
+            // Stronger repair patches than the city-wide wear.
+            float repair2 = smoothstep(0.58, 0.66, roadFbm(rp * 0.09 + 79.0));
+            diffuseColor.rgb *= 1.0 - 0.10 * repair2 * bzMask * paved;
+            // Edge crumble: broken, darker, gravelly near the kerb line.
+            float crumble = smoothstep(0.8, 1.0, abs(vRoadLat)) * (0.5 + 0.5 * roadNoise(rp * 6.0));
+            diffuseColor.rgb *= 1.0 - 0.18 * crumble * bzMask;
+            // Weeds along the kerb/drain line: sparse green flecks at edges.
+            float weed = step(0.9, roadHash(floor(rp * 9.0) + 83.0)) * smoothstep(0.82, 0.98, abs(vRoadLat));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.28, 0.40, 0.19), weed * bzMask * bzFade * 0.55);
+            // Wet open drains (drain colour): darker, damper channels.
+            float drainMask = 1.0 - smoothstep(0.04, 0.09, distance(baseCol, ${lin3(DRAIN)}));
+            diffuseColor.rgb *= 1.0 - 0.25 * drainMask * bzMask;
+            // Dirt lanes: pale dusty tyre tracks where wheels run.
+            float dustTrack = smoothstep(0.22, 0.38, abs(vRoadLat)) * (1.0 - smoothstep(0.52, 0.68, abs(vRoadLat)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.12, 1.06, 0.92), dustTrack * dirt * bzMask * 0.5);
+          }` : ''}
+          ${busParkCentre ? `
+          // Bus park streets: the terminus apron meets the road — heavy
+          // dusty tyre tracks, gravel dragged onto the carriageway, oil
+          // stains where buses queue, wet drains along the frontage.
+          float bpDist = distance(vBpLocal, uBusParkCentre);
+          float bpMask = 1.0 - smoothstep(uBusParkRadius - 30.0, uBusParkRadius, bpDist);
+          if (bpMask > 0.001) {
+            float bpFade = clamp(1.0 - length(vViewPosition) / 400.0, 0.0, 1.0);
+            float paved = (1.0 - pathMask) * (1.0 - walkMask);
+            float dustTrack = smoothstep(0.22, 0.38, abs(vRoadLat)) * (1.0 - smoothstep(0.52, 0.68, abs(vRoadLat)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.12, 1.06, 0.92), dustTrack * dirt * bpMask * 0.6);
+            diffuseColor.rgb *= 1.0 - 0.08 * dustTrack * paved * bpMask;
+            float oil = smoothstep(0.6, 0.78, roadFbm(rp * 0.12 + 97.0)) * smoothstep(0.4, 0.7, roadFbm(rp * 0.03 + 101.0));
+            diffuseColor.rgb *= 1.0 - 0.20 * oil * bpMask * paved;
+            float gravel = step(0.84, roadHash(floor(rp * 13.0) + 103.0));
+            diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.14 * bpMask * bpFade;
+            float crumble = smoothstep(0.8, 1.0, abs(vRoadLat)) * (0.5 + 0.5 * roadNoise(rp * 6.0 + 107.0));
+            diffuseColor.rgb *= 1.0 - 0.16 * crumble * bpMask;
+            float drainMask = 1.0 - smoothstep(0.04, 0.09, distance(baseCol, ${lin3(DRAIN)}));
+            diffuseColor.rgb *= 1.0 - 0.25 * drainMask * bpMask;
+          }` : ''}
+          ${hospitalCentre ? `
+          // Hospital Link streets: a kept dual carriageway — swept centre,
+          // pale dust at the kerbs, gravel dragged in from the courtyard
+          // mouth, wet open drains along the frontage.
+          float hsDist = distance(vHsLocal, uHospitalCentre);
+          float hsMask = 1.0 - smoothstep(uHospitalRadius - 30.0, uHospitalRadius, hsDist);
+          if (hsMask > 0.001) {
+            float hsFade = clamp(1.0 - length(vViewPosition) / 400.0, 0.0, 1.0);
+            float paved = (1.0 - pathMask) * (1.0 - walkMask);
+            float dustTrack = smoothstep(0.22, 0.38, abs(vRoadLat)) * (1.0 - smoothstep(0.52, 0.68, abs(vRoadLat)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.10, 1.05, 0.93), dustTrack * dirt * hsMask * 0.5);
+            diffuseColor.rgb *= 1.0 - 0.06 * dustTrack * paved * hsMask;
+            float gravel = step(0.86, roadHash(floor(rp * 12.0) + 137.0)) * smoothstep(0.6, 1.0, abs(vRoadLat));
+            diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.12 * hsMask * hsFade;
+            float crumble = smoothstep(0.82, 1.0, abs(vRoadLat)) * (0.5 + 0.5 * roadNoise(rp * 6.0 + 139.0));
+            diffuseColor.rgb *= 1.0 - 0.12 * crumble * hsMask;
+            float drainMask = 1.0 - smoothstep(0.04, 0.09, distance(baseCol, ${lin3(DRAIN)}));
+            diffuseColor.rgb *= 1.0 - 0.25 * drainMask * hsMask;
+          }` : ''}
+          ${templeCentre ? `
+          // Temple approach streets: dusty approach tracks where devotees
+          // walk, kerb gravel dragged in from the courtyard mouth, wet
+          // open drains along the frontage.
+          float tmDist = distance(vTmLocal, uTempleCentre);
+          float tmMask = 1.0 - smoothstep(uTempleRadius - 25.0, uTempleRadius, tmDist);
+          if (tmMask > 0.001) {
+            float tmFade = clamp(1.0 - length(vViewPosition) / 400.0, 0.0, 1.0);
+            float paved = (1.0 - pathMask) * (1.0 - walkMask);
+            float dustTrack = smoothstep(0.22, 0.38, abs(vRoadLat)) * (1.0 - smoothstep(0.52, 0.68, abs(vRoadLat)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.10, 1.05, 0.93), dustTrack * dirt * tmMask * 0.5);
+            diffuseColor.rgb *= 1.0 - 0.06 * dustTrack * paved * tmMask;
+            float gravel = step(0.86, roadHash(floor(rp * 12.0) + 149.0)) * smoothstep(0.6, 1.0, abs(vRoadLat));
+            diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.12 * tmMask * tmFade;
+            float crumble = smoothstep(0.82, 1.0, abs(vRoadLat)) * (0.5 + 0.5 * roadNoise(rp * 6.0 + 151.0));
+            diffuseColor.rgb *= 1.0 - 0.12 * crumble * tmMask;
+            float drainMask = 1.0 - smoothstep(0.04, 0.09, distance(baseCol, ${lin3(DRAIN)}));
+            diffuseColor.rgb *= 1.0 - 0.25 * drainMask * tmMask;
+          }` : ''}
+          ${campusCentre ? `
+          // Campus Rd streets: dusty student tracks where cycles and
+          // motorbikes run, kerb gravel dragged in from the maidan mouth,
+          // wet open drains along the frontage.
+          float cmDist = distance(vCmLocal, uCampusCentre);
+          float cmMask = 1.0 - smoothstep(uCampusRadius - 30.0, uCampusRadius, cmDist);
+          if (cmMask > 0.001) {
+            float cmFade = clamp(1.0 - length(vViewPosition) / 400.0, 0.0, 1.0);
+            float paved = (1.0 - pathMask) * (1.0 - walkMask);
+            float dustTrack = smoothstep(0.22, 0.38, abs(vRoadLat)) * (1.0 - smoothstep(0.52, 0.68, abs(vRoadLat)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.10, 1.05, 0.93), dustTrack * dirt * cmMask * 0.5);
+            diffuseColor.rgb *= 1.0 - 0.06 * dustTrack * paved * cmMask;
+            float gravel = step(0.86, roadHash(floor(rp * 12.0) + 223.0)) * smoothstep(0.6, 1.0, abs(vRoadLat));
+            diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.12 * cmMask * cmFade;
+            float crumble = smoothstep(0.82, 1.0, abs(vRoadLat)) * (0.5 + 0.5 * roadNoise(rp * 6.0 + 227.0));
+            diffuseColor.rgb *= 1.0 - 0.12 * crumble * cmMask;
+            float drainMask = 1.0 - smoothstep(0.04, 0.09, distance(baseCol, ${lin3(DRAIN)}));
+            diffuseColor.rgb *= 1.0 - 0.25 * drainMask * cmMask;
+          }` : ''}
         }`,
       );
   };
-  mat.customProgramCacheKey = () => 'roadWear';
+  mat.customProgramCacheKey = () => `roadWear${bazaarCentre ? 'Bz' : ''}${busParkCentre ? 'Bp' : ''}${hospitalCentre ? 'Hs' : ''}${templeCentre ? 'Tm' : ''}${campusCentre ? 'Cm' : ''}`;
 }
 const PARAPET = '#cfc9be';
 /** Depth of covered tunnels below the street (m). */
@@ -216,7 +383,7 @@ export function elevationOf(r: { bridge: boolean; layer: number }, length: numbe
   return length < 90 ? Math.min(h, 1 + length * 0.04) : h;
 }
 
-export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection): RoadsResult {
+export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null): RoadsResult {
   const group = new THREE.Group();
   group.name = 'roads';
   const paths: RoadPath[] = [];
@@ -415,7 +582,7 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection):
     mat.userData.streetGlow = glow;
     // Road wear shader (re-applied after the worker boundary via this flag).
     // Sidewalks share it: the shader's slab branch keys on their colour.
-    if (name === 'roads' || name === 'sidewalks') { mat.userData.roadWear = 1; patchRoadWear(mat); }
+    if (name === 'roads' || name === 'sidewalks') { mat.userData.roadWear = 1; patchRoadWear(mat, bazaarCentre, busParkCentre, hospitalCentre, templeCentre, campusCentre); }
     const m = new THREE.Mesh(mb.build(false, false, name === 'roads' || name === 'sidewalks'), mat);
     m.renderOrder = order;
     m.receiveShadow = true;

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { BAZAAR_RADIUS } from './bazaar';
 import { applyTint } from './traffic';
 import { lin3, patchCrownSway } from './visualPatches';
 
@@ -66,6 +67,7 @@ float rRough; float rMetal; float rH;
 const VERT_DECL = /* glsl */ `
 varying vec3 vWPos;
 varying vec3 vWNormal;
+varying vec2 vLocal;
 `;
 const VERT_BODY = /* glsl */ `
 {
@@ -77,7 +79,45 @@ const VERT_BODY = /* glsl */ `
   #endif
   vWPos = (modelMatrix * rwp).xyz;
   vWNormal = normalize(mat3(modelMatrix) * rwn);
+  vLocal = transformed.xz;
 }
+`;
+
+/**
+ * Bazaar-core branches for the realistic surfaces (appended when the source
+ * material carries the bazaar userData from the stylised patches — see
+ * visualPatches.ts / roads.ts). Band distance uses object-space position
+ * (build-time coords), noise uses world position.
+ */
+const BAZAAR_ASPHALT = /* glsl */ `
+  {
+    float bzD = distance(vLocal, uBazaarCentre);
+    float bzM = 1.0 - smoothstep(uBazaarRadius - 35.0, uBazaarRadius, bzD);
+    if (bzM > 0.001) {
+      float crackN = abs(rFbm(p * 0.9 + 61.0) - 0.5);
+      float crack = (1.0 - smoothstep(0.0, 0.045, crackN)) * smoothstep(0.35, 0.65, rFbm(p * 0.05 + 67.0));
+      diffuseColor.rgb *= 1.0 - 0.3 * crack * bzM;
+      rH -= crack * 0.02 * bzM;
+      float pot = smoothstep(0.68, 0.74, rFbm(p * 0.55 + 71.0)) * smoothstep(0.4, 0.7, rFbm(p * 0.04 + 73.0));
+      diffuseColor.rgb *= 1.0 - 0.24 * pot * bzM;
+      rH -= pot * 0.03 * bzM;
+    }
+  }
+`;
+const BAZAAR_SOIL = /* glsl */ `
+  {
+    float bzD = distance(vLocal, uBazaarCentre);
+    float bzM = 1.0 - smoothstep(uBazaarRadius - 35.0, uBazaarRadius, bzD);
+    if (bzM > 0.001) {
+      float damp = smoothstep(0.5, 0.8, rFbm(p * 0.035 + 31.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.78, 0.74, 0.70), damp * bzM * 0.55);
+      float gravel = step(0.82, rHash(floor(p * 14.0)));
+      diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.16 * bzM * rFade();
+      rH += gravel * 0.02 * bzM;
+      float weed = step(0.93, rHash(floor(p * 7.0) + 29.0)) * smoothstep(0.4, 0.7, rFbm(p * 0.08 + 53.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.26, 0.09), weed * bzM * rFade() * 0.5);
+    }
+  }
 `;
 
 /** Fragment code run right after the base colour is known. Sets rRough, rMetal and rH. */
@@ -192,20 +232,30 @@ function surfaceMaterial(orig: THREE.Material, surface: Surface, o: SurfaceOptio
     envMapIntensity: o.envMapIntensity ?? 1,
   });
   Object.assign(mat.userData, orig.userData);
-  const code = SURFACES[surface];
+  // Bazaar-core band (centre rides in the source material's userData from
+  // the stylised patches): asphalt gets cracks/potholes, soil gets the
+  // micro-detail treatment, inside the band only.
+  const bzRoad = surface === 'asphalt' && !!orig.userData.bazaarRoad;
+  const bzSoil = surface === 'soil' && !!orig.userData.bazaarGround;
+  const bz = bzRoad || bzSoil;
+  const code = SURFACES[surface] + (bzRoad ? BAZAAR_ASPHALT : bzSoil ? BAZAAR_SOIL : '');
   if (code) {
     mat.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, realUniforms);
+      if (bz) {
+        shader.uniforms.uBazaarCentre = { value: new THREE.Vector2(orig.userData.bazaarX as number, orig.userData.bazaarZ as number) };
+        shader.uniforms.uBazaarRadius = { value: BAZAAR_RADIUS };
+      }
       injectVertex(shader);
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>\n${NOISE}`)
+        .replace('#include <common>', `#include <common>\n${NOISE}${bz ? '\nvarying vec2 vLocal;\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}`)
         .replace('#include <color_fragment>', `#include <color_fragment>\nrRough = roughness; rMetal = metalness; rH = 0.0;\n{${code}}`)
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = rRough;')
         .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = rMetal;')
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\nnormal = rBump(-vViewPosition, normal, rH * rFade());`);
       addFade(shader);
     };
-    mat.customProgramCacheKey = () => `real-${surface}`;
+    mat.customProgramCacheKey = () => `real-${surface}${bz ? 'Bz' : ''}`;
   }
   return mat;
 }

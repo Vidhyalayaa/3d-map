@@ -3,6 +3,7 @@ import type { CityData } from '../data/types';
 import { pointInRing, type LocalProjection } from '../geo/projection';
 import { createCharacterBody, charactersReady, type CharacterBody, type CharacterModel } from './humanModel';
 import { centralParkColliders } from './park';
+import { BAZAAR_RADIUS, bazaarCentre } from './bazaar';
 
 /**
  * Ambient people: locals who live in the scene — walking
@@ -137,12 +138,30 @@ export class PeopleManager {
       .map((r) => ({ id: r.id, route: routeOf(r.line) }))
       .filter(({ id, route }) => lengthOf(route) >= 25 && (id.startsWith('manual/park-path') || (parkRing ? route.every((pt) => pointInRing(pt[0], pt[1], parkRing)) : false)))
       .map(({ route }) => route);
+    // MAH-001 deep pass: when the dataset has a bazaar band, street routes
+    // that pass through it come first so the rigged cast actually walks the
+    // bazaar streets (previously the first four routes in data order never
+    // touched the band). Same eligibility, same cap of four; without a
+    // bazaar centre the order is exactly as before.
+    const bz = bazaarCentre(data, proj);
+    const touchesBazaar = (route: XZ[]): boolean => {
+      if (!bz) return false;
+      for (let i = 0; i < route.length; i++) {
+        if (Math.hypot(route[i][0] - bz[0], route[i][1] - bz[1]) <= BAZAAR_RADIUS) return true;
+        if (i > 0) {
+          const mx = (route[i - 1][0] + route[i][0]) / 2, mz = (route[i - 1][1] + route[i][1]) / 2;
+          if (Math.hypot(mx - bz[0], mz - bz[1]) <= BAZAAR_RADIUS) return true;
+        }
+      }
+      return false;
+    };
     const streetRoutes = data.roads
       .filter((r) => r.cls !== 'path')
       .map((r) => routeOf(r.line))
       .filter((r) => lengthOf(r) >= 120)
       .filter((r) => parkRing ? r.every((pt) => !pointInRing(pt[0], pt[1], parkRing)) : true)
       .filter((r) => Math.hypot(r[Math.floor(r.length / 2)][0] - centre[0], r[Math.floor(r.length / 2)][1] - centre[1]) < 320)
+      .sort((r1, r2) => Number(touchesBazaar(r2)) - Number(touchesBazaar(r1)))
       .slice(0, 4);
 
     let seed = 7;

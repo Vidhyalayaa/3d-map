@@ -2,6 +2,11 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { hashString, pick, rng } from '../data/rand';
 import type { RoadClass } from '../data/types';
+import { inBazaar } from './bazaar';
+import { inBusPark } from './busPark';
+import { inCampus } from './campus';
+import { inHospital } from './hospital';
+import { inTemple } from './temple';
 import { sampleAlong, type XZ } from './geometry';
 import { nearestOnRing } from './park';
 import type { RoadPath } from './roads';
@@ -25,6 +30,9 @@ const MAX_BILLBOARDS = 60;
 const MAX_MILESTONES = 80;
 const MAX_DIR_SIGNS = 60;
 const MAX_MANHOLES = 250;
+const MAX_KERB_STONES = 250;
+/** River-gravel greys for kerb stones (catalogue: road-edge gravel). */
+const KERB_STONE_COLORS = ['#9a968e', '#8a867e', '#a8a49a', '#7d7a72'] as const;
 
 /** A real retail frontage or food POI where vendor carts cluster (computed in buildCity). */
 export interface VendorSpot {
@@ -189,7 +197,7 @@ function busStopGeometry(): THREE.BufferGeometry {
  * Everything is instanced ('detail-' names, so the distance toggling in CityScene
  * applies), deterministic per road id / spot seed, and capped so huge scenes stay cheap.
  */
-export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] = [], parkRing: XZ[] | null = null): THREE.Group {
+export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] = [], parkRing: XZ[] | null = null, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'streetDetails';
   // Central Park surroundings band (~120 m from the boundary ring): the
@@ -197,6 +205,24 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
   // park side of those streets face the park instead of the traffic.
   const PARK_BAND = 120;
   const parkNear = (x: number, z: number) => (parkRing ? nearestOnRing(x, z, parkRing) : null);
+  // Bazaar core band (see bazaar.ts): busier kerbs — denser dustbins,
+  // motorbikes parked along the narrow gallis, gravel stones at the edges.
+  const inBz = (x: number, z: number) => inBazaar(x, z, bazaarCentre);
+  // Bus park band (see busPark.ts): waiting crowds — denser benches and
+  // dustbins, motorbike rows and apron gravel along the frontage roads.
+  const inBp = (x: number, z: number) => inBusPark(x, z, busParkCentre);
+  // Hospital band (see hospital.ts): patients and visitors wait outside —
+  // denser benches and dustbins, motorbike rows and courtyard gravel
+  // along Hospital Link and the campus streets.
+  const inHs = (x: number, z: number) => inHospital(x, z, hospitalCentre);
+  // Temple band (see temple.ts): devotees wait in the courtyard shade —
+  // denser benches and dustbins, motorbike rows at the gate and
+  // courtyard gravel along the approach roads.
+  const inTm = (x: number, z: number) => inTemple(x, z, templeCentre);
+  // Campus band (see campus.ts): students gather at the maidan edge —
+  // denser benches and dustbins, motorbike/cycle rows at the gate and
+  // maidan gravel along Campus Rd.
+  const inCm = (x: number, z: number) => inCampus(x, z, campusCentre);
   const benches: THREE.Matrix4[] = [];
   const bins: THREE.Matrix4[] = [];
   const cars: THREE.Matrix4[] = [];
@@ -218,12 +244,16 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
   const milestones: THREE.Matrix4[] = [];
   const dirSigns: THREE.Matrix4[] = [];
   const manholes: THREE.Matrix4[] = [];
+  const kerbStones: THREE.Matrix4[] = [];
+  const kerbStoneColors: THREE.Color[] = [];
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
   const place = (list: THREE.Matrix4[], x: number, z: number, yaw: number) =>
     list.push(new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), q.setFromAxisAngle(up, yaw), new THREE.Vector3(1, 1, 1)));
   const placeS = (list: THREE.Matrix4[], x: number, z: number, yaw: number, sx: number) =>
     list.push(new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), q.setFromAxisAngle(up, yaw), new THREE.Vector3(sx, 1, 1)));
+  const placeV = (list: THREE.Matrix4[], x: number, z: number, yaw: number, s: number) =>
+    list.push(new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), q.setFromAxisAngle(up, yaw), new THREE.Vector3(s, s, s)));
 
   // Junction nodes (degree ≥ 3) from the real road graph — anchors for speed breakers
   // and hoardings, both of which in Mahendranagar sit at chowks and along through roads.
@@ -258,12 +288,14 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
 
     // Benches on the sidewalk (ribbon extends 2 m past the kerb), facing the road.
     // In the Central Park band they are denser, and park-side benches face the park.
+    // In the bus park, hospital, temple and campus bands they are denser too —
+    // passengers, patients, visitors, devotees and students wait at the kerb.
     if (benches.length < 500) {
       sampleAlong(pts, 45, (x, z, dx, dz, _i, d) => {
         if (benches.length >= 500 || !clearOfEnds(d)) return;
         const pd = parkNear(x, z);
         const inBand = pd !== null && pd.d < PARK_BAND;
-        if (r() > (inBand ? 0.8 : 0.35)) return;
+        if (r() > (inBand || inBp(x, z) || inHs(x, z) || inTm(x, z) || inCm(x, z) ? 0.8 : 0.35)) return;
         const side = r() < 0.5 ? 1 : -1;
         const off = side * (road.width / 2 + 1.15);
         const bx = x - dz * off, bz = z + dx * off;
@@ -280,12 +312,14 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
     }
 
     // Dustbins near the kerb, a little denser than benches — and denser
-    // still on the streets around Central Park.
+    // still on the streets around Central Park, in the bazaar core, at
+    // the bus park, around the hospital, around the temple and around
+    // the campus.
     if (bins.length < 700) {
       sampleAlong(pts, 35, (x, z, dx, dz, _i, d) => {
         if (bins.length >= 700 || !clearOfEnds(d)) return;
         const pd = parkNear(x, z);
-        if (r() > (pd !== null && pd.d < PARK_BAND ? 0.65 : 0.3)) return;
+        if (r() > ((pd !== null && pd.d < PARK_BAND) || inBz(x, z) || inBp(x, z) || inHs(x, z) || inTm(x, z) || inCm(x, z) ? 0.65 : 0.3)) return;
         const side = r() < 0.5 ? 1 : -1;
         const off = side * (road.width / 2 + 0.75);
         place(bins, x - dz * off, z + dx * off, r() * Math.PI * 2);
@@ -404,6 +438,40 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
         }
       });
     }
+
+    // Bazaar core kerbs: the narrow gallis (too tight for the parked-car
+    // logic above) still line up with motorbikes outside the shops, and
+    // gravel stones gather along the drain/shoulder line (catalogue:
+    // road-edge gravel). The bus park frontage gets the same treatment —
+    // bikes outside the lodges, apron gravel at the shoulder — and so do
+    // the hospital streets: bikes outside the pharmacies, courtyard
+    // gravel at the shoulder (catalogue: motorbike parking clusters
+    // under trees) — the temple approach roads: bikes at the gate,
+    // courtyard gravel at the shoulder — and Campus Rd: bikes at the
+    // campus gate, maidan gravel at the shoulder. Band-gated; outside
+    // the bands nothing changes.
+    const roadMid = pts[Math.floor(pts.length / 2)];
+    if (inBz(roadMid[0], roadMid[1]) || inBp(roadMid[0], roadMid[1]) || inHs(roadMid[0], roadMid[1]) || inTm(roadMid[0], roadMid[1]) || inCm(roadMid[0], roadMid[1])) {
+      if (road.width >= 5.5 && bikes.length < MAX_BIKES) {
+        sampleAlong(pts, 9, (x, z, dx, dz, _i, d) => {
+          if (bikes.length >= MAX_BIKES || !clearOfEnds(d) || r() > 0.18) return;
+          const side = r() < 0.5 ? 1 : -1;
+          const off = side * (road.width / 2 - 0.45);
+          const yaw = Math.atan2(dx, dz) + (side > 0 ? 0 : Math.PI);
+          place(bikes, x - dz * off, z + dx * off, yaw);
+          bikeColors.push(new THREE.Color(pick(r, BIKE_COLORS)));
+        });
+      }
+      if (kerbStones.length < MAX_KERB_STONES) {
+        sampleAlong(pts, 7, (x, z, dx, dz, _i, d) => {
+          if (kerbStones.length >= MAX_KERB_STONES || !clearOfEnds(d) || r() > 0.25) return;
+          const side = r() < 0.5 ? 1 : -1;
+          const off = side * (road.width / 2 + 0.35);
+          placeV(kerbStones, x - dz * off, z + dx * off, r() * Math.PI * 2, 0.7 + r() * 0.9);
+          kerbStoneColors.push(new THREE.Color(pick(r, KERB_STONE_COLORS)));
+        });
+      }
+    }
   }
 
   // Vendor carts cluster only at real retail frontages / food POIs (spots from buildCity):
@@ -474,5 +542,6 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
   add('detail-milestones', milestoneGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), milestones);
   add('detail-direction-signs', directionSignGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), dirSigns);
   add('detail-manholes', manholeGeometry(), new THREE.MeshLambertMaterial({ color: '#2e2e30' }), manholes);
+  add('detail-kerb-stones', new THREE.IcosahedronGeometry(0.14, 0).translate(0, 0.08, 0), new THREE.MeshLambertMaterial({ flatShading: true }), kerbStones, kerbStoneColors);
   return group;
 }

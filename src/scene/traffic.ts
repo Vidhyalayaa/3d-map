@@ -8,6 +8,7 @@ import type { RoadClass } from '../data/types';
 import { MeshBuilder, ribbon, type XZ } from './geometry';
 import { pointAt, type RailPath, type RoadPath, TUNNEL_COVERED } from './roads';
 import { FREE_SPEED, kindMix, loadColor, roadLoad, VEHICLE_KINDS, type VehicleKind, walkProfile } from './trafficModel';
+import { BAZAAR_RADIUS } from './bazaar';
 
 export { hourProfile as densityAt } from './trafficModel';
 
@@ -189,6 +190,9 @@ const PALETTE: Record<VehicleKind, string[]> = {
   tempu: ['#1f9d55', '#f5c542', '#2e86de', '#e74c3c', '#f2f2f2', '#e67e22', '#12a5a0'],
 };
 const CLOTHES = ['#2d3436', '#0984e3', '#d63031', '#fdcb6e', '#00b894', '#e17055', '#f5f6fa', '#6c5ce7', '#b03a5b', '#1abc9c', '#e67e22', '#8e6e53', '#34495e', '#c2185b'];
+/** MAH-001 deep pass: bazaar-band pedestrians draw from a wider everyday
+ *  palette (kurta/sari/shirt colour blocks) so the crowd reads varied. */
+const BAZAAR_CLOTHES = [...CLOTHES, '#7b2d26', '#d9a441', '#7fb3d5', '#efe6d0', '#1e6b52', '#e5989b', '#3d348b', '#b5542c', '#f4f1de', '#606c38'];
 
 /** Parked cars are static dressing: same silhouette as the traffic car minus the
  * separate roof slab (30 tris instead of 40), which funds richer tree crowns. */
@@ -262,7 +266,7 @@ export class Traffic {
    * @param attractors local x/z of markets, schools, hospitals… (raise traffic nearby)
    * @param maxVehicles cap on simulated vehicles (fewer on phones)
    */
-  constructor(readonly paths: RoadPath[], private readonly rails: RailPath[], attractors: XZ[] = [], maxVehicles = 2400, maxPeople = 700, private readonly drivingSide: RegionProfile['drivingSide'] = 'right') {
+  constructor(readonly paths: RoadPath[], private readonly rails: RailPath[], attractors: XZ[] = [], maxVehicles = 2400, maxPeople = 700, private readonly drivingSide: RegionProfile['drivingSide'] = 'right', private readonly bazaarCentre: XZ | null = null) {
     this.group.name = 'traffic';
     const n = paths.length;
     this.ratio = new Float32Array(n);
@@ -286,6 +290,10 @@ export class Traffic {
       let b = 1;
       for (const [ax, az] of attractors) if (Math.hypot(ax - mid[0], az - mid[1]) < 160) b += 0.12;
       if (major.has(endKey(p.pts[0])) || major.has(endKey(p.pts[p.pts.length - 1]))) b += 0.12;
+      // MAH-001 deep pass: the bazaar band is the commercial heart — streets
+      // inside it carry market-level traffic even where the snapshot has no
+      // market POI to act as an attractor.
+      if (this.inBazaarBand(mid)) b += 0.24;
       this.boost[i] = Math.min(1.5, b);
     }
 
@@ -367,15 +375,22 @@ export class Traffic {
 
     // Pedestrians on the sidewalks of city streets and on footpaths.
     const walkable = paths.map((p, i) => ({ p, i })).filter(({ p }) => (SIDEWALK_ROADS.has(p.road.cls) || p.road.cls === 'path') && p.length > 10 && !p.heights.some((h) => Math.abs(h) > 0.8));
-    const wWant = walkable.map(({ p, i }) => (p.length / 100) * (p.road.cls === 'path' ? 3 : p.road.cls === 'residential' ? 2 : 4) * this.boost[i] ** 2);
+    // MAH-001 deep pass: bazaar gallis are the busiest pedestrian streets in
+    // town — denser crowds, a tighter footpath line (wall-to-wall frontages
+    // leave no room for the usual sidewalk offset; measured frontages sit
+    // ~4 m from the centreline), and the wider everyday clothing palette.
+    const bandOf = (p: RoadPath) => this.inBazaarBand(p.pts[Math.floor(p.pts.length / 2)]);
+    const wWant = walkable.map(({ p, i }) => (p.length / 100) * (p.road.cls === 'path' ? 3 : p.road.cls === 'residential' ? 2 : 4) * this.boost[i] ** 2 * (bandOf(p) ? 1.8 : 1));
     const wTotal = wWant.reduce((a, b) => a + b, 0);
     const wScale = wTotal > maxPeople ? maxPeople / wTotal : 1;
     walkable.forEach(({ p, i }, j) => {
+      const band = bandOf(p);
       const count = Math.floor(wWant[j] * wScale + r());
       for (let c = 0; c < count; c++) {
         const side = r() < 0.5 ? -1 : 1;
-        const lateral = p.road.cls === 'path' ? (r() - 0.5) * 1.2 : side * (p.road.width / 2 + 0.7 + r() * 1.1);
-        this.people.push({ path: i, d: r() * p.length, dir: r() < 0.5 ? 1 : -1, lateral, speed: 1.1 + r() * 0.5, threshold: r(), color: new THREE.Color(CLOTHES[Math.floor(r() * CLOTHES.length)]), skin: r() < 0.5 ? 0 : 1, hScale: 0.92 + r() * 0.16, wScale: 0.9 + r() * 0.22 });
+        const lateral = p.road.cls === 'path' ? (r() - 0.5) * 1.2 : side * (p.road.width / 2 + (band ? 0.3 + r() * 0.6 : 0.7 + r() * 1.1));
+        const palette = band ? BAZAAR_CLOTHES : CLOTHES;
+        this.people.push({ path: i, d: r() * p.length, dir: r() < 0.5 ? 1 : -1, lateral, speed: 1.1 + r() * 0.5, threshold: r(), color: new THREE.Color(palette[Math.floor(r() * palette.length)]), skin: r() < 0.5 ? 0 : 1, hScale: 0.92 + r() * 0.16, wScale: 0.9 + r() * 0.22 });
       }
     });
     if (this.people.length) {
@@ -411,6 +426,11 @@ export class Traffic {
     this.overlay = this.buildOverlay();
     if (this.overlay) this.group.add(this.overlay);
     this.setHour(12);
+  }
+
+  /** True when a path midpoint lies inside the MAH-001 bazaar band (no band → false). */
+  private inBazaarBand(mid: XZ): boolean {
+    return this.bazaarCentre !== null && Math.hypot(mid[0] - this.bazaarCentre[0], mid[1] - this.bazaarCentre[1]) <= BAZAAR_RADIUS;
   }
 
   /** Lane position: cars and buses in lanes, motorbikes and bicycles spread towards the kerb. */

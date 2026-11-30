@@ -3,6 +3,9 @@ import { hashString } from '../data/rand';
 import type { Building } from '../data/types';
 import type { LocalProjection } from '../geo/projection';
 import { LEVEL_H } from '../data/buildings';
+import { inBazaar } from './bazaar';
+import { inBusPark } from './busPark';
+import { inHospital } from './hospital';
 import { DetailCollector } from './details';
 import { MeshBuilder, type XZ } from './geometry';
 import { PrototypeCollector } from './prototypes';
@@ -72,6 +75,17 @@ export interface BuildOptions {
   roadDistance?: (x: number, z: number) => number;
   /** Model every building exactly (no prototypes), e.g. for comparison. */
   exactOnly?: boolean;
+  /** Bazaar-core centre (see bazaar.ts): tube houses fronting streets inside
+   *  the band are modelled as shops (signboards, roller shutters). */
+  bazaarCentre?: XZ | null;
+  /** Bus-park centre (see busPark.ts): tube houses fronting streets inside
+   *  the band are the lodges/restaurants/banks around the terminus and get
+   *  the same shopfront treatment. */
+  busParkCentre?: XZ | null;
+  /** Hospital centre (see hospital.ts): tube houses fronting streets inside
+   *  the band are the pharmacies and clinics around the provincial hospital
+   *  and get the same shopfront treatment. */
+  hospitalCentre?: XZ | null;
 }
 
 export interface BuildingUniforms {
@@ -129,8 +143,24 @@ export function buildBuildings(list: Building[], proj: LocalProjection, opts: Bu
     const seed = HEIGHT_SOURCE_CODE[b.heightSource] + 4 * MATERIAL_CODE[b.material ?? 'none'] + (h % 10007) / 10008;
     const y0 = b.minHeight;
     const y1 = b.height;
+    // MAH-001 deep pass: per-building paint jitter inside the bazaar band so no
+    // two adjacent frontages read identical. Deterministic from the building
+    // id hash; outside the band colours are untouched. The vertex-average
+    // centroid is used here because setColor copies values immediately and
+    // the min-area rect is only computed afterwards.
+    const inBz = opts.bazaarCentre
+      ? inBazaar(
+          rings[0].reduce((s, p) => s + p[0], 0) / rings[0].length,
+          rings[0].reduce((s, p) => s + p[1], 0) / rings[0].length,
+          opts.bazaarCentre,
+        )
+      : false;
     facade.set(b.color ?? '#f0e6d2');
     roofCol.set(b.roofColor ?? '#d2cbbb');
+    if (inBz) {
+      facade.offsetHSL(((h % 21) - 10) / 500, (((h >> 5) % 21) - 10) / 250, (((h >> 10) % 21) - 10) / 200);
+      roofCol.offsetHSL((((h >> 3) % 15) - 7) / 600, (((h >> 8) % 15) - 7) / 300, (((h >> 13) % 15) - 7) / 250);
+    }
     mb.setColor(facade).setSeed(seed).setBid(bid);
     footprints.insert(rings[0], rings[0]);
 
@@ -194,14 +224,36 @@ export function buildBuildings(list: Building[], proj: LocalProjection, opts: Bu
       const [a, c] = (front[1][0] - front[0][0]) * (rect.centre[1] - m[1]) - (front[1][1] - front[0][1]) * (rect.centre[0] - m[0]) > 0 ? [front[1], front[0]] : front;
       details.balconies(a, c, levels, LEVEL_H, h);
       details.acUnits(a, c, levels, LEVEL_H, h);
+      // Bazaar core: the wall-to-wall tube houses fronting the gallis ARE the
+      // shops (roller shutters, flex signboards — Google Earth catalogue).
+      // The snapshot carries no retail tags, so the signal is the established
+      // one: tube archetype + a front edge on the street, inside the band.
+      // The tube houses around the bus park are its lodges, restaurants and
+      // banks — the same frontages, the same treatment. Around the
+      // provincial hospital they are the pharmacies and clinics that line
+      // Hospital Link (catalogue: clinics on the NH01 frontage, eye
+      // hospital / Ayurved / veterinary nearby) — same treatment again.
+      const inBzShop = arch === 'tube' && inBazaar(rect.centre[0], rect.centre[1], opts.bazaarCentre ?? null);
+      const bandShop = arch === 'tube'
+        && (inBzShop || inBusPark(rect.centre[0], rect.centre[1], opts.busParkCentre ?? null) || inHospital(rect.centre[0], rect.centre[1], opts.hospitalCentre ?? null))
+        && dist(front) <= 10;
       if (arch === 'shophouse' || RETAIL_KINDS.has(b.kind)) details.shopFront(a, c, h);
-      else details.canopy(a, c, h);
+      else if (bandShop) {
+        // MAH-001 deep pass applies inside the bazaar band only; the bus-park
+        // and hospital bands keep the established treatment byte-identical.
+        const deep = inBzShop;
+        details.shopFront(a, c, h, true, deep);
+        const shuttered = details.rollerShutter(a, c, h, deep);
+        if (deep && !shuttered) details.displayWindow(a, c, h);
+        details.utilityBox(a, c, h);
+        details.downpipe(a, c, y1, h);
+      } else details.canopy(a, c, h);
       if (b.roof === 'flat') {
-        details.rooftop(rect.centre, mid(rear), Math.atan2(-rect.axis[1], rect.axis[0]), y1, facade, h);
+        details.rooftop(rect.centre, mid(rear), Math.atan2(-rect.axis[1], rect.axis[0]), y1, facade, h, inBz);
         details.parapet(rings[0], y1, facade);
       }
     } else if (arch === 'generic' && b.roof === 'flat' && y1 < 25 && area < 400 && rect.short > 3) {
-      details.rooftop(rect.centre, rect.corners[2], Math.atan2(-rect.axis[1], rect.axis[0]), y1, facade, h);
+      details.rooftop(rect.centre, rect.corners[2], Math.atan2(-rect.axis[1], rect.axis[0]), y1, facade, h, inBz);
       details.parapet(rings[0], y1, facade);
     }
   });
