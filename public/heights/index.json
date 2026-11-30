@@ -38,5 +38,15 @@
       "north": 28.9748,
       "east": 80.1903
     }
+  },
+  {
+    "id": "bhimdatta-fringe",
+    "name": "Bhimdatta (Mahendranagar) fringe extent, Kanchanpur",
+    "bbox": {
+      "south": 28.944,
+      "west": 80.155,
+      "north": 28.986,
+      "east": 80.205
+    }
   }
 ]

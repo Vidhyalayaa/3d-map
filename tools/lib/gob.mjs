@@ -14,6 +14,9 @@ function tileIndex() {
   index ??= [
     '../data/gob-vnm-2023-index.json',
     '../data/gob-npl-bhimdatta-2023-index.json',
+    // Gap Fill Round 2: the three GOB tiles neighbouring the Bhimdatta
+    // tile (N/E/NE), so fringe grids can span past its edges.
+    '../data/gob-npl-kanchanpur-2023-index.json',
   ].flatMap((path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8')));
   return index;
 }

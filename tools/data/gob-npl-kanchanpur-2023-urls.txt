@@ -1,0 +1,3 @@
+https://storage.googleapis.com/open-buildings-temporal-data/v1/geotiffs/39a1c_2023_06_30/tile_QhXFWVfw4jM.tif
+https://storage.googleapis.com/open-buildings-temporal-data/v1/geotiffs/39a1c_2023_06_30/tile_ru_y9WvIMyc.tif
+https://storage.googleapis.com/open-buildings-temporal-data/v1/geotiffs/39a1c_2023_06_30/tile_YPclCe4O2HM.tif
