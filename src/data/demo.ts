@@ -203,6 +203,12 @@ export function generateDemoCity(bbox: BBox, seed = 7): CityData {
       // MAH-007 Madann Chowk anchor (see madannChowk.ts): on a
       // demo grid junction, with the grass field NW of it.
       { id: 'demo/chowk/0', pos: ll(W * 0.086, -D * 0.026), name: 'Demo Madann Chowk', kind: 'attraction' },
+      // MAH-008 Eye Hospital anchor (see eyeHospital.ts): south
+      // of an E–W grid road on the east side — the real
+      // compound fronts an E–W road with the blocks behind it.
+      // The demo Provincial Hospital (west) keeps AREA-004's
+      // torana + garden; the eye anchor builds its own layout.
+      { id: 'demo/eye/0', pos: ll(W * 0.342, D * 0.208), name: 'Demo Mahendranagar Eye Hospital', kind: 'hospital' },
     ],
     source: 'Demo (offline)',
   };

@@ -20,6 +20,7 @@ import { inMunicipal, municipalAnchors, municipalZone } from './municipal';
 import { districtAdminAnchors, districtAdminZone, inDistrictAdmin } from './districtAdmin';
 import { distToParkRing, mahendraParkAnchors, mahendraParksZone } from './mahendraParks';
 import { madannChowkAnchors, madannChowkZone } from './madannChowk';
+import { eyeHospitalAnchors, eyeHospitalZone } from './eyeHospital';
 import { templeCentre, TEMPLE_RADIUS } from './temple';
 import { centralParkRing } from './park';
 
@@ -99,6 +100,12 @@ export function buildLandscape(
   // corners) get mature scale via the boost chain below. Null
   // without a Madann Chowk anchor.
   const chowkZone = madannChowkZone(data, proj, madannChowkAnchors(data, proj));
+  // MAH-008 Eye Hospital zone (see eyeHospital.ts): the real
+  // OSM trees around the compound (imagery: the canopy that
+  // hides Building A from satellite + street trees along the
+  // fronting road) get mature scale via the boost chain
+  // below. Null without an eye-named hospital anchor.
+  const eyeZone = eyeHospitalZone(data, proj, eyeHospitalAnchors(data, proj));
   const ringCentre = (ring: XZ[]): XZ => {
     let x = 0, z = 0;
     for (const [px, pz] of ring) { x += px; z += pz; }
@@ -368,6 +375,21 @@ export function buildLandscape(
         if (d < chowkZone.radius) {
           const parkK = 1.05 + (k - 0.8) * 1.1;
           k += (parkK - k) * (1 - d / chowkZone.radius);
+          boosted = true;
+        }
+      }
+      if (!boosted && eyeZone) {
+        // MAH-008: real OSM trees around the Eye Hospital
+        // compound (imagery: dense canopy over the rear block
+        // + street trees along the fronting road): mature
+        // scale tapering across the disc. No trees are
+        // invented. Runs after every earlier area's boost —
+        // AREA-004's hospital band (earlier in this chain)
+        // keeps its own where the discs touch.
+        const d = Math.hypot(x - eyeZone.anchor[0], z - eyeZone.anchor[1]);
+        if (d < eyeZone.radius) {
+          const parkK = 1.05 + (k - 0.8) * 1.1;
+          k += (parkK - k) * (1 - d / eyeZone.radius);
           boosted = true;
         }
       }

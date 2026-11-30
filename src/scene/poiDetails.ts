@@ -6,6 +6,7 @@ import { cityHallLayout, executiveLayout, multipurposeLayout, MAX_MUNICIPAL_CARS
 import { cdoQuarterLayout, districtAdminLayout, trafficOfficeLayout, type DistrictAdminAnchors, type DistrictAdminZone } from './districtAdmin';
 import { statueParkLayout, triangularParkLayout, type MahendraParkAnchors, type MahendraParksZone } from './mahendraParks';
 import { madannChowkLayout, type MadannChowkAnchors, type MadannChowkZone } from './madannChowk';
+import { eyeHospitalLayout, type EyeHospitalAnchors, type EyeHospitalZone } from './eyeHospital';
 import { pointInRing } from '../geo/projection';
 import type { XZ } from './geometry';
 import { applyTint, vehicleGeometry } from './traffic';
@@ -1093,6 +1094,160 @@ function parkBenchGeometry(): THREE.BufferGeometry {
 }
 
 /**
+ * MAH-008 Building B (VERIFIED front block): white 1-storey
+ * block under a bright blue corrugated roof sheet over a flat
+ * slab with a weathered red coping strip; veranda on the −z
+ * (road) face — flat canopy on posts with benches under it;
+ * glass sliding doors/windows at the east (+x) end; counter
+ * window mid-facade; steps/ramp at the west (−x) end. Length
+ * along local x. No lettering anywhere.
+ */
+function eyeFrontBlockGeometry(len: number, dep: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(len, 3.4, dep).translate(0, 1.7, 0), '#f2efe8'),
+    tintGeo(new THREE.BoxGeometry(len + 0.6, 0.16, dep + 0.6).translate(0, 3.48, 0), '#b9b4aa'),
+    // Weathered red coping strip around the slab edge.
+    tintGeo(new THREE.BoxGeometry(len + 0.66, 0.12, dep + 0.66).translate(0, 3.58, 0), '#8a4a3a'),
+    // Bright blue corrugated roof sheet (imagery: the block's
+    // most visible feature from the air).
+    tintGeo(new THREE.BoxGeometry(len + 0.4, 0.1, dep + 0.4).translate(0, 3.7, 0), '#2e6fc2'),
+  ];
+  // Veranda on the road (−z) face: canopy slab on posts + benches.
+  const vz = -dep / 2;
+  parts.push(tintGeo(new THREE.BoxGeometry(len * 0.9, 0.12, 2.4).translate(0, 2.9, vz - 1.2), '#ddd6c4'));
+  for (let i = 0; i <= 8; i++) {
+    const cx = -len * 0.42 + (i / 8) * len * 0.84;
+    parts.push(tintGeo(new THREE.BoxGeometry(0.14, 2.9, 0.14).translate(cx, 1.45, vz - 2.3), '#8a8f96'));
+  }
+  for (const bx of [-len * 0.28, -len * 0.1, len * 0.08, len * 0.26]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(2.2, 0.1, 0.5).translate(bx, 0.48, vz - 1.7), '#6e6257'));
+    parts.push(tintGeo(new THREE.BoxGeometry(2.2, 0.4, 0.08).translate(bx, 0.75, vz - 1.5), '#6e6257'));
+  }
+  // Glass sliding doors/windows at the east (+x) end of the
+  // road face + the east end wall.
+  parts.push(tintGeo(new THREE.BoxGeometry(len * 0.3, 2.2, 0.06).translate(len * 0.3, 1.25, vz - 0.03), '#26333d'));
+  parts.push(tintGeo(new THREE.BoxGeometry(0.06, 2.2, dep * 0.6).translate(len / 2 + 0.03, 1.25, 0), '#26333d'));
+  // Counter window mid-facade + door openings (dark, no lettering).
+  parts.push(tintGeo(new THREE.BoxGeometry(3.2, 1.1, 0.06).translate(-len * 0.05, 1.6, vz - 0.03), '#2b2f36'));
+  for (const dx of [-len * 0.34, len * 0.02]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(1.2, 2.3, 0.06).translate(dx, 1.15, vz - 0.03), '#2b2f36'));
+  }
+  // Steps + ramp at the west (−x) end.
+  parts.push(tintGeo(new THREE.BoxGeometry(1.6, 0.18, 2.2).translate(-len / 2 - 0.8, 0.09, vz - 1.1), '#b9b4aa'));
+  parts.push(tintGeo(new THREE.BoxGeometry(1.6, 0.36, 1.4).translate(-len / 2 - 0.8, 0.18, vz - 0.7), '#b9b4aa'));
+  const ramp = new THREE.BoxGeometry(1.2, 0.1, 3.4).rotateX(0.16).translate(-len / 2 - 0.8, 0.28, vz - 2.6);
+  parts.push(tintGeo(ramp, '#c9c4b8'));
+  // Window bands on the rear (+z) face.
+  parts.push(tintGeo(new THREE.BoxGeometry(len * 0.85, 1.0, 0.06).translate(0, 1.9, dep / 2 + 0.03), '#2b2f36'));
+  return mergeGeometries(parts)!;
+}
+
+/**
+ * MAH-008 Building A (main rear block): parametric MASSING
+ * block only — the footprint is UNVERIFIED from satellite
+ * (tree-canopy-obscured), so the proportions come from
+ * ground photos (3–4 levels, blue-grey walls, flat roof with
+ * red-brown coping, white balcony railings on the east (+x)
+ * facade, rooftop stair bulkhead). Length along local x.
+ */
+function eyeMainBlockGeometry(len: number, dep: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(len, 12.8, dep).translate(0, 6.4, 0), '#aebfc9'),
+    tintGeo(new THREE.BoxGeometry(len + 0.5, 0.18, dep + 0.5).translate(0, 12.89, 0), '#8a8f96'),
+    // Red-brown coping (imagery).
+    tintGeo(new THREE.BoxGeometry(len + 0.56, 0.14, dep + 0.56).translate(0, 13.02, 0), '#8a4a3a'),
+    // Rooftop stair bulkhead.
+    tintGeo(new THREE.BoxGeometry(len * 0.3, 2.4, dep * 0.22).translate(-len * 0.2, 14.1, -dep * 0.2), '#9fb2bf'),
+  ];
+  // Window bands per floor on the long faces.
+  for (const fz of [dep / 2 + 0.03, -dep / 2 - 0.03]) {
+    for (const wy of [1.8, 5.0, 8.2, 11.4]) {
+      parts.push(tintGeo(new THREE.BoxGeometry(len * 0.85, 1.1, 0.06).translate(0, wy, fz), '#2b2f36'));
+    }
+  }
+  // White balcony railings on the east (+x) facade, upper floors.
+  for (const wy of [4.4, 7.6, 10.8]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.9, 0.12, dep * 0.8).translate(len / 2 + 0.45, wy - 0.5, 0), '#c9c4b8'));
+    parts.push(tintGeo(new THREE.BoxGeometry(0.06, 0.9, dep * 0.8).translate(len / 2 + 0.88, wy, 0), '#f2efe8'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/** MAH-008 gatehouse: small hut, blue metal roof + rusted flat roof section, roller shutter. */
+function eyeGatehouseGeometry(len: number, dep: number): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(len, 2.6, dep).translate(0, 1.3, 0), '#ddd6c4'),
+    tintGeo(new THREE.BoxGeometry(len * 0.6, 0.1, dep + 0.4).translate(-len * 0.2, 2.68, 0), '#2e6fc2'),
+    tintGeo(new THREE.BoxGeometry(len * 0.42, 0.08, dep + 0.3).translate(len * 0.29, 2.64, 0), '#8a5a3a'),
+    // Roller shutter (grey panel; no lettering).
+    tintGeo(new THREE.BoxGeometry(len * 0.55, 2.0, 0.06).translate(0, 1.0, -dep / 2 - 0.03), '#8a8f96'),
+    tintGeo(new THREE.BoxGeometry(0.8, 0.7, 0.06).translate(-len * 0.3, 1.7, -dep / 2 - 0.03), '#2b2f36'),
+  ])!;
+}
+
+/** MAH-008 "WARD" shed: white shed with a blue gable roof (identity MEDIUM — no function, no text). */
+function eyeWardShedGeometry(len: number, dep: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(len, 2.5, dep).translate(0, 1.25, 0), '#f2efe8'),
+    tintGeo(new THREE.BoxGeometry(1.0, 2.0, 0.06).translate(0, 1.0, -dep / 2 - 0.03), '#2b2f36'),
+    tintGeo(new THREE.BoxGeometry(len * 0.5, 0.8, 0.06).translate(0, 1.8, -dep / 2 - 0.03), '#2b2f36'),
+  ];
+  // Blue gable roof: two sloped sheets.
+  for (const s of [-1, 1]) {
+    const sheet = new THREE.BoxGeometry(len + 0.4, 0.08, dep / 2 + 0.4).rotateX(s * 0.5).translate(0, 3.0, s * (dep / 4 + 0.1));
+    parts.push(tintGeo(sheet, '#2e6fc2'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/** MAH-008 grey-roofed shed SW of Building B (verified relative position). */
+function eyeGreyShedGeometry(len: number, dep: number): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(len, 2.3, dep).translate(0, 1.15, 0), '#ddd6c4'),
+    tintGeo(new THREE.BoxGeometry(len + 0.4, 0.1, dep + 0.4).translate(0, 2.38, 0), '#8a8f96'),
+    tintGeo(new THREE.BoxGeometry(0.9, 1.8, 0.06).translate(0, 0.9, -dep / 2 - 0.03), '#2b2f36'),
+  ])!;
+}
+
+/** MAH-008 open shelter: four posts under a dark metal flat roof (imagery). */
+function eyeShelterGeometry(len: number, dep: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(len, 0.08, dep).translate(0, 2.5, 0), '#3a3f45'),
+    tintGeo(new THREE.BoxGeometry(len * 0.8, 0.1, 0.5).translate(0, 0.48, 0), '#6e6257'),
+  ];
+  for (const px of [-len / 2 + 0.2, len / 2 - 0.2]) {
+    for (const pz of [-dep / 2 + 0.2, dep / 2 - 0.2]) {
+      parts.push(tintGeo(new THREE.BoxGeometry(0.12, 2.5, 0.12).translate(px, 1.25, pz), '#5a5e63'));
+    }
+  }
+  return mergeGeometries(parts)!;
+}
+
+/**
+ * MAH-008 footpath signboard: two posts carrying a plain
+ * pale board. The real board reads नेपाल नेत्रज्योति संघ /
+ * गेटा आँखा अस्पताल / महेन्द्रनगर आँखा अस्पताल — lettering is
+ * NOT modelled (user directive 2026-11-30).
+ */
+function eyeSignboardGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  for (const sx of [-1.4, 1.4]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.1, 2.6, 0.1).translate(sx, 1.3, 0), '#5a5e63'));
+  }
+  parts.push(tintGeo(new THREE.BoxGeometry(3.6, 1.3, 0.06).translate(0, 2.2, 0), '#f2efe8'));
+  parts.push(tintGeo(new THREE.BoxGeometry(3.7, 0.1, 0.1).translate(0, 2.9, 0), '#8a8f96'));
+  return mergeGeometries(parts)!;
+}
+
+/** MAH-008 roadside wall segment west of Building B (plain masonry + coping). */
+function eyeWallGeometry(len: number): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(len, 1.6, 0.25).translate(0, 0.8, 0), '#e8e2d4'),
+    tintGeo(new THREE.BoxGeometry(len, 0.08, 0.32).translate(0, 1.64, 0), '#b9b4aa'),
+  ])!;
+}
+
+/**
  * Street-level detail anchored to real POIs only (computed in buildCity from
  * data.pois): petrol-pump canopies at fuel POIs, EV chargers, school yards with
  * goal posts, bus-park shelters with rows of parked buses, market tin sheds,
@@ -1104,7 +1259,7 @@ function parkBenchGeometry(): THREE.BufferGeometry {
  * campus.ts), never at every place of worship or school.
  * Everything is instanced ('detail-' names), deterministic per POI seed, and capped.
  */
-export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null, chowkZone: MadannChowkZone | null = null, chowkAnchors: MadannChowkAnchors | null = null): THREE.Group {
+export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null, chowkZone: MadannChowkZone | null = null, chowkAnchors: MadannChowkAnchors | null = null, eyeZone: EyeHospitalZone | null = null, eyeAnchors: EyeHospitalAnchors | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'poiDetails';
   const fuel: THREE.Matrix4[] = [];
@@ -1170,6 +1325,11 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   // MAH-007 Madann Chowk (madannChowk.ts): the island, field
   // wall and goalposts merge into one mesh.
   const mcGeos: THREE.BufferGeometry[] = [];
+  // MAH-008 Eye Hospital (eyeHospital.ts): the compound merges
+  // into one mesh; the forecourt motorcycles are instanced.
+  const ehGeos: THREE.BufferGeometry[] = [];
+  const ehMotos: THREE.Matrix4[] = [];
+  const ehMotoColors: THREE.Color[] = [];
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
   const place = (list: THREE.Matrix4[], x: number, z: number, yaw: number) =>
@@ -1188,6 +1348,7 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   let statueParks = 0;
   let triangularParks = 0;
   let madannChowks = 0;
+  let eyeHospitals = 0;
   for (const spot of spots) {
     const r = rng(spot.seed ^ 0x51f7);
     const fx = Math.cos(spot.yaw), fz = -Math.sin(spot.yaw); // local +x in world space
@@ -1290,6 +1451,35 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
     } else if (spot.kind === 'hospital') {
       if (hospitals >= MAX_HOSPITALS) continue;
       hospitals++;
+      // MAH-008: the classified Eye Hospital anchor (eyeHospital.ts)
+      // builds its own verified compound — the blue-roof front
+      // block with its road-side veranda, the rear massing block,
+      // gatehouse, signboard, sheds, shelters, wall and dirt
+      // forecourt with motorcycle rows — instead of the Provincial
+      // hospital's torana gate + circular garden (those belong to
+      // AREA-004's anchor; the torana was never verified at the
+      // Eye Hospital). The spot still counts toward MAX_HOSPITALS,
+      // so every other hospital's treatment is unchanged. No
+      // lettering, no invented departments or medical activity.
+      if (eyeHospitals < 1 && eyeZone && eyeAnchors?.eyeHospital
+        && Math.hypot(spot.x - eyeAnchors.eyeHospital[0], spot.z - eyeAnchors.eyeHospital[1]) <= 6) {
+        eyeHospitals++;
+        const lay = eyeHospitalLayout(eyeZone, spot.seed);
+        ehGeos.push(xform(eyeFrontBlockGeometry(lay.frontBlock.len, lay.frontBlock.dep), lay.frontBlock.x, lay.frontBlock.z, lay.frontBlock.yaw));
+        ehGeos.push(xform(eyeMainBlockGeometry(lay.mainBlock.len, lay.mainBlock.dep), lay.mainBlock.x, lay.mainBlock.z, lay.mainBlock.yaw));
+        ehGeos.push(xform(eyeGatehouseGeometry(lay.gatehouse.len, lay.gatehouse.dep), lay.gatehouse.x, lay.gatehouse.z, lay.gatehouse.yaw));
+        ehGeos.push(xform(eyeSignboardGeometry(), lay.signboard.x, lay.signboard.z, lay.signboard.yaw));
+        ehGeos.push(xform(eyeWardShedGeometry(lay.wardShed.len, lay.wardShed.dep), lay.wardShed.x, lay.wardShed.z, lay.wardShed.yaw));
+        for (const sh of lay.shelters) ehGeos.push(xform(eyeShelterGeometry(sh.len, sh.dep), sh.x, sh.z, sh.yaw));
+        ehGeos.push(xform(eyeGreyShedGeometry(lay.greyShed.len, lay.greyShed.dep), lay.greyShed.x, lay.greyShed.z, lay.greyShed.yaw));
+        for (const wseg of lay.wall) ehGeos.push(xform(eyeWallGeometry(wseg.len), wseg.x, wseg.z, wseg.yaw));
+        ehGeos.push(xform(dirtAccessGeometry(lay.forecourt.w, lay.forecourt.d), lay.forecourt.x, lay.forecourt.z, lay.forecourt.yaw));
+        for (const mo of lay.motos) {
+          place(ehMotos, mo.x, mo.z, mo.yaw);
+          ehMotoColors.push(new THREE.Color(mo.color));
+        }
+        continue;
+      }
       // Torana gate on the campus entrance line, circular garden in the
       // courtyard behind it — the real layout (catalogue: blocks around a
       // dirt courtyard + circular garden, ornate torana gate).
@@ -1546,5 +1736,8 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   addMerged('detail-triangular-park', nonIndexed(mpTriGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
   // MAH-007 Madann Chowk mesh (empty list adds nothing).
   addMerged('detail-madann-chowk', nonIndexed(mcGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
+  // MAH-008 Eye Hospital meshes (empty lists add nothing).
+  addMerged('detail-eye-hospital', nonIndexed(ehGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
+  add('detail-eye-hospital-motorcycles', vehicleGeometry('moto'), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), ehMotos, ehMotoColors);
   return group;
 }

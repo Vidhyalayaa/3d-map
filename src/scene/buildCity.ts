@@ -14,6 +14,7 @@ import { municipalAnchors, municipalYaw, municipalZone } from './municipal';
 import { districtAdminAnchors, districtAdminYaw, districtAdminZone } from './districtAdmin';
 import { mahendraParkAnchors, mahendraParkYaw, mahendraParksZone } from './mahendraParks';
 import { madannChowkAnchors, madannChowkYaw, madannChowkZone } from './madannChowk';
+import { eyeHospitalAnchors, eyeHospitalZone } from './eyeHospital';
 import { buildBuildings } from './buildings';
 import { buildLandscape } from './landscape';
 import { sampleAlong } from './geometry';
@@ -94,11 +95,20 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
   // dataset has no Madann Chowk anchor.
   const chowk = madannChowkAnchors(data, proj);
   const chowkZone = madannChowkZone(data, proj, chowk);
+  // MAH-008 Eye Hospital (see eyeHospital.ts): the Mahendranagar
+  // Eye Hospital compound east of the Shalghadi Rd junction,
+  // name-classified among hospital POIs so it never steals
+  // AREA-004's Provincial anchor (hospital.ts is untouched;
+  // the Provincial anchor is classified record-only). Null
+  // when the dataset has no eye-named hospital POI (the
+  // bundled snapshot carries the fronting road but no POI).
+  const eye = eyeHospitalAnchors(data, proj);
+  const eyeZone = eyeHospitalZone(data, proj, eye);
   const roads = buildRoads(data.roads, data.rails, proj, bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone);
   group.add(roads.group);
   const roadDist = roadDistanceField(roads.paths);
-  group.add(buildStreetDetails(roads.paths, vendorAnchors(data, proj, roadDist, bazaar, lanes), centralParkRing(data, proj), bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone, mahParksZone, chowkZone));
-  group.add(buildPoiDetails(poiSpots(data, proj), temple, campus, station, busPark, muZone, municipal, daZone, districtAdmin, mahParksZone, mahParks, chowkZone, chowk));
+  group.add(buildStreetDetails(roads.paths, vendorAnchors(data, proj, roadDist, bazaar, lanes), centralParkRing(data, proj), bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone, mahParksZone, chowkZone, eyeZone));
+  group.add(buildPoiDetails(poiSpots(data, proj), temple, campus, station, busPark, muZone, municipal, daZone, districtAdmin, mahParksZone, mahParks, chowkZone, chowk, eyeZone, eye));
   group.add(buildPowerDetails(roads.paths, bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone));
   onProgress(0.3, 'Buildings');
   const b = buildBuildings(data.buildings, proj, {
