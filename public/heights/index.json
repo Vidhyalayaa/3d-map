@@ -28,5 +28,15 @@
       "north": 28.9676,
       "east": 80.1821
     }
+  },
+  {
+    "id": "bhimdatta-wide",
+    "name": "Bhimdatta (Mahendranagar) town extent, Kanchanpur",
+    "bbox": {
+      "south": 28.9532,
+      "west": 80.1657,
+      "north": 28.9748,
+      "east": 80.1903
+    }
   }
 ]

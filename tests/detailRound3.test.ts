@@ -169,8 +169,9 @@ describe('DETAIL ROUND 3 — forest infill and stream tree-lines', () => {
     const forest = build(mkCity({ areas: [mkArea(ring, 'forest')] }));
     const park = build(mkCity({ areas: [mkArea(ring, 'park')] }));
     expect(forest.treeCount).toBeGreaterThan(park.treeCount);
-    // Base park scatter cap 400 + forest infill cap 500 for one ring.
-    expect(forest.treeCount).toBeLessThanOrEqual(900);
+    // Base park scatter cap 400 + forest infill cap 500 for one ring,
+    // + Gap Fill R1 forest top-up cap 600 (combined ~1 tree / 25 m²).
+    expect(forest.treeCount).toBeLessThanOrEqual(1500);
   });
 
   it('narrow waterways gain a tree-line; wide ones do not', () => {

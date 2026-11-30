@@ -25,8 +25,8 @@ import { highwayAnchors, highwayDistance, highwayZone } from './highwayFrontage'
 import { airportRoadAnchors, airportRoadDistance, airportRoadZone } from './airportRoad';
 import { hospitalRoadAnchors, hospitalRoadDistance, hospitalRoadZone } from './hospitalRoad';
 import { universityRoadAnchors, universityRoadDistance, universityRoadZone } from './universityRoad';
-import { residentialBlockAnchors, residentialBlockDistance, residentialBlockZone } from './residentialBlocks';
-import { westernFrontageAnchors, westernFrontageDistance, westernFrontageZone } from './westernFrontage';
+import { inSouthBlock, inWestBlock, residentialBlockAnchors, residentialBlockDistance, residentialBlockZone } from './residentialBlocks';
+import { inGobralyaFrontage, westernFrontageAnchors, westernFrontageDistance, westernFrontageZone } from './westernFrontage';
 import { templeCentre, TEMPLE_RADIUS } from './temple';
 import { centralParkRing } from './park';
 
@@ -71,6 +71,33 @@ export interface LandscapeResult {
   treeCount: number;
   lamps: THREE.InstancedMesh | null;
   lampBulbs: THREE.InstancedMesh | null;
+}
+
+// --- Gap Fill Round 1: imagery-density canopy planting caps. ---
+/** Plot/garden canopy trees per city build (building-anchored scatter). */
+export const MAX_PLOT_CANOPY = 1600;
+/** Forest canopy top-up trees per city build (on top of Round 3 infill). */
+export const MAX_FOREST_TOPUP = 1200;
+/** Gobralya-18 corridor trees per city build. */
+export const MAX_CORRIDOR_TREES = 350;
+
+/** Imagery canopy class for a building's plot (GAP-ANALYSIS-IMAGERY-SIDE). */
+export type PlotCanopyClass = 'west' | 'south' | 'frontage' | 'bazaar' | 'default';
+
+/**
+ * Per-class plot-canopy gate + tree count, from satellite canopy cover:
+ * Janaki Tol west block 30–45%, south block 25–35%, western frontage
+ * 20–35%, bazaar grid <10%, elsewhere a moderate default. Parametric:
+ * densities from imagery, positions hash-scattered in real plots.
+ */
+export function plotCanopyParams(cls: PlotCanopyClass): { p: number; min: number; max: number } {
+  switch (cls) {
+    case 'west': return { p: 0.85, min: 2, max: 4 };
+    case 'south': return { p: 0.75, min: 1, max: 3 };
+    case 'frontage': return { p: 0.7, min: 1, max: 3 };
+    case 'bazaar': return { p: 0.15, min: 1, max: 1 };
+    default: return { p: 0.45, min: 1, max: 2 };
+  }
 }
 
 /** ~35% of lamp posts are double-arm (Detail Round 5; index hash with its
@@ -686,6 +713,118 @@ export function buildLandscape(
           const tz = z + dx * off;
           if (free(tx, tz, 0.5) && !onRoad(tx, tz)) {
             spots.push([tx, tz, 0.9 + sr() * 0.5]);
+            added++;
+          }
+        }
+      });
+    }
+  }
+  // Gap Fill Round 1 — forest canopy top-up: the Round 3 infill
+  // (~1 tree / 55 m²) reads ~25–45% canopy, but imagery puts the
+  // Salghadi forest at >80–85% cover (GAP-ANALYSIS-IMAGERY-SIDE
+  // Zones 3/7). A second appended pass (own rng stream, after every
+  // pre-existing spot, so established positions/scales never shift)
+  // brings the combined density to ~1 / 25 m². Data-gated to the
+  // same forest polygons; mature scale. Capped.
+  {
+    const tr = rng(0xf07e58);
+    let added = 0;
+    for (const ring of forestRings) {
+      if (added >= MAX_FOREST_TOPUP) break;
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (const [x, z] of ring) {
+        minX = Math.min(minX, x); maxX = Math.max(maxX, x); minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+      }
+      const n = Math.min(600, ((maxX - minX) * (maxZ - minZ)) / 45);
+      for (let i = 0; i < n && added < MAX_FOREST_TOPUP; i++) {
+        const x = minX + tr() * (maxX - minX);
+        const z = minZ + tr() * (maxZ - minZ);
+        if (pointInRing(x, z, ring) && free(x, z) && !onRoad(x, z)) {
+          spots.push([x, z, 1.0 + tr() * 0.5]);
+          added++;
+        }
+      }
+    }
+  }
+  // Gap Fill Round 1 — residential plot/garden canopy: streamed
+  // tiles carry ~0 data trees (OSM has none here), so the garden
+  // canopy imagery shows in the residential blocks (Janaki Tol
+  // 30–45%, south block 25–35%, western frontage 20–35%) was
+  // missing entirely. Building-anchored scatter: house-like
+  // footprints get hash-gated trees in the ring between the walls
+  // and ~2.5 m out (the plot), at per-zone imagery densities
+  // (plotCanopyParams). Own per-building rng streams, appended
+  // after every pre-existing spot; clearance mirrors the other
+  // planting passes (outside every footprint, off carriageways).
+  // Parametric placements — densities from imagery, positions
+  // hash-scattered in real plots; no per-tree species claimed.
+  // Industrial/temple/church archetypes keep their open yards.
+  {
+    let added = 0;
+    for (const b of data.buildings) {
+      if (added >= MAX_PLOT_CANOPY) break;
+      if (b.isPart || b.minHeight > 0.5 || b.height > 15) continue;
+      if (b.archetype === 'industrial' || b.archetype === 'temple' || b.archetype === 'church') continue;
+      const ring = b.polygon[0]?.map((p) => proj.project(p));
+      if (!ring || ring.length < 3) continue;
+      let area2 = 0, cx = 0, cz = 0;
+      for (let i = 0; i < ring.length; i++) {
+        const [x1, z1] = ring[i];
+        const [x2, z2] = ring[(i + 1) % ring.length];
+        area2 += x1 * z2 - x2 * z1;
+        cx += x1; cz += z1;
+      }
+      const area = Math.abs(area2) / 2;
+      if (area < 20 || area > 600) continue;
+      cx /= ring.length; cz /= ring.length;
+      let avgR = 0;
+      for (const [x, z] of ring) avgR += Math.hypot(x - cx, z - cz);
+      avgR /= ring.length;
+      if (avgR < 1.5) continue;
+      const cls: PlotCanopyClass = inWestBlock(cx, cz, rbZone) ? 'west'
+        : inSouthBlock(cx, cz, rbZone) ? 'south'
+        : inGobralyaFrontage(cx, cz, wfZone) || westernFrontageDistance(cx, cz, wfZone) < 40 ? 'frontage'
+        : bazaar && Math.hypot(cx - bazaar[0], cz - bazaar[1]) < BAZAAR_RADIUS ? 'bazaar'
+        : 'default';
+      const { p, min, max } = plotCanopyParams(cls);
+      const br = rng(hashString(b.id) ^ 0xca40);
+      if (br() > p) continue;
+      const want = min + Math.floor(br() * (max - min + 1));
+      const k = 1 + 2.5 / avgR;
+      const outer: XZ[] = ring.map(([x, z]) => [cx + (x - cx) * k, cz + (z - cz) * k]);
+      let placed = 0, tries = 0;
+      while (placed < want && tries++ < want * 4 && added < MAX_PLOT_CANOPY) {
+        const a = br() * Math.PI * 2;
+        const d = avgR * (0.75 + br() * 0.55);
+        const x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
+        if (!pointInRing(x, z, outer) || pointInRing(x, z, ring)) continue;
+        if (!free(x, z, 1.2) || onRoad(x, z)) continue;
+        spots.push([x, z, 0.9 + br() * 0.5]);
+        placed++;
+        added++;
+      }
+    }
+  }
+  // Gap Fill Round 1 — Gobralya-18 corridor canopy: imagery shows
+  // dense linear canopy along the diagonal (GAP-ANALYSIS-IMAGERY-
+  // SIDE Zone 4; MAH-014 ditch tree-line character). A tighter,
+  // denser second row along the derived diagonal polylines, offset
+  // a little farther out than the road rows so the two read as one
+  // corridor. Own rng stream, appended last; data-gated to the
+  // MAH-014 zone derivation (absent zone → no planting). Capped.
+  if (wfZone?.gobralya) {
+    const cr = rng(0x60b1a);
+    let added = 0;
+    for (const line of wfZone.gobralya.lines) {
+      if (added >= MAX_CORRIDOR_TREES) break;
+      sampleAlong(line, 7, (x, z, dx, dz) => {
+        for (const side of [-1, 1]) {
+          if (added >= MAX_CORRIDOR_TREES || cr() > 0.8) continue;
+          const off = side * (3 + cr() * 2.5);
+          const tx = x - dz * off;
+          const tz = z + dx * off;
+          if (free(tx, tz, 1.0) && !onRoad(tx, tz)) {
+            spots.push([tx, tz, 0.9 + cr() * 0.5]);
             added++;
           }
         }

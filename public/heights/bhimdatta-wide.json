@@ -1,0 +1,15 @@
+{
+  "id": "bhimdatta-wide",
+  "name": "Bhimdatta (Mahendranagar) town extent, Kanchanpur",
+  "bbox": {
+    "south": 28.9532,
+    "west": 80.1657,
+    "north": 28.9748,
+    "east": 80.1903
+  },
+  "cell": 2,
+  "width": 1198,
+  "depth": 1195,
+  "encoding": "uint16le-decimetres",
+  "source": "Google Open Buildings 2.5D Temporal (2023), CC BY 4.0"
+}
