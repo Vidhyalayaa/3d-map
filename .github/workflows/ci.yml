@@ -66,6 +66,12 @@ jobs:
       - name: Generate height tiles
         if: github.event_name != 'pull_request'
         run: node tools/height-tiles.mjs --out heights-z14 --budget-min 40 --concurrency 16
+      # Kanchanpur district height tiles (Gap Fill Round 3): same z14 set,
+      # rectangle mode over the district bbox + buffer. Resumes from the
+      # same cache; tiles merge into the one index.json.
+      - name: Generate Kanchanpur district height tiles
+        if: github.event_name != 'pull_request'
+        run: node tools/height-tiles.mjs --bbox 28.5207237,80.0270812,29.1673657,80.5872489 --out heights-z14 --budget-min 12 --concurrency 16
       - name: Save height tiles
         if: always() && github.event_name != 'pull_request'
         uses: actions/cache/save@v4

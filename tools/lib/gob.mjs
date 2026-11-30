@@ -17,6 +17,11 @@ function tileIndex() {
     // Gap Fill Round 2: the three GOB tiles neighbouring the Bhimdatta
     // tile (N/E/NE), so fringe grids can span past its edges.
     '../data/gob-npl-kanchanpur-2023-index.json',
+    // Gap Fill Round 3: every other GOB tile intersecting the Kanchanpur
+    // district bbox (+buffer), from shards 39a1c/39a04/39a0c/39a14, so the
+    // z14 height-tile generation covers the whole streamed world. The
+    // four tiles above are not repeated here.
+    '../data/gob-npl-district-2023-index.json',
   ].flatMap((path) => JSON.parse(readFileSync(new URL(path, import.meta.url), 'utf8')));
   return index;
 }

@@ -5,6 +5,9 @@
 //
 //   node tools/height-tiles.mjs [--out public/heights/z14] [--cities hcm,hn] [--concurrency 6]
 //                               [--budget-min 45] [--limit 10] [--only 13046-7700,…]
+//   node tools/height-tiles.mjs --bbox s,w,n,e [--out public/heights/z14]   (Gap Fill Round 3:
+//                               every z14 tile intersecting the rectangle — used for the
+//                               Kanchanpur district, which has no ward polygons)
 //
 // Writes <out>/<x>-<y>.bin.gz (uint16le decimetres, 2 m cells, same layout as gob-heights) and
 // <out>/index.json. Existing tiles are kept, so an interrupted run resumes (CI caches <out>).
@@ -64,16 +67,27 @@ function tilesForWards() {
   return [...set].sort();
 }
 
+/** Every z14 tile intersecting the rectangle (Gap Fill Round 3 district mode). */
+function tilesForBBox([south, west, north, east]) {
+  const set = new Set();
+  for (let x = tx(west); x <= tx(east); x++) {
+    for (let y = ty(north); y <= ty(south); y++) set.add(`${x}-${y}`);
+  }
+  return [...set].sort();
+}
+
 mkdirSync(OUT, { recursive: true });
 const indexPath = `${OUT}/index.json`;
 const index = existsSync(indexPath)
   ? JSON.parse(readFileSync(indexPath, 'utf8'))
   : { z: Z, cell: CELL, encoding: 'uint16le-decimetres+gzip', source: 'Google Open Buildings 2.5D Temporal (2023), CC BY 4.0', tiles: {}, empty: [] };
 const empty = new Set(index.empty);
-const all = tilesForWards().filter((k) => !ONLY || ONLY.has(k));
+const BBOX = args.bbox ? args.bbox.split(',').map(Number) : null;
+if (BBOX && (BBOX.length !== 4 || BBOX.some((v) => !Number.isFinite(v)))) throw new Error('--bbox needs s,w,n,e');
+const all = (BBOX ? tilesForBBox(BBOX) : tilesForWards()).filter((k) => !ONLY || ONLY.has(k));
 const pending = all.filter((k) => !index.tiles[k] && !empty.has(k));
 const todo = pending.slice(0, LIMIT);
-console.log(`${all.length} tiles for ${CITIES.join('+')}, ${all.length - pending.length} done, ${todo.length} to go`);
+console.log(`${all.length} tiles for ${BBOX ? `bbox ${args.bbox}` : CITIES.join('+')}, ${all.length - pending.length} done, ${todo.length} to go`);
 
 let done = 0;
 let next = 0;
