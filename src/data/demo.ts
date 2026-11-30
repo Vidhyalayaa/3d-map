@@ -61,6 +61,16 @@ export function generateDemoCity(bbox: BBox, seed = 7): CityData {
   // only). Road ids/order unchanged.
   let universityIdx = -1, universityX = 0, universityDist = Infinity;
   let scienceIdx = -1, scienceX = 0, scienceDist = Infinity;
+  // MAH-014 Western Frontage (see westernFrontage.ts): a
+  // N–S grid road west of the University Road carries the
+  // Gobralya-18 name so the demo exercises the Gobralya
+  // frontage derivation (the real Gobralya-18 is a NW–SE
+  // diagonal; the demo grid road is straight N–S — demo
+  // geometry ≠ real geometry, names only). It stays a
+  // MAH-013 west lane (not an excluded name), so the
+  // MAH-013 demo lanes are unchanged. Road ids/order
+  // unchanged.
+  let gobralyaIdx = -1, gobralyaX = 0, gobralyaDist = Infinity;
   for (let x = x0 + 35; x < x1; x += step) {
     const idx = roads.length;
     addRoad([[x, z0], [x, z1]], 'residential', 2);
@@ -69,10 +79,13 @@ export function generateDemoCity(bbox: BBox, seed = 7): CityData {
     if (du < universityDist) { universityDist = du; universityIdx = idx; universityX = x; }
     const ds = Math.abs(x - (x0 + W * 0.48));
     if (ds < scienceDist) { scienceDist = ds; scienceIdx = idx; scienceX = x; }
+    const dg = Math.abs(x - (x0 + W * 0.10));
+    if (dg < gobralyaDist) { gobralyaDist = dg; gobralyaIdx = idx; gobralyaX = x; }
   }
   if (street1Idx >= 0) roads[street1Idx].name = 'Demo Street 1';
   if (universityIdx >= 0) roads[universityIdx].name = 'Demo University Road';
   if (scienceIdx >= 0 && scienceIdx !== universityIdx) roads[scienceIdx].name = 'Demo Science Campus Road';
+  if (gobralyaIdx >= 0 && gobralyaIdx !== universityIdx && gobralyaIdx !== scienceIdx && gobralyaIdx !== street1Idx) roads[gobralyaIdx].name = 'Demo Gobralya Road';
   let airportIdx = -1;
   let airportDist = Infinity;
   let airportZ = 0;
@@ -223,6 +236,18 @@ export function generateDemoCity(bbox: BBox, seed = 7): CityData {
         polygon: [[ll(W * 0.086 - 100, -D * 0.026 - 100), ll(W * 0.086 - 10, -D * 0.026 - 100), ll(W * 0.086 - 10, -D * 0.026 - 10), ll(W * 0.086 - 100, -D * 0.026 - 10)]],
         kind: 'grass',
       },
+      // MAH-014 cricket ground (see westernFrontage.ts): an
+      // open grass area north of the demo Airport Road, west
+      // of the demo University Road (the real Bajinath
+      // cricket ground sits behind the Airport Rd north
+      // frontage). Smaller than demo/field so MAH-012's
+      // pitch candidate is untouched; north of Airport Rd
+      // so it is never a MAH-013 vacant-west area.
+      {
+        id: 'demo/west/cricket',
+        polygon: [[ll(gobralyaX - 60, airportZ - 110), ll(gobralyaX + 60, airportZ - 110), ll(gobralyaX + 60, airportZ - 20), ll(gobralyaX - 60, airportZ - 20)]],
+        kind: 'grass',
+      },
     ],
     waterways: [{ id: 'demo/river', line: river.map(([x, z]) => ll(x, z)), width: riverWidth }],
     trees,
@@ -312,6 +337,23 @@ export function generateDemoCity(bbox: BBox, seed = 7): CityData {
       { id: 'demo/shop/0', pos: ll(universityX - 12, airportZ + 40), name: 'Demo Kirana Store', kind: 'convenience' },
       { id: 'demo/shop/1', pos: ll(scienceX + 12, eyeMargZ + 40), name: 'Demo Corner Store', kind: 'convenience' },
       { id: 'demo/shop/2', pos: ll(scienceX + 60, eyeMargZ + 200), name: 'Demo Lane Kirana', kind: 'convenience' },
+      // MAH-014 western-frontage anchors (see
+      // westernFrontage.ts): an Ace school on the demo
+      // Gobralya frontage (the real Ace Public School
+      // compound), the Simsar Villa hotel south along the
+      // frontage (the real hotel at the bend), the Ncell
+      // tower in the fields west of the road, and a shop
+      // on the Airport Rd north frontage (the real Ward 4
+      // ribbon shops; north of Airport Rd, so it can never
+      // be a MAH-013 corner shop). Kinds are 'education' /
+      // 'hotel' / 'tower' / 'convenience' — none is a
+      // POI-detail kind or a traffic attractor, and 'Demo
+      // Ace Public' carries no school/college word, so
+      // MAH-012 never claims it as an institution anchor.
+      { id: 'demo/west/0', pos: ll(gobralyaX + 20, airportZ + 60), name: 'Demo Ace Public', kind: 'education' },
+      { id: 'demo/west/1', pos: ll(gobralyaX + 20, airportZ + 200), name: 'Demo Simsar Villa', kind: 'hotel' },
+      { id: 'demo/west/2', pos: ll(gobralyaX - 60, airportZ + 120), name: 'Demo Ncell Tower', kind: 'tower' },
+      { id: 'demo/west/3', pos: ll(gobralyaX + 40, airportZ - 15), name: 'Demo Highway Store', kind: 'convenience' },
     ],
     source: 'Demo (offline)',
   };

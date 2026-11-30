@@ -12,6 +12,7 @@ import { airportRoadLayout, type AirportRoadZone } from './airportRoad';
 import { hospitalRoadLayout, type HospitalRoadZone } from './hospitalRoad';
 import { universityRoadLayout, type UniversityRoadZone } from './universityRoad';
 import { residentialBlockLayout, type ResidentialBlockZone } from './residentialBlocks';
+import { westernFrontageLayout, type WesternFrontageZone } from './westernFrontage';
 import { pointInRing } from '../geo/projection';
 import type { XZ } from './geometry';
 import { applyTint, vehicleGeometry } from './traffic';
@@ -950,6 +951,149 @@ function vacantPlotGeometry(w: number, d: number): THREE.BufferGeometry {
 }
 
 /**
+ * MAH-014 Airport Rd north-strip shopfront (verified: the
+ * Ward 4 ribbon shops front Airport Rd — auto parts,
+ * snacks, pharmacy, paint, wine shop; shopfronts/shutters
+ * UNVERIFIED): a paved forecourt slab + awning on posts +
+ * a counter block. Local +z faces the carriageway. No
+ * lettering, no business identity invented.
+ */
+function wfShopfrontGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(8, 0.08, 3.4).translate(0, 0.04, 0), '#9a948a'),
+    tintGeo(new THREE.BoxGeometry(7.6, 0.08, 2).translate(0, 2.6, 0.4), '#8a4a3a'),
+    tintGeo(new THREE.BoxGeometry(6.4, 1, 0.6).translate(0, 0.5, -0.9), '#e8e4da'),
+    tintGeo(new THREE.BoxGeometry(6.4, 1.6, 0.1).translate(0, 1.6, -1.2), '#5a5e63'),
+  ];
+  for (const sx of [-3.6, 3.6]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.1, 2.6, 0.1).translate(sx, 1.3, 1.3), '#5a5e63'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/**
+ * MAH-014 institution frontage (verified: schools/college
+ * sit behind the Airport Rd north frontage and on the
+ * Gobralya frontage — Baijnath Engineering College,
+ * United Public Secondary School, Ace Public School): a
+ * paved slab + bench + low planter blocks. Local +z faces
+ * the road. No lettering, no invented institution detail.
+ */
+function wfInstitutionGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(9, 0.08, 4).translate(0, 0.04, 0), '#a39c90'),
+    tintGeo(new THREE.BoxGeometry(3.2, 0.1, 0.5).translate(0, 0.45, -0.4), '#8a8478'),
+    tintGeo(new THREE.BoxGeometry(1.2, 0.5, 0.6).translate(-3.2, 0.25, 1), '#7a8a6a'),
+    tintGeo(new THREE.BoxGeometry(1.2, 0.5, 0.6).translate(3.2, 0.25, 1), '#7a8a6a'),
+  ];
+  for (const sx of [-1.4, 1.4]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.12, 0.45, 0.45).translate(sx, 0.22, -0.4), '#5a5e63'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/**
+ * MAH-014 Simsar Villa hotel forecourt (verified: a hotel
+ * at the Gobralya-18 bend; extent parametric): a paved
+ * forecourt slab + gate posts + low wall runs. Local +z
+ * faces the road. No lettering, no invented signage.
+ */
+function wfSimsarForecourtGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(10, 0.08, 6).translate(0, 0.04, 0), '#a39c90'),
+    tintGeo(new THREE.BoxGeometry(3.4, 0.9, 0.25).translate(-3.3, 0.45, 3), '#c9b8a3'),
+    tintGeo(new THREE.BoxGeometry(3.4, 0.9, 0.25).translate(3.3, 0.45, 3), '#c9b8a3'),
+    tintGeo(new THREE.BoxGeometry(0.3, 1.6, 0.3).translate(-1.6, 0.8, 3), '#b9b4aa'),
+    tintGeo(new THREE.BoxGeometry(0.3, 1.6, 0.3).translate(1.6, 0.8, 3), '#b9b4aa'),
+    tintGeo(new THREE.BoxGeometry(2.9, 1.1, 0.06).translate(0, 0.65, 3), '#3d444b'),
+  ];
+  return mergeGeometries(parts)!;
+}
+
+/**
+ * MAH-014 cricket oval (verified: the Bajinath cricket
+ * ground behind the Airport Rd north frontage is open
+ * oval ground — no stands or structures beyond data):
+ * a flattened oval disc + centre pitch strip + boundary
+ * rope ring. Placed only on a qualifying data grass/field
+ * area (westernFrontage.ts).
+ */
+function wfCricketGroundGeometry(w: number, d: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const oval = new THREE.CylinderGeometry(0.5, 0.5, 0.06, 28).scale(w, 1, d);
+  parts.push(tintGeo(oval.translate(0, 0.03, 0), '#7a9a5a'));
+  parts.push(tintGeo(new THREE.BoxGeometry(3.05, 0.08, 20).translate(0, 0.05, 0), '#c2b280'));
+  // Boundary rope: a ring of low posts on the oval edge.
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    parts.push(tintGeo(new THREE.BoxGeometry(0.12, 0.5, 0.12).translate(Math.cos(a) * w * 0.46, 0.25, Math.sin(a) * d * 0.46), '#e8e4da'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/**
+ * MAH-014 warehouse apron (verified: the Shivshakti
+ * Garment workshop/warehouse behind the Airport Rd north
+ * frontage — large shed buildings from data): a concrete
+ * loading apron slab + low dock block. Sized from the
+ * data footprint; no invented plant detail.
+ */
+function wfWarehouseApronGeometry(w: number, d: number): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(w, 0.1, d).translate(0, 0.05, 0), '#9a948a'),
+    tintGeo(new THREE.BoxGeometry(w * 0.5, 0.7, 1.2).translate(0, 0.35, d / 2 - 0.6), '#8a8478'),
+  ])!;
+}
+
+/**
+ * MAH-014 Ncell GSM tower (verified: a GSM tower stands in
+ * the west fields — placed only where the data carries a
+ * tower/mast POI): a tapered lattice mast (four legs +
+ * cross braces) with a top platform and antenna panels.
+ * Height parametric (~15 m); no operator lettering.
+ */
+function wfTowerGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const H = 15;
+  for (const sx of [-1.2, 1.2]) {
+    for (const sz of [-1.2, 1.2]) {
+      const leg = new THREE.BoxGeometry(0.12, H, 0.12).translate(0, H / 2, 0);
+      leg.applyMatrix4(new THREE.Matrix4().makeRotationZ(sx * 0.04).setPosition(sx * 0.6, 0, sz * 0.6));
+      parts.push(tintGeo(leg, '#5a5e63'));
+    }
+  }
+  for (let i = 1; i <= 4; i++) {
+    const y = (H / 5) * i;
+    const s = 1.2 * (1 - (y / H) * 0.5);
+    parts.push(tintGeo(new THREE.BoxGeometry(s * 2, 0.08, 0.08).translate(0, y, -s), '#6e7278'));
+    parts.push(tintGeo(new THREE.BoxGeometry(s * 2, 0.08, 0.08).translate(0, y, s), '#6e7278'));
+    parts.push(tintGeo(new THREE.BoxGeometry(0.08, 0.08, s * 2).translate(-s, y, 0), '#6e7278'));
+    parts.push(tintGeo(new THREE.BoxGeometry(0.08, 0.08, s * 2).translate(s, y, 0), '#6e7278'));
+  }
+  parts.push(tintGeo(new THREE.BoxGeometry(1.6, 0.15, 1.6).translate(0, H + 0.1, 0), '#5a5e63'));
+  for (const a of [0, (Math.PI * 2) / 3, (Math.PI * 4) / 3]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.5, 1.6, 0.1).rotateY(a).translate(Math.sin(a) * 0.7, H - 0.9, Math.cos(a) * 0.7), '#3d444b'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/**
+ * MAH-014 paddy patch (verified: open paddy west of
+ * Gobralya-18): a flat field-toned patch with low bund
+ * ridges. Placed only on data field/grass areas.
+ */
+function wfPaddyGeometry(w: number, d: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(w, 0.05, d).translate(0, 0.025, 0), '#8aa86a'),
+  ];
+  const n = Math.max(1, Math.floor(d / 8));
+  for (let i = 1; i <= n; i++) {
+    parts.push(tintGeo(new THREE.BoxGeometry(w, 0.12, 0.35).translate(0, 0.06, -d / 2 + (d / (n + 1)) * i), '#7a9a5a'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/**
  * MAH-004 Multipurpose Building: 1-storey yellow/cream hall with
  * blue trim under a red gabled roof (triangular prism), verandah on
  * posts, paved forecourt, metal gate + railing on the +z (road)
@@ -1641,7 +1785,7 @@ function eyeWallGeometry(len: number): THREE.BufferGeometry {
  * campus.ts), never at every place of worship or school.
  * Everything is instanced ('detail-' names), deterministic per POI seed, and capped.
  */
-export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null, chowkZone: MadannChowkZone | null = null, chowkAnchors: MadannChowkAnchors | null = null, eyeZone: EyeHospitalZone | null = null, eyeAnchors: EyeHospitalAnchors | null = null, highwayZone: HighwayZone | null = null, airportZone: AirportRoadZone | null = null, hospitalRoadZone: HospitalRoadZone | null = null, universityZone: UniversityRoadZone | null = null, residentialZone: ResidentialBlockZone | null = null): THREE.Group {
+export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null, chowkZone: MadannChowkZone | null = null, chowkAnchors: MadannChowkAnchors | null = null, eyeZone: EyeHospitalZone | null = null, eyeAnchors: EyeHospitalAnchors | null = null, highwayZone: HighwayZone | null = null, airportZone: AirportRoadZone | null = null, hospitalRoadZone: HospitalRoadZone | null = null, universityZone: UniversityRoadZone | null = null, residentialZone: ResidentialBlockZone | null = null, westernZone: WesternFrontageZone | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'poiDetails';
   const fuel: THREE.Matrix4[] = [];
@@ -1735,6 +1879,12 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   // unfinished frame and vacant-plot patches merge into one
   // mesh.
   const rbGeos: THREE.BufferGeometry[] = [];
+  // MAH-014 Western Frontage (westernFrontage.ts):
+  // north-strip shopfronts + institution frontages, the
+  // Simsar Villa forecourt, the cricket oval, warehouse
+  // aprons, Gobralya plot walls/gates, the Ncell tower
+  // and paddy patches merge into one mesh.
+  const wfGeos: THREE.BufferGeometry[] = [];
   const hwTempus: THREE.Matrix4[] = [];
   const hwTempuColors: THREE.Color[] = [];
   const q = new THREE.Quaternion();
@@ -2177,6 +2327,34 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
     for (const v of lay.vacantPlots) rbGeos.push(xform(vacantPlotGeometry(v.w, v.d), v.x, v.z, v.yaw));
   }
 
+  // MAH-014 western-frontage structures
+  // (westernFrontage.ts): built once from the derived
+  // zone, not per POI — generic shopfront treatment at
+  // Airport Rd north-side shop anchors (shutters/detail
+  // UNVERIFIED, no lettering), institution frontages,
+  // the Simsar Villa hotel forecourt at the bend, the
+  // cricket oval on a qualifying data area (no stands
+  // invented), warehouse loading aprons at data
+  // industrial buildings, compound walls + metal gates
+  // at detached Gobralya wedge plots (complementing
+  // groundDetails' generic walls, never doubling them;
+  // MAH-013's plots excluded by the zone), the Ncell
+  // GSM tower at a data tower anchor only, and paddy
+  // patches on data field/grass areas west of the
+  // diagonal. Empty without a zone.
+  if (westernZone) {
+    const lay = westernFrontageLayout(westernZone);
+    for (const s of lay.shopFrontages) wfGeos.push(xform(wfShopfrontGeometry(), s.x, s.z, s.yaw));
+    for (const s of lay.institutionFrontages) wfGeos.push(xform(wfInstitutionGeometry(), s.x, s.z, s.yaw));
+    if (lay.simsarVilla) wfGeos.push(xform(wfSimsarForecourtGeometry(), lay.simsarVilla.x, lay.simsarVilla.z, lay.simsarVilla.yaw));
+    if (lay.cricketGround) wfGeos.push(xform(wfCricketGroundGeometry(lay.cricketGround.w, lay.cricketGround.d), lay.cricketGround.x, lay.cricketGround.z, lay.cricketGround.yaw));
+    for (const a of lay.warehouseAprons) wfGeos.push(xform(wfWarehouseApronGeometry(a.w, a.d), a.x, a.z, a.yaw));
+    for (const wseg of lay.plotWalls) wfGeos.push(xform(plotWallGeometry(wseg.len), wseg.x, wseg.z, wseg.yaw));
+    for (const g of lay.plotGates) wfGeos.push(xform(plotGateGeometry(), g.x, g.z, g.yaw));
+    if (lay.tower) wfGeos.push(xform(wfTowerGeometry(), lay.tower.x, lay.tower.z, 0));
+    for (const p of lay.paddyPatches) wfGeos.push(xform(wfPaddyGeometry(p.w, p.d), p.x, p.z, p.yaw));
+  }
+
   const add = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[], colors?: THREE.Color[]) => {
     if (!list.length) return;
     const inst = new THREE.InstancedMesh(geo, mat, list.length);
@@ -2266,6 +2444,8 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   addMerged('detail-university-road', nonIndexed(urGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
   // MAH-013 Central Residential Blocks mesh (empty list adds nothing).
   addMerged('detail-residential-blocks', nonIndexed(rbGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
+  // MAH-014 Western Frontage mesh (empty list adds nothing).
+  addMerged('detail-western-frontage', nonIndexed(wfGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
   add('detail-fuel-stations-dark', fuelGeometryDark(), new THREE.MeshLambertMaterial({ vertexColors: true }), fuelDark);
   add('detail-fuel-stations-rusty', fuelGeometryRusty(), new THREE.MeshLambertMaterial({ vertexColors: true }), fuelRusty);
   return group;

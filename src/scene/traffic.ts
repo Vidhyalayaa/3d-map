@@ -21,6 +21,7 @@ import { inAirportRoad, type AirportRoadZone } from './airportRoad';
 import { inHospitalRoad, type HospitalRoadZone } from './hospitalRoad';
 import { inUniversityRoad, type UniversityRoadZone } from './universityRoad';
 import { inResidentialBlocks, type ResidentialBlockZone } from './residentialBlocks';
+import { inWesternFrontage, type WesternFrontageZone } from './westernFrontage';
 
 export { hourProfile as densityAt } from './trafficModel';
 
@@ -278,7 +279,7 @@ export class Traffic {
    * @param attractors local x/z of markets, schools, hospitals… (raise traffic nearby)
    * @param maxVehicles cap on simulated vehicles (fewer on phones)
    */
-  constructor(readonly paths: RoadPath[], private readonly rails: RailPath[], attractors: XZ[] = [], maxVehicles = 2400, maxPeople = 700, private readonly drivingSide: RegionProfile['drivingSide'] = 'right', private readonly bazaarCentre: XZ | null = null, private readonly marketLanesZone: MarketLanesZone | null = null, private readonly busStationZone: BusStationZone | null = null, private readonly municipalZone: MunicipalZone | null = null, private readonly districtAdminZone: DistrictAdminZone | null = null, private readonly mahParksZone: MahendraParksZone | null = null, private readonly chowkZone: MadannChowkZone | null = null, private readonly eyeHospitalZone: EyeHospitalZone | null = null, private readonly highwayZone: HighwayZone | null = null, private readonly airportRoadZone: AirportRoadZone | null = null, private readonly hospitalRoadZone: HospitalRoadZone | null = null, private readonly universityZone: UniversityRoadZone | null = null, private readonly residentialZone: ResidentialBlockZone | null = null) {
+  constructor(readonly paths: RoadPath[], private readonly rails: RailPath[], attractors: XZ[] = [], maxVehicles = 2400, maxPeople = 700, private readonly drivingSide: RegionProfile['drivingSide'] = 'right', private readonly bazaarCentre: XZ | null = null, private readonly marketLanesZone: MarketLanesZone | null = null, private readonly busStationZone: BusStationZone | null = null, private readonly municipalZone: MunicipalZone | null = null, private readonly districtAdminZone: DistrictAdminZone | null = null, private readonly mahParksZone: MahendraParksZone | null = null, private readonly chowkZone: MadannChowkZone | null = null, private readonly eyeHospitalZone: EyeHospitalZone | null = null, private readonly highwayZone: HighwayZone | null = null, private readonly airportRoadZone: AirportRoadZone | null = null, private readonly hospitalRoadZone: HospitalRoadZone | null = null, private readonly universityZone: UniversityRoadZone | null = null, private readonly residentialZone: ResidentialBlockZone | null = null, private readonly westernZone: WesternFrontageZone | null = null) {
     this.group.name = 'traffic';
     const n = paths.length;
     this.ratio = new Float32Array(n);
@@ -318,7 +319,7 @@ export class Traffic {
       // the adjoining offices. MAH-006 adds the two parks and
       // their ~120 m surroundings bands: park-visitor traffic on
       // the bordering streets.
-      if (this.inBazaarBand(mid) || this.inLanesBand(mid) || this.inStationBand(mid) || this.inMunicipalBand(mid) || this.inDistrictAdminBand(mid) || this.inMahParksBand(mid) || this.inChowkBand(mid) || this.inEyeHospitalBand(mid) || this.inHighwayBand(mid) || this.inAirportBand(mid) || this.inHospitalRoadBand(mid) || this.inUniversityBand(mid) || this.inResidentialBand(mid)) b += 0.24;
+      if (this.inBazaarBand(mid) || this.inLanesBand(mid) || this.inStationBand(mid) || this.inMunicipalBand(mid) || this.inDistrictAdminBand(mid) || this.inMahParksBand(mid) || this.inChowkBand(mid) || this.inEyeHospitalBand(mid) || this.inHighwayBand(mid) || this.inAirportBand(mid) || this.inHospitalRoadBand(mid) || this.inUniversityBand(mid) || this.inResidentialBand(mid) || this.inWesternBand(mid)) b += 0.24;
       this.boost[i] = Math.min(1.5, b);
     }
 
@@ -481,7 +482,8 @@ export class Traffic {
     // are unchanged. Vehicles use the existing per-class
     // mixes — no routes or volumes invented.
     const residentialOf = (p: RoadPath) => this.inResidentialBand(p.pts[Math.floor(p.pts.length / 2)]);
-    const wWant = walkable.map(({ p, i }) => (p.length / 100) * (p.road.cls === 'path' ? 3 : p.road.cls === 'residential' ? 2 : 4) * this.boost[i] ** 2 * (bandOf(p) || stationOf(p) || municipalOf(p) || districtAdminOf(p) || mahParksOf(p) || chowkOf(p) || eyeOf(p) || highwayOf(p) || airportOf(p) || hospitalRoadOf(p) || universityOf(p) || residentialOf(p) ? 1.8 : 1));
+    const westernOf = (p: RoadPath) => this.inWesternBand(p.pts[Math.floor(p.pts.length / 2)]);
+    const wWant = walkable.map(({ p, i }) => (p.length / 100) * (p.road.cls === 'path' ? 3 : p.road.cls === 'residential' ? 2 : 4) * this.boost[i] ** 2 * (bandOf(p) || stationOf(p) || municipalOf(p) || districtAdminOf(p) || mahParksOf(p) || chowkOf(p) || eyeOf(p) || highwayOf(p) || airportOf(p) || hospitalRoadOf(p) || universityOf(p) || residentialOf(p) || westernOf(p) ? 1.8 : 1));
     const wTotal = wWant.reduce((a, b) => a + b, 0);
     const wScale = wTotal > maxPeople ? maxPeople / wTotal : 1;
     walkable.forEach(({ p, i }, j) => {
@@ -607,6 +609,10 @@ export class Traffic {
   /** MAH-013: path midpoint inside either residential block. */
   private inResidentialBand(mid: XZ): boolean {
     return inResidentialBlocks(mid[0], mid[1], this.residentialZone);
+  }
+
+  private inWesternBand(mid: XZ): boolean {
+    return inWesternFrontage(mid[0], mid[1], this.westernZone);
   }
 
   /** Lane position: cars and buses in lanes, motorbikes and bicycles spread towards the kerb. */

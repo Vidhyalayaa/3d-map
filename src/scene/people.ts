@@ -17,6 +17,7 @@ import { airportRoadAnchors, airportRoadLayout, airportRoadZone, inAirportRoad }
 import { hospitalRoadAnchors, hospitalRoadLayout, hospitalRoadZone, inHospitalRoad } from './hospitalRoad';
 import { inUniversityRoad, universityRoadAnchors, universityRoadLayout, universityRoadZone } from './universityRoad';
 import { inResidentialBlocks, residentialBlockAnchors, residentialBlockLayout, residentialBlockZone } from './residentialBlocks';
+import { inWesternFrontage, westernFrontageAnchors, westernFrontageLayout, westernFrontageZone } from './westernFrontage';
 
 /**
  * Ambient people: locals who live in the scene — walking
@@ -186,6 +187,17 @@ const UNIVERSITY_IDLE_CAST: CastSpec[] = [
 // only — no real person's identity is modelled.
 const RESIDENTIAL_IDLE_CAST: CastSpec[] = [
   { model: 'woman-casual', height: 1.63 }, { model: 'casual', height: 1.71 }, { model: 'worker', height: 1.74 },
+];
+// MAH-014: people on the western frontage — at a ribbon
+// shop front on Airport Rd, at an institution gate, and at
+// the cricket ground edge (ordinary everyday activity
+// only — fictional people with the real-human treatment;
+// no real identities, no exaggerated crowds). Appended
+// after the residential cast so the rnd() stream for every
+// existing person is unchanged. Fictional background
+// characters only — no real person's identity is modelled.
+const WESTERN_IDLE_CAST: CastSpec[] = [
+  { model: 'casual', height: 1.72 }, { model: 'woman-casual', height: 1.65 }, { model: 'worker', height: 1.73 },
 ];
 
 interface Collider { ring: XZ[]; height: number; minX: number; maxX: number; minZ: number; maxZ: number }
@@ -484,13 +496,32 @@ export class PeopleManager {
       }
       return false;
     };
-    const routeScore = (route: XZ[]) => (touchesBazaar(route) ? 2 : touchesLanes(route) ? 1 : touchesStation(route) ? 0.5 : touchesMunicipal(route) ? 0.25 : touchesDistrictAdmin(route) ? 0.125 : touchesMahParks(route) ? 0.0625 : touchesChowk(route) ? 0.03125 : touchesEye(route) ? 0.015625 : touchesHighway(route) ? 0.0078125 : touchesAirport(route) ? 0.00390625 : touchesHospitalRoad(route) ? 0.001953125 : touchesUniversity(route) ? 0.0009765625 : touchesResidential(route) ? 0.00048828125 : 0);
+    // MAH-014: routes touching either western-frontage
+    // sub-zone (Airport Rd north strip / Gobralya-18 north
+    // frontage) rank fourteenth — below every earlier
+    // tier — and are exempt from the 320 m park-centre
+    // filter. The frontage idlers appended at the end
+    // populate the shop front, the institution gate and
+    // the cricket edge.
+    const wfZone = westernFrontageZone(data, proj, westernFrontageAnchors(data, proj));
+    const touchesWestern = (route: XZ[]): boolean => {
+      if (!wfZone) return false;
+      for (let i = 0; i < route.length; i++) {
+        if (inWesternFrontage(route[i][0], route[i][1], wfZone)) return true;
+        if (i > 0) {
+          const mx = (route[i - 1][0] + route[i][0]) / 2, mz = (route[i - 1][1] + route[i][1]) / 2;
+          if (inWesternFrontage(mx, mz, wfZone)) return true;
+        }
+      }
+      return false;
+    };
+    const routeScore = (route: XZ[]) => (touchesBazaar(route) ? 2 : touchesLanes(route) ? 1 : touchesStation(route) ? 0.5 : touchesMunicipal(route) ? 0.25 : touchesDistrictAdmin(route) ? 0.125 : touchesMahParks(route) ? 0.0625 : touchesChowk(route) ? 0.03125 : touchesEye(route) ? 0.015625 : touchesHighway(route) ? 0.0078125 : touchesAirport(route) ? 0.00390625 : touchesHospitalRoad(route) ? 0.001953125 : touchesUniversity(route) ? 0.0009765625 : touchesResidential(route) ? 0.00048828125 : touchesWestern(route) ? 0.000244140625 : 0);
     const streetRoutes = data.roads
       .filter((r) => r.cls !== 'path')
       .map((r) => routeOf(r.line))
       .filter((r) => lengthOf(r) >= 120)
       .filter((r) => parkRing ? r.every((pt) => !pointInRing(pt[0], pt[1], parkRing)) : true)
-      .filter((r) => touchesStation(r) || touchesMunicipal(r) || touchesDistrictAdmin(r) || touchesMahParks(r) || touchesChowk(r) || touchesEye(r) || touchesHighway(r) || touchesAirport(r) || touchesHospitalRoad(r) || touchesUniversity(r) || touchesResidential(r) || Math.hypot(r[Math.floor(r.length / 2)][0] - centre[0], r[Math.floor(r.length / 2)][1] - centre[1]) < 320)
+      .filter((r) => touchesStation(r) || touchesMunicipal(r) || touchesDistrictAdmin(r) || touchesMahParks(r) || touchesChowk(r) || touchesEye(r) || touchesHighway(r) || touchesAirport(r) || touchesHospitalRoad(r) || touchesUniversity(r) || touchesResidential(r) || touchesWestern(r) || Math.hypot(r[Math.floor(r.length / 2)][0] - centre[0], r[Math.floor(r.length / 2)][1] - centre[1]) < 320)
       .sort((r1, r2) => routeScore(r2) - routeScore(r1))
       .slice(0, 4);
 
@@ -734,6 +765,23 @@ export class PeopleManager {
     if (rbZone) {
       const spots = residentialBlockLayout(rbZone).idlerSpots;
       RESIDENTIAL_IDLE_CAST.forEach((spec, i) => {
+        const spot = spots[i];
+        if (spot) addIdler(spec, spot.at, spot.face);
+      });
+    }
+
+    // MAH-014 western-frontage idlers: at an Airport Rd
+    // ribbon shop front, at an institution gate, and at
+    // the cricket ground edge (spots from the same layout
+    // the geometry uses, westernFrontage.ts). Ordinary
+    // everyday activity only — fictional people with the
+    // real-human treatment; no real identities, no
+    // exaggerated crowds. Appended after the residential
+    // idlers so the rnd() stream for every existing person
+    // is unchanged. Fictional background characters only.
+    if (wfZone) {
+      const spots = westernFrontageLayout(wfZone).idlerSpots;
+      WESTERN_IDLE_CAST.forEach((spec, i) => {
         const spot = spots[i];
         if (spot) addIdler(spec, spot.at, spot.face);
       });

@@ -20,6 +20,7 @@ import { airportRoadAnchors, airportRoadZone } from './airportRoad';
 import { hospitalRoadAnchors, hospitalRoadZone } from './hospitalRoad';
 import { universityRoadAnchors, universityRoadZone } from './universityRoad';
 import { residentialBlockAnchors, residentialBlockZone } from './residentialBlocks';
+import { westernFrontageAnchors, westernFrontageZone } from './westernFrontage';
 import { buildBuildings } from './buildings';
 import { buildLandscape } from './landscape';
 import { sampleAlong } from './geometry';
@@ -152,12 +153,27 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
   // the west block + the south block's northern slice).
   // Null when neither block derives.
   const rbZone = residentialBlockZone(data, proj, residentialBlockAnchors(data, proj));
+  // MAH-014 Western Frontage (see westernFrontage.ts):
+  // Option B narrow scope — the Gobralya-18 north
+  // frontage + the Airport Rd north institutional strip
+  // only. The imagery study found NO distinct western
+  // blocks outside MAH-013; the Kiran Tol / Harit Tole
+  // rural fringe stays fields + base-layer buildings.
+  // MAH-014 begins west of the ditch tree-line / west of
+  // Gobralya-18 and north of Airport Rd — the Janaki Tol
+  // grid (MAH-013) never classifies. The bundled snapshot
+  // derives the north strip only as a thin sliver
+  // (Airport Rd at its north bbox edge; the Gobralya
+  // north segment west of the bbox) — the full scope
+  // lives in the streamed world + demo. Null when
+  // neither sub-zone derives.
+  const wfZone = westernFrontageZone(data, proj, westernFrontageAnchors(data, proj));
   const roads = buildRoads(data.roads, data.rails, proj, bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone);
   group.add(roads.group);
   const roadDist = roadDistanceField(roads.paths);
-  group.add(buildStreetDetails(roads.paths, vendorAnchors(data, proj, roadDist, bazaar, lanes), centralParkRing(data, proj), bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone, mahParksZone, chowkZone, eyeZone, hwZone, arZone, hrZone, urZone, rbZone));
-  group.add(buildPoiDetails(poiSpots(data, proj), temple, campus, station, busPark, muZone, municipal, daZone, districtAdmin, mahParksZone, mahParks, chowkZone, chowk, eyeZone, eye, hwZone, arZone, hrZone, urZone, rbZone));
-  group.add(buildPowerDetails(roads.paths, bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone, hwZone, arZone, hrZone, urZone, rbZone));
+  group.add(buildStreetDetails(roads.paths, vendorAnchors(data, proj, roadDist, bazaar, lanes), centralParkRing(data, proj), bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone, mahParksZone, chowkZone, eyeZone, hwZone, arZone, hrZone, urZone, rbZone, wfZone));
+  group.add(buildPoiDetails(poiSpots(data, proj), temple, campus, station, busPark, muZone, municipal, daZone, districtAdmin, mahParksZone, mahParks, chowkZone, chowk, eyeZone, eye, hwZone, arZone, hrZone, urZone, rbZone, wfZone));
+  group.add(buildPowerDetails(roads.paths, bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone, hwZone, arZone, hrZone, urZone, rbZone, wfZone));
   onProgress(0.3, 'Buildings');
   const b = buildBuildings(data.buildings, proj, {
     // Preserve mapped footprint corners in neighborhood models; retain instancing for large areas.
