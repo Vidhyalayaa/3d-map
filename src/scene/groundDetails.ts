@@ -43,6 +43,12 @@ const MAX_FLOWERS = 600;
 const MAX_ROCKS = 150;
 const MAX_PUMPS = 150;
 const MAX_GATES = 800;
+/** Round 3 in-plot greenery caps (own lists/meshes, own allowances). */
+export const MAX_PLOT_SOIL = 900;
+export const MAX_PLOT_SHRUBS = 900;
+export const MAX_PLOT_POTS = 400;
+/** Dry soil / gravel yard tones for walled-plot ground surfaces. */
+const PLOT_SOIL_COLORS = ['#c9b088', '#bfa87e', '#d3bf9c', '#b3a184', '#c2b299'] as const;
 
 /**
  * Metal gate panel for the 1.4 m compound-wall gap: frame + thin panel + two posts.
@@ -72,6 +78,30 @@ function bazaarGateGeometry(): THREE.BufferGeometry {
     new THREE.BoxGeometry(0.17, 0.09, 0.17).translate(-0.55, 1.34, 0),
     new THREE.BoxGeometry(0.17, 0.09, 0.17).translate(0.55, 1.34, 0),
     new THREE.BoxGeometry(0.04, 0.3, 0.04).translate(0.42, 0.75, 0.06),
+  ])!;
+}
+
+/** Paint every vertex of a geometry one flat colour (for merged vertex-coloured props). */
+function paintGeo(g: THREE.BufferGeometry, hex: string): THREE.BufferGeometry {
+  const c = new THREE.Color(hex);
+  const n = g.getAttribute('position').count;
+  const col = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return g;
+}
+
+/**
+ * Round 3 flower pot: terracotta pot (open cylinder, base on the
+ * ground) with a green foliage blob. Vertex colours carry the two
+ * tones; the instance colour only varies brightness a little.
+ * 20 tris (12 pot + 8 blob).
+ */
+function plotPotGeometry(): THREE.BufferGeometry {
+  // OctahedronGeometry is non-indexed, so the cylinder must be too.
+  return mergeGeometries([
+    paintGeo(new THREE.CylinderGeometry(0.16, 0.12, 0.26, 6, 1, true).toNonIndexed().translate(0, 0.13, 0), '#a85f3f'),
+    paintGeo(new THREE.OctahedronGeometry(0.24, 0).translate(0, 0.38, 0), '#4f9d3a'),
   ])!;
 }
 
@@ -186,6 +216,13 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
   const gateColors: THREE.Color[] = [];
   const bazaarGates: THREE.Matrix4[] = [];
   const bazaarGateColors: THREE.Color[] = [];
+  // Round 3 in-plot greenery lists (own caps, filled by the appended pass below).
+  const plotSoil: THREE.Matrix4[] = [];
+  const plotSoilColors: THREE.Color[] = [];
+  const plotShrubs: THREE.Matrix4[] = [];
+  const plotShrubColors: THREE.Color[] = [];
+  const plotPots: THREE.Matrix4[] = [];
+  const plotPotColors: THREE.Color[] = [];
 
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
@@ -635,6 +672,104 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
     }
   }
 
+  // --- Round 3 in-plot greenery: soil/gravel yard surfaces, shrubs
+  //     and hedge rows inside walled plots, flower pots at gates.
+  //     Targets exactly the wall-eligible building subset (the same
+  //     first hash draw as the walls pass above, replicated — that
+  //     pass is untouched), with its own placement rng per building
+  //     and its own caps. Parametric placements matching verified
+  //     character as a class (walled plots with courtyards and plot
+  //     trees, MAH-013 notes); which plot gets what is hash-chosen.
+  //     Clearance mirrors the walls/pumps: inside the wall ring,
+  //     outside the house footprint, off carriageways, in bounds. ---
+  {
+    for (const b of data.buildings) {
+      if (plotSoil.length >= MAX_PLOT_SOIL && plotShrubs.length >= MAX_PLOT_SHRUBS && plotPots.length >= MAX_PLOT_POTS) break;
+      if (b.isPart || b.height > 15 || b.minHeight > 0.5) continue;
+      const h = hashString(b.id);
+      if (rng(h ^ 0x77c3d9)() > 0.35) continue; // same walled-plot subset as the walls pass
+      const ring = b.polygon[0]?.map((p) => proj.project(p));
+      if (!ring || ring.length < 3) continue;
+      let area2 = 0, cx = 0, cz = 0;
+      for (let i = 0; i < ring.length; i++) {
+        const [x1, z1] = ring[i];
+        const [x2, z2] = ring[(i + 1) % ring.length];
+        area2 += x1 * z2 - x2 * z1;
+        cx += x1; cz += z1;
+      }
+      const area = Math.abs(area2) / 2;
+      if (area < 20 || area > 400) continue;
+      cx /= ring.length; cz /= ring.length;
+      let avgR = 0;
+      for (const [x, z] of ring) avgR += Math.hypot(x - cx, z - cz);
+      avgR /= ring.length;
+      if (avgR < 1.5) continue;
+      const k = 1 + 1.5 / avgR;
+      const outer: XZ[] = ring.map(([x, z]) => [cx + (x - cx) * k, cz + (z - cz) * k]);
+      const r = rng(h ^ 0x3a11d);
+      const clear = (x: number, z: number, margin: number) =>
+        pointInRing(x, z, outer) && !pointInRing(x, z, ring) && free(x, z, margin) && !onRoad(x, z)
+        && Math.abs(x) <= width / 2 - 1 && Math.abs(z) <= depth / 2 - 1;
+      const inset = (x: number, z: number, d: number): XZ => {
+        const l = Math.hypot(cx - x, cz - z) || 1;
+        return [x + ((cx - x) / l) * d, z + ((cz - z) / l) * d];
+      };
+      // Soil/gravel yard patches in the ring between house and wall.
+      const nSoil = 2 + Math.floor(r() * 3);
+      for (let i = 0; i < nSoil && plotSoil.length < MAX_PLOT_SOIL; i++) {
+        const a = r() * Math.PI * 2;
+        const d = avgR * (0.55 + r() * 0.45);
+        const x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
+        if (!clear(x, z, 0.3)) continue;
+        place(plotSoil, x, 0.025, z, r() * Math.PI, 1.8 + r() * 2.2, 0.04, 1.8 + r() * 2.2);
+        plotSoilColors.push(new THREE.Color(pick(r, PLOT_SOIL_COLORS)));
+      }
+      // Shrubs tucked just inside the wall ring.
+      const nShrub = 1 + Math.floor(r() * 3);
+      for (let i = 0; i < nShrub && plotShrubs.length < MAX_PLOT_SHRUBS; i++) {
+        const ei = Math.floor(r() * outer.length);
+        const a = outer[ei], c = outer[(ei + 1) % outer.length];
+        const t = 0.15 + r() * 0.7;
+        const [ix, iz] = inset(a[0] + (c[0] - a[0]) * t, a[1] + (c[1] - a[1]) * t, 0.6);
+        if (!clear(ix, iz, 0.3)) continue;
+        const s = 0.6 + r() * 0.7;
+        place(plotShrubs, ix, 0.32 * s, iz, r() * Math.PI * 2, s, s * (0.55 + r() * 0.2), s * (0.8 + r() * 0.4));
+        plotShrubColors.push(new THREE.Color(pick(r, BUSH_COLORS)));
+      }
+      // Longest edge carries the gate (same rule as the walls pass).
+      let gateEdge = 0, gateLen = 0;
+      for (let i = 0; i < outer.length; i++) {
+        const a = outer[i], c = outer[(i + 1) % outer.length];
+        const len = Math.hypot(c[0] - a[0], c[1] - a[1]);
+        if (len > gateLen) { gateLen = len; gateEdge = i; }
+      }
+      // Hedge row along the longest edge on a hash subset.
+      if (r() < 0.25 && gateLen > 3 && plotShrubs.length < MAX_PLOT_SHRUBS) {
+        const a = outer[gateEdge], c = outer[(gateEdge + 1) % outer.length];
+        const [ix, iz] = inset((a[0] + c[0]) / 2, (a[1] + c[1]) / 2, 0.55);
+        if (clear(ix, iz, 0.3)) {
+          const yaw = Math.atan2(-(c[1] - a[1]) / gateLen, (c[0] - a[0]) / gateLen);
+          place(plotShrubs, ix, 0.3, iz, yaw, gateLen * 0.75, 0.55, 0.55);
+          plotShrubColors.push(new THREE.Color(pick(r, BUSH_COLORS)));
+        }
+      }
+      // Flower pots flanking the gate gap on a hash subset.
+      if (r() < 0.5 && gateLen > 3.4) {
+        const a = outer[gateEdge], c = outer[(gateEdge + 1) % outer.length];
+        const ux = (c[0] - a[0]) / gateLen, uz = (c[1] - a[1]) / gateLen;
+        const mx = (a[0] + c[0]) / 2, mz = (a[1] + c[1]) / 2;
+        for (const sgn of [-1, 1]) {
+          if (plotPots.length >= MAX_PLOT_POTS) break;
+          const [ix, iz] = inset(mx + ux * sgn * 0.95, mz + uz * sgn * 0.95, 0.7);
+          if (!clear(ix, iz, 0.2)) continue;
+          place(plotPots, ix, 0, iz, r() * Math.PI * 2, 1, 1, 1);
+          const tone = 0.92 + r() * 0.14;
+          plotPotColors.push(new THREE.Color(tone, tone, tone));
+        }
+      }
+    }
+  }
+
   const add = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[], colors?: THREE.Color[], renderOrder?: number) => {
     if (!list.length) return;
     const inst = new THREE.InstancedMesh(geo, mat, list.length);
@@ -672,6 +807,11 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
   add('detail-hand-pumps', pumpGeometry(), new THREE.MeshLambertMaterial(), pumps, pumpColors);
   add('detail-gates', gateGeometry(), new THREE.MeshLambertMaterial(), gates, gateColors);
   add('detail-gates-bazaar', bazaarGateGeometry(), new THREE.MeshLambertMaterial(), bazaarGates, bazaarGateColors);
+  // Round 3 plot greenery (see the appended pass above): soil slabs
+  // ride the flat patch box, shrubs the bush geometry/material.
+  add('detail-plot-soil', patchBox, new THREE.MeshLambertMaterial({ depthWrite: false }), plotSoil, plotSoilColors, -8);
+  add('detail-plot-shrubs', bush, bushMat, plotShrubs, plotShrubColors);
+  add('detail-plot-pots', plotPotGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), plotPots, plotPotColors);
 
   return group;
 }

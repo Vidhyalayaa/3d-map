@@ -236,6 +236,13 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
           float dry = smoothstep(0.55, 0.85, vpFbm(gp * 0.045 + 11.0));
           float greenish = smoothstep(0.02, 0.12, diffuseColor.g - max(diffuseColor.r, diffuseColor.b));
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.10, 1.02, 0.78), dry * greenish * 0.5);
+          // Ground moisture mottle (Round 3): broad damp drifts darken
+          // green ground at a different noise scale than the dry drift,
+          // so lawns/fields/plots read moisture-varied rather than flat.
+          // Purely tonal (the shader cannot see real drainage); no new
+          // uniforms, so serialize re-application is unchanged.
+          float dampM = smoothstep(0.58, 0.88, vpFbm(gp * 0.055 + 41.0));
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.80, 0.84, 0.76), dampM * greenish * 0.45);
           // Park lawns (exact park area colour): mow stripes, deeper lush
           // patches and worn yellow-brown drift, so a municipal lawn reads
           // maintained but lived-in rather than one flat green.

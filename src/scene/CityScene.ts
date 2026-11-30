@@ -85,6 +85,13 @@ const SMALL_DETAILS = new Set([
   // compound/blocks/atrium/CDO/traffic meshes are landmarks.
   'detail-district-admin-cars',
   'detail-district-admin-motorcycles',
+  // Round 3 vegetation/ground smalls: plot soil slabs, plot shrubs,
+  // gate pots and lane-edge tufts hide past ~200 m like the other
+  // small street dressing.
+  'detail-plot-soil',
+  'detail-plot-shrubs',
+  'detail-plot-pots',
+  'detail-lane-tufts',
 ]);
 
 interface WorldSceneChunk {

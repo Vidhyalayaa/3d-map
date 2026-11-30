@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { rng } from '../data/rand';
+import { hashString, pick, rng } from '../data/rand';
 import type { AreaFeature, CityData } from '../data/types';
 import { bboxSizeMeters, pointInRing, type LocalProjection } from '../geo/projection';
 import { flatPolygon, merge, MeshBuilder, ribbon, sampleAlong, type XZ } from './geometry';
@@ -41,6 +41,29 @@ const AREA_COLORS: Record<AreaFeature['kind'], string> = {
 };
 /** Dry-season Terai earth: grey-brown tan (satellite), a touch darker/greyer than beach sand. */
 export const GROUND_COLOR = '#ded0ac';
+
+/**
+ * Round 3 paddy season tint: each real field polygon gets its own point
+ * on a deep-green → base → dry-tan ramp, chosen by area-id hash. This
+ * is a PARAMETRIC season tint (imagery: paddy plots read green/brown by
+ * season — MAH-014 notes), never a surveyed crop state. The ramp keeps
+ * clear of the ground-tone shader's exact park/plaza colour masks
+ * (pinned by test).
+ */
+const FIELD_DEEP = new THREE.Color('#74984a');
+const FIELD_DRY = new THREE.Color('#b3a06d');
+export function fieldTint(id: string): THREE.Color {
+  const base = new THREE.Color(AREA_COLORS.field);
+  const h = (hashString(id) % 1000) / 1000;
+  return h < 0.5 ? FIELD_DEEP.clone().lerp(base, h * 2) : base.lerp(FIELD_DRY, (h - 0.5) * 2);
+}
+
+/** Bund (earthen field-edge) tone, varied a little per field polygon. */
+const BUND_BASE = new THREE.Color('#c9b088');
+const BUND_DARK = new THREE.Color('#a8895e');
+export function bundTint(id: string): THREE.Color {
+  return BUND_BASE.clone().lerp(BUND_DARK, (hashString(id) % 1000) / 1000 * 0.6);
+}
 
 export interface LandscapeResult {
   group: THREE.Group;
@@ -194,13 +217,18 @@ export function buildLandscape(
   // trees mature scale, never for scatter.
   const allParkRings: XZ[][] = [];
   const grassRings: XZ[][] = [];
+  // Round 3: forest rings on their own list for the denser-canopy
+  // infill below (they already ride in parkRings for the base scatter).
+  const forestRings: XZ[][] = [];
   // Earthen bunds outlining real farmland polygons (paddy field edges), capped by segments.
   const bunds = new MeshBuilder().setColor('#c9b088');
   let bundSegments = 0;
   const MAX_BUND_SEGMENTS = 6000;
   for (const a of data.areas) {
     const rings = a.polygon.map((r) => r.map((p) => proj.project(p)));
-    const g = flatPolygon(rings, 0, AREA_COLORS[a.kind]);
+    // Round 3: fields carry a per-polygon parametric season tint
+    // (see fieldTint); every other kind keeps its exact base colour.
+    const g = flatPolygon(rings, 0, a.kind === 'field' ? fieldTint(a.id) : AREA_COLORS[a.kind]);
     if (!g) continue;
     (a.kind === 'water' ? waters : greens).push(g);
     // Cricket pitch: a worn dirt strip down the middle of a real leisure=pitch polygon.
@@ -221,6 +249,8 @@ export function buildLandscape(
       if (sg) greens.push(sg);
     }
     if (a.kind === 'field' && bundSegments < MAX_BUND_SEGMENTS) {
+      // Round 3: bund tone varies a little per field polygon.
+      bunds.setColor(bundTint(a.id));
       for (const ring of rings) {
         if (ring.length < 3 || bundSegments >= MAX_BUND_SEGMENTS) continue;
         bundSegments += ring.length;
@@ -233,6 +263,7 @@ export function buildLandscape(
     if ((a.kind === 'park' || a.kind === 'forest') && a.id !== 'overture/lu/b915fbee-7831-3a06-beff-1e16250c089d' && !isMahParkRing(rings[0])) parkRings.push(rings[0]);
     if (a.kind === 'park') allParkRings.push(rings[0]);
     if (a.kind === 'grass') grassRings.push(rings[0]);
+    if (a.kind === 'forest') forestRings.push(rings[0]);
   }
   // Sand/gravel banks under the wide waterways (rivers/canals): a wider pale ribbon
   // beneath the water reads as the braided sand bars of the Mahakali at low water.
@@ -250,6 +281,22 @@ export function buildLandscape(
     ribbon(wb, pts, pts.map(() => 0), w.width);
   }
   if (!wb.empty) waters.push(wb.build());
+  // Round 3 moisture banks: a wider dark damp-soil ribbon under the
+  // narrow streams/drains (the ditch tree-lines west of Janaki Tol,
+  // the far-west stream — MAH-013/014 notes). Ground tone only: the
+  // streams are tree-covered in imagery and their water presence is
+  // UNVERIFIED, so no water surface is added here (the water ribbons
+  // above pre-date this round). Merged into the greens mesh.
+  const bankB = new MeshBuilder().setColor('#8a7a5c');
+  let bankSegments = 0;
+  const MAX_BANK_SEGMENTS = 2000;
+  for (const w of data.waterways) {
+    if (w.width >= 8 || bankSegments >= MAX_BANK_SEGMENTS) continue;
+    const pts = w.line.map((p) => proj.project(p));
+    bankSegments += pts.length;
+    ribbon(bankB, pts, pts.map(() => 0.01), w.width + 3);
+  }
+  if (!bankB.empty) greens.push(bankB.build());
 
   const greenGeo = merge(greens);
   if (greenGeo) {
@@ -574,8 +621,105 @@ export function buildLandscape(
       if (pointInRing(x, z, ring) && free(x, z) && !onRoad(x, z)) spots.push([x, z, 0.8 + r() * 0.7]);
     }
   }
+  // Round 3 denser forest canopy: a second, denser scatter inside
+  // forest landuse only (Salghadi Jungle character — dense forest
+  // east of Shalghadi Rd, MAH-013 notes), on its own rng stream and
+  // appended after every pre-existing spot, so established tree
+  // positions/scales never shift. Data-gated to forest polygons;
+  // mature scale so the canopy reads closed. Capped.
+  {
+    const fr = rng(0xf07e57);
+    let added = 0;
+    const MAX_FOREST_INFILL = 1200;
+    for (const ring of forestRings) {
+      if (added >= MAX_FOREST_INFILL) break;
+      let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      for (const [x, z] of ring) {
+        minX = Math.min(minX, x); maxX = Math.max(maxX, x); minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+      }
+      const n = Math.min(500, ((maxX - minX) * (maxZ - minZ)) / 55);
+      for (let i = 0; i < n && added < MAX_FOREST_INFILL; i++) {
+        const x = minX + fr() * (maxX - minX);
+        const z = minZ + fr() * (maxZ - minZ);
+        if (pointInRing(x, z, ring) && free(x, z) && !onRoad(x, z)) {
+          spots.push([x, z, 1.0 + fr() * 0.5]);
+          added++;
+        }
+      }
+    }
+  }
+  // Round 3 stream tree-lines: canopy along the narrow data
+  // waterways (streams/drains < 8 m — the tree-covered ditch lines
+  // of the MAH-013/014 notes). Trees only, on their own rng stream,
+  // appended after every pre-existing spot; no water surface is
+  // modelled (stream water UNVERIFIED in imagery). Capped.
+  {
+    const sr = rng(0x57eeaa);
+    let added = 0;
+    const MAX_STREAM_TREES = 500;
+    for (const w of data.waterways) {
+      if (w.width >= 8 || added >= MAX_STREAM_TREES) continue;
+      const pts = w.line.map((p) => proj.project(p));
+      sampleAlong(pts, 6, (x, z, dx, dz) => {
+        if (added >= MAX_STREAM_TREES) return;
+        for (const side of [-1, 1]) {
+          if (added >= MAX_STREAM_TREES || sr() > 0.55) continue;
+          const off = side * (w.width / 2 + 1.5 + sr() * 2.5);
+          const tx = x - dz * off;
+          const tz = z + dx * off;
+          if (free(tx, tz, 0.5) && !onRoad(tx, tz)) {
+            spots.push([tx, tz, 0.9 + sr() * 0.5]);
+            added++;
+          }
+        }
+      });
+    }
+  }
   const trees = buildTrees(spots, r, bazaar, busPark, hospital, temple, campus, lanes);
   if (trees) group.add(trees);
+
+  // Round 3 lane-edge grass tufts: small 3D clumps just outside the
+  // drain line of residential/tertiary lanes, complementing Round
+  // 2's flat grass verges (which they sit on). Parametric placement
+  // (hash-gated ~35% of samples, flagged in the QC note), own rng
+  // stream, hard-capped, kept off carriageways and footprints.
+  {
+    const tr = rng(0x7f7a11);
+    const TUFT_COLORS = ['#5da244', '#6db354', '#4c9138', '#7cbc5e', '#8fae4e'] as const;
+    const tuftMats: THREE.Matrix4[] = [];
+    const tuftColors: THREE.Color[] = [];
+    const MAX_TUFTS = 1200;
+    const tm = new THREE.Matrix4();
+    const tq = new THREE.Quaternion();
+    const tup = new THREE.Vector3(0, 1, 0);
+    for (const p of roads) {
+      if (tuftMats.length >= MAX_TUFTS) break;
+      const c = p.road.cls;
+      if ((c !== 'residential' && c !== 'tertiary') || p.heights.some((h) => h > 0.5)) continue;
+      sampleAlong(p.pts, 7, (x, z, dx, dz) => {
+        if (tuftMats.length >= MAX_TUFTS || tr() > 0.35) return;
+        const side = tr() < 0.5 ? -1 : 1;
+        const off = side * (p.road.width / 2 + 1.15);
+        const tx = x - dz * off;
+        const tz = z + dx * off;
+        if (!free(tx, tz, 0.3) || onRoad(tx, tz)) return;
+        const s = 0.35 + tr() * 0.3;
+        tuftMats.push(tm.compose(new THREE.Vector3(tx, 0.1 * s, tz), tq.setFromAxisAngle(tup, tr() * Math.PI * 2), new THREE.Vector3(s, s * 0.6, s)).clone());
+        tuftColors.push(new THREE.Color(pick(tr, TUFT_COLORS)));
+      });
+    }
+    if (tuftMats.length) {
+      const tuftMat = new THREE.MeshLambertMaterial({ flatShading: true });
+      patchCrownSway(tuftMat, -0.1, 0.5, 0.02);
+      const tufts = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.55, 0), tuftMat, tuftMats.length);
+      tuftMats.forEach((mm, i) => tufts.setMatrixAt(i, mm));
+      tuftColors.forEach((c, i) => tufts.setColorAt(i, c));
+      tufts.castShadow = true;
+      tufts.receiveShadow = true;
+      tufts.name = 'detail-lane-tufts';
+      group.add(tufts);
+    }
+  }
 
   // Chautari resting platforms around real OSM trees near roads: a low circular
   // concrete seat around the trunk (common at Mahendranagar chowks and tea stalls).
@@ -700,6 +844,26 @@ function roadMask(roads: RoadPath[]): (x: number, z: number) => boolean {
   return (x, z) => set.has(`${Math.round(x / cell)},${Math.round(z / cell)}`);
 }
 
+/**
+ * Round 3 crown archetypes: generic Terai canopy character as scale
+ * profiles on the one shared 36-tri crown geometry — spreading
+ * (neem/peepal-type: wide, flatter), round (denser, slightly darker),
+ * slender (taller, narrower). Archetypes are generic character, never
+ * a per-tree species claim. Chosen by position hash (no rng draws), so
+ * every established per-tree draw (yaw, lean, height, tint) is
+ * preserved exactly; mango and slim-row trees keep their profiles.
+ */
+export type CrownArchetype = 'spreading' | 'round' | 'slender';
+export const CROWN_ARCHETYPE_SCALE: Record<CrownArchetype, { w: number; h: number }> = {
+  spreading: { w: 1.35, h: 0.8 },
+  round: { w: 0.95, h: 1.0 },
+  slender: { w: 0.72, h: 1.35 },
+};
+export function crownArchetype(x: number, z: number): CrownArchetype {
+  const h = hashString(`${Math.round(x * 2)},${Math.round(z * 2)}`) % 100;
+  return h < 40 ? 'spreading' : h < 75 ? 'round' : 'slender';
+}
+
 function buildTrees(spots: [number, number, number, boolean?][], r: () => number, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null): THREE.Group | null {
   if (!spots.length) return null;
   const g = new THREE.Group();
@@ -747,8 +911,13 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
     q.multiply(tilt);
     const kx = slim ? k * 0.55 : k;
     const ky = k * (0.9 + r() * 0.3);
+    // Round 3 archetype profile (position hash, no rng draws): the
+    // trunk takes the height factor only, the crown the full profile.
+    const arch = !slim && !isMango[i] ? crownArchetype(x, z) : null;
+    const aw = arch ? CROWN_ARCHETYPE_SCALE[arch].w : 1;
+    const ah = arch ? CROWN_ARCHETYPE_SCALE[arch].h : 1;
     p.set(x, 0, z);
-    s.set(kx, ky, kx);
+    s.set(kx, ky * ah, kx);
     m.compose(p, q, s);
     trunks.setMatrixAt(i, m);
     if ((bazaarCentre && Math.hypot(x - bazaarCentre[0], z - bazaarCentre[1]) <= BAZAAR_RADIUS)
@@ -774,11 +943,15 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
       crowns.setMatrixAt(i, m);
       crowns.setColorAt(i, mangoGreens[Math.floor(r() * mangoGreens.length)]);
     } else {
-      // Crown slightly wider/narrower across one axis so no two trees match.
-      s.set(kx, ky, kx * (0.86 + r() * 0.28));
+      // Crown slightly wider/narrower across one axis so no two trees match,
+      // scaled by the Round 3 archetype profile (same two rng draws as before).
+      s.set(kx * aw, ky * ah, kx * aw * (0.86 + r() * 0.28));
       m.compose(p, q, s);
       crowns.setMatrixAt(i, m);
-      crowns.setColorAt(i, greens[Math.floor(r() * greens.length)]);
+      const tc = greens[Math.floor(r() * greens.length)].clone();
+      // Round crowns read denser/darker than the spreading canopy.
+      if (arch === 'round') tc.multiplyScalar(0.85);
+      crowns.setColorAt(i, tc);
     }
   });
   crowns.count = spots.length;
@@ -796,7 +969,7 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
  * instead of perfect balls. Vertex colours bake in self-shadowing: dark at the
  * underside, sunlit at the top. The realistic view swaps in its own finer crown.
  */
-function crownGeometry(): THREE.BufferGeometry {
+export function crownGeometry(): THREE.BufferGeometry {
   const v = new THREE.Vector3();
   const lobe = (geo: THREE.BufferGeometry, cx: number, cy: number, cz: number, squash: number, phase: number) => {
     const pos = geo.getAttribute('position') as THREE.BufferAttribute;

@@ -210,8 +210,9 @@ count + upward normals; tank/dish geometry triangle budgets; balcony pot cap.
 - [x] **Round 2 — Roads & lanes:** surface-tag-driven lane materials; open drains (parametric,
       flagged); culvert slabs; footpath slabs; junction aprons; real-mode damp/puddle
       darkening; width fidelity re-check vs MAH notes. (Done 2026-11-30; QC note at end.)
-- [ ] **Round 3 — Vegetation & ground:** neem/peepal crown variants; in-plot garden shrubs;
+- [x] **Round 3 — Vegetation & ground:** neem/peepal crown variants; in-plot garden shrubs;
       soil/gravel plot surfaces; ground moisture variation; crown cost held ≤36 tris.
+      (Done 2026-11-30; QC note at end.)
 - [ ] **Round 4 — People & vehicles:** clothing palette widening; cyclist/rider variety;
       scooter vs motorcycle parked variety; density matched to verified activity; faces
       remain beyond engine (recorded).
@@ -424,6 +425,145 @@ asserted counts unchanged (all 445 prior tests pass unmodified).
 commit):** Round 3 vegetation/ground (neem/peepal crowns, in-plot shrubs,
 soil/gravel plots); Round 4 people/vehicles (clothing palette, cyclist
 variety, verified densities — faces beyond engine, recorded); Round 5
+furniture/materials/lighting (power-pole trim 106→~40 tris, wire sag +
+service drops, double-arm lamps, house meter boxes, real-mode triangle
+investigation). MAH-015 waits until the user names it.
+
+---
+
+## DETAIL ROUND 3 — QC note (appended at build completion, 2026-11-30)
+
+12-point inspection, same style as Rounds 1–2. Status: **QUALITY INSPECTION
+complete; FULLY COMPLETED not claimed** (engine/data limits below). No
+photorealism is claimed — this is engine-ceiling detail from real data.
+Round 3 ran after Round 2 (b5c7dee); bench baseline below is the
+post-Round-2 demo.
+
+1. **Scope held.** Round 3 only (vegetation & ground). Rounds 4–5 not
+   started. Files changed this session (mtime evidence, session start
+   epoch 1796042183): `src/scene/landscape.ts`, `src/scene/visualPatches.ts`
+   (append-last shader lines only), `src/scene/groundDetails.ts`
+   (append-last plot-greenery pass only — walls/gates/hand-pump code
+   untouched), `src/scene/CityScene.ts` (four names appended to the
+   `SMALL_DETAILS` distance-hide set), new `tests/detailRound3.test.ts`,
+   and this file. Protected-file mtime diff vs pre-session snapshot:
+   identical for all 14 MAH modules + `hospital.ts` + `park.ts` +
+   `explore.ts` (controls) + `buildings.ts`/`details.ts`/`roofs.ts`/
+   `realistic.ts` (Round 1 systems) + `roads.ts` (Round 2 system) +
+   `parkDetails.ts`/`geometry.ts`/`buildCity.ts`. Hand pumps
+   (`detail-hand-pumps`, 31 instances on the demo) untouched, per user
+   rule. `park.ts` untouched — the "Central Park" discrepancy stands.
+2. **Audit delta.** Already present before this round: one 36-tri crown +
+   trunk instancing with per-tree hash variation (lean, yaw, scale, tint),
+   mango/slim special trees, park/roadside tree scatter, bushes, grass
+   patches, flat per-kind ground colours, field bund lines, river banks.
+   Added by this round: three crown archetypes (scale profiles),
+   forest-landuse canopy infill, stream tree-lines + damp bank ribbons,
+   per-field season tint + per-field bund tint, lane-edge grass tufts,
+   in-plot soil/gravel yards + shrubs + hedge rows + gate flower pots,
+   ground-moisture shader mottle.
+3. **Crown archetypes (character, not species).** `crownArchetype(x, z)`
+   assigns spreading (neem/peepal-type character) / round / slender from
+   a position hash — **no rng draws**, so every established per-tree draw
+   (yaw, lean, height factor, tint) is preserved exactly. The archetype
+   is a scale profile on the single shared 36-tri crown geometry
+   (`CROWN_ARCHETYPE_SCALE`: spreading 1.35×/0.8×, round 0.95×/1.0×,
+   slender 0.72×/1.35×), keeping ONE `crowns` InstancedMesh (real mode
+   swaps crown geometry by name — multiple meshes would have cost +2
+   draw calls). Round crowns get a darker tint clone (×0.85). Trunks take
+   the height factor only. Crown cost held at exactly 36 tris (pinned
+   by test). Honest limit: archetypes are scale profiles on one geometry,
+   not distinct crown meshes; in real mode the swapped geometry means
+   archetype variety is scale-only. No per-tree species is claimed.
+4. **Forest infill (data-gated).** `forest` landuse polygons (e.g.
+   Salghadi Jungle E of Shalghadi Rd) get a denser-canopy infill pass on
+   their own rng stream (density area/55, cap 500/ring + 1,200 total,
+   scale 1.0–1.5) appended after the established park scatter, with the
+   same free/off-road clearance. Placements are **parametric within the
+   data polygon, flagged** — the polygon is real, individual tree
+   positions inside it are hash-scattered, matching verified dense-canopy
+   character as a class.
+5. **Stream tree-lines + damp banks (no water surfaces).** Narrow data
+   waterways (width < 8 m — the same threshold Round 2 used for culverts)
+   gain a tree-line on both banks (own rng stream, 6 m sampling, ~55%
+   gate, cap 500, scale 0.9–1.4) and a damp bank ribbon in the greens
+   mesh (`#8a7a5c`, width + 3 m, cap 2,000 segments). **Stream water
+   surfaces are NOT modelled** (water UNVERIFIED per MAH-013/014 notes) —
+   the pre-existing narrow-waterway water ribbons in `landscape.ts` were
+   left untouched (not added by this round). Wide waterways get neither
+   (pinned by test).
+6. **Field season tint (parametric, recorded).** `fieldTint(id)` ramps
+   deep green `#74984a` → base `#a2ba6c` → dry `#b3a06d` by area-id hash;
+   other area kinds keep their exact base colours (pinned by test).
+   Bunds take a per-field `bundTint(id)`. This is a **parametric season
+   tint, not surveyed crop state** — no per-plot crop is claimed. Tint
+   colours are pinned >0.095 (linear space) from the ground-tone shader's
+   park-green/plaza-cream colour masks so fields never enter those
+   branches (numeric test over 500 ids).
+7. **Lane-edge tufts (parametric, flagged).** Grass tufts along
+   residential/tertiary lane edges (own rng stream, 7 m sampling, offset
+   just past the carriageway edge, ~35% gate, cap 1,200, ground-level
+   only, sway material) as mesh `detail-lane-tufts`. Complements Round
+   2's grass verges without duplicating them (verges are flat ribbons;
+   tufts are small 3D clumps). Paths/service lanes get none (pinned).
+8. **In-plot greenery (data-gated subset, parametric placement).** A new
+   appended pass in `groundDetails.ts` targets exactly the wall-eligible
+   building subset (same first hash draw as the walls pass, replicated —
+   that pass is untouched), with its own per-building rng and caps
+   (`MAX_PLOT_SOIL` 900, `MAX_PLOT_SHRUBS` 900, `MAX_PLOT_POTS` 400):
+   soil/gravel yard slabs in the ring between house and wall
+   (`detail-plot-soil`), shrubs just inside the wall ring + hedge rows
+   along the longest edge on a hash subset (`detail-plot-shrubs`), and
+   terracotta flower pots flanking the gate gap (`detail-plot-pots`).
+   Clearance mirrors the walls/pumps: inside the wall ring, outside the
+   house footprint, off carriageways, in bounds (pinned by test). Demo
+   counts: soil 533/900, shrubs 900/900, pots 400/400. Placements match
+   verified walled-plot character as a class (MAH-013 notes); which plot
+   gets what is hash-chosen — **parametric, flagged**. No readable text.
+9. **Ground moisture (shader only).** `patchGroundTone` gains an appended
+   moisture mottle: low-frequency fbm darkens greenish ground toward a
+   damp tone (≤45% mix). No new uniforms (serialize-safe, pinned by
+   test); park/plaza branches unchanged.
+10. **Tests.** `npm test`: **482/482 pass** (463 pre-existing + 19 new in
+    `tests/detailRound3.test.ts` — crown 36-tri budget, archetype
+    determinism/distribution/profile ordering, existing OSM-tree spots
+    preserved exactly, crown determinism, forest-vs-park infill + caps,
+    stream tree-line gating (narrow vs wide), damp-bank presence,
+    fieldTint determinism/mask-distance/bund range/render application,
+    tuft gating + determinism, plot greenery counts/caps/clearance/
+    determinism, tall-building exclusion, hand pumps still build,
+    moisture-shader append). `npm run typecheck` clean; `npm run build`
+    clean.
+11. **Bench (demo, budget ≤40 calls / ≤300k tris).** Before (post-Round-2
+    dist): 35 calls / 209,077 tris. After (fresh build): **35 calls /
+    208,927 tris** — the four new meshes are small-detail distance-hidden
+    at the bench camera and crown archetypes are scale-only, so the
+    rendered count is unchanged within run variance. Unculled geometry
+    accounting (same pipeline): 1,783,183 → 1,814,379 tris (+31,196),
+    meshes 101 → 105. Demo tree count unchanged at 7,329 (the demo has
+    no forest polygons or narrow waterways — forest infill and stream
+    tree-lines derive in the streamed world; pinned by fixture tests).
+    buildMs ~4.2k / mainThreadMaxMs ~102 remain over timing budgets —
+    pre-existing SwiftShader/VM artefacts, unchanged in character.
+12. **GLSL.** 0 shader compile/link errors in all 4 modes (color / mono /
+    real / pixel), verified by loading the demo city in each mode and
+    collecting console errors. The single recurring message in every
+    mode is the pre-existing `PCFSoftShadowMap` deprecation warning
+    (three r186) — not a shader error, unrelated to this round.
+
+**Honest limits.** Crown archetypes are scale profiles on one 36-tri
+geometry (real mode: scale-only variety); no per-tree species claimed.
+Forest infill, stream tree-lines, lane tufts and plot greenery are
+hash-scattered parametric placements inside real data areas, flagged —
+not surveyed per-tree/per-plot facts. Field tint is a parametric season
+tint, not surveyed crop state. Stream water surfaces NOT modelled (water
+UNVERIFIED); pre-existing narrow-waterway water ribbons untouched.
+Moisture mottle is shader variation only. Earlier areas' derivations and
+asserted counts unchanged (all 463 prior tests pass unmodified).
+
+**Remaining (Rounds 4–5, one by one, each verified + pushed as its own
+commit):** Round 4 people/vehicles (clothing palette, cyclist variety,
+verified densities — faces beyond engine, recorded); Round 5
 furniture/materials/lighting (power-pole trim 106→~40 tris, wire sag +
 service drops, double-arm lamps, house meter boxes, real-mode triangle
 investigation). MAH-015 waits until the user names it.
