@@ -4,6 +4,8 @@ import { pick, rng } from '../data/rand';
 import { busStationLayout, STATION_VEHICLE_SCALE, type BusStationZone } from './busStation';
 import { cityHallLayout, executiveLayout, multipurposeLayout, MAX_MUNICIPAL_CARS, MAX_MUNICIPAL_MOTOS, type MunicipalAnchors, type MunicipalZone } from './municipal';
 import { cdoQuarterLayout, districtAdminLayout, trafficOfficeLayout, type DistrictAdminAnchors, type DistrictAdminZone } from './districtAdmin';
+import { statueParkLayout, triangularParkLayout, type MahendraParkAnchors, type MahendraParksZone } from './mahendraParks';
+import { pointInRing } from '../geo/projection';
 import type { XZ } from './geometry';
 import { applyTint, vehicleGeometry } from './traffic';
 
@@ -747,6 +749,311 @@ function yardGeometry(w: number, d: number): THREE.BufferGeometry {
 }
 
 /**
+ * MAH-006 statue-park wall: low yellow masonry wall carrying a
+ * spear-top metal fence (imagery: yellow wall + spear fence).
+ */
+function statueWallGeometry(len: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(len, 0.9, 0.25).translate(0, 0.45, 0), '#d9b23a'),
+    tintGeo(new THREE.BoxGeometry(len, 0.08, 0.3).translate(0, 0.94, 0), '#c4beb2'),
+    tintGeo(new THREE.BoxGeometry(len, 0.05, 0.05).translate(0, 1.35, 0), '#2b2f36'),
+    tintGeo(new THREE.BoxGeometry(len, 0.05, 0.05).translate(0, 1.62, 0), '#2b2f36'),
+  ];
+  const n = Math.max(2, Math.round(len / 1.5));
+  for (let i = 0; i <= n; i++) {
+    const x = -len / 2 + (i / n) * len;
+    parts.push(tintGeo(new THREE.BoxGeometry(0.05, 0.85, 0.05).translate(x, 1.35, 0), '#2b2f36'));
+    parts.push(tintGeo(new THREE.ConeGeometry(0.06, 0.2, 4).translate(x, 1.86, 0), '#2b2f36'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/** MAH-006 statue-park gate: double metal leaf on two posts (imagery: one main double gate). */
+function statueGateGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  for (const sx of [-2.1, 2.1]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.35, 2.1, 0.35).translate(sx, 1.05, 0), '#d9b23a'));
+    parts.push(tintGeo(new THREE.BoxGeometry(0.45, 0.12, 0.45).translate(sx, 2.16, 0), '#c4beb2'));
+  }
+  for (const s of [-1, 1]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(1.9, 0.07, 0.06).translate(s * 1.0, 1.75, 0), '#2b2f36'));
+    parts.push(tintGeo(new THREE.BoxGeometry(1.9, 0.07, 0.06).translate(s * 1.0, 0.35, 0), '#2b2f36'));
+    for (let i = 0; i < 5; i++) {
+      parts.push(tintGeo(new THREE.BoxGeometry(0.05, 1.45, 0.05).translate(s * (0.25 + i * 0.38), 1.05, 0), '#2b2f36'));
+    }
+  }
+  return mergeGeometries(parts)!;
+}
+
+/** MAH-006 statue-park gate steps (imagery: wide concrete steps up to the raised interior; ascends toward local +x = inward). */
+function statueStepsGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 3; i++) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.55, 0.33, 4.4).translate(-0.55 + i * 0.55, 0.17 + i * 0.33, 0), '#c9c4b8'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/** MAH-006 statue-park raised interior slab (imagery: interior ~1 m above Bhanu Path). */
+function statueSlabGeometry(w: number, d: number): THREE.BufferGeometry {
+  return tintGeo(new THREE.BoxGeometry(w, 1.0, d).translate(0, 0.5, 0), '#93a06b');
+}
+
+/** MAH-006 statue-park axial concrete path (on the raised slab). */
+function statuePathGeometry(w: number, d: number): THREE.BufferGeometry {
+  return tintGeo(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2).translate(0, 1.03, 0), '#c9c4b8');
+}
+
+/**
+ * MAH-006 statue-park platform: raised rectangular platform on
+ * the slab with railings, side stairs and the light-blue paint
+ * band (imagery Mar 2025).
+ */
+function statuePlatformGeometry(len: number, dep: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(len, 0.55, dep).translate(0, 1.28, 0), '#c9c9c4'),
+    tintGeo(new THREE.BoxGeometry(len + 0.1, 0.18, dep + 0.1).translate(0, 1.1, 0), '#a8c4d4'),
+  ];
+  // Railings on all four sides.
+  for (const fz of [dep / 2 - 0.1, -dep / 2 + 0.1]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(len, 0.05, 0.05).translate(0, 2.35, fz), '#2b2f36'));
+    const n = Math.max(3, Math.round(len / 1.8));
+    for (let i = 0; i <= n; i++) {
+      parts.push(tintGeo(new THREE.BoxGeometry(0.05, 0.8, 0.05).translate(-len / 2 + (i / n) * len, 1.95, fz), '#2b2f36'));
+    }
+  }
+  for (const fx of [len / 2 - 0.1, -len / 2 + 0.1]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.05, 0.05, dep).translate(fx, 2.35, 0), '#2b2f36'));
+  }
+  // Side stairs (front face, both ends).
+  for (const sx of [-len / 2 + 1.2, len / 2 - 1.2]) {
+    for (let i = 0; i < 2; i++) {
+      parts.push(tintGeo(new THREE.BoxGeometry(1.6, 0.28, 0.5).translate(sx, 1.14 + i * 0.28, dep / 2 + 0.25 + i * 0.5), '#c9c4b8'));
+    }
+  }
+  return mergeGeometries(parts)!;
+}
+
+/** MAH-006 statue pillar: cylindrical tapered pillar on the platform (imagery ~3–4 m). */
+function statuePillarGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.CylinderGeometry(0.85, 1.0, 0.4, 12).translate(0, 1.75, 0), '#c9c9c4'),
+    tintGeo(new THREE.CylinderGeometry(0.42, 0.6, 3.4, 12).translate(0, 3.65, 0), '#e8e4da'),
+    tintGeo(new THREE.CylinderGeometry(0.55, 0.55, 0.18, 12).translate(0, 5.44, 0), '#c9c9c4'),
+  ])!;
+}
+
+/**
+ * MAH-006 King Mahendra bust: golden bust with crown hint and
+ * marigold garland (imagery Feb 2026: golden bust reinstalled,
+ * crown, sceptre, garlands). Own polished-metal mesh.
+ */
+function statueBustGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(0.95, 0.55, 0.5).translate(0, 5.8, 0), '#c9a227'),
+    tintGeo(new THREE.SphereGeometry(0.3, 10, 8).scale(0.9, 1.1, 0.95).translate(0, 6.35, 0), '#c9a227'),
+    tintGeo(new THREE.CylinderGeometry(0.2, 0.24, 0.22, 8).translate(0, 6.72, 0), '#b03a30'),
+    tintGeo(new THREE.TorusGeometry(0.42, 0.08, 6, 14).rotateX(Math.PI / 2.4).translate(0, 5.95, 0.05), '#e8912d'),
+  ])!;
+}
+
+/** MAH-006 white globe lamp on a fence post (imagery). */
+function globeLampGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.CylinderGeometry(0.06, 0.08, 3.0, 6).translate(0, 1.5, 0), '#3a3f45'),
+    tintGeo(new THREE.SphereGeometry(0.3, 10, 8).translate(0, 3.2, 0), '#f2efe8'),
+  ])!;
+}
+
+/** MAH-006 floodlight pole (imagery). */
+function floodlightGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.CylinderGeometry(0.09, 0.12, 7.0, 6).translate(0, 3.5, 0), '#5a5e63'),
+    tintGeo(new THREE.BoxGeometry(0.9, 0.35, 0.3).rotateX(-0.4).translate(0, 7.05, 0), '#3a3f45'),
+  ])!;
+}
+
+/** MAH-006 notice board on the front fence (plain — lettering not modelled). */
+function noticeBoardGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(0.08, 1.6, 0.08).translate(-0.8, 0.8, 0), '#3a3f45'),
+    tintGeo(new THREE.BoxGeometry(0.08, 1.6, 0.08).translate(0.8, 0.8, 0), '#3a3f45'),
+    tintGeo(new THREE.BoxGeometry(1.9, 1.1, 0.06).translate(0, 1.35, 0), '#e8e4da'),
+    tintGeo(new THREE.BoxGeometry(2.0, 0.08, 0.12).translate(0, 1.94, 0), '#3a3f45'),
+  ])!;
+}
+
+/** MAH-006 palm (statue-park corners; imagery: palms SW/SE). */
+function parkPalmGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  let x = 0, y = 0;
+  for (let i = 0; i < 3; i++) {
+    parts.push(tintGeo(new THREE.CylinderGeometry(0.16 - i * 0.02, 0.18 - i * 0.02, 2.2, 6).translate(x, y + 1.1, 0), '#8a6a48'));
+    x += 0.3; y += 2.05;
+  }
+  const greens = ['#4f9d3a', '#5cae45', '#3f8a35'];
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 7) * Math.PI * 2 + 0.4;
+    const frond = new THREE.BoxGeometry(3.4, 0.06, 0.7)
+      .translate(1.7, 0, 0)
+      .rotateZ(-0.35)
+      .rotateY(-a)
+      .translate(x, y + 0.8, 0);
+    parts.push(tintGeo(frond, greens[i % 3]));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/** MAH-006 shrub (green or red-flowering variant). */
+function parkShrubGeometry(red: boolean): THREE.BufferGeometry {
+  return tintGeo(new THREE.IcosahedronGeometry(0.55, 0).scale(1, 0.75, 1).translate(0, 0.4, 0), red ? '#a04a58' : '#3e7d32');
+}
+
+/** MAH-006 triangular-park perimeter fence: low wall + posts + rail (imagery: fence/wall with posts). */
+function triangularFenceGeometry(len: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(len, 0.5, 0.22).translate(0, 0.25, 0), '#9aa0a4'),
+    tintGeo(new THREE.BoxGeometry(len, 0.05, 0.05).translate(0, 0.95, 0), '#3a3f45'),
+  ];
+  const n = Math.max(2, Math.round(len / 3));
+  for (let i = 0; i <= n; i++) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.12, 1.0, 0.12).translate(-len / 2 + (i / n) * len, 0.5, 0), '#6b6f66'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/** MAH-006 triangular-park path strip (avenue / radial paths; packed earth). */
+function parkPathGeometry(w: number, d: number): THREE.BufferGeometry {
+  return tintGeo(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2).translate(0, 0.04, 0), '#c9b088');
+}
+
+/** MAH-006 pentagonal pavilion: five posts + light pentagonal roof (imagery). */
+function pentPavilionGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.CylinderGeometry(4.2, 4.2, 0.15, 5).translate(0, 0.08, 0), '#c9c4b8'),
+    tintGeo(new THREE.CylinderGeometry(0.6, 4.6, 1.4, 5).translate(0, 3.6, 0), '#d8d8d8'),
+  ];
+  for (let i = 0; i < 5; i++) {
+    const a = (i / 5) * Math.PI * 2 + Math.PI / 5;
+    parts.push(tintGeo(new THREE.CylinderGeometry(0.09, 0.09, 2.9, 6).translate(Math.cos(a) * 3.6, 1.45, Math.sin(a) * 3.6), '#5a5e63'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/** MAH-006 obelisk: tall tapered square pillar, weathered white, on a plinth (imagery). */
+function obeliskGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(2.6, 0.5, 2.6).translate(0, 0.25, 0), '#c9c9c4'),
+    tintGeo(new THREE.CylinderGeometry(0.55, 1.05, 9.0, 4).rotateY(Math.PI / 4).translate(0, 5.0, 0), '#e8e4da'),
+    tintGeo(new THREE.CylinderGeometry(0.05, 0.55, 0.8, 4).rotateY(Math.PI / 4).translate(0, 9.9, 0), '#e8e4da'),
+  ])!;
+}
+
+/** MAH-006 circular basin: white rim + dark centre, modelled dry (water UNVERIFIED). */
+function basinGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.CylinderGeometry(2.5, 2.5, 0.45, 20).translate(0, 0.22, 0), '#e8e8e8'),
+    tintGeo(new THREE.CylinderGeometry(2.1, 2.1, 0.1, 20).translate(0, 0.42, 0), '#3a3f45'),
+  ])!;
+}
+
+/**
+ * MAH-006 memorial bust: painted bust on a red pedestal with
+ * railing + plain plaque (imagery). Identity UNVERIFIED — the
+ * plaque carries no lettering and nothing labels the person.
+ */
+function memorialBustGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(3.4, 0.25, 3.4).translate(0, 0.12, 0), '#c9c9c4'),
+    tintGeo(new THREE.BoxGeometry(0.6, 1.5, 0.6).translate(0, 1.0, 0), '#b03a30'),
+    tintGeo(new THREE.BoxGeometry(0.44, 0.55, 0.04).translate(0, 1.1, 0.32), '#f5f2ea'),
+    tintGeo(new THREE.BoxGeometry(0.72, 0.34, 0.42).translate(0, 1.92, 0), '#b98a68'),
+    tintGeo(new THREE.SphereGeometry(0.26, 10, 8).scale(0.9, 1.1, 0.95).translate(0, 2.32, 0), '#b98a68'),
+    tintGeo(new THREE.TorusGeometry(0.36, 0.07, 6, 14).rotateX(Math.PI / 2.4).translate(0, 2.0, 0.04), '#e8912d'),
+  ];
+  // Railing square around the platform.
+  for (const [w, d, x, z] of [[3.4, 0.05, 0, -1.7], [3.4, 0.05, 0, 1.7], [0.05, 3.4, -1.7, 0], [0.05, 3.4, 1.7, 0]] as const) {
+    parts.push(tintGeo(new THREE.BoxGeometry(w, 0.05, d).translate(x, 0.95, z), '#2b2f36'));
+  }
+  for (const [x, z] of [[-1.7, -1.7], [1.7, -1.7], [-1.7, 1.7], [1.7, 1.7], [0, -1.7], [0, 1.7], [-1.7, 0], [1.7, 0]] as const) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.06, 0.95, 0.06).translate(x, 0.48, z), '#2b2f36'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/** MAH-006 car carousel (imagery: play equipment seen in photos). */
+function carouselGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.CylinderGeometry(2.3, 2.3, 0.18, 20).translate(0, 0.09, 0), '#9aa0a4'),
+    tintGeo(new THREE.CylinderGeometry(0.14, 0.14, 2.2, 8).translate(0, 1.1, 0), '#9aa0a4'),
+    tintGeo(new THREE.CylinderGeometry(0.3, 2.5, 0.5, 20).translate(0, 2.3, 0), '#c03a30'),
+  ];
+  const carColors = ['#3a7bd4', '#e88bb0', '#3fc1c9', '#e8a33d'];
+  carColors.forEach((col, i) => {
+    const a = (i / 4) * Math.PI * 2 + 0.4;
+    const px = Math.cos(a) * 1.55, pz = Math.sin(a) * 1.55;
+    parts.push(tintGeo(new THREE.BoxGeometry(0.12, 1.1, 0.12).translate(px, 0.65, pz), '#9aa0a4'));
+    parts.push(tintGeo(new THREE.BoxGeometry(0.95, 0.5, 0.6).rotateY(-a).translate(px, 1.32, pz), col));
+  });
+  return mergeGeometries(parts)!;
+}
+
+/** MAH-006 swings: red A-frames + two seats (imagery: red-frame swings). */
+function swingsGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(4.4, 0.1, 0.1).translate(0, 2.62, 0), '#c03a30'),
+  ];
+  for (const fx of [-1.9, 1.9]) {
+    for (const s of [-1, 1]) {
+      parts.push(tintGeo(new THREE.CylinderGeometry(0.05, 0.05, 2.9, 6).rotateX(s * 0.4).translate(fx, 1.32, s * 0.55), '#c03a30'));
+    }
+  }
+  for (const sx of [-0.9, 0.9]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(1.1, 0.07, 0.32).translate(sx, 0.62, 0), '#8a5a34'));
+    for (const hx of [sx - 0.45, sx + 0.45]) {
+      parts.push(tintGeo(new THREE.BoxGeometry(0.03, 2.0, 0.03).translate(hx, 1.6, 0), '#2b2f36'));
+    }
+  }
+  return mergeGeometries(parts)!;
+}
+
+/** MAH-006 slide / climbing frame (imagery: play equipment seen in photos). */
+function slideGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(0.9, 0.1, 0.9).translate(-1.2, 1.8, 0), '#3a7bd4'),
+    tintGeo(new THREE.BoxGeometry(3.2, 0.08, 0.55).rotateZ(-0.5).translate(0.6, 1.0, 0), '#e8a33d'),
+  ];
+  for (const [x, z] of [[-1.55, -0.35], [-1.55, 0.35], [-0.85, -0.35], [-0.85, 0.35]] as const) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.08, 1.8, 0.08).translate(x, 0.9, z), '#5a5e63'));
+  }
+  for (let i = 0; i < 4; i++) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.06, 0.06, 0.7).translate(-1.55, 0.4 + i * 0.4, 0), '#5a5e63'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/** MAH-006 football goalpost (imagery). */
+function goalpostGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.CylinderGeometry(0.06, 0.06, 2.4, 6).translate(-2.5, 1.2, 0), '#f2efe8'),
+    tintGeo(new THREE.CylinderGeometry(0.06, 0.06, 2.4, 6).translate(2.5, 1.2, 0), '#f2efe8'),
+    tintGeo(new THREE.CylinderGeometry(0.06, 0.06, 5.1, 6).rotateZ(Math.PI / 2).translate(0, 2.4, 0), '#f2efe8'),
+  ])!;
+}
+
+/** MAH-006 park bench: brown slats (imagery: brown bench seen). */
+function parkBenchGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(1.8, 0.07, 0.45).translate(0, 0.46, 0), '#8a5a34'),
+    tintGeo(new THREE.BoxGeometry(1.8, 0.4, 0.06).rotateX(-0.15).translate(0, 0.78, -0.24), '#8a5a34'),
+  ];
+  for (const sx of [-0.7, 0.7]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.08, 0.46, 0.4).translate(sx, 0.23, 0), '#3a3f45'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/**
  * Street-level detail anchored to real POIs only (computed in buildCity from
  * data.pois): petrol-pump canopies at fuel POIs, EV chargers, school yards with
  * goal posts, bus-park shelters with rows of parked buses, market tin sheds,
@@ -758,7 +1065,7 @@ function yardGeometry(w: number, d: number): THREE.BufferGeometry {
  * campus.ts), never at every place of worship or school.
  * Everything is instanced ('detail-' names), deterministic per POI seed, and capped.
  */
-export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null): THREE.Group {
+export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'poiDetails';
   const fuel: THREE.Matrix4[] = [];
@@ -815,6 +1122,12 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   const daCarColors: THREE.Color[] = [];
   const daMotos: THREE.Matrix4[] = [];
   const daMotoColors: THREE.Color[] = [];
+  // MAH-006 parks (mahendraParks.ts): the statue park and the
+  // triangular park merge into one mesh each; the golden bust
+  // gets its own polished-metal mesh (like park.ts's bust).
+  const mpStatueGeos: THREE.BufferGeometry[] = [];
+  const mpBustGeos: THREE.BufferGeometry[] = [];
+  const mpTriGeos: THREE.BufferGeometry[] = [];
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
   const place = (list: THREE.Matrix4[], x: number, z: number, yaw: number) =>
@@ -830,6 +1143,8 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   let hospitals = 0;
   let temples = 0;
   let campuses = 0;
+  let statueParks = 0;
+  let triangularParks = 0;
   for (const spot of spots) {
     const r = rng(spot.seed ^ 0x51f7);
     const fx = Math.cos(spot.yaw), fz = -Math.sin(spot.yaw); // local +x in world space
@@ -1041,6 +1356,61 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
         daTrafficGeos.push(xform(yardGeometry(lay.yard.w, lay.yard.d), lay.yard.x, lay.yard.z, lay.yard.yaw));
         for (const b of lay.blocks) daTrafficGeos.push(xform(trafficOfficeGeometry(b.len, b.dep), b.x, b.z, b.yaw));
       }
+    } else if (spot.kind === 'park') {
+      // MAH-006: only the two classified parks build — the
+      // Mahendra Statue Park (needs the derived rectangle) and
+      // the triangular Campus Rd park (only where park.ts is
+      // not already building it — the manual-feature guard in
+      // mahendraParks.ts). Every other park pin (Shalgadi Eco
+      // Park, playlots, gardens) is out of scope and builds
+      // nothing. Each layout builds at most once.
+      if (!mahParksAnchors || !mahParksZone) continue;
+      if (statueParks < 1 && mahParksAnchors.statuePark
+        && Math.hypot(spot.x - mahParksAnchors.statuePark[0], spot.z - mahParksAnchors.statuePark[1]) <= 6) {
+        const lay = statueParkLayout(mahParksZone, spot.seed);
+        if (lay) {
+          statueParks++;
+          mpStatueGeos.push(xform(statueSlabGeometry(lay.slab.w, lay.slab.d), lay.slab.x, lay.slab.z, 0));
+          for (const wseg of lay.wall) mpStatueGeos.push(xform(statueWallGeometry(wseg.len), wseg.x, wseg.z, wseg.yaw));
+          mpStatueGeos.push(xform(statueGateGeometry(), lay.gate.x, lay.gate.z, lay.gate.yaw));
+          mpStatueGeos.push(xform(statueStepsGeometry(), lay.steps.x, lay.steps.z, lay.steps.yaw));
+          mpStatueGeos.push(xform(statuePathGeometry(lay.path.w, lay.path.d), lay.path.x, lay.path.z, lay.path.yaw));
+          mpStatueGeos.push(xform(statuePlatformGeometry(lay.platform.len, lay.platform.dep), lay.platform.x, lay.platform.z, lay.platform.yaw));
+          mpStatueGeos.push(xform(statuePillarGeometry(), lay.pillar.x, lay.pillar.z, 0));
+          mpBustGeos.push(xform(statueBustGeometry(), lay.pillar.x, lay.pillar.z, 0));
+          for (const p of lay.palms) {
+            const g = parkPalmGeometry();
+            g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(p.x, 1.0, p.z), new THREE.Quaternion().setFromAxisAngle(up, p.rot), new THREE.Vector3(p.s, p.s, p.s)));
+            mpStatueGeos.push(g);
+          }
+          for (const sh of lay.shrubs) {
+            const g = parkShrubGeometry(sh.red);
+            g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(sh.x, 1.0, sh.z), new THREE.Quaternion(), new THREE.Vector3(sh.s, sh.s, sh.s)));
+            mpStatueGeos.push(g);
+          }
+          mpStatueGeos.push(xform(globeLampGeometry(), lay.globeLamp.x, lay.globeLamp.z, 0));
+          mpStatueGeos.push(xform(floodlightGeometry(), lay.floodlight.x, lay.floodlight.z, 0));
+          mpStatueGeos.push(xform(noticeBoardGeometry(), lay.noticeBoard.x, lay.noticeBoard.z, lay.noticeBoard.yaw));
+        }
+      } else if (triangularParks < 1 && mahParksZone.triangularLayout && mahParksZone.triangularRing
+        && (pointInRing(spot.x, spot.z, mahParksZone.triangularRing)
+          || (mahParksZone.triangularCentre !== null
+            && Math.hypot(spot.x - mahParksZone.triangularCentre[0], spot.z - mahParksZone.triangularCentre[1]) <= 40))) {
+        triangularParks++;
+        const lay = triangularParkLayout(mahParksZone.triangularRing, spot.seed);
+        for (const fseg of lay.fence) mpTriGeos.push(xform(triangularFenceGeometry(fseg.len), fseg.x, fseg.z, fseg.yaw));
+        mpTriGeos.push(xform(parkPathGeometry(lay.avenue.w, lay.avenue.d), lay.avenue.x, lay.avenue.z, lay.avenue.yaw));
+        for (const rp of lay.radialPaths) mpTriGeos.push(xform(parkPathGeometry(rp.w, rp.d), rp.x, rp.z, rp.yaw));
+        mpTriGeos.push(xform(pentPavilionGeometry(), lay.pavilion.x, lay.pavilion.z, lay.pavilion.yaw));
+        mpTriGeos.push(xform(obeliskGeometry(), lay.obelisk.x, lay.obelisk.z, 0));
+        mpTriGeos.push(xform(basinGeometry(), lay.basin.x, lay.basin.z, 0));
+        mpTriGeos.push(xform(memorialBustGeometry(), lay.memorial.x, lay.memorial.z, lay.memorial.yaw));
+        mpTriGeos.push(xform(carouselGeometry(), lay.carousel.x, lay.carousel.z, lay.carousel.yaw));
+        mpTriGeos.push(xform(swingsGeometry(), lay.swings.x, lay.swings.z, lay.swings.yaw));
+        mpTriGeos.push(xform(slideGeometry(), lay.slide.x, lay.slide.z, lay.slide.yaw));
+        mpTriGeos.push(xform(goalpostGeometry(), lay.goalpost.x, lay.goalpost.z, lay.goalpost.yaw));
+        for (const b of lay.benches) mpTriGeos.push(xform(parkBenchGeometry(), b.x, b.z, b.yaw));
+      }
     }
   }
 
@@ -1108,5 +1478,14 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   addMerged('detail-traffic-office', daTrafficGeos, new THREE.MeshLambertMaterial({ vertexColors: true }));
   add('detail-district-admin-cars', vehicleGeometry('car'), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), daCars, daCarColors);
   add('detail-district-admin-motorcycles', vehicleGeometry('moto'), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), daMotos, daMotoColors);
+  // MAH-006 park meshes (empty lists add nothing). The golden
+  // bust gets polished metal like park.ts's memorial bust.
+  // mergeGeometries refuses to mix indexed and non-indexed
+  // geometries (the icosahedron shrubs are non-indexed), so the
+  // lists are normalised to non-indexed first.
+  const nonIndexed = (gs: THREE.BufferGeometry[]) => gs.map((g) => (g.index ? g.toNonIndexed() : g));
+  addMerged('detail-statue-park', nonIndexed(mpStatueGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
+  addMerged('detail-statue-bust', nonIndexed(mpBustGeos), new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.35, roughness: 0.4 }));
+  addMerged('detail-triangular-park', nonIndexed(mpTriGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
   return group;
 }

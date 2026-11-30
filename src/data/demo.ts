@@ -138,6 +138,20 @@ export function generateDemoCity(bbox: BBox, seed = 7): CityData {
         polygon: [[ll(x0 + 20, z1 - 120), ll(x0 + 180, z1 - 120), ll(x0 + 180, z1 - 20), ll(x0 + 20, z1 - 20)]],
         kind: 'field',
       },
+      // MAH-006 parks (see mahendraParks.ts): a small walled
+      // statue-park rectangle fronting the E–W arterial (the real
+      // Mahendra Statue Park is ~35×25 m) and a large triangular
+      // park in the south (the real Campus Rd park is ~3 ha).
+      {
+        id: 'demo/park/statue',
+        polygon: [[ll(W * 0.30 - 17.5, D * 0.03 - 12.5), ll(W * 0.30 + 17.5, D * 0.03 - 12.5), ll(W * 0.30 + 17.5, D * 0.03 + 12.5), ll(W * 0.30 - 17.5, D * 0.03 + 12.5)]],
+        kind: 'park',
+      },
+      {
+        id: 'demo/park/triangular',
+        polygon: [[ll(W * 0.02, D * 0.26), ll(W * 0.34, D * 0.30), ll(W * 0.16, D * 0.48)]],
+        kind: 'park',
+      },
     ],
     waterways: [{ id: 'demo/river', line: river.map(([x, z]) => ll(x, z)), width: riverWidth }],
     trees,
@@ -175,6 +189,9 @@ export function generateDemoCity(bbox: BBox, seed = 7): CityData {
       { id: 'demo/gov/5', pos: ll(W * 0.350, -D * 0.264), name: 'Demo Survey Office', kind: 'government' },
       { id: 'demo/gov/6', pos: ll(W * 0.350, -D * 0.302), name: 'Demo Ayurved Dispensary', kind: 'government' },
       { id: 'demo/gov/7', pos: ll(W * 0.167, -D * 0.400), name: 'Demo City Police', kind: 'government' },
+      // MAH-006 park anchors (see mahendraParks.ts).
+      { id: 'demo/park/0', pos: ll(W * 0.30, D * 0.03), name: 'Demo Mahendra Statue Park', kind: 'park' },
+      { id: 'demo/park/1', pos: ll(W * 0.174, D * 0.346), name: 'Demo Triangular Park', kind: 'park' },
     ],
     source: 'Demo (offline)',
   };

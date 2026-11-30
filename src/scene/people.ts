@@ -9,6 +9,7 @@ import { busParkCentre, busParkYaw } from './busPark';
 import { busStationLayout, busStationZone, inBusStation } from './busStation';
 import { cityHallLayout, executiveLayout, inMunicipal, municipalAnchors, municipalYaw, municipalZone, multipurposeLayout } from './municipal';
 import { cdoQuarterLayout, districtAdminAnchors, districtAdminLayout, districtAdminYaw, districtAdminZone, inDistrictAdmin, trafficOfficeLayout } from './districtAdmin';
+import { inStatuePark, mahendraParkAnchors, mahendraParksZone, statueParkLayout, triangularParkLayout } from './mahendraParks';
 
 /**
  * Ambient people: locals who live in the scene — walking
@@ -96,6 +97,15 @@ const MUNICIPAL_IDLE_CAST: CastSpec[] = [
 const DISTRICT_ADMIN_IDLE_CAST: CastSpec[] = [
   { model: 'casual', height: 1.74 }, { model: 'woman-casual', height: 1.66 }, { model: 'businessman', height: 1.77 },
   { model: 'worker', height: 1.72 }, { model: 'casual', height: 1.7 },
+];
+// MAH-006: visitors at the two parks — by the statue park's
+// platform and gate, and the triangular park's pavilion, basin
+// and play area. Appended after the district-admin cast so the
+// rnd() stream for every existing person is unchanged. Fictional
+// background characters — no real person's identity is modelled.
+const MAH_PARKS_IDLE_CAST: CastSpec[] = [
+  { model: 'casual', height: 1.74 }, { model: 'woman-casual', height: 1.66 }, { model: 'worker', height: 1.78 },
+  { model: 'woman-casual', height: 1.64 }, { model: 'casual', height: 1.72 }, { model: 'businessman', height: 1.76 },
 ];
 
 interface Collider { ring: XZ[]; height: number; minX: number; maxX: number; minZ: number; maxZ: number }
@@ -256,13 +266,32 @@ export class PeopleManager {
       }
       return false;
     };
-    const routeScore = (route: XZ[]) => (touchesBazaar(route) ? 2 : touchesLanes(route) ? 1 : touchesStation(route) ? 0.5 : touchesMunicipal(route) ? 0.25 : touchesDistrictAdmin(route) ? 0.125 : 0);
+    // MAH-006: routes through the Mahendra Statue Park's rectangle
+    // rank sixth — below every earlier tier — and are exempt from
+    // the 320 m park-centre filter. Triangular-park interior
+    // routes are already excluded by the parkRing filter in the
+    // snapshot (the ring IS the park there); the park idlers
+    // appended at the end cover the interior.
+    const mahAnchors = mahendraParkAnchors(data, proj);
+    const mahZone = mahendraParksZone(data, proj, mahAnchors);
+    const touchesMahParks = (route: XZ[]): boolean => {
+      if (!mahZone) return false;
+      for (let i = 0; i < route.length; i++) {
+        if (inStatuePark(route[i][0], route[i][1], mahZone)) return true;
+        if (i > 0) {
+          const mx = (route[i - 1][0] + route[i][0]) / 2, mz = (route[i - 1][1] + route[i][1]) / 2;
+          if (inStatuePark(mx, mz, mahZone)) return true;
+        }
+      }
+      return false;
+    };
+    const routeScore = (route: XZ[]) => (touchesBazaar(route) ? 2 : touchesLanes(route) ? 1 : touchesStation(route) ? 0.5 : touchesMunicipal(route) ? 0.25 : touchesDistrictAdmin(route) ? 0.125 : touchesMahParks(route) ? 0.0625 : 0);
     const streetRoutes = data.roads
       .filter((r) => r.cls !== 'path')
       .map((r) => routeOf(r.line))
       .filter((r) => lengthOf(r) >= 120)
       .filter((r) => parkRing ? r.every((pt) => !pointInRing(pt[0], pt[1], parkRing)) : true)
-      .filter((r) => touchesStation(r) || touchesMunicipal(r) || touchesDistrictAdmin(r) || Math.hypot(r[Math.floor(r.length / 2)][0] - centre[0], r[Math.floor(r.length / 2)][1] - centre[1]) < 320)
+      .filter((r) => touchesStation(r) || touchesMunicipal(r) || touchesDistrictAdmin(r) || touchesMahParks(r) || Math.hypot(r[Math.floor(r.length / 2)][0] - centre[0], r[Math.floor(r.length / 2)][1] - centre[1]) < 320)
       .sort((r1, r2) => routeScore(r2) - routeScore(r1))
       .slice(0, 4);
 
@@ -370,6 +399,30 @@ export class PeopleManager {
       if (daAnchors.cdoQuarter) spots.push(...cdoQuarterLayout(daAnchors.cdoQuarter, districtAdminYaw(data, proj, daAnchors.cdoQuarter)).idlerSpots);
       if (daAnchors.trafficOffice) spots.push(...trafficOfficeLayout(daAnchors.trafficOffice, districtAdminYaw(data, proj, daAnchors.trafficOffice)).idlerSpots);
       DISTRICT_ADMIN_IDLE_CAST.forEach((spec, i) => {
+        const spot = spots[i];
+        if (spot) addIdler(spec, spot.at, spot.face);
+      });
+    }
+
+    // MAH-006 park idlers: visitors at the statue park's platform
+    // and gate, and the triangular park's pavilion, basin and
+    // play area (spots from the same layouts the geometry uses,
+    // mahendraParks.ts). Appended after the district-admin idlers
+    // so the rnd() stream for every existing person is unchanged.
+    // In the bundled snapshot this adds nobody: the statue park
+    // has no anchor there and the triangular layout is guarded
+    // off (park.ts builds that park). Fictional background
+    // characters only.
+    {
+      const spots: { at: XZ; face: XZ }[] = [];
+      if (mahZone) {
+        const lay = statueParkLayout(mahZone, 0x6006);
+        if (lay) spots.push(...lay.idlerSpots);
+        if (mahZone.triangularLayout && mahZone.triangularRing) {
+          spots.push(...triangularParkLayout(mahZone.triangularRing, 0x6006).idlerSpots.slice(0, 3));
+        }
+      }
+      MAH_PARKS_IDLE_CAST.forEach((spec, i) => {
         const spot = spots[i];
         if (spot) addIdler(spec, spot.at, spot.face);
       });

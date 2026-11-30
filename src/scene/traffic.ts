@@ -13,6 +13,7 @@ import { inMarketLanes, type MarketLanesZone } from './marketLanes';
 import { inBusStation, type BusStationZone } from './busStation';
 import { inMunicipal, type MunicipalZone } from './municipal';
 import { inDistrictAdmin, type DistrictAdminZone } from './districtAdmin';
+import { inMahendraParksBand, type MahendraParksZone } from './mahendraParks';
 
 export { hourProfile as densityAt } from './trafficModel';
 
@@ -270,7 +271,7 @@ export class Traffic {
    * @param attractors local x/z of markets, schools, hospitals… (raise traffic nearby)
    * @param maxVehicles cap on simulated vehicles (fewer on phones)
    */
-  constructor(readonly paths: RoadPath[], private readonly rails: RailPath[], attractors: XZ[] = [], maxVehicles = 2400, maxPeople = 700, private readonly drivingSide: RegionProfile['drivingSide'] = 'right', private readonly bazaarCentre: XZ | null = null, private readonly marketLanesZone: MarketLanesZone | null = null, private readonly busStationZone: BusStationZone | null = null, private readonly municipalZone: MunicipalZone | null = null, private readonly districtAdminZone: DistrictAdminZone | null = null) {
+  constructor(readonly paths: RoadPath[], private readonly rails: RailPath[], attractors: XZ[] = [], maxVehicles = 2400, maxPeople = 700, private readonly drivingSide: RegionProfile['drivingSide'] = 'right', private readonly bazaarCentre: XZ | null = null, private readonly marketLanesZone: MarketLanesZone | null = null, private readonly busStationZone: BusStationZone | null = null, private readonly municipalZone: MunicipalZone | null = null, private readonly districtAdminZone: DistrictAdminZone | null = null, private readonly mahParksZone: MahendraParksZone | null = null) {
     this.group.name = 'traffic';
     const n = paths.length;
     this.ratio = new Float32Array(n);
@@ -307,8 +308,10 @@ export class Traffic {
       // adds the government-cluster frontages (NH01, Hospital Link,
       // City Hall Road, the junction road): the same office-hour
       // visitor/staff traffic to the District Admin compound and
-      // the adjoining offices.
-      if (this.inBazaarBand(mid) || this.inLanesBand(mid) || this.inStationBand(mid) || this.inMunicipalBand(mid) || this.inDistrictAdminBand(mid)) b += 0.24;
+      // the adjoining offices. MAH-006 adds the two parks and
+      // their ~120 m surroundings bands: park-visitor traffic on
+      // the bordering streets.
+      if (this.inBazaarBand(mid) || this.inLanesBand(mid) || this.inStationBand(mid) || this.inMunicipalBand(mid) || this.inDistrictAdminBand(mid) || this.inMahParksBand(mid)) b += 0.24;
       this.boost[i] = Math.min(1.5, b);
     }
 
@@ -408,7 +411,11 @@ export class Traffic {
     // density and palette (people walking to and from the District
     // Admin compound and the adjoining offices).
     const districtAdminOf = (p: RoadPath) => this.inDistrictAdminBand(p.pts[Math.floor(p.pts.length / 2)]);
-    const wWant = walkable.map(({ p, i }) => (p.length / 100) * (p.road.cls === 'path' ? 3 : p.road.cls === 'residential' ? 2 : 4) * this.boost[i] ** 2 * (bandOf(p) || stationOf(p) || municipalOf(p) || districtAdminOf(p) ? 1.8 : 1));
+    // MAH-006: the two parks and their surroundings bands carry
+    // the same visitor density and everyday palette (people
+    // walking the park paths and the bordering streets).
+    const mahParksOf = (p: RoadPath) => this.inMahParksBand(p.pts[Math.floor(p.pts.length / 2)]);
+    const wWant = walkable.map(({ p, i }) => (p.length / 100) * (p.road.cls === 'path' ? 3 : p.road.cls === 'residential' ? 2 : 4) * this.boost[i] ** 2 * (bandOf(p) || stationOf(p) || municipalOf(p) || districtAdminOf(p) || mahParksOf(p) ? 1.8 : 1));
     const wTotal = wWant.reduce((a, b) => a + b, 0);
     const wScale = wTotal > maxPeople ? maxPeople / wTotal : 1;
     walkable.forEach(({ p, i }, j) => {
@@ -416,11 +423,12 @@ export class Traffic {
       const station = stationOf(p);
       const municipal = municipalOf(p);
       const districtAdmin = districtAdminOf(p);
+      const mahParks = mahParksOf(p);
       const count = Math.floor(wWant[j] * wScale + r());
       for (let c = 0; c < count; c++) {
         const side = r() < 0.5 ? -1 : 1;
         const lateral = p.road.cls === 'path' ? (r() - 0.5) * 1.2 : side * (p.road.width / 2 + (band ? 0.3 + r() * 0.6 : 0.7 + r() * 1.1));
-        const palette = band || station || municipal || districtAdmin ? BAZAAR_CLOTHES : CLOTHES;
+        const palette = band || station || municipal || districtAdmin || mahParks ? BAZAAR_CLOTHES : CLOTHES;
         this.people.push({ path: i, d: r() * p.length, dir: r() < 0.5 ? 1 : -1, lateral, speed: 1.1 + r() * 0.5, threshold: r(), color: new THREE.Color(palette[Math.floor(r() * palette.length)]), skin: r() < 0.5 ? 0 : 1, hScale: 0.92 + r() * 0.16, wScale: 0.9 + r() * 0.22 });
       }
     });
@@ -486,6 +494,12 @@ export class Traffic {
    *  cluster rectangle (no zone → false). */
   private inDistrictAdminBand(mid: XZ): boolean {
     return inDistrictAdmin(mid[0], mid[1], this.districtAdminZone);
+  }
+
+  /** True when a path midpoint lies inside either MAH-006 park
+   *  or within its ~120 m surroundings band (no zone → false). */
+  private inMahParksBand(mid: XZ): boolean {
+    return inMahendraParksBand(mid[0], mid[1], this.mahParksZone);
   }
 
   /** Lane position: cars and buses in lanes, motorbikes and bicycles spread towards the kerb. */

@@ -10,6 +10,8 @@ import { inHospital } from './hospital';
 import { inMarketLanes, type MarketLanesZone } from './marketLanes';
 import { inMunicipal, type MunicipalZone } from './municipal';
 import { inDistrictAdmin, type DistrictAdminZone } from './districtAdmin';
+import { inStatuePark, type MahendraParksZone } from './mahendraParks';
+import { pointInRing } from '../geo/projection';
 import { inTemple } from './temple';
 import { sampleAlong, type XZ } from './geometry';
 import { nearestOnRing } from './park';
@@ -201,7 +203,7 @@ function busStopGeometry(): THREE.BufferGeometry {
  * Everything is instanced ('detail-' names, so the distance toggling in CityScene
  * applies), deterministic per road id / spot seed, and capped so huge scenes stay cheap.
  */
-export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] = [], parkRing: XZ[] | null = null, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null, busStationZone: BusStationZone | null = null, municipalZone: MunicipalZone | null = null, districtAdminZone: DistrictAdminZone | null = null): THREE.Group {
+export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] = [], parkRing: XZ[] | null = null, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null, busStationZone: BusStationZone | null = null, municipalZone: MunicipalZone | null = null, districtAdminZone: DistrictAdminZone | null = null, mahParksZone: MahendraParksZone | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'streetDetails';
   // Central Park surroundings band (~120 m from the boundary ring): the
@@ -239,6 +241,25 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
   // the institutional frontages.
   const inMu = (x: number, z: number) => inMunicipal(x, z, municipalZone);
   const inDa = (x: number, z: number) => inDistrictAdmin(x, z, districtAdminZone);
+  // MAH-006 parks (see mahendraParks.ts): the statue park's ring
+  // always counts; the triangular park's ring counts only when
+  // AREA-002's centralParkRing is absent (in the bundled snapshot
+  // parkRing IS the triangular ring and already carries the
+  // band — counting it twice would double the density and shift
+  // every RNG draw in a completed area).
+  const mahNearPt = (x: number, z: number): { d: number; x: number; z: number; ring: XZ[] } | null => {
+    if (!mahParksZone) return null;
+    let best: { d: number; x: number; z: number; ring: XZ[] } | null = null;
+    const consider = (ring: XZ[] | null, inside: boolean) => {
+      if (!ring) return;
+      const n = nearestOnRing(x, z, ring);
+      const d = inside ? 0 : n.d;
+      if (!best || d < best.d) best = { d, x: n.x, z: n.z, ring };
+    };
+    consider(mahParksZone.statueRing, inStatuePark(x, z, mahParksZone));
+    if (!parkRing) consider(mahParksZone.triangularRing, mahParksZone.triangularRing ? pointInRing(x, z, mahParksZone.triangularRing) : false);
+    return best;
+  };
   const benches: THREE.Matrix4[] = [];
   const bins: THREE.Matrix4[] = [];
   const cars: THREE.Matrix4[] = [];
@@ -311,7 +332,9 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
         if (benches.length >= 500 || !clearOfEnds(d)) return;
         const pd = parkNear(x, z);
         const inBand = pd !== null && pd.d < PARK_BAND;
-        if (r() > (inBand || inBp(x, z) || inBs(x, z) || inHs(x, z) || inTm(x, z) || inCm(x, z) || inMu(x, z) || inDa(x, z) ? 0.8 : 0.35)) return;
+        const md = mahNearPt(x, z);
+        const inMahBand = md !== null && md.d < PARK_BAND;
+        if (r() > (inBand || inMahBand || inBp(x, z) || inBs(x, z) || inHs(x, z) || inTm(x, z) || inCm(x, z) || inMu(x, z) || inDa(x, z) ? 0.8 : 0.35)) return;
         const side = r() < 0.5 ? 1 : -1;
         const off = side * (road.width / 2 + 1.15);
         const bx = x - dz * off, bz = z + dx * off;
@@ -322,6 +345,9 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
         if (inBand && pd && parkRing) {
           const bd = nearestOnRing(bx, bz, parkRing);
           if (bd.d < pd.d) yaw = Math.atan2(bd.x - bx, bd.z - bz);
+        } else if (inMahBand && md) {
+          const bd = nearestOnRing(bx, bz, md.ring);
+          if (bd.d < md.d) yaw = Math.atan2(bd.x - bx, bd.z - bz);
         }
         place(benches, bx, bz, yaw);
       });
@@ -335,7 +361,8 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
       sampleAlong(pts, 35, (x, z, dx, dz, _i, d) => {
         if (bins.length >= 700 || !clearOfEnds(d)) return;
         const pd = parkNear(x, z);
-        if (r() > ((pd !== null && pd.d < PARK_BAND) || inBz(x, z) || inMl(x, z) || inBp(x, z) || inBs(x, z) || inHs(x, z) || inTm(x, z) || inCm(x, z) || inMu(x, z) || inDa(x, z) ? 0.65 : 0.3)) return;
+        const md = mahNearPt(x, z);
+        if (r() > ((pd !== null && pd.d < PARK_BAND) || (md !== null && md.d < PARK_BAND) || inBz(x, z) || inMl(x, z) || inBp(x, z) || inBs(x, z) || inHs(x, z) || inTm(x, z) || inCm(x, z) || inMu(x, z) || inDa(x, z) ? 0.65 : 0.3)) return;
         const side = r() < 0.5 ? 1 : -1;
         const off = side * (road.width / 2 + 0.75);
         place(bins, x - dz * off, z + dx * off, r() * Math.PI * 2);

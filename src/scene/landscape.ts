@@ -18,6 +18,7 @@ import { hospitalCentre, HOSPITAL_RADIUS } from './hospital';
 import { inMarketLanes, marketLanesZone, type MarketLanesZone } from './marketLanes';
 import { inMunicipal, municipalAnchors, municipalZone } from './municipal';
 import { districtAdminAnchors, districtAdminZone, inDistrictAdmin } from './districtAdmin';
+import { distToParkRing, mahendraParkAnchors, mahendraParksZone } from './mahendraParks';
 import { templeCentre, TEMPLE_RADIUS } from './temple';
 import { centralParkRing } from './park';
 
@@ -84,6 +85,28 @@ export function buildLandscape(
   // the swept institutional ground reads over the cluster
   // rectangle. Null without a District Administration anchor.
   const districtAdmin = districtAdminZone(data, proj, districtAdminAnchors(data, proj));
+  // MAH-006 parks (see mahendraParks.ts): the statue park and
+  // the triangular park get hand-built layouts (poiDetails), so
+  // the generic park scatter must not plant random trees on
+  // their lawns — the same precedent as Central Park's
+  // measured rows. Their real OSM trees still get mature scale
+  // via allParkRings below.
+  const mahParksZone = mahendraParksZone(data, proj, mahendraParkAnchors(data, proj));
+  const ringCentre = (ring: XZ[]): XZ => {
+    let x = 0, z = 0;
+    for (const [px, pz] of ring) { x += px; z += pz; }
+    return [x / ring.length, z / ring.length];
+  };
+  const isMahParkRing = (ring: XZ[]): boolean => {
+    if (!mahParksZone) return false;
+    const c = ringCentre(ring);
+    const near = (r: XZ[] | null) => {
+      if (!r) return false;
+      const rc = ringCentre(r);
+      return Math.hypot(c[0] - rc[0], c[1] - rc[1]) < 2;
+    };
+    return near(mahParksZone.statueRing) || (mahParksZone.triangularLayout && near(mahParksZone.triangularRing));
+  };
 
   // Ground slab with a little thickness so the model reads as a "tiny" diorama.
   // The top face gets world-space tonal variation so bare earth is never one flat colour.
@@ -144,8 +167,9 @@ export function buildLandscape(
       }
     }
     // Central Park (Bhimdatta) is planted by hand from measured rows, so the
-    // generic park scatter must not add random trees on its lawns.
-    if ((a.kind === 'park' || a.kind === 'forest') && a.id !== 'overture/lu/b915fbee-7831-3a06-beff-1e16250c089d') parkRings.push(rings[0]);
+    // generic park scatter must not add random trees on its lawns. The
+    // MAH-006 parks are hand-built the same way (mahendraParks.ts).
+    if ((a.kind === 'park' || a.kind === 'forest') && a.id !== 'overture/lu/b915fbee-7831-3a06-beff-1e16250c089d' && !isMahParkRing(rings[0])) parkRings.push(rings[0]);
     if (a.kind === 'park') allParkRings.push(rings[0]);
     if (a.kind === 'grass') grassRings.push(rings[0]);
   }
@@ -308,6 +332,23 @@ export function buildLandscape(
         const parkK = 1.05 + (k - 0.8) * 1.1;
         k += (parkK - k) * Math.min(1, Math.max(0, edgeD) / 60);
         boosted = true;
+      }
+      if (!boosted && mahParksZone) {
+        // MAH-006: real OSM street trees around the two parks
+        // (the statue park's bazaar-edge frontages; the
+        // triangular park's bordering streets where AREA-002's
+        // centralRing band is absent): mature specimens like
+        // Central Park's surroundings, tapering across the
+        // ~120 m band. Trees inside the park rings already got
+        // mature scale above; no trees are invented.
+        let d = Infinity;
+        if (mahParksZone.statueRing) d = Math.min(d, distToParkRing(x, z, mahParksZone.statueRing));
+        if (!centralRing && mahParksZone.triangularRing) d = Math.min(d, distToParkRing(x, z, mahParksZone.triangularRing));
+        if (d < 120) {
+          const parkK = 1.05 + (k - 0.8) * 1.1;
+          k += (parkK - k) * (1 - d / 120);
+          boosted = true;
+        }
       }
       if (!boosted && campus) {
         // Real OSM trees at the campus (the catalogue lists tall
