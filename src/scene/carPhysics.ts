@@ -23,6 +23,8 @@ export class CarPhysics {
   collided = false;
   collisions = 0;
   private accumulator = 0;
+  /** Smoothed throttle for acceleration/reverse; braking against motion stays instant. */
+  private drive = 0;
 
   /** Signed longitudinal speed in m/s. Vehicles face local -Z. */
   get speed(): number {
@@ -50,11 +52,13 @@ export class CarPhysics {
     const maxAngle = MathUtils.lerp(.5, .16, Math.min(Math.abs(longitudinal) / 35, 1));
     this.steering = MathUtils.damp(this.steering, input.steer * maxAngle, 9, STEP);
 
+    this.drive = MathUtils.damp(this.drive, input.throttle, 7, STEP);
     let acceleration = 0;
     if (input.throttle > 0) {
-      acceleration = input.throttle * (longitudinal < -.05 ? 18 : surface === 'road' ? 8.5 : 5);
+      // Braking reverse motion stays instant; accelerating ramps through the smoothed drive.
+      acceleration = longitudinal < -.05 ? input.throttle * 18 : Math.max(0, this.drive) * (surface === 'road' ? 8.5 : 5);
     } else if (input.throttle < 0) {
-      acceleration = input.throttle * (longitudinal > .05 ? 18 : 5);
+      acceleration = longitudinal > .05 ? input.throttle * 18 : Math.min(0, this.drive) * 5;
     }
     const oldLongitudinal = longitudinal;
     longitudinal += acceleration * STEP;

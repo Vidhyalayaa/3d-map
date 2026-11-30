@@ -533,7 +533,7 @@ export class CityScene {
     cam.updateProjectionMatrix();
     this.scene.fog = new THREE.Fog('#9fd3f2', ext * 1.6, ext * 5);
     this.controls.maxDistance = ext * 3;
-    this.controls.minDistance = 20;
+    this.controls.minDistance = 6; // close enough to inspect a building face in map mode
     this.resetView();
 
     patchObject(this.city);

@@ -48,7 +48,8 @@ describe('exploration lifecycle', () => {
       const scene=new Scene(), explore=new Explore(camera,controls,scene,Object.assign(new EventTarget(), { setAttribute: vi.fn(), focus: vi.fn() }) as unknown as HTMLCanvasElement);
       const data={bbox:{south:28.96,west:80.17,north:28.968,east:80.178},roads:[],buildings:[]} as unknown as CityData;
       explore.start('walk',data);const start=camera.position.clone();explore.hold('KeyW',true);explore.update(.1);
-      expect(camera.position.distanceTo(start)).toBeCloseTo(.2);expect(camera.position.y).toBeGreaterThanOrEqual(1.675);expect(camera.position.y).toBeLessThanOrEqual(1.725);
+      // Walking now accelerates smoothly: the first step covers less than the full-speed 0.2 m.
+      expect(camera.position.distanceTo(start)).toBeGreaterThan(.08);expect(camera.position.distanceTo(start)).toBeLessThan(.2);expect(camera.position.y).toBeGreaterThanOrEqual(1.675);expect(camera.position.y).toBeLessThanOrEqual(1.725);
       modal=true;const paused=camera.position.clone();explore.update(.1);expect(camera.position.equals(paused)).toBe(true);
       modal=false;explore.stop();expect(camera.position.equals(original)).toBe(true);expect(controls.enabled).toBe(true);
       expect(camera.fov).toBe(35);expect(camera.near).toBe(1);
@@ -109,15 +110,20 @@ describe('player exploration integration', () => {
     const {explore,data,run}=setup();
     try{
       explore.start('walk',data);const start=explore.position!.clone();
+      // Velocity ramps up smoothly, so one second covers ~90% of the full-speed distance.
       explore.setWalkJoystick(.5,0);run(1);
-      expect(explore.position!.z-start.z).toBeCloseTo(-1);
+      expect(explore.position!.z-start.z).toBeCloseTo(-.9,1);
       const diagonal=explore.position!.clone();explore.setWalkJoystick(1,1);run(1);
-      expect(explore.position!.distanceTo(diagonal)).toBeCloseTo(2);
+      // Normalized diagonal at full pace, minus the ramp (velocity carries over from the previous leg).
+      expect(explore.position!.distanceTo(diagonal)).toBeGreaterThan(1.7);expect(explore.position!.distanceTo(diagonal)).toBeLessThan(2);
       expect(explore.navigation!.course).toBeCloseTo(45);
+      // Release glides a short way, then settles fully.
       explore.setWalkJoystick(0,0);const released=explore.position!.clone();run(.5);
-      expect(explore.position!.distanceTo(released)).toBeCloseTo(0);expect(explore.navigation!.course).toBeNull();
+      expect(explore.position!.distanceTo(released)).toBeGreaterThan(0);expect(explore.position!.distanceTo(released)).toBeLessThan(.35);
+      const settled=explore.position!.clone();run(.5);
+      expect(explore.position!.distanceTo(settled)).toBeCloseTo(0);expect(explore.navigation!.course).toBeNull();
       explore.setWalkJoystick(1,0);window.dispatchEvent(new Event('blur'));run(.5);
-      expect(explore.position!.distanceTo(released)).toBeCloseTo(0);
+      expect(explore.position!.distanceTo(settled)).toBeCloseTo(0);
       explore.setWalkJoystick(1,0);explore.start('walk',data);const restarted=explore.position!.clone();run(.5);
       expect(explore.position!.distanceTo(restarted)).toBeCloseTo(0);
     }finally{explore.dispose();vi.unstubAllGlobals();}
