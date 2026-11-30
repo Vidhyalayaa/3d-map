@@ -235,7 +235,9 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
       for (const [a, w] of targets) {
         if (a) a.setEffectiveWeight(THREE.MathUtils.damp(a.getEffectiveWeight(), w, 8, dt));
       }
-      if (walk && walk.getEffectiveWeight() > 0.01) walk.timeScale = THREE.MathUtils.clamp(speed / WALK_NOMINAL, 0.5, 2.2);
+      // Animation Round 1: lower clamp 0.5 → 0.35 so the clip still matches
+      // the ground during slow turn-creep (feet plant instead of skating).
+      if (walk && walk.getEffectiveWeight() > 0.01) walk.timeScale = THREE.MathUtils.clamp(speed / WALK_NOMINAL, 0.35, 2.2);
       if (run && run.getEffectiveWeight() > 0.01) run.timeScale = THREE.MathUtils.clamp(speed / RUN_NOMINAL, 0.6, 2.0);
       mixer.update(dt);
     },

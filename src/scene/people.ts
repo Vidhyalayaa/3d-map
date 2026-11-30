@@ -95,6 +95,10 @@ interface Person {
   dist: number; // metres along the route from its start
   dir: 1 | -1;
   speed: number;
+  /** Animation Round 1: eased current pace (m/s). Movement and the body's
+   *  clip rate both use this, so feet match the ground through starts,
+   *  stops and turns. Starts at cruise (the cast is already walking). */
+  curSpeed: number;
   blend: number;
   offset: number; // lateral offset from the route line, metres
   yaw: number;
@@ -578,7 +582,7 @@ export class PeopleManager {
       for (let i = 1; i < route.length; i++) cum.push(cum[i - 1] + Math.hypot(route[i][0] - route[i - 1][0], route[i][1] - route[i - 1][1]));
       const person: Person = {
         body, mode: 'walk', route, cum, total: cum[cum.length - 1], dist: 0, dir: rnd() > .5 ? 1 : -1,
-        speed, blend: 0, offset: (rnd() - .5) * 1.1,
+        speed, curSpeed: speed, blend: 0, offset: (rnd() - .5) * 1.1,
         yaw: 0, baseYaw: 0, seed: rnd() * 10, pos: new THREE.Vector3(),
       };
       person.dist = rnd() * person.total;
@@ -597,7 +601,7 @@ export class PeopleManager {
       body.root.position.set(at[0], 0, at[1]);
       body.root.rotation.y = yaw;
       const person: Person = {
-        body, mode: 'idle', route: [], cum: [0], total: 0, dist: 0, dir: 1, speed: 0, blend: 0,
+        body, mode: 'idle', route: [], cum: [0], total: 0, dist: 0, dir: 1, speed: 0, curSpeed: 0, blend: 0,
         offset: 0, yaw, baseYaw: yaw, seed: rnd() * 10, pos: new THREE.Vector3(at[0], 0, at[1]),
       };
       m.people.push(person);
@@ -865,12 +869,23 @@ export class PeopleManager {
       if (person.mode === 'idle') {
         person.blend = Math.max(0, person.blend - step * 3);
         root.rotation.y = person.baseYaw + Math.sin(now * .3 + person.seed) * .05;
+        // Animation Round 1: subtle weight shift — a slow sway perpendicular
+        // to facing plus a hint of roll, so idlers stand like people, not statues.
+        const sway = Math.sin(now * .45 + person.seed * 1.7) * .022;
+        root.position.set(
+          person.pos.x + Math.cos(person.baseYaw) * sway,
+          0,
+          person.pos.z - Math.sin(person.baseYaw) * sway,
+        );
+        root.rotation.z = Math.sin(now * .45 + person.seed * 1.7) * .012;
         // Skip the skeletal animation while off-screen; it resumes on return.
         if (visible) person.body.update(step, 0);
       } else {
         person.blend = Math.min(1, person.blend + step * 3);
         this.advance(person, step);
-        if (visible) person.body.update(step, person.speed * person.blend);
+        // The clip rate follows the ACTUAL eased pace, so feet stay planted
+        // through starts, stops and turns.
+        if (visible) person.body.update(step, person.curSpeed);
         root.position.copy(person.pos);
         root.rotation.y = person.yaw;
       }
@@ -895,7 +910,19 @@ export class PeopleManager {
   }
 
   private advance(person: Person, dt: number): void {
-    let next = person.dist + person.dir * person.speed * dt;
+    // Animation Round 1: ease the pace (gentle accel/brake) and slow down
+    // while the heading is far from the route direction, so corners and
+    // U-turns at route ends read as slow-turn-walk instead of a snap-reverse.
+    const probe = this.sample(person, person.dist);
+    const probeYaw = Math.atan2(-probe.ux * person.dir, -probe.uz * person.dir);
+    let dy0 = probeYaw - person.yaw;
+    while (dy0 > Math.PI) dy0 -= Math.PI * 2;
+    while (dy0 < -Math.PI) dy0 += Math.PI * 2;
+    const turnFactor = Math.max(0.25, 1 - (Math.abs(dy0) / Math.PI) * 1.1);
+    const target = person.speed * turnFactor;
+    const limit = (target > person.curSpeed ? 1.1 : 1.8) * dt;
+    person.curSpeed += Math.max(-limit, Math.min(limit, target - person.curSpeed));
+    let next = person.dist + person.dir * person.curSpeed * dt;
     if (next >= person.total) { next = person.total; person.dir = -1; }
     else if (next <= 0) { next = 0; person.dir = 1; }
     const cand = this.sample(person, next);
@@ -919,7 +946,8 @@ export class PeopleManager {
     let dy = targetYaw - person.yaw;
     while (dy > Math.PI) dy -= Math.PI * 2;
     while (dy < -Math.PI) dy += Math.PI * 2;
-    person.yaw += dy * Math.min(1, dt * 6);
+    // Rate-limited turn (~2.6 rad/s): a person turns their body, they do not snap.
+    person.yaw += Math.max(-2.6 * dt, Math.min(2.6 * dt, dy));
   }
 
   dispose(): void {

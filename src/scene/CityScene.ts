@@ -18,6 +18,7 @@ import { cityWorker } from '../worker/client';
 import { buildCity } from './buildCity';
 import { buildCentralPark, centralParkColliders, centralParkGateBands, updateParkGates } from './park';
 import { PeopleManager } from './people';
+import { AmbientHelicopter } from './helicopter';
 import { loadCharacters } from './humanModel';
 import { bakeMono, type ColorMode, colorModeUniforms, monoSky, patchObject, visualUniforms } from './colorMode';
 import type { RailPath, RoadPath } from './roads';
@@ -161,6 +162,8 @@ export class CityScene {
   private hemi = new THREE.HemisphereLight('#bcd8ff', '#d8c9a8', 1.2);
   private city = new THREE.Group();
   private traffic: Traffic | null = null;
+  /** Animation Round 1: the ambient helicopter circuit (user-requested experience feature). */
+  private helicopter: AmbientHelicopter | null = null;
   private lampBulbs: THREE.InstancedMesh | null = null;
   /** Small procedural detail, only drawn when the camera is close (LOD, #5). */
   private details: THREE.Object3D[] = [];
@@ -539,6 +542,13 @@ export class CityScene {
     this.mainThreadSlices.traffic = performance.now() - tTraffic;
     this.scene.add(this.traffic.group);
 
+    // Animation Round 1: one ambient helicopter on a wide circuit over the
+    // town (centred on the bazaar when known), sized from the world bounds
+    // so it stays inside the snapshot/demo/streamed world alike.
+    const heliRadius = THREE.MathUtils.clamp(Math.min(this.size.width, this.size.depth) * 0.3, 220, 800);
+    this.helicopter = new AmbientHelicopter(bzCentre ?? [0, 0], heliRadius);
+    this.scene.add(this.helicopter.mesh);
+
     this.addPlaceLabels(data, 'base');
 
     this.placePin();
@@ -763,6 +773,10 @@ export class CityScene {
       dispose(this.traffic.group);
       this.scene.remove(this.traffic.group);
       this.traffic = null;
+    }
+    if (this.helicopter) {
+      this.helicopter.dispose();
+      this.helicopter = null;
     }
     for (const l of this.labels) l.el.remove();
     this.labels = [];
@@ -1185,6 +1199,7 @@ export class CityScene {
     const player=this.exploration.position,mode=this.exploration.mode;
     const groundPlayer=player&&['walk','bike','tuktuk','race'].includes(mode)?{x:player.x,z:player.z,y:player.y,radius:mode==='tuktuk'?.9:mode==='bike'?.45:mode==='race'?1:.35}:undefined;
     this.traffic?.update(dt,player??undefined,groundPlayer);
+    this.helicopter?.update(dt);
     this.pin.update(dt, this.camera);
     const now = performance.now();
     if (this.lightDirty && now - this.lastLightUpdate > 120) {

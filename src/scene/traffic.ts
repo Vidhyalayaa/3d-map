@@ -53,6 +53,18 @@ interface Vehicle {
   color: THREE.Color;
   /** Beyond ~160 m from the focus last frame: integrated at half rate (2×dt). */
   far?: boolean;
+  /** Animation Round 1: current speed (m/s), eased toward the cruise target
+   *  with per-kind accel/brake limits. -1 = not yet initialised (snap to cruise). */
+  speed: number;
+  /** Smoothed heading (radians); NaN until first placement. Turns at a
+   *  per-kind rate limit instead of snapping to the path direction. */
+  yaw: number;
+  /** Smoothed body roll/pitch (radians) and last longitudinal acceleration (m/s²). */
+  roll: number;
+  pitch: number;
+  accel: number;
+  /** Pedal phase (radians) for bicycles, advanced by distance travelled. */
+  pedal: number;
 }
 
 interface Walker {
@@ -70,6 +82,11 @@ interface Walker {
   /** Height scale (0.92–1.08) and build/width scale (0.9–1.12). */
   hScale: number;
   wScale: number;
+  /** Animation Round 1: walk-cycle phase (radians, advanced by distance),
+   *  smoothed heading (NaN until placed), and eased current speed (-1 = snap). */
+  phase: number;
+  yaw: number;
+  curSpeed: number;
 }
 
 /** Skin tones across the local range; walkers are split across one mesh per tone. */
@@ -83,6 +100,13 @@ const bodyKeyOf = (kind: VehicleKind, skin: number) => (SKIN_KINDS.has(kind) ? `
 const LENGTH: Record<VehicleKind, number> = { moto: 1.9, car: 4.3, bus: 11, truck: 7.5, bicycle: 1.7, tempu: 2.5 };
 const WIDTH: Record<VehicleKind, number> = { moto: .46, car: 1.9, bus: 2.52, truck: 2.5, bicycle: .42, tempu: 1.35 };
 const PACE: Record<VehicleKind, number> = { moto: 1, car: 1.05, bus: 0.75, truck: 0.8, bicycle: 0.45, tempu: 0.7 };
+
+/** Animation Round 1 per-kind motion limits: acceleration and braking (m/s²),
+ *  and the heading turn-rate limit (rad/s). Heavy kinds change speed and
+ *  direction slowly; two-wheelers are nimble. */
+const ACCEL: Record<VehicleKind, number> = { moto: 3.2, car: 2.6, bus: 1.4, truck: 1.5, bicycle: 1.2, tempu: 2.0 };
+const BRAKE: Record<VehicleKind, number> = { moto: 4.5, car: 4.0, bus: 2.8, truck: 3.0, bicycle: 2.5, tempu: 3.5 };
+const TURN_RATE: Record<VehicleKind, number> = { moto: 2.6, car: 1.6, bus: 1.0, truck: 1.1, bicycle: 2.4, tempu: 1.8 };
 
 /** Box with its base at y0, centred on x/z, with one vertex colour; no bottom face (never seen). */
 function box(w: number, h: number, l: number, y0: number, z = 0, shade = 1): THREE.BufferGeometry {
@@ -104,7 +128,18 @@ function box(w: number, h: number, l: number, y0: number, z = 0, shade = 1): THR
   }
   out.setAttribute('color', new THREE.BufferAttribute(col, 3));
   out.setAttribute('tint', new THREE.BufferAttribute(new Float32Array(out.getAttribute('position').count).fill(1), 1));
+  // Animation Round 1: per-vertex limb tag for the shader-driven limb swing
+  // (0 = static body; walker/bicycle parts are re-tagged before merging).
+  out.setAttribute('limb', new THREE.BufferAttribute(new Float32Array(out.getAttribute('position').count).fill(0), 1));
   return out;
+}
+
+/** Animation Round 1: mark every vertex of a part as belonging to a limb the
+ *  vertex shader swings (see applyLimbMotion). Geometry is unchanged — same
+ *  triangles, one extra float attribute. */
+function tagLimb(g: THREE.BufferGeometry, tag: number): THREE.BufferGeometry {
+  (g.getAttribute('limb').array as Float32Array).fill(tag);
+  return g;
 }
 
 
@@ -134,11 +169,14 @@ function trousersBox(w: number, h: number, l: number, y0: number, z = 0): THREE.
  * adds a dark backpack box. 50 tris plain / 60 with bag (was 30).
  */
 export function walkerGeometry(skin: string, bag: boolean): THREE.BufferGeometry {
+  // Limb tags (Animation Round 1): 3 = trousers (the shader splits the swing
+  // by vertex x sign, so the single trousers box reads as two stepping legs),
+  // 1/2 = left/right arm (swung opposite the same-side leg).
   const parts = [
-    trousersBox(0.4, 0.85, 0.26, 0.0, 0),
+    tagLimb(trousersBox(0.4, 0.85, 0.26, 0.0, 0), 3),
     box(0.46, 0.6, 0.28, 0.85, 0),
-    box(0.09, 0.52, 0.11, 0.92, 0).translate(-0.28, 0, 0),
-    box(0.09, 0.52, 0.11, 0.92, 0).translate(0.28, 0, 0),
+    tagLimb(box(0.09, 0.52, 0.11, 0.92, 0).translate(-0.28, 0, 0), 1),
+    tagLimb(box(0.09, 0.52, 0.11, 0.92, 0).translate(0.28, 0, 0), 2),
     fixed(0.24, 0.26, 0.24, 1.47, 0, skin),
   ];
   if (bag) parts.push(fixed(0.32, 0.42, 0.15, 0.95, -0.22, '#3a3f47'));
@@ -179,6 +217,108 @@ export function applyTint(mat: THREE.Material) {
   return mat;
 }
 
+// ---------- Animation Round 1: motion quality ----------
+
+/** Shortest signed angle from `from` to `to`, in (-π, π]. */
+export function angleDelta(from: number, to: number): number {
+  let d = to - from;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d <= -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+/** Move `cur` toward `target` with separate accel/brake limits (m/s²); never overshoots. */
+export function approachSpeed(cur: number, target: number, accel: number, brake: number, dt: number): number {
+  if (dt <= 0) return cur;
+  const limit = (target > cur ? accel : brake) * dt;
+  return cur + Math.max(-limit, Math.min(limit, target - cur));
+}
+
+/** Rotate `cur` toward `target` at most `maxRate` rad/s (smooth turns, no yaw snaps). */
+export function turnToward(cur: number, target: number, maxRate: number, dt: number): number {
+  if (dt <= 0) return cur;
+  return cur + Math.max(-maxRate * dt, Math.min(maxRate * dt, angleDelta(cur, target)));
+}
+
+/** Walk-cycle phase (radians) for a distance travelled: one full cycle (two
+ *  steps) per 1.5 m, so feet plant on the ground instead of skating. */
+export const WALK_RAD_PER_M = (Math.PI * 2) / 1.5;
+export const walkPhaseFor = (dist: number) => dist * WALK_RAD_PER_M;
+
+/** Pedal phase (radians) for a distance travelled: 0.3 crank revolutions per
+ *  metre (≈72 rpm at the 4 m/s bicycle cruise). */
+export const PEDAL_RAD_PER_M = Math.PI * 2 * 0.3;
+export const pedalPhaseFor = (dist: number) => dist * PEDAL_RAD_PER_M;
+
+/** Body roll for a turn: two-wheelers lean INTO the turn, four-wheelers roll
+ *  slightly OUT. Sign: positive yawRate turns the nose toward +X (yaw grows);
+ *  leaning the top toward +X is a negative rotation.z, hence the minus. */
+export function bankFor(yawRate: number, speed: number, kind: VehicleKind): number {
+  const lean = Math.atan2(speed * yawRate, 9.81);
+  if (kind === 'moto' || kind === 'bicycle') return THREE.MathUtils.clamp(-lean, -0.5, 0.5);
+  return THREE.MathUtils.clamp(lean * 0.22, -0.07, 0.07);
+}
+
+/** Body pitch from longitudinal acceleration: nose rises under power, dives
+ *  under braking (positive rotation.x pitches the +Z nose down). */
+export function pitchFor(accel: number): number {
+  return THREE.MathUtils.clamp(-accel * 0.018, -0.05, 0.07);
+}
+
+export interface LimbMotionConfig {
+  /** Swing amplitude (radians) for limb tags 1/2 (arms on walkers, pedal legs on bicycles). */
+  amp12: number;
+  /** Pivot (y, z) the tag-1/2 limbs rotate around (shoulder / hip). */
+  pivot12: [number, number];
+  /** Swing amplitude for limb tag 3 (walker trousers, split by vertex x sign). 0 disables. */
+  amp3: number;
+  /** Pivot height for tag 3. */
+  pivot3y: number;
+}
+
+/**
+ * Animation Round 1: vertex-shader limb swing for instanced bodies. Tagged
+ * vertices rotate around a fixed pivot in the body's local frame by an angle
+ * driven by the per-instance `aPhase` attribute (walk cycle / pedal phase,
+ * both advanced by DISTANCE travelled so limbs stay planted). Tags 1 and 2
+ * swing in opposite phase; tag 3 swings by the sign of the vertex x (one
+ * trousers box reads as two legs). Zero extra draw calls, zero extra
+ * triangles — the geometry only gains the `limb` attribute.
+ */
+export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
+  const prev = mat.onBeforeCompile.bind(mat);
+  const prevKey = mat.customProgramCacheKey();
+  mat.onBeforeCompile = (shader, r) => {
+    prev(shader, r);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float limb;\nattribute float aPhase;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        if (limb > 0.5) {
+          float limbAng = 0.0;
+          vec2 limbPiv = vec2(${cfg.pivot12[0].toFixed(3)}, ${cfg.pivot12[1].toFixed(3)});
+          if (limb < 1.5) limbAng = sin(aPhase) * ${cfg.amp12.toFixed(3)};
+          else if (limb < 2.5) limbAng = -sin(aPhase) * ${cfg.amp12.toFixed(3)};
+          else { limbAng = sin(aPhase) * ${cfg.amp3.toFixed(3)} * sign(position.x); limbPiv = vec2(${cfg.pivot3y.toFixed(3)}, 0.0); }
+          float lc = cos(limbAng), ls = sin(limbAng);
+          vec2 lyz = vec2(transformed.y, transformed.z) - limbPiv;
+          transformed.y = limbPiv.x + lyz.x * lc - lyz.y * ls;
+          transformed.z = limbPiv.y + lyz.x * ls + lyz.y * lc;
+        }`,
+      );
+  };
+  mat.customProgramCacheKey = () => `${prevKey}|limb${cfg.amp12}/${cfg.pivot12[0]}/${cfg.pivot12[1]}/${cfg.amp3}/${cfg.pivot3y}`;
+  return mat;
+}
+
+/** Walker limb config: arms swing ±0.45 rad around the shoulder (y 1.44),
+ *  trousers ±0.38 rad around the hip (y 0.85). Arms use tags 1/2 with the
+ *  sign flipped by the tag assignment (left arm opposite the left leg). */
+export const WALKER_LIMBS: LimbMotionConfig = { amp12: 0.45, pivot12: [1.44, 0], amp3: 0.38, pivot3y: 0.85 };
+/** Bicycle limb config: legs pedal ±0.55 rad around the hip (y 0.88, z −0.05). */
+export const BICYCLE_LIMBS: LimbMotionConfig = { amp12: 0.55, pivot12: [0.88, -0.05], amp3: 0, pivot3y: 0 };
+
 const GLASS = '#10141c', TYRE = '#131315', SKIN = '#c99a7a', HELMET = '#e6e6e6';
 
 /** Low-poly models, one per kind; the instance colour tints the shade 1 parts.
@@ -200,14 +340,15 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
         fixed(0.1, 0.55, 0.12, 0, 0, '#2d3138').rotateX(0.7).translate(0.24, 0.45, 0.1),
       ])!;
     case 'bicycle':
-      // Frame slab, rider torso + head, legs frozen mid-pedal (one forward,
-      // one back — reads as pedalling at street distance).
+      // Frame slab, rider torso + head, legs opposed mid-pedal. Animation
+      // Round 1 tags the legs (1/2) so the vertex shader rotates them around
+      // the hip pivot with the pedal phase — they actually pedal now.
       return mergeGeometries([
         fixed(0.1, 0.8, 1.65, 0.0, 0, '#3a3a3a'),
         box(0.42, 0.62, 0.3, 0.85, -0.15),
         fixed(0.24, 0.26, 0.26, 1.47, -0.1, skin),
-        fixed(0.11, 0.52, 0.13, 0, 0, '#2d3138').rotateX(0.55).translate(-0.1, 0.55, 0.02),
-        fixed(0.11, 0.52, 0.13, 0, 0, '#2d3138').rotateX(-0.55).translate(0.1, 0.55, -0.18),
+        tagLimb(fixed(0.11, 0.52, 0.13, 0, 0, '#2d3138').rotateX(0.55).translate(-0.1, 0.55, 0.02), 1),
+        tagLimb(fixed(0.11, 0.52, 0.13, 0, 0, '#2d3138').rotateX(-0.55).translate(0.1, 0.55, -0.18), 2),
       ])!;
     case 'car':
       // Painted body and roof, dark glass cabin, one dark underbody slab for the tyres
@@ -314,12 +455,16 @@ export class Traffic {
   /** One instanced mesh per skin tone × bag variant (WALKER_SKINS × 2, Detail
    *  Round 4), indexed skin * 2 + (bag ? 1 : 0); null when a variant is empty. */
   readonly walkers: (THREE.InstancedMesh | null)[] = [];
+  /** Animation Round 1: per-instance limb phase attributes (walk cycle for
+   *  pedestrians, pedal phase for bicycles), written in packed order each frame. */
+  private bodyPhase = new Map<string, THREE.InstancedBufferAttribute>();
+  private walkerPhase: (THREE.InstancedBufferAttribute | null)[] = [];
   readonly trains: THREE.InstancedMesh | null = null;
   readonly overlay: THREE.Mesh | null = null;
   private vehicles: Vehicle[] = [];
   private people: Walker[] = [];
   private ends = new Map<string, { path: number; atStart: boolean }[]>();
-  private trainState: { path: number; d: number; dir: 1 | -1; speed: number }[] = [];
+  private trainState: { path: number; d: number; dir: 1 | -1; speed: number; cur: number }[] = [];
   private overlayRanges: { path: number; start: number; count: number }[] = [];
   /** Per path: share of its peak load shown now, and speed ratio. */
   private ratio: Float32Array;
@@ -352,6 +497,9 @@ export class Traffic {
    */
   constructor(readonly paths: RoadPath[], private readonly rails: RailPath[], attractors: XZ[] = [], maxVehicles = 2400, maxPeople = 700, private readonly drivingSide: RegionProfile['drivingSide'] = 'right', private readonly bazaarCentre: XZ | null = null, private readonly marketLanesZone: MarketLanesZone | null = null, private readonly busStationZone: BusStationZone | null = null, private readonly municipalZone: MunicipalZone | null = null, private readonly districtAdminZone: DistrictAdminZone | null = null, private readonly mahParksZone: MahendraParksZone | null = null, private readonly chowkZone: MadannChowkZone | null = null, private readonly eyeHospitalZone: EyeHospitalZone | null = null, private readonly highwayZone: HighwayZone | null = null, private readonly airportRoadZone: AirportRoadZone | null = null, private readonly hospitalRoadZone: HospitalRoadZone | null = null, private readonly universityZone: UniversityRoadZone | null = null, private readonly residentialZone: ResidentialBlockZone | null = null, private readonly westernZone: WesternFrontageZone | null = null) {
     this.group.name = 'traffic';
+    // Animation Round 1: yaw-first Euler order so body pitch/roll compose
+    // around the vehicle's own axes (yaw-only uses are unaffected).
+    this.tmp.rotation.order = 'YXZ';
     const n = paths.length;
     this.ratio = new Float32Array(n);
     this.speedRatio = new Float32Array(n).fill(1);
@@ -426,7 +574,7 @@ export class Traffic {
         const bodyKey = bodyKeyOf(kind, skin);
         const slot = perKey.get(bodyKey) ?? 0;
         perKey.set(bodyKey, slot + 1);
-        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color() });
+        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100 });
         this.placeInLane(this.vehicles[this.vehicles.length - 1]);
       }
     });
@@ -436,7 +584,17 @@ export class Traffic {
       for (const tone of tones) {
         const key = bodyKeyOf(kind, tone);
         const cap = perKey.get(key) ?? 0;
-        const m = new THREE.InstancedMesh(vehicleGeometry(kind, WALKER_SKINS[tone]), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), Math.max(1, cap));
+        const geo = vehicleGeometry(kind, WALKER_SKINS[tone]);
+        const mat = applyTint(new THREE.MeshLambertMaterial({ vertexColors: true }));
+        // Animation Round 1: bicycle riders pedal (limb shader + per-instance phase).
+        if (kind === 'bicycle') {
+          applyLimbMotion(mat, BICYCLE_LIMBS);
+          const phase = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, cap)), 1);
+          phase.setUsage(THREE.DynamicDrawUsage);
+          geo.setAttribute('aPhase', phase);
+          this.bodyPhase.set(key, phase);
+        }
+        const m = new THREE.InstancedMesh(geo, mat, Math.max(1, cap));
         m.count = cap;
         // Shadow maps are rendered on demand, so moving vehicles must not cast shadows.
         m.castShadow = false;
@@ -577,7 +735,7 @@ export class Traffic {
         // Detail Round 4: backpack carriers (~25%) from the spawn-index
         // hash, not the shared RNG stream — spawn sequence unchanged.
         const bag = (((this.people.length + 1) * 2246822519) >>> 9) % 4 === 0;
-        this.people.push({ path: i, d: r() * p.length, dir: r() < 0.5 ? 1 : -1, lateral, speed: 1.1 + r() * 0.5, threshold: r(), color: new THREE.Color(palette[Math.floor(r() * palette.length)]), skin: r() < 0.5 ? 0 : 1, bag, hScale: 0.92 + r() * 0.16, wScale: 0.9 + r() * 0.22 });
+        this.people.push({ path: i, d: r() * p.length, dir: r() < 0.5 ? 1 : -1, lateral, speed: 1.1 + r() * 0.5, threshold: r(), color: new THREE.Color(palette[Math.floor(r() * palette.length)]), skin: r() < 0.5 ? 0 : 1, bag, hScale: 0.92 + r() * 0.16, wScale: 0.9 + r() * 0.22, phase: (((this.people.length + 1) * 2246822519) >>> 10) % 628 / 100, yaw: NaN, curSpeed: -1 });
       }
     });
     if (this.people.length) {
@@ -588,8 +746,14 @@ export class Traffic {
       WALKER_SKINS.forEach((skin, si) => {
         for (const bag of [false, true]) {
           const mine = this.people.filter((w) => w.skin === si && w.bag === bag);
-          if (!mine.length) { this.walkers.push(null); continue; }
-          const mesh = new THREE.InstancedMesh(walkerGeometry(skin, bag), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), mine.length);
+          if (!mine.length) { this.walkers.push(null); this.walkerPhase.push(null); continue; }
+          // Animation Round 1: legs step and arms swing (limb shader + phase).
+          const geo = walkerGeometry(skin, bag);
+          const phase = new THREE.InstancedBufferAttribute(new Float32Array(mine.length), 1);
+          phase.setUsage(THREE.DynamicDrawUsage);
+          geo.setAttribute('aPhase', phase);
+          this.walkerPhase.push(phase);
+          const mesh = new THREE.InstancedMesh(geo, applyLimbMotion(applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), WALKER_LIMBS), mine.length);
           mesh.name = 'pedestrians';
           mesh.castShadow = false;
           mesh.frustumCulled = false;
@@ -603,7 +767,7 @@ export class Traffic {
     // Trains on rail lines longer than 200 m.
     const trainCars = 4;
     rails.forEach((rp, i) => {
-      if (rp.length > 200) this.trainState.push({ path: i, d: r() * rp.length, dir: r() < 0.5 ? 1 : -1, speed: 14 });
+      if (rp.length > 200) this.trainState.push({ path: i, d: r() * rp.length, dir: r() < 0.5 ? 1 : -1, speed: 14, cur: 14 });
     });
     if (this.trainState.length) {
       const geo = new THREE.BoxGeometry(2.9, 3.4, 18).translate(0, 1.7, 0);
@@ -843,7 +1007,14 @@ export class Traffic {
       // half the junction/yield work for traffic nobody can see move smoothly anyway.
       // Their matrix is still written every frame from the unchanged position.
       const slow = !!v.far && ((this.frame + i) & 1) === 1;
-      const step = slow ? 0 : speedOf(v.kind,p.road.cls)*v.pace*this.speedRatio[v.path]*dt*(v.far ? 2 : 1);
+      // Animation Round 1: speed is a state eased toward the cruise target
+      // with per-kind accel/brake limits — no more instant starts, stops or
+      // speed jumps at junctions. First frame snaps to cruise (traffic is
+      // already flowing when the scene loads).
+      const effDt = dt * (v.far ? 2 : 1);
+      const cruise = speedOf(v.kind, p.road.cls) * v.pace * this.speedRatio[v.path];
+      if (v.speed < 0) v.speed = cruise;
+      const step = slow ? 0 : v.speed * effDt;
       let yieldToPlayer=false;
       let posFresh=false;
       if(!slow&&player&&trafficVisible&&v.fade>.6&&this.bodies.get(v.bodyKey)!.visible){
@@ -855,7 +1026,22 @@ export class Traffic {
           yieldToPlayer=shouldYieldToPlayerAt(this.obstaclePosition.x,this.obstaclePosition.z,this.obstacleDirection.x,this.obstacleDirection.z,LENGTH[v.kind]*v.fade*horizontalScale,WIDTH[v.kind]*v.fade*horizontalScale,player,step*horizontalScale);
         }
       }
-      if(!yieldToPlayer&&step!==0){ v.d+=step*v.dir; posFresh=false; }
+      if (!slow) {
+        const prevSpeed = v.speed;
+        if (yieldToPlayer) {
+          // Safety contract (trafficCollisions.test): a yielding vehicle
+          // stops NOW, before its front reaches the player — this one case
+          // stays an instant emergency stop. Pulling away again still eases
+          // from rest through the normal accel limit.
+          v.speed = 0;
+        } else {
+          v.speed = approachSpeed(v.speed, cruise, ACCEL[v.kind], BRAKE[v.kind], effDt);
+        }
+        v.accel = effDt > 0 ? (v.speed - prevSpeed) / effDt : 0;
+        const dist = v.speed * effDt;
+        if (dist !== 0) { v.d += dist * v.dir; posFresh = false; }
+        if (v.kind === 'bicycle') v.pedal += pedalPhaseFor(dist);
+      }
       if (v.d > p.length || v.d < 0) {
         this.advance(v);
         p = this.paths[v.path];
@@ -875,11 +1061,26 @@ export class Traffic {
       if (this.pos.y < TUNNEL_COVERED) continue;
       const mesh = this.bodies.get(v.bodyKey)!;
       const k = written[v.bodyKey]++;
-      t.position.copy(this.pos).setY(this.pos.y + 0.05);
-      t.rotation.set(0, Math.atan2(this.dir.x, this.dir.z), 0);
+      // Animation Round 1: heading turns at a per-kind rate limit (no snaps
+      // at polyline corners or U-turns); body roll follows the turn (riders
+      // lean in, cars roll out), pitch follows acceleration. Far vehicles
+      // keep last frame's attitude on their skipped frames.
+      const targetYaw = Math.atan2(this.dir.x, this.dir.z);
+      if (Number.isNaN(v.yaw)) v.yaw = targetYaw;
+      else if (!slow) {
+        const prevYaw = v.yaw;
+        v.yaw = turnToward(v.yaw, targetYaw, TURN_RATE[v.kind], effDt);
+        const yawRate = effDt > 0 ? angleDelta(prevYaw, v.yaw) / effDt : 0;
+        v.roll = THREE.MathUtils.damp(v.roll, bankFor(yawRate, v.speed, v.kind), 5, effDt);
+        v.pitch = THREE.MathUtils.damp(v.pitch, pitchFor(v.accel), 5, effDt);
+      }
+      t.position.copy(this.pos).setY(this.pos.y + 0.05 + (v.kind === 'bicycle' ? Math.abs(Math.sin(v.pedal)) * 0.015 : 0));
+      t.rotation.set(v.pitch, v.yaw, v.roll);
       t.scale.setScalar(v.fade);
       t.updateMatrix();
       mesh.setMatrixAt(k, t.matrix);
+      const phaseAttr = this.bodyPhase.get(v.bodyKey);
+      if (phaseAttr) (phaseAttr.array as Float32Array)[k] = v.pedal;
       if (writeInstanceColor(mesh, k, v.color)) changed[v.bodyKey] = true;
       if(trafficVisible&&mesh.visible&&v.fade>.6&&(!player||Math.abs(this.obstaclePosition.y-(player.y??0))<3)){
         this.obstacleDirection.copy(this.dir).transformDirection(this.group.matrixWorld);
@@ -907,6 +1108,8 @@ export class Traffic {
       m.count = written[key] ?? 0;
       m.instanceMatrix.needsUpdate = true;
       if (changed[key] && m.instanceColor) m.instanceColor.needsUpdate = true;
+      const phaseAttr = this.bodyPhase.get(key);
+      if (phaseAttr) phaseAttr.needsUpdate = true;
     }
     if (showLights) {
       this.lights.count = lit * 2;
@@ -925,10 +1128,17 @@ export class Traffic {
     for (const w of this.people) {
       if (w.threshold >= active) continue;
       const p = this.paths[w.path];
-      w.d += w.speed * dt * w.dir;
+      // Animation Round 1: eased pace, distance-tied walk phase (feet plant
+      // instead of skating), and a slow-down into the turn at path ends.
+      if (w.curSpeed < 0) w.curSpeed = w.speed;
+      w.curSpeed = approachSpeed(w.curSpeed, w.speed, 1.4, 2.2, dt);
+      const step = w.curSpeed * dt;
+      w.d += step * w.dir;
+      w.phase += walkPhaseFor(step);
       if (w.d > p.length || w.d < 0) {
         w.dir = w.dir > 0 ? -1 : 1;
         w.d = Math.min(Math.max(w.d, 0), p.length);
+        w.curSpeed *= 0.25;
       }
       pointAt(p, w.d, w.lateral, this.pos, this.dir);
       if (focus && this.pos.distanceToSquared(focus) > 140 * 140) continue;
@@ -937,11 +1147,17 @@ export class Traffic {
       const mesh = this.walkers[mi];
       if (!mesh) continue;
       const k = counts[mi]++;
+      const targetYaw = Math.atan2(this.dir.x, this.dir.z);
+      w.yaw = Number.isNaN(w.yaw) ? targetYaw : turnToward(w.yaw, targetYaw, 3.2, dt);
+      const gait = Math.min(1, w.curSpeed / 1.2);
       t.position.copy(this.pos);
-      t.rotation.set(0, Math.atan2(this.dir.x, this.dir.z), 0);
+      t.position.y += Math.abs(Math.sin(w.phase)) * 0.035 * gait;
+      t.rotation.set(0.045 * gait, w.yaw, Math.sin(w.phase) * 0.05 * gait);
       t.scale.set(w.wScale, w.hScale, w.wScale);
       t.updateMatrix();
       mesh.setMatrixAt(k, t.matrix);
+      const phaseAttr = this.walkerPhase[mi];
+      if (phaseAttr) (phaseAttr.array as Float32Array)[k] = w.phase;
       if (writeInstanceColor(mesh, k, w.color)) dirty[mi] = true;
     }
     this.walkers.forEach((mesh, si) => {
@@ -949,6 +1165,8 @@ export class Traffic {
       mesh.count = counts[si];
       if (dirty[si] && mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.instanceMatrix.needsUpdate = true;
+      const phaseAttr = this.walkerPhase[si];
+      if (phaseAttr) phaseAttr.needsUpdate = true;
     });
   }
 
@@ -975,9 +1193,11 @@ export class Traffic {
       v.shown = v.threshold < this.ratio[v.path] * this.densityScale;
       this.placeInLane(v);
     } else if (!p.road.oneway) {
-      // Dead end: U-turn.
+      // Dead end: U-turn. Animation Round 1: slow right down for it — the
+      // rate-limited heading then swings the body around instead of snapping.
       v.dir = v.dir > 0 ? -1 : 1;
       v.d = Math.min(Math.max(v.d, 0.01), p.length - 0.01);
+      if (v.speed > 0) v.speed *= 0.25;
     } else {
       // One-way dead end (usually the edge of the model): leave, and come back in at the start.
       v.d = v.dir > 0 ? 0.01 : p.length - 0.01;
@@ -992,8 +1212,13 @@ export class Traffic {
     this.trainState.forEach((s, ti) => {
       const rp = this.rails[s.path];
       // The train occupies [s.d - span, s.d] and shuttles between the line's ends.
+      // Animation Round 1: ease into and out of the termini instead of an
+      // instant reverse at full speed.
       const span = 4 * 18.6;
-      s.d += s.speed * dt * s.dir;
+      const toEnd = s.dir > 0 ? rp.length - s.d : s.d - span;
+      const target = s.speed * THREE.MathUtils.clamp(toEnd / 140, 0.12, 1);
+      s.cur = approachSpeed(s.cur, target, 0.7, 1.1, dt);
+      s.d += s.cur * dt * s.dir;
       if (s.d > rp.length) { s.d = rp.length; s.dir = -1; }
       if (s.d < span) { s.d = Math.min(span, rp.length); s.dir = 1; }
       for (let c = 0; c < 4; c++) {

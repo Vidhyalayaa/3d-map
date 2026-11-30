@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BAZAAR_RADIUS } from './bazaar';
-import { applyTint } from './traffic';
+import { applyLimbMotion, applyTint, BICYCLE_LIMBS, WALKER_LIMBS } from './traffic';
 import { lin3, patchCrownSway } from './visualPatches';
 
 /**
@@ -1011,7 +1011,9 @@ export class Realism {
         case 'vehicles':
         case 'pedestrians':
           // Keep painted / fixed parts apart (tint attribute, #28).
-          return applyTint(surfaceMaterial(m, mesh.name === 'vehicles' ? 'paint' : 'plain'));
+          // Animation Round 1: keep the limb swing in real mode too (only
+          // bicycle legs / pedestrian limbs are tagged; other kinds no-op).
+          return applyLimbMotion(applyTint(surfaceMaterial(m, mesh.name === 'vehicles' ? 'paint' : 'plain')), mesh.name === 'vehicles' ? BICYCLE_LIMBS : WALKER_LIMBS);
         case 'trains':
           return surfaceMaterial(m, 'paint');
         case 'lamps':

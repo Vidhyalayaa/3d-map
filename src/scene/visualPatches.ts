@@ -579,7 +579,12 @@ export function patchCrownSway(mat: THREE.Material, base = 2.2, span = 3.5, amp 
           #ifdef USE_INSTANCING
             swayPhase = dot(instanceMatrix[3].xz, vec2(0.37, 0.53));
           #endif
-          float sway = sin(uTime * 1.25 + swayPhase) + 0.5 * sin(uTime * 2.3 + swayPhase * 1.7);
+          // Animation Round 1: a slow gust envelope (wind rises and falls
+          // over ~30-60 s, phased per instance so gusts travel) plus a small
+          // high-frequency flutter near the crown top. Peak lean unchanged.
+          float gust = 0.72 + 0.28 * sin(uTime * 0.11 + swayPhase * 0.35) * sin(uTime * 0.047 + swayPhase);
+          float flutter = 0.16 * sin(uTime * 5.1 + swayPhase * 3.1 + transformed.y * 1.7) * swayW;
+          float sway = (sin(uTime * 1.25 + swayPhase) + 0.5 * sin(uTime * 2.3 + swayPhase * 1.7) + flutter) * gust;
           transformed.x += sway * ${amp.toFixed(3)} * swayW;
           transformed.z += sway * ${(amp * 0.6).toFixed(3)} * swayW;
         }`,

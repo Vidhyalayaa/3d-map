@@ -325,7 +325,14 @@ export function animateHuman(root: THREE.Group, phase: number, blend: number, ru
   body.position.y = Math.abs(Math.sin(phase)) * lerp(.028, .05, run) * blend;
   body.rotation.x = -lerp(.03, .16, run) * blend - stoop;
   body.rotation.y = s * .05 * blend;
+  // Animation Round 1: at rest, shift weight slowly from foot to foot and
+  // let the head wander (two slow sines), fading out as the gait takes over.
+  const rest = 1 - blend;
+  const tNow = performance.now() / 1000;
+  body.position.x = Math.sin(tNow * .45) * .02 * rest;
+  body.rotation.z = Math.sin(tNow * .45) * .015 * rest;
   if (head) {
+    head.rotation.y = (Math.sin(tNow * .31) * .3 + Math.sin(tNow * .13) * .15) * rest;
     head.rotation.x = lerp(.03, .16, run) * blend * .65 + Math.sin(phase * 2) * .035 * blend + stoop * .8;
     const baseY = (p ? p.height / 1.775 : 1) * 1.545;
     head.position.y = baseY + Math.abs(Math.sin(phase)) * .012 * blend;

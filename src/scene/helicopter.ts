@@ -1,0 +1,231 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+
+/**
+ * Ambient helicopter (Animation Round 1, user-requested "helicopter too" —
+ * an experience feature for people exploring the map, NOT a realism claim:
+ * a helicopter is not a verified regular sight over Mahendranagar, so this
+ * is an explicit, user-approved exception to the ground-truth-only rule.
+ * Neutral unmarked livery — no airline/army markings, logos or text).
+ *
+ * One merged mesh = ONE draw call. Body, main rotor and tail rotor are a
+ * single geometry; a per-vertex `rotor` tag (0 body / 1 main / 2 tail) lets
+ * the vertex shader spin both rotors around their pivots from one uniform
+ * angle (tail at 5.1× the main rate, like the real gearing).
+ *
+ * Flight: a smooth, wide, gently lobed circuit over the town at ~85 m —
+ * well above every rooftop, low enough to watch from street level. Speed
+ * eases toward cruise, the body banks into turns and pitches slightly
+ * nose-down at speed. The circuit is centred on the bazaar (recognizable
+ * streets below) and sized from the world bounds, so it works in the
+ * snapshot, the demo and the streamed district alike.
+ *
+ * Local forward is -Z (the player-vehicle convention), tail at +Z, metres.
+ */
+
+const MAIN_PIVOT: [number, number] = [0, -0.1]; // (x, z) of the mast
+const MAIN_Y = 1.32;
+const TAIL_PIVOT: [number, number] = [0.62, 4.95]; // (y, z) of the tail rotor hub
+const TAIL_RATIO = 5.1;
+/** Main rotor speed: 5 rev/s (a light helicopter turns ~350 rpm). */
+export const ROTOR_RAD_PER_S = Math.PI * 2 * 5;
+
+type Part = { geo: THREE.BufferGeometry; color: string; rotor: number };
+
+function finish(p: Part): THREE.BufferGeometry {
+  const g = p.geo.index ? p.geo.toNonIndexed() : p.geo;
+  const n = g.getAttribute('position').count;
+  const c = new THREE.Color(p.color);
+  const col = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setAttribute('rotor', new THREE.BufferAttribute(new Float32Array(n).fill(p.rotor), 1));
+  return g;
+}
+
+const box = (w: number, h: number, d: number, x: number, y: number, z: number): THREE.BufferGeometry =>
+  new THREE.BoxGeometry(w, h, d).translate(x, y, z);
+const ball = (sx: number, sy: number, sz: number, x: number, y: number, z: number): THREE.BufferGeometry =>
+  new THREE.SphereGeometry(1, 12, 8).scale(sx, sy, sz).translate(x, y, z);
+const cyl = (rTop: number, rBot: number, len: number, x: number, y: number, z: number, rx = 0, rz = 0): THREE.BufferGeometry =>
+  new THREE.CylinderGeometry(rTop, rBot, len, 10).rotateX(rx).rotateZ(rz).translate(x, y, z);
+
+const IVORY = '#e8e6df', GREY = '#9aa0a6', DARK = '#2c3138', GLASS = '#1c2b38', SKID = '#3a4046';
+
+/** Merged helicopter geometry (body + both rotors, tagged). ~900 triangles. */
+export function buildHelicopterGeometry(): THREE.BufferGeometry {
+  const parts: Part[] = [
+    // Fuselage + glazing + engine cowling.
+    { geo: ball(0.95, 0.85, 1.9, 0, 0, -0.3), color: IVORY, rotor: 0 },
+    { geo: ball(0.78, 0.58, 0.95, 0, 0.16, -1.55), color: GLASS, rotor: 0 },
+    { geo: box(0.9, 0.35, 1.6, 0, 0.78, 0.25), color: GREY, rotor: 0 },
+    // Tail boom (tapered, slight rise), fin and stabilizer.
+    { geo: cyl(0.1, 0.28, 3.9, 0, 0.4, 3.05, Math.PI / 2 - 0.08), color: IVORY, rotor: 0 },
+    { geo: box(0.06, 1.15, 0.75, 0, 0.75, 4.85), color: GREY, rotor: 0 },
+    { geo: box(1.7, 0.05, 0.42, 0, 0.52, 4.15), color: GREY, rotor: 0 },
+    // Skids: two tubes + four struts.
+    { geo: box(0.07, 0.07, 3.3, -0.85, -1.28, -0.25), color: SKID, rotor: 0 },
+    { geo: box(0.07, 0.07, 3.3, 0.85, -1.28, -0.25), color: SKID, rotor: 0 },
+    { geo: box(0.06, 0.85, 0.06, -0.62, -0.95, -1.15), color: SKID, rotor: 0 },
+    { geo: box(0.06, 0.85, 0.06, 0.62, -0.95, -1.15), color: SKID, rotor: 0 },
+    { geo: box(0.06, 0.85, 0.06, -0.62, -0.95, 0.75), color: SKID, rotor: 0 },
+    { geo: box(0.06, 0.85, 0.06, 0.62, -0.95, 0.75), color: SKID, rotor: 0 },
+    // Mast.
+    { geo: cyl(0.07, 0.07, 0.55, MAIN_PIVOT[0], 1.05, MAIN_PIVOT[1]), color: DARK, rotor: 0 },
+    // Main rotor: hub + 4 blades (tag 1, spins around the mast in the shader).
+    { geo: cyl(0.16, 0.18, 0.14, MAIN_PIVOT[0], MAIN_Y, MAIN_PIVOT[1]), color: DARK, rotor: 1 },
+    { geo: box(9.0, 0.03, 0.3, MAIN_PIVOT[0], MAIN_Y, MAIN_PIVOT[1]), color: DARK, rotor: 1 },
+    { geo: box(0.3, 0.03, 9.0, MAIN_PIVOT[0], MAIN_Y, MAIN_PIVOT[1]), color: DARK, rotor: 1 },
+    // Tail rotor: hub + 2 blades in the YZ plane (tag 2, spins around X).
+    { geo: cyl(0.07, 0.07, 0.16, 0.12, TAIL_PIVOT[0], TAIL_PIVOT[1], 0, Math.PI / 2), color: DARK, rotor: 2 },
+    { geo: box(0.04, 1.15, 0.15, 0.12, TAIL_PIVOT[0], TAIL_PIVOT[1]), color: DARK, rotor: 2 },
+  ];
+  return mergeGeometries(parts.map(finish))!;
+}
+
+/** Material whose vertex shader spins the tagged rotor vertices. */
+export function helicopterMaterial(): { material: THREE.MeshLambertMaterial; rotor: { value: number } } {
+  const rotor = { value: 0 };
+  const material = new THREE.MeshLambertMaterial({ vertexColors: true });
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uRotor = rotor;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uRotor;\nattribute float rotor;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        if (rotor > 0.5 && rotor < 1.5) {
+          float rc = cos(uRotor), rs = sin(uRotor);
+          vec2 rp = vec2(transformed.x - ${MAIN_PIVOT[0].toFixed(2)}, transformed.z - ${MAIN_PIVOT[1].toFixed(2)});
+          transformed.x = ${MAIN_PIVOT[0].toFixed(2)} + rp.x * rc - rp.y * rs;
+          transformed.z = ${MAIN_PIVOT[1].toFixed(2)} + rp.x * rs + rp.y * rc;
+        } else if (rotor > 1.5) {
+          float ta = uRotor * ${TAIL_RATIO.toFixed(1)};
+          float tc = cos(ta), ts = sin(ta);
+          vec2 tp = vec2(transformed.y - ${TAIL_PIVOT[0].toFixed(2)}, transformed.z - ${TAIL_PIVOT[1].toFixed(2)});
+          transformed.y = ${TAIL_PIVOT[0].toFixed(2)} + tp.x * tc - tp.y * ts;
+          transformed.z = ${TAIL_PIVOT[1].toFixed(2)} + tp.x * ts + tp.y * tc;
+        }`,
+      );
+  };
+  material.customProgramCacheKey = () => 'ambient-helicopter';
+  return { material, rotor };
+}
+
+/**
+ * Pure flight model for the ambient circuit (no scene dependencies, so it
+ * is unit-testable). A gently lobed loop around `centre`; speed eases
+ * toward cruise; bank follows the turn; pitch follows speed and climb.
+ */
+export class HelicopterFlight {
+  readonly pos = new THREE.Vector3();
+  yaw = 0;
+  bank = 0;
+  pitch = 0;
+  speed = 0;
+  rotorAngle = 0;
+  private theta = 0;
+  private prevYaw = 0;
+  private prevY = 0;
+
+  constructor(
+    private readonly centre: [number, number],
+    readonly radius: number,
+    readonly altitude = 85,
+    readonly cruise = 22,
+  ) {
+    this.place(0);
+    this.prevYaw = this.yaw;
+    this.prevY = this.pos.y;
+  }
+
+  /** Loop radius at an angle: a wide circuit with gentle lobes so the
+   *  flight crosses different streets instead of a perfect circle. */
+  private radiusAt(theta: number): number {
+    // Gentle lobes only: stronger modulation makes the heading wobble
+    // backwards at the lobe inflections (the helicopter would bank the
+    // wrong way for a moment). At this amplitude the heading — and so the
+    // bank — stays one-signed all the way around.
+    return this.radius * (1 + 0.1 * Math.sin(2 * theta + 0.7) + 0.03 * Math.sin(3 * theta));
+  }
+
+  private pointAt(theta: number, out: THREE.Vector3): void {
+    const r = this.radiusAt(theta);
+    out.set(
+      this.centre[0] + r * Math.cos(theta),
+      this.altitude + 8 * Math.sin(2 * theta + 1.3) + 4 * Math.sin(5 * theta),
+      this.centre[1] + r * Math.sin(theta),
+    );
+  }
+
+  private place(theta: number): void {
+    this.pointAt(theta, this.pos);
+    const ahead = new THREE.Vector3();
+    this.pointAt(theta + 0.01, ahead);
+    const vx = ahead.x - this.pos.x, vz = ahead.z - this.pos.z;
+    // Mesh forward is -Z: yaw aligns -Z with the velocity.
+    this.yaw = Math.atan2(-vx, -vz);
+  }
+
+  update(dt: number): void {
+    if (dt <= 0) return;
+    this.rotorAngle += ROTOR_RAD_PER_S * dt;
+    // Ease toward cruise (gentle 3 m/s²) — no sudden speed changes.
+    const limit = 3 * dt;
+    this.speed += Math.max(-limit, Math.min(limit, this.cruise - this.speed));
+    // Advance along the loop by arc length (derivative magnitude).
+    const a = new THREE.Vector3(), b = new THREE.Vector3();
+    this.pointAt(this.theta, a);
+    this.pointAt(this.theta + 0.01, b);
+    const deriv = Math.max(1, a.distanceTo(b) / 0.01);
+    this.theta += (this.speed / deriv) * dt;
+    this.place(this.theta);
+    // Bank into the turn from the actual yaw rate; pitch nose-down at speed.
+    let dyaw = this.yaw - this.prevYaw;
+    while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+    while (dyaw <= -Math.PI) dyaw += Math.PI * 2;
+    const yawRate = dyaw / dt;
+    const bankTarget = THREE.MathUtils.clamp(Math.atan2(this.speed * yawRate, 9.81), -0.4, 0.4);
+    this.bank = THREE.MathUtils.damp(this.bank, bankTarget, 2.5, dt);
+    const climb = (this.pos.y - this.prevY) / dt;
+    const pitchTarget = -0.09 * (this.speed / this.cruise) + THREE.MathUtils.clamp(climb * 0.02, -0.05, 0.08);
+    this.pitch = THREE.MathUtils.damp(this.pitch, pitchTarget, 2.5, dt);
+    this.prevYaw = this.yaw;
+    this.prevY = this.pos.y;
+  }
+}
+
+/** The scene object: one mesh, updated per frame from the flight model. */
+export class AmbientHelicopter {
+  readonly mesh: THREE.Mesh;
+  readonly flight: HelicopterFlight;
+  private readonly rotor: { value: number };
+
+  constructor(centre: [number, number], radius: number, altitude = 85) {
+    this.flight = new HelicopterFlight(centre, radius, altitude);
+    const { material, rotor } = helicopterMaterial();
+    this.rotor = rotor;
+    this.mesh = new THREE.Mesh(buildHelicopterGeometry(), material);
+    this.mesh.name = 'ambient-helicopter';
+    this.mesh.rotation.order = 'YXZ';
+    // Shadow maps render on demand — a moving helicopter must not cast
+    // (same rule as the traffic vehicles).
+    this.mesh.castShadow = false;
+    this.mesh.receiveShadow = false;
+    this.mesh.frustumCulled = false;
+    this.update(0);
+  }
+
+  update(dt: number): void {
+    this.flight.update(dt);
+    this.mesh.position.copy(this.flight.pos);
+    this.mesh.rotation.set(this.flight.pitch, this.flight.yaw, this.flight.bank);
+    this.rotor.value = this.flight.rotorAngle;
+  }
+
+  dispose(): void {
+    this.mesh.geometry.dispose();
+    (this.mesh.material as THREE.Material).dispose();
+    this.mesh.removeFromParent();
+  }
+}
