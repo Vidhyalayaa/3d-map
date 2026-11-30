@@ -10,6 +10,7 @@ import { busStationZone } from './busStation';
 import { campusCentre, campusYaw } from './campus';
 import { hospitalCentre, hospitalYaw } from './hospital';
 import { templeCentre, templeYaw } from './temple';
+import { municipalAnchors, municipalYaw, municipalZone } from './municipal';
 import { buildBuildings } from './buildings';
 import { buildLandscape } from './landscape';
 import { sampleAlong } from './geometry';
@@ -59,12 +60,20 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
   // campus.ts): computed from the data, null when the dataset has no
   // campus anchor.
   const campus = campusCentre(data, proj);
-  const roads = buildRoads(data.roads, data.rails, proj, bazaar, busPark, hospital, temple, campus, lanes, station);
+  // MAH-004 municipal town hall + institutional surroundings (see
+  // municipal.ts): three classified anchors (executive office, City
+  // Hall, Multipurpose Building) and the executive compound
+  // rectangle derived from its bounding roads. Null when the dataset
+  // has no municipal anchor (the bundled snapshot) — nothing is
+  // invented.
+  const municipal = municipalAnchors(data, proj);
+  const muZone = municipalZone(data, proj, municipal);
+  const roads = buildRoads(data.roads, data.rails, proj, bazaar, busPark, hospital, temple, campus, lanes, station, muZone);
   group.add(roads.group);
   const roadDist = roadDistanceField(roads.paths);
-  group.add(buildStreetDetails(roads.paths, vendorAnchors(data, proj, roadDist, bazaar, lanes), centralParkRing(data, proj), bazaar, busPark, hospital, temple, campus, lanes, station));
-  group.add(buildPoiDetails(poiSpots(data, proj), temple, campus, station, busPark));
-  group.add(buildPowerDetails(roads.paths, bazaar, busPark, hospital, temple, campus, lanes, station));
+  group.add(buildStreetDetails(roads.paths, vendorAnchors(data, proj, roadDist, bazaar, lanes), centralParkRing(data, proj), bazaar, busPark, hospital, temple, campus, lanes, station, muZone));
+  group.add(buildPoiDetails(poiSpots(data, proj), temple, campus, station, busPark, muZone, municipal));
+  group.add(buildPowerDetails(roads.paths, bazaar, busPark, hospital, temple, campus, lanes, station, muZone));
   onProgress(0.3, 'Buildings');
   const b = buildBuildings(data.buildings, proj, {
     // Preserve mapped footprint corners in neighborhood models; retain instancing for large areas.
@@ -76,6 +85,7 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
     hospitalCentre: hospital,
     marketLanesZone: lanes,
     busStationZone: station,
+    municipalZone: muZone,
   });
   group.add(b.mesh, ...b.instanced, b.details);
   onProgress(0.7, 'Trees, rivers & streetlights');
@@ -85,7 +95,7 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
 }
 
 /** POI kinds (OSM amenity / OpenFreeMap class) that anchor street-level detail in poiDetails. */
-const POI_DETAIL_KINDS = new Set(['fuel', 'charging_station', 'school', 'college', 'university', 'kindergarten', 'bus_station', 'station', 'marketplace', 'hospital', 'place_of_worship']);
+const POI_DETAIL_KINDS = new Set(['fuel', 'charging_station', 'school', 'college', 'university', 'kindergarten', 'bus_station', 'station', 'marketplace', 'hospital', 'place_of_worship', 'townhall', 'town_hall']);
 
 /** Projected POI anchors for poiDetails: real POIs only, deterministic yaw per POI id.
  *  Bus stations, hospitals, temples and schools instead align to their frontage road (see
@@ -105,7 +115,9 @@ function poiSpots(data: CityData, proj: LocalProjection): PoiSpot[] {
           ? templeYaw(data, proj, [x, z])
           : poi.kind === 'school' || poi.kind === 'college' || poi.kind === 'university' || poi.kind === 'kindergarten'
             ? campusYaw(data, proj, [x, z])
-            : rng(seed ^ 0x9e37)() * Math.PI * 2;
+            : poi.kind === 'townhall' || poi.kind === 'town_hall'
+              ? municipalYaw(data, proj, [x, z])
+              : rng(seed ^ 0x9e37)() * Math.PI * 2;
     spots.push({ x, z, yaw, seed, kind: poi.kind });
   }
   return spots;

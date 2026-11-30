@@ -7,6 +7,7 @@ import { CAMPUS_RADIUS } from './campus';
 import { HOSPITAL_RADIUS } from './hospital';
 import type { MarketLanesZone } from './marketLanes';
 import type { BusStationZone } from './busStation';
+import { CITY_HALL_RADIUS, MULTIPURPOSE_RADIUS, type MunicipalZone } from './municipal';
 import { TEMPLE_RADIUS } from './temple';
 import { MeshBuilder, ribbon, sampleAlong, type XZ } from './geometry';
 import { lin3 } from './visualPatches';
@@ -119,7 +120,7 @@ export function patchKerbStripes(mat: THREE.Material) {
  * Terai dust bleeding in from the edges and faint polished wheel tracks.
  * The realistic view has its own asphalt shader.
  */
-export function patchRoadWear(mat: THREE.Material, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null, busStationZone: BusStationZone | null = null) {
+export function patchRoadWear(mat: THREE.Material, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null, busStationZone: BusStationZone | null = null, municipalZone: MunicipalZone | null = null) {
   // MAH-002 lanes branch needs the bazaar uniforms for its disc
   // exclusion; the zone is only ever derived when a bazaar centre exists.
   const lanes = marketLanesZone && bazaarCentre ? marketLanesZone : null;
@@ -167,6 +168,20 @@ export function patchRoadWear(mat: THREE.Material, bazaarCentre: XZ | null = nul
     mat.userData.bsMinZ = busStationZone.minZ;
     mat.userData.bsMaxZ = busStationZone.maxZ;
   }
+  if (municipalZone) {
+    mat.userData.municipalRoad = 1;
+    mat.userData.muMinX = municipalZone.minX;
+    mat.userData.muMaxX = municipalZone.maxX;
+    mat.userData.muMinZ = municipalZone.minZ;
+    mat.userData.muMaxZ = municipalZone.maxZ;
+    // Satellite discs ride along as centre + radius (radius 0 = absent).
+    mat.userData.muCityX = municipalZone.cityHall?.[0] ?? 0;
+    mat.userData.muCityZ = municipalZone.cityHall?.[1] ?? 0;
+    mat.userData.muCityR = municipalZone.cityHall ? CITY_HALL_RADIUS : 0;
+    mat.userData.muMultiX = municipalZone.multipurpose?.[0] ?? 0;
+    mat.userData.muMultiZ = municipalZone.multipurpose?.[1] ?? 0;
+    mat.userData.muMultiR = municipalZone.multipurpose ? MULTIPURPOSE_RADIUS : 0;
+  }
   mat.onBeforeCompile = (shader) => {
     if (bazaarCentre) {
       shader.uniforms.uBazaarCentre = { value: new THREE.Vector2(bazaarCentre[0], bazaarCentre[1]) };
@@ -196,15 +211,21 @@ export function patchRoadWear(mat: THREE.Material, bazaarCentre: XZ | null = nul
       shader.uniforms.uBsMin = { value: new THREE.Vector2(busStationZone.minX, busStationZone.minZ) };
       shader.uniforms.uBsMax = { value: new THREE.Vector2(busStationZone.maxX, busStationZone.maxZ) };
     }
+    if (municipalZone) {
+      shader.uniforms.uMuMin = { value: new THREE.Vector2(municipalZone.minX, municipalZone.minZ) };
+      shader.uniforms.uMuMax = { value: new THREE.Vector2(municipalZone.maxX, municipalZone.maxZ) };
+      shader.uniforms.uMuCity = { value: new THREE.Vector3(municipalZone.cityHall?.[0] ?? 0, municipalZone.cityHall?.[1] ?? 0, municipalZone.cityHall ? CITY_HALL_RADIUS : 0) };
+      shader.uniforms.uMuMulti = { value: new THREE.Vector3(municipalZone.multipurpose?.[0] ?? 0, municipalZone.multipurpose?.[1] ?? 0, municipalZone.multipurpose ? MULTIPURPOSE_RADIUS : 0) };
+    }
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vRoadWPos;\nattribute float aLat;\nvarying float vRoadLat;${bazaarCentre ? '\nvarying vec2 vBzLocal;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;' : ''}${lanes ? '\nvarying vec2 vMlLocal;' : ''}${busStationZone ? '\nvarying vec2 vBsLocal;' : ''}`)
-      .replace('#include <project_vertex>', `#include <project_vertex>\nvRoadWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvRoadLat = aLat;${bazaarCentre ? '\nvBzLocal = transformed.xz;' : ''}${busParkCentre ? '\nvBpLocal = transformed.xz;' : ''}${hospitalCentre ? '\nvHsLocal = transformed.xz;' : ''}${templeCentre ? '\nvTmLocal = transformed.xz;' : ''}${campusCentre ? '\nvCmLocal = transformed.xz;' : ''}${lanes ? '\nvMlLocal = transformed.xz;' : ''}${busStationZone ? '\nvBsLocal = transformed.xz;' : ''}`);
+      .replace('#include <common>', `#include <common>\nvarying vec3 vRoadWPos;\nattribute float aLat;\nvarying float vRoadLat;${bazaarCentre ? '\nvarying vec2 vBzLocal;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;' : ''}${lanes ? '\nvarying vec2 vMlLocal;' : ''}${busStationZone ? '\nvarying vec2 vBsLocal;' : ''}${municipalZone ? '\nvarying vec2 vMuLocal;' : ''}`)
+      .replace('#include <project_vertex>', `#include <project_vertex>\nvRoadWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvRoadLat = aLat;${bazaarCentre ? '\nvBzLocal = transformed.xz;' : ''}${busParkCentre ? '\nvBpLocal = transformed.xz;' : ''}${hospitalCentre ? '\nvHsLocal = transformed.xz;' : ''}${templeCentre ? '\nvTmLocal = transformed.xz;' : ''}${campusCentre ? '\nvCmLocal = transformed.xz;' : ''}${lanes ? '\nvMlLocal = transformed.xz;' : ''}${busStationZone ? '\nvBsLocal = transformed.xz;' : ''}${municipalZone ? '\nvMuLocal = transformed.xz;' : ''}`);
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
         varying vec3 vRoadWPos;
-        varying float vRoadLat;${bazaarCentre ? '\nvarying vec2 vBzLocal;\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;\nuniform vec2 uBusParkCentre;\nuniform float uBusParkRadius;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;\nuniform vec2 uHospitalCentre;\nuniform float uHospitalRadius;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;\nuniform vec2 uTempleCentre;\nuniform float uTempleRadius;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;\nuniform vec2 uCampusCentre;\nuniform float uCampusRadius;' : ''}${lanes ? '\nvarying vec2 vMlLocal;\nuniform vec2 uLanesMin;\nuniform vec2 uLanesMax;' : ''}${busStationZone ? '\nvarying vec2 vBsLocal;\nuniform vec2 uBsMin;\nuniform vec2 uBsMax;' : ''}
+        varying float vRoadLat;${bazaarCentre ? '\nvarying vec2 vBzLocal;\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;\nuniform vec2 uBusParkCentre;\nuniform float uBusParkRadius;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;\nuniform vec2 uHospitalCentre;\nuniform float uHospitalRadius;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;\nuniform vec2 uTempleCentre;\nuniform float uTempleRadius;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;\nuniform vec2 uCampusCentre;\nuniform float uCampusRadius;' : ''}${lanes ? '\nvarying vec2 vMlLocal;\nuniform vec2 uLanesMin;\nuniform vec2 uLanesMax;' : ''}${busStationZone ? '\nvarying vec2 vBsLocal;\nuniform vec2 uBsMin;\nuniform vec2 uBsMax;' : ''}${municipalZone ? '\nvarying vec2 vMuLocal;\nuniform vec2 uMuMin;\nuniform vec2 uMuMax;\nuniform vec3 uMuCity;\nuniform vec3 uMuMulti;' : ''}
         float roadHash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
         float roadNoise(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
           return mix(mix(roadHash(i), roadHash(i + vec2(1, 0)), u.x), mix(roadHash(i + vec2(0, 1)), roadHash(i + vec2(1, 1)), u.x), u.y); }
@@ -417,10 +438,37 @@ export function patchRoadWear(mat: THREE.Material, bazaarCentre: XZ | null = nul
             float drainMask = 1.0 - smoothstep(0.04, 0.09, distance(baseCol, ${lin3(DRAIN)}));
             diffuseColor.rgb *= 1.0 - 0.25 * drainMask * bsMask;
           }` : ''}
+          ${municipalZone ? `
+          // MAH-004 municipal frontages (Airport Rd, Street-1,
+          // Hospital Link, City Hall Road): kept institutional
+          // streets — pale dust at the kerbs, gravel dragged in from
+          // the compound mouths, wet open drains along the frontage.
+          // Suppressed where the MAH-002 lanes / AREA-004 hospital
+          // masks apply (shared boundary strips).
+          float muEdge = min(min(vMuLocal.x - uMuMin.x, uMuMax.x - vMuLocal.x), min(vMuLocal.y - uMuMin.y, uMuMax.y - vMuLocal.y));
+          float muMask = smoothstep(-8.0, 22.0, muEdge);
+          float muCityMask = uMuCity.z > 0.5 ? 1.0 - smoothstep(uMuCity.z - 30.0, uMuCity.z, distance(vMuLocal, uMuCity.xy)) : 0.0;
+          float muMultiMask = uMuMulti.z > 0.5 ? 1.0 - smoothstep(uMuMulti.z - 25.0, uMuMulti.z, distance(vMuLocal, uMuMulti.xy)) : 0.0;
+          muMask = max(muMask, max(muCityMask, muMultiMask));
+          ${lanes ? 'muMask *= 1.0 - mlMask;' : ''}
+          ${hospitalCentre ? 'muMask *= 1.0 - hsMask;' : ''}
+          if (muMask > 0.001) {
+            float muFade = clamp(1.0 - length(vViewPosition) / 400.0, 0.0, 1.0);
+            float paved = (1.0 - pathMask) * (1.0 - walkMask);
+            float dustTrack = smoothstep(0.22, 0.38, abs(vRoadLat)) * (1.0 - smoothstep(0.52, 0.68, abs(vRoadLat)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.10, 1.05, 0.93), dustTrack * dirt * muMask * 0.5);
+            diffuseColor.rgb *= 1.0 - 0.06 * dustTrack * paved * muMask;
+            float gravel = step(0.86, roadHash(floor(rp * 12.0) + 433.0)) * smoothstep(0.6, 1.0, abs(vRoadLat));
+            diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.12 * muMask * muFade;
+            float crumble = smoothstep(0.82, 1.0, abs(vRoadLat)) * (0.5 + 0.5 * roadNoise(rp * 6.0 + 439.0));
+            diffuseColor.rgb *= 1.0 - 0.12 * crumble * muMask;
+            float drainMask = 1.0 - smoothstep(0.04, 0.09, distance(baseCol, ${lin3(DRAIN)}));
+            diffuseColor.rgb *= 1.0 - 0.25 * drainMask * muMask;
+          }` : ''}
         }`,
       );
   };
-  mat.customProgramCacheKey = () => `roadWear${bazaarCentre ? 'Bz' : ''}${busParkCentre ? 'Bp' : ''}${hospitalCentre ? 'Hs' : ''}${templeCentre ? 'Tm' : ''}${campusCentre ? 'Cm' : ''}${lanes ? 'Ml' : ''}${busStationZone ? 'Bs' : ''}`;
+  mat.customProgramCacheKey = () => `roadWear${bazaarCentre ? 'Bz' : ''}${busParkCentre ? 'Bp' : ''}${hospitalCentre ? 'Hs' : ''}${templeCentre ? 'Tm' : ''}${campusCentre ? 'Cm' : ''}${lanes ? 'Ml' : ''}${busStationZone ? 'Bs' : ''}${municipalZone ? 'Mu' : ''}`;
 }
 const PARAPET = '#cfc9be';
 /** Depth of covered tunnels below the street (m). */
@@ -456,7 +504,7 @@ export function elevationOf(r: { bridge: boolean; layer: number }, length: numbe
   return length < 90 ? Math.min(h, 1 + length * 0.04) : h;
 }
 
-export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null, busStationZone: BusStationZone | null = null): RoadsResult {
+export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null, busStationZone: BusStationZone | null = null, municipalZone: MunicipalZone | null = null): RoadsResult {
   const group = new THREE.Group();
   group.name = 'roads';
   const paths: RoadPath[] = [];
@@ -655,7 +703,7 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection, 
     mat.userData.streetGlow = glow;
     // Road wear shader (re-applied after the worker boundary via this flag).
     // Sidewalks share it: the shader's slab branch keys on their colour.
-    if (name === 'roads' || name === 'sidewalks') { mat.userData.roadWear = 1; patchRoadWear(mat, bazaarCentre, busParkCentre, hospitalCentre, templeCentre, campusCentre, marketLanesZone, busStationZone); }
+    if (name === 'roads' || name === 'sidewalks') { mat.userData.roadWear = 1; patchRoadWear(mat, bazaarCentre, busParkCentre, hospitalCentre, templeCentre, campusCentre, marketLanesZone, busStationZone, municipalZone); }
     const m = new THREE.Mesh(mb.build(false, false, name === 'roads' || name === 'sidewalks'), mat);
     m.renderOrder = order;
     m.receiveShadow = true;

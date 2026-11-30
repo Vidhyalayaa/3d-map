@@ -196,6 +196,47 @@ const BS_SOIL = /* glsl */ `
   }
 `;
 
+/**
+ * MAH-004 municipal branches: the compound's swept institutional
+ * ground (dust, fine gravel, damp patches) on soil and kept-frontage
+ * wear on asphalt, over the compound rectangle + satellite discs.
+ * Appended when the source material carries the municipal userData
+ * (municipalRoad / municipalGround).
+ */
+const MU_MASK = /* glsl */ `
+    float muEdge = min(min(vLocal.x - uMuMin.x, uMuMax.x - vLocal.x), min(vLocal.y - uMuMin.y, uMuMax.y - vLocal.y));
+    float muM = smoothstep(-8.0, 22.0, muEdge);
+    float muCityM = uMuCity.z > 0.5 ? 1.0 - smoothstep(uMuCity.z - 30.0, uMuCity.z, distance(vLocal, uMuCity.xy)) : 0.0;
+    float muMultiM = uMuMulti.z > 0.5 ? 1.0 - smoothstep(uMuMulti.z - 25.0, uMuMulti.z, distance(vLocal, uMuMulti.xy)) : 0.0;
+    muM = max(muM, max(muCityM, muMultiM));`;
+const MU_ASPHALT = /* glsl */ `
+  {${MU_MASK}
+    if (muM > 0.001) {
+      float gravel = step(0.86, rHash(floor(p * 12.0) + 433.0));
+      diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.12 * muM * rFade();
+      rH += gravel * 0.012 * muM;
+      float dust = smoothstep(0.5, 0.85, rFbm(p * 0.06 + 439.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.08, 1.04, 0.94), dust * muM * 0.35);
+    }
+  }
+`;
+const MU_SOIL = /* glsl */ `
+  {${MU_MASK}
+    if (muM > 0.001) {
+      float dust = smoothstep(0.5, 0.85, rFbm(p * 0.05 + 379.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.09, 1.05, 0.94), dust * muM * 0.45);
+      float damp = smoothstep(0.55, 0.85, rFbm(p * 0.04 + 383.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.80, 0.77, 0.73), damp * muM * 0.5);
+      rRough = mix(rRough, 0.55, damp * muM * 0.4);
+      float gravel = step(0.8, rHash(floor(p * 15.0) + 389.0));
+      diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.16 * muM * rFade();
+      rH += gravel * 0.02 * muM;
+      float worn = smoothstep(0.55, 0.85, rFbm(p * 0.045 + 419.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.14, 1.04, 0.76), worn * muCityM * 0.5);
+    }
+  }
+`;
+
 /** Fragment code run right after the base colour is known. Sets rRough, rMetal and rH. */
 const SURFACES = {
   asphalt: /* glsl */ `
@@ -320,7 +361,10 @@ function surfaceMaterial(orig: THREE.Material, surface: Surface, o: SurfaceOptio
   const bsRoad = surface === 'asphalt' && !!orig.userData.busStationRoad;
   const bsSoil = surface === 'soil' && !!orig.userData.busStationGround;
   const bs = bsRoad || bsSoil;
-  const code = SURFACES[surface] + (bzRoad ? BAZAAR_ASPHALT : bzSoil ? BAZAAR_SOIL : '') + (mlRoad ? LANES_ASPHALT : mlSoil ? LANES_SOIL : '') + (bsRoad ? BS_ASPHALT : bsSoil ? BS_SOIL : '');
+  const muRoad = surface === 'asphalt' && !!orig.userData.municipalRoad;
+  const muSoil = surface === 'soil' && !!orig.userData.municipalGround;
+  const mu = muRoad || muSoil;
+  const code = SURFACES[surface] + (bzRoad ? BAZAAR_ASPHALT : bzSoil ? BAZAAR_SOIL : '') + (mlRoad ? LANES_ASPHALT : mlSoil ? LANES_SOIL : '') + (bsRoad ? BS_ASPHALT : bsSoil ? BS_SOIL : '') + (muRoad ? MU_ASPHALT : muSoil ? MU_SOIL : '');
   if (code) {
     mat.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, realUniforms);
@@ -336,16 +380,22 @@ function surfaceMaterial(orig: THREE.Material, surface: Surface, o: SurfaceOptio
         shader.uniforms.uBsMin = { value: new THREE.Vector2(orig.userData.bsMinX as number, orig.userData.bsMinZ as number) };
         shader.uniforms.uBsMax = { value: new THREE.Vector2(orig.userData.bsMaxX as number, orig.userData.bsMaxZ as number) };
       }
+      if (mu) {
+        shader.uniforms.uMuMin = { value: new THREE.Vector2(orig.userData.muMinX as number, orig.userData.muMinZ as number) };
+        shader.uniforms.uMuMax = { value: new THREE.Vector2(orig.userData.muMaxX as number, orig.userData.muMaxZ as number) };
+        shader.uniforms.uMuCity = { value: new THREE.Vector3(orig.userData.muCityX as number, orig.userData.muCityZ as number, orig.userData.muCityR as number) };
+        shader.uniforms.uMuMulti = { value: new THREE.Vector3(orig.userData.muMultiX as number, orig.userData.muMultiZ as number, orig.userData.muMultiR as number) };
+      }
       injectVertex(shader);
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>\n${NOISE}${bz || ml || bs ? '\nvarying vec2 vLocal;' : ''}${bz || ml ? '\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${ml ? '\nuniform vec2 uLanesMin;\nuniform vec2 uLanesMax;' : ''}${bs ? '\nuniform vec2 uBsMin;\nuniform vec2 uBsMax;' : ''}`)
+        .replace('#include <common>', `#include <common>\n${NOISE}${bz || ml || bs || mu ? '\nvarying vec2 vLocal;' : ''}${bz || ml ? '\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${ml ? '\nuniform vec2 uLanesMin;\nuniform vec2 uLanesMax;' : ''}${bs ? '\nuniform vec2 uBsMin;\nuniform vec2 uBsMax;' : ''}${mu ? '\nuniform vec2 uMuMin;\nuniform vec2 uMuMax;\nuniform vec3 uMuCity;\nuniform vec3 uMuMulti;' : ''}`)
         .replace('#include <color_fragment>', `#include <color_fragment>\nrRough = roughness; rMetal = metalness; rH = 0.0;\n{${code}}`)
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = rRough;')
         .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = rMetal;')
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\nnormal = rBump(-vViewPosition, normal, rH * rFade());`);
       addFade(shader);
     };
-    mat.customProgramCacheKey = () => `real-${surface}${bz ? 'Bz' : ''}${ml ? 'Ml' : ''}${bs ? 'Bs' : ''}`;
+    mat.customProgramCacheKey = () => `real-${surface}${bz ? 'Bz' : ''}${ml ? 'Ml' : ''}${bs ? 'Bs' : ''}${mu ? 'Mu' : ''}`;
   }
   return mat;
 }

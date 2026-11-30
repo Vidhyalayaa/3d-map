@@ -128,6 +128,11 @@ function createMaterial(d: MaterialDesc, shared: { buildings?: BuildingUniforms 
     d.userData.campusRoad ? [d.userData.campusX, d.userData.campusZ] : null,
     d.userData.lanesRoad ? { minX: d.userData.lanesMinX, maxX: d.userData.lanesMaxX, minZ: d.userData.lanesMinZ, maxZ: d.userData.lanesMaxZ } : null,
     d.userData.busStationRoad ? { minX: d.userData.bsMinX, maxX: d.userData.bsMaxX, minZ: d.userData.bsMinZ, maxZ: d.userData.bsMaxZ } : null,
+    d.userData.municipalRoad ? {
+      minX: d.userData.muMinX, maxX: d.userData.muMaxX, minZ: d.userData.muMinZ, maxZ: d.userData.muMaxZ,
+      cityHall: d.userData.muCityR > 0 ? [d.userData.muCityX, d.userData.muCityZ] as [number, number] : null,
+      multipurpose: d.userData.muMultiR > 0 ? [d.userData.muMultiX, d.userData.muMultiZ] as [number, number] : null,
+    } : null,
   );
   // Visual patches (visualPatches.ts) — same treatment.
   if (d.userData.groundTone) patchGroundTone(
@@ -139,6 +144,11 @@ function createMaterial(d: MaterialDesc, shared: { buildings?: BuildingUniforms 
     d.userData.campusGround ? [d.userData.campusX, d.userData.campusZ] : null,
     d.userData.lanesGround ? { minX: d.userData.lanesMinX, maxX: d.userData.lanesMaxX, minZ: d.userData.lanesMinZ, maxZ: d.userData.lanesMaxZ } : null,
     d.userData.busStationGround ? { minX: d.userData.bsMinX, maxX: d.userData.bsMaxX, minZ: d.userData.bsMinZ, maxZ: d.userData.bsMaxZ } : null,
+    d.userData.municipalGround ? {
+      minX: d.userData.muMinX, maxX: d.userData.muMaxX, minZ: d.userData.muMinZ, maxZ: d.userData.muMaxZ,
+      cityHall: d.userData.muCityR > 0 ? [d.userData.muCityX, d.userData.muCityZ] as [number, number] : null,
+      multipurpose: d.userData.muMultiR > 0 ? [d.userData.muMultiX, d.userData.muMultiZ] as [number, number] : null,
+    } : null,
   );
   if (d.userData.parkStone) patchParkStone(m);
   if (d.userData.waterGlint) patchWaterGlint(m);

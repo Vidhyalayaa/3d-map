@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { pick, rng } from '../data/rand';
 import { busStationLayout, STATION_VEHICLE_SCALE, type BusStationZone } from './busStation';
+import { cityHallLayout, executiveLayout, multipurposeLayout, MAX_MUNICIPAL_CARS, MAX_MUNICIPAL_MOTOS, type MunicipalAnchors, type MunicipalZone } from './municipal';
 import type { XZ } from './geometry';
 import { applyTint, vehicleGeometry } from './traffic';
 
@@ -374,6 +375,235 @@ function marketShedGeometry(): THREE.BufferGeometry {
 }
 
 /**
+ * MAH-004 compound wall: a low brick wall with a concrete coping,
+ * steel posts and two rails above (imagery: low brick + chain-link
+ * + hedge on the executive compound's north side; the mesh itself
+ * is suggested by the rails — no alpha textures here).
+ */
+function compoundWallGeometry(len: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(len, 0.9, 0.25).translate(0, 0.45, 0), '#9a5a44'),
+    tintGeo(new THREE.BoxGeometry(len, 0.08, 0.32).translate(0, 0.94, 0), '#b9b4aa'),
+    tintGeo(new THREE.BoxGeometry(len, 0.06, 0.06).translate(0, 1.85, 0), '#8a8f96'),
+    tintGeo(new THREE.BoxGeometry(len, 0.05, 0.05).translate(0, 1.35, 0), '#8a8f96'),
+  ];
+  const n = Math.max(2, Math.round(len / 3));
+  for (let i = 0; i <= n; i++) {
+    const sx = -len / 2 + (i / n) * len;
+    parts.push(tintGeo(new THREE.BoxGeometry(0.1, 1.9, 0.1).translate(sx, 0.95, 0), '#5a5e63'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/** MAH-004 hedge line: a trimmed green hedge inside the north wall. */
+function hedgeGeometry(len: number): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(len, 0.8, 0.7).translate(0, 0.4, 0), '#4a7a3a'),
+    tintGeo(new THREE.BoxGeometry(len, 0.15, 0.55).translate(0, 0.87, 0), '#568a42'),
+  ])!;
+}
+
+/** MAH-004 guard hut: small white hut inside the north wall by the gateway. */
+function guardHutGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(2.2, 2.4, 2.2).translate(0, 1.2, 0), '#f2efe8'),
+    tintGeo(new THREE.BoxGeometry(2.6, 0.12, 2.6).translate(0, 2.46, 0), '#7d8a96'),
+    tintGeo(new THREE.BoxGeometry(1.6, 0.6, 0.06).translate(0, 1.6, 1.11), '#2b2f36'),
+    tintGeo(new THREE.BoxGeometry(0.06, 1.8, 0.7).translate(1.11, 0.9, 0), '#4a4238'),
+  ])!;
+}
+
+/**
+ * MAH-004 arched gateway: red pillars with white caps carrying a
+ * sign beam (place photo: red/white arched gateway; exact position
+ * UNVERIFIED). The pale board face carries no lettering — official
+ * text/seals are never invented (user directive 2026-11-30).
+ */
+function municipalGatewayGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  for (const sx of [-3.2, 3.2]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.7, 4.4, 0.7).translate(sx, 2.2, 0), '#b03a30'));
+    parts.push(tintGeo(new THREE.BoxGeometry(0.95, 0.25, 0.95).translate(sx, 4.52, 0), '#f2efe8'));
+  }
+  parts.push(tintGeo(new THREE.BoxGeometry(7.6, 0.8, 0.4).translate(0, 4.0, 0), '#b03a30'));
+  parts.push(tintGeo(new THREE.BoxGeometry(6.9, 0.55, 0.44).translate(0, 4.0, 0), '#f2efe8'));
+  parts.push(tintGeo(new THREE.BoxGeometry(7.8, 0.12, 0.55).translate(0, 4.46, 0), '#8c2f28'));
+  return mergeGeometries(parts)!;
+}
+
+/**
+ * MAH-004 executive block: a 2-storey flat-roof block with dark
+ * window bands. Variants: the west mustard-yellow block gets a
+ * columned portico + pale sign board (no lettering) on its +z face;
+ * the south white/red block gets a red trim band and an unfinished
+ * exposed-concrete panel on its −z (north) face — the part-built
+ * state seen in Sep 2024 Street View.
+ */
+function executiveBlockGeometry(len: number, dep: number, wallHex: string, opts: { portico?: boolean; trimHex?: string; unfinishedNorth?: boolean } = {}): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(len, 6.6, dep).translate(0, 3.3, 0), wallHex),
+    tintGeo(new THREE.BoxGeometry(len + 0.5, 0.18, dep + 0.5).translate(0, 6.69, 0), '#8a8f96'),
+  ];
+  if (opts.trimHex) {
+    parts.push(tintGeo(new THREE.BoxGeometry(len + 0.1, 0.4, dep + 0.1).translate(0, 6.2, 0), opts.trimHex));
+  }
+  // Window bands on both long faces (two floors).
+  for (const fz of [dep / 2 + 0.03, -dep / 2 - 0.03]) {
+    if (fz < 0 && opts.unfinishedNorth) continue;
+    for (const wy of [2.2, 5.0]) {
+      parts.push(tintGeo(new THREE.BoxGeometry(len * 0.88, 0.9, 0.06).translate(0, wy, fz), '#2b2f36'));
+    }
+  }
+  if (opts.unfinishedNorth) {
+    // Exposed concrete north face with formwork lines (part-built).
+    parts.push(tintGeo(new THREE.BoxGeometry(len, 6.6, 0.12).translate(0, 3.3, -dep / 2 - 0.06), '#9a968c'));
+    for (const ly of [1.65, 3.3, 4.95]) {
+      parts.push(tintGeo(new THREE.BoxGeometry(len, 0.08, 0.13).translate(0, ly, -dep / 2 - 0.07), '#7d7a72'));
+    }
+  }
+  if (opts.portico) {
+    const pz = dep / 2;
+    parts.push(tintGeo(new THREE.BoxGeometry(len * 0.5, 0.15, 2.2).translate(0, 3.2, pz + 1.1), '#ddd6c4'));
+    for (const cx of [-len * 0.22, -len * 0.08, len * 0.08, len * 0.22]) {
+      parts.push(tintGeo(new THREE.BoxGeometry(0.18, 3.2, 0.18).translate(cx, 1.6, pz + 2.0), '#b9b4aa'));
+    }
+    // Pale sign board above the portico (lettering not modelled).
+    parts.push(tintGeo(new THREE.BoxGeometry(len * 0.42, 0.5, 0.06).translate(0, 3.55, pz + 0.04), '#f2efe8'));
+    parts.push(tintGeo(new THREE.BoxGeometry(1.4, 2.4, 0.08).translate(0, 1.2, pz + 0.04), '#2b2f36'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/** MAH-004 blue shed: small pale shed with a blue roof (imagery: blue sheds NE + S). */
+function blueShedGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(4.2, 2.3, 3.2).translate(0, 1.15, 0), '#ddd6c4'),
+    tintGeo(new THREE.BoxGeometry(4.6, 0.1, 3.6).translate(0, 2.35, 0), '#2e5f9e'),
+    tintGeo(new THREE.BoxGeometry(0.8, 1.8, 0.06).translate(0, 0.9, 1.63), '#2b2f36'),
+  ])!;
+}
+
+/** MAH-004 circular ground feature (W-central; function UNVERIFIED — plain disc only). */
+function circleFeatureGeometry(r: number): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.CircleGeometry(r, 20).rotateX(-Math.PI / 2).translate(0, 0.04, 0), '#c9bfa8'),
+    tintGeo(new THREE.RingGeometry(r * 0.82, r, 20).rotateX(-Math.PI / 2).translate(0, 0.05, 0), '#b9ac8e'),
+  ])!;
+}
+
+/**
+ * MAH-004 flagpole: a plain pole with a simple crimson flag plane
+ * before the south block (imagery: Nepal flagpole). No emblem
+ * detail is modelled (user directive 2026-11-30).
+ */
+function municipalFlagpoleGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.CylinderGeometry(0.05, 0.09, 7, 6).translate(0, 3.5, 0), '#8a8f96'),
+    tintGeo(new THREE.SphereGeometry(0.1, 6, 5).translate(0, 7.05, 0), '#c9a227'),
+    tintGeo(new THREE.BoxGeometry(1.5, 0.95, 0.03).translate(0.78, 6.4, 0), '#b03a30'),
+  ])!;
+}
+
+/**
+ * MAH-004 City Hall hall: side/end walls under a barrel-vault roof
+ * (half-cylinder shell, light blue-grey corrugated — imagery) with
+ * half-disc gable ends. Length along local x.
+ */
+function cityHallHallGeometry(len: number, wid: number): THREE.BufferGeometry {
+  const R = wid / 2;
+  const wallH = 4;
+  const vault = new THREE.CylinderGeometry(R, R, len, 14, 1, true, 0, Math.PI).rotateZ(Math.PI / 2).translate(0, wallH, 0);
+  const capE = new THREE.CircleGeometry(R, 14, 0, Math.PI).rotateY(Math.PI / 2).translate(len / 2, wallH, 0);
+  const capW = new THREE.CircleGeometry(R, 14, 0, Math.PI).rotateY(-Math.PI / 2).translate(-len / 2, wallH, 0);
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(len, wallH, 0.3).translate(0, wallH / 2, wid / 2 - 0.15), '#f0ece2'),
+    tintGeo(new THREE.BoxGeometry(len, wallH, 0.3).translate(0, wallH / 2, -wid / 2 + 0.15), '#f0ece2'),
+    tintGeo(new THREE.BoxGeometry(0.3, wallH, wid).translate(len / 2 - 0.15, wallH / 2, 0), '#f0ece2'),
+    tintGeo(new THREE.BoxGeometry(0.3, wallH, wid).translate(-len / 2 + 0.15, wallH / 2, 0), '#f0ece2'),
+    tintGeo(vault, '#9fb4c0'),
+    tintGeo(capE, '#e8e4da'),
+    tintGeo(capW, '#e8e4da'),
+    // Dark window band along both side walls.
+    tintGeo(new THREE.BoxGeometry(len * 0.9, 1.2, 0.06).translate(0, 2.4, wid / 2 + 0.02), '#2b2f36'),
+    tintGeo(new THREE.BoxGeometry(len * 0.9, 1.2, 0.06).translate(0, 2.4, -wid / 2 - 0.02), '#2b2f36'),
+  ];
+  return mergeGeometries(parts)!;
+}
+
+/**
+ * MAH-004 City Hall foyer: 3-storey white/red-trim block with a
+ * full-height glazed face, columned portico and entrance stairs on
+ * the −x face (news photo). Length along local x.
+ */
+function cityHallFoyerGeometry(len: number, wid: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(len, 9.9, wid).translate(0, 4.95, 0), '#f0ece2'),
+    tintGeo(new THREE.BoxGeometry(len + 0.1, 0.5, wid + 0.1).translate(0, 9.4, 0), '#b03a30'),
+    tintGeo(new THREE.BoxGeometry(len + 0.5, 0.2, wid + 0.5).translate(0, 10.0, 0), '#8a8f96'),
+    // Full-height glazing on the entrance (−x) face.
+    tintGeo(new THREE.BoxGeometry(0.08, 8.4, wid * 0.8).translate(-len / 2 - 0.04, 4.7, 0), '#24303c'),
+    // Portico slab on four columns.
+    tintGeo(new THREE.BoxGeometry(2.4, 0.18, wid * 0.7).translate(-len / 2 - 1.2, 4.2, 0), '#ddd6c4'),
+  ];
+  for (const cz of [-wid * 0.3, -wid * 0.1, wid * 0.1, wid * 0.3]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.2, 4.2, 0.2).translate(-len / 2 - 2.2, 2.1, cz), '#b9b4aa'));
+  }
+  // Entrance stairs descending away from the portico.
+  for (let i = 0; i < 3; i++) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.9, 0.12, wid * 0.5).translate(-len / 2 - 2.5 - i * 0.9, 0.36 - i * 0.12, 0), '#b9b4aa'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/** MAH-004 City Hall dirt access strip (no marked parking observed). */
+function dirtAccessGeometry(w: number, d: number): THREE.BufferGeometry {
+  return tintGeo(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2).translate(0, 0.03, 0), '#c9b088');
+}
+
+/**
+ * MAH-004 Multipurpose Building: 1-storey yellow/cream hall with
+ * blue trim under a red gabled roof (triangular prism), verandah on
+ * posts, paved forecourt, metal gate + railing on the +z (road)
+ * side. Gable lettering (JFPR/ADB) is recorded in the reference
+ * doc only — no readable text is modelled.
+ */
+function multipurposeGeometry(len: number, dep: number): THREE.BufferGeometry {
+  const wallH = 3.3;
+  const R = (dep + 0.6) / Math.sqrt(3);
+  const roof = new THREE.CylinderGeometry(R, R, len + 0.6, 3, 1)
+    .rotateZ(Math.PI / 2).rotateX(-Math.PI / 2).scale(1, 0.22, 1).translate(0, wallH + 0.5 * R * 0.22, 0);
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(len, wallH, dep).translate(0, wallH / 2, 0), '#efe6c8'),
+    tintGeo(new THREE.BoxGeometry(len + 0.1, 0.35, dep + 0.1).translate(0, 3.1, 0), '#2e5f9e'),
+    tintGeo(roof, '#b03a30'),
+    // Verandah on the +z face: slab roof on posts, door + window band.
+    tintGeo(new THREE.BoxGeometry(len * 0.9, 0.1, 2.4).translate(0, 2.6, dep / 2 + 1.2), '#7d8a96'),
+    tintGeo(new THREE.BoxGeometry(1.2, 2.2, 0.06).translate(0, 1.1, dep / 2 + 0.03), '#2b2f36'),
+    tintGeo(new THREE.BoxGeometry(len * 0.7, 0.8, 0.06).translate(0, 1.9, dep / 2 + 0.03), '#2b2f36'),
+    // Paved forecourt.
+    tintGeo(new THREE.PlaneGeometry(len + 2, 6).rotateX(-Math.PI / 2).translate(0, 0.04, dep / 2 + 3), '#c9c4b8'),
+    // Metal gate at the forecourt edge.
+    tintGeo(new THREE.BoxGeometry(0.15, 1.6, 0.15).translate(-2.2, 0.8, dep / 2 + 6), '#5a5e63'),
+    tintGeo(new THREE.BoxGeometry(0.15, 1.6, 0.15).translate(2.2, 0.8, dep / 2 + 6), '#5a5e63'),
+    tintGeo(new THREE.BoxGeometry(4.4, 1.1, 0.06).translate(0, 0.85, dep / 2 + 6), '#3a5f8a'),
+  ];
+  for (const px of [-len * 0.42, -len * 0.21, 0, len * 0.21, len * 0.42]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.12, 2.6, 0.12).translate(px, 1.3, dep / 2 + 2.2), '#5a5e63'));
+  }
+  // Railing segments either side of the gate.
+  for (const sx of [-1, 1]) {
+    const segLen = len / 2 - 1.2;
+    const cx = sx * (2.2 + segLen / 2);
+    parts.push(tintGeo(new THREE.BoxGeometry(segLen, 0.05, 0.05).translate(cx, 1.1, dep / 2 + 6), '#8a8f96'));
+    parts.push(tintGeo(new THREE.BoxGeometry(segLen, 0.05, 0.05).translate(cx, 0.6, dep / 2 + 6), '#8a8f96'));
+    for (let i = 0; i <= 3; i++) {
+      parts.push(tintGeo(new THREE.BoxGeometry(0.08, 1.15, 0.08).translate(sx * (2.2 + (i / 3) * segLen), 0.57, dep / 2 + 6), '#5a5e63'));
+    }
+  }
+  return mergeGeometries(parts)!;
+}
+
+/**
  * Street-level detail anchored to real POIs only (computed in buildCity from
  * data.pois): petrol-pump canopies at fuel POIs, EV chargers, school yards with
  * goal posts, bus-park shelters with rows of parked buses, market tin sheds,
@@ -385,7 +615,7 @@ function marketShedGeometry(): THREE.BufferGeometry {
  * campus.ts), never at every place of worship or school.
  * Everything is instanced ('detail-' names), deterministic per POI seed, and capped.
  */
-export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null): THREE.Group {
+export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'poiDetails';
   const fuel: THREE.Matrix4[] = [];
@@ -417,6 +647,19 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   const courtyards: THREE.Matrix4[] = [];
   const pitches: THREE.Matrix4[] = [];
   const pavilions: THREE.Matrix4[] = [];
+  // MAH-004 municipal layouts (municipal.ts): the executive compound
+  // and City Hall merge into one mesh each (transformed geometries,
+  // like the station wall) so the round costs few draw calls.
+  const muCompoundGeos: THREE.BufferGeometry[] = [];
+  const muBlockGeos: THREE.BufferGeometry[] = [];
+  const muCityHallGeos: THREE.BufferGeometry[] = [];
+  const muCars: THREE.Matrix4[] = [];
+  const muCarColors: THREE.Color[] = [];
+  const muMotos: THREE.Matrix4[] = [];
+  const muMotoColors: THREE.Color[] = [];
+  const muMulti: THREE.Matrix4[] = [];
+  let muMultiLen = 0;
+  let muMultiDep = 0;
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
   const place = (list: THREE.Matrix4[], x: number, z: number, yaw: number) =>
@@ -424,6 +667,9 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   /** Like place(), with a non-uniform scale (minibus/van variants of the bus geometry). */
   const place3 = (list: THREE.Matrix4[], x: number, z: number, yaw: number, sx: number, sy: number, sz: number) =>
     list.push(new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), q.setFromAxisAngle(up, yaw), new THREE.Vector3(sx, sy, sz)));
+  /** Bake a placement into a geometry (for merged compound meshes). */
+  const xform = (geo: THREE.BufferGeometry, x: number, z: number, yaw: number): THREE.BufferGeometry =>
+    geo.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), new THREE.Quaternion().setFromAxisAngle(up, yaw), new THREE.Vector3(1, 1, 1)));
 
   let busStations = 0;
   let hospitals = 0;
@@ -548,6 +794,48 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
       // mandapa, checkered courtyard).
       place(sanctums, spot.x, spot.z, spot.yaw);
       place(courtyards, spot.x + rx * 9, spot.z + rz * 9, spot.yaw);
+    } else if (spot.kind === 'townhall' || spot.kind === 'town_hall') {
+      // MAH-004: only the three classified municipal anchors build
+      // (the spot that computed each anchor, within 6 m of it) —
+      // other townhall pins (ward offices etc.) are out of scope and
+      // build nothing. The executive compound needs the derived
+      // rectangle; the satellites build from their own anchors.
+      if (!municipalAnchors) continue;
+      const near = (a: XZ | null) => a !== null && Math.hypot(spot.x - a[0], spot.z - a[1]) <= 6;
+      if (municipalZone && near(municipalAnchors.executive)) {
+        const lay = executiveLayout(municipalZone, spot.seed);
+        for (const wseg of lay.wall) muCompoundGeos.push(xform(compoundWallGeometry(wseg.len), wseg.x, wseg.z, wseg.yaw));
+        for (const hseg of lay.hedge) muCompoundGeos.push(xform(hedgeGeometry(hseg.len), hseg.x, hseg.z, hseg.yaw));
+        muCompoundGeos.push(xform(municipalGatewayGeometry(), lay.gateway.x, lay.gateway.z, lay.gateway.yaw));
+        muCompoundGeos.push(xform(guardHutGeometry(), lay.guardHut.x, lay.guardHut.z, lay.guardHut.yaw));
+        for (const sh of lay.sheds) muCompoundGeos.push(xform(blueShedGeometry(), sh.x, sh.z, sh.yaw));
+        muCompoundGeos.push(xform(circleFeatureGeometry(lay.circle.r), lay.circle.x, lay.circle.z, 0));
+        muBlockGeos.push(xform(executiveBlockGeometry(lay.westBlock.len, lay.westBlock.dep, '#cfa53a', { portico: true }), lay.westBlock.x, lay.westBlock.z, lay.westBlock.yaw));
+        muBlockGeos.push(xform(executiveBlockGeometry(lay.southWing.len, lay.southWing.dep, '#f0ece2', { trimHex: '#b03a30', unfinishedNorth: true }), lay.southWing.x, lay.southWing.z, lay.southWing.yaw));
+        muBlockGeos.push(xform(executiveBlockGeometry(lay.southReturn.len, lay.southReturn.dep, '#f0ece2', { trimHex: '#b03a30' }), lay.southReturn.x, lay.southReturn.z, lay.southReturn.yaw));
+        muBlockGeos.push(xform(municipalFlagpoleGeometry(), lay.flagpole.x, lay.flagpole.z, 0));
+        for (const c of lay.cars) {
+          if (muCars.length >= MAX_MUNICIPAL_CARS) break;
+          place(muCars, c.x, c.z, c.yaw);
+          muCarColors.push(new THREE.Color(c.color));
+        }
+        for (const mo of lay.motos) {
+          if (muMotos.length >= MAX_MUNICIPAL_MOTOS) break;
+          place(muMotos, mo.x, mo.z, mo.yaw);
+          muMotoColors.push(new THREE.Color(mo.color));
+        }
+      } else if (near(municipalAnchors.cityHall)) {
+        const lay = cityHallLayout([spot.x, spot.z], spot.yaw);
+        muCityHallGeos.push(xform(cityHallHallGeometry(lay.hall.len, lay.hall.wid), lay.hall.x, lay.hall.z, lay.hall.yaw));
+        muCityHallGeos.push(xform(cityHallFoyerGeometry(lay.foyer.len, lay.foyer.wid), lay.foyer.x, lay.foyer.z, lay.foyer.yaw));
+        for (const wseg of lay.wall) muCityHallGeos.push(xform(compoundWallGeometry(wseg.len), wseg.x, wseg.z, wseg.yaw));
+        muCityHallGeos.push(xform(dirtAccessGeometry(lay.access.w, lay.access.d), lay.access.x, lay.access.z, lay.access.yaw));
+      } else if (near(municipalAnchors.multipurpose)) {
+        const lay = multipurposeLayout([spot.x, spot.z], spot.yaw);
+        place(muMulti, lay.hall.x, lay.hall.z, lay.hall.yaw);
+        muMultiLen = lay.hall.len;
+        muMultiDep = lay.hall.dep;
+      }
     }
   }
 
@@ -589,5 +877,22 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
     wallMesh.name = 'detail-bus-wall';
     group.add(wallMesh);
   }
+  // MAH-004 municipal meshes (empty lists add nothing). The compound
+  // and City Hall merge into one mesh each; the barrel vault needs a
+  // double-sided material (open shell + gable caps).
+  const addMerged = (name: string, geos: THREE.BufferGeometry[], mat: THREE.Material) => {
+    if (!geos.length) return;
+    const mesh = new THREE.Mesh(mergeGeometries(geos)!, mat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.name = name;
+    group.add(mesh);
+  };
+  addMerged('detail-municipal-compound', muCompoundGeos, new THREE.MeshLambertMaterial({ vertexColors: true }));
+  addMerged('detail-municipal-blocks', muBlockGeos, new THREE.MeshLambertMaterial({ vertexColors: true }));
+  addMerged('detail-city-hall', muCityHallGeos, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  add('detail-municipal-cars', vehicleGeometry('car'), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), muCars, muCarColors);
+  add('detail-municipal-motorcycles', vehicleGeometry('moto'), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), muMotos, muMotoColors);
+  add('detail-multipurpose-hall', multipurposeGeometry(muMultiLen || 22, muMultiDep || 12), new THREE.MeshLambertMaterial({ vertexColors: true }), muMulti);
   return group;
 }

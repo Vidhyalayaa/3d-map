@@ -153,6 +153,13 @@ export function generateDemoCity(bbox: BBox, seed = 7): CityData {
       { id: 'demo/bus/0', pos: ll(W * 0.05, 28), name: 'Demo Bus Park', kind: 'bus_station' },
       { id: 'demo/hospital/0', pos: ll(-W * 0.32, D * 0.05), name: 'Demo Provincial Hospital', kind: 'hospital' },
       { id: 'demo/market/0', pos: ll(-W * 0.15, -25), name: 'Demo Vegetable Market', kind: 'marketplace' },
+      // MAH-004 municipal anchors (see municipal.ts): the executive
+      // office east of centre, City Hall to the north, the
+      // Multipurpose Building north-east — the real arrangement,
+      // scaled to the demo grid.
+      { id: 'demo/municipal/0', pos: ll(W * 0.28, D * 0.05), name: 'Demo Municipal Executive Office', kind: 'townhall' },
+      { id: 'demo/municipal/1', pos: ll(W * 0.05, -D * 0.38), name: 'Demo City Hall', kind: 'townhall' },
+      { id: 'demo/municipal/2', pos: ll(W * 0.42, -D * 0.10), name: 'Demo Multipurpose Building', kind: 'townhall' },
     ],
     source: 'Demo (offline)',
   };

@@ -16,6 +16,7 @@ import { busStationZone } from './busStation';
 import { campusCentre, CAMPUS_RADIUS } from './campus';
 import { hospitalCentre, HOSPITAL_RADIUS } from './hospital';
 import { inMarketLanes, marketLanesZone, type MarketLanesZone } from './marketLanes';
+import { inMunicipal, municipalAnchors, municipalZone } from './municipal';
 import { templeCentre, TEMPLE_RADIUS } from './temple';
 import { centralParkRing } from './park';
 
@@ -74,11 +75,15 @@ export function buildLandscape(
   // mature shade trees and detailed gates are gated to it. Null
   // without a campus anchor.
   const campus = campusCentre(data, proj);
+  // MAH-004 municipal zone (see municipal.ts): the swept
+  // institutional ground reads over the compound rectangle +
+  // satellite discs. Null without a municipal anchor.
+  const municipal = municipalZone(data, proj, municipalAnchors(data, proj));
 
   // Ground slab with a little thickness so the model reads as a "tiny" diorama.
   // The top face gets world-space tonal variation so bare earth is never one flat colour.
   const slabTop = new THREE.MeshLambertMaterial({ color: GROUND_COLOR, depthWrite: false });
-  patchGroundTone(slabTop, bazaar, busPark, hospital, temple, campus, lanes, station);
+  patchGroundTone(slabTop, bazaar, busPark, hospital, temple, campus, lanes, station, municipal);
   const slab = new THREE.Mesh(
     new THREE.BoxGeometry(width, 6, depth).translate(0, -3.01, 0),
     [
@@ -159,7 +164,7 @@ export function buildLandscape(
   const greenGeo = merge(greens);
   if (greenGeo) {
     const greenMat = new THREE.MeshLambertMaterial({ vertexColors: true, depthWrite: false });
-    patchGroundTone(greenMat, bazaar, busPark, hospital, temple, campus, lanes, station);
+    patchGroundTone(greenMat, bazaar, busPark, hospital, temple, campus, lanes, station, municipal);
     const m = new THREE.Mesh(greenGeo, greenMat);
     m.renderOrder = -9;
     m.receiveShadow = true;
@@ -276,6 +281,17 @@ export function buildLandscape(
           boosted = true;
         }
       }
+      if (!boosted && municipal && inMunicipal(x, z, municipal)) {
+        // MAH-004: real OSM trees at the municipal compound (imagery:
+        // trees SE of the executive compound, tree belt east of City
+        // Hall) and around the satellites: mature specimens like the
+        // bazaar's, tapering to street scale at the zone edge. No
+        // trees are invented — the forecourts stay open.
+        const edgeD = Math.min(x - municipal.minX, municipal.maxX - x, z - municipal.minZ, municipal.maxZ - z);
+        const parkK = 1.05 + (k - 0.8) * 1.1;
+        k += (parkK - k) * Math.min(1, Math.max(0, edgeD) / 60);
+        boosted = true;
+      }
       if (!boosted && campus) {
         // Real OSM trees at the campus (the catalogue lists tall
         // eucalyptus-like trees on the campus): mature specimens like
@@ -359,7 +375,7 @@ export function buildLandscape(
   }
 
   // Phase 3 ground detailing: shrubs, compound walls, grass patches, flowers, stones.
-  group.add(buildGroundDetails({ data, proj, footprints, width, depth, parkRings, grassRings, treeSpots: spots, free, onRoad, bazaarCentre: bazaar, busParkCentre: busPark, hospitalCentre: hospital, templeCentre: temple, campusCentre: campus, marketLanesZone: lanes, busStationZone: station }));
+  group.add(buildGroundDetails({ data, proj, footprints, width, depth, parkRings, grassRings, treeSpots: spots, free, onRoad, bazaarCentre: bazaar, busParkCentre: busPark, hospitalCentre: hospital, templeCentre: temple, campusCentre: campus, marketLanesZone: lanes, busStationZone: station, municipalZone: municipal }));
 
   // Phase 4 landmark surroundings: flag poles, garden beds, boundary pillars, prayer flags.
   group.add(buildLandmarkDetails({ data, proj, footprints, width, depth, free, onRoad }));

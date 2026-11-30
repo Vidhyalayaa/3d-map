@@ -7,6 +7,7 @@ import { inCampus } from './campus';
 import { inHospital } from './hospital';
 import { inMarketLanes, type MarketLanesZone } from './marketLanes';
 import { inBusStation, type BusStationZone } from './busStation';
+import { inMunicipal, type MunicipalZone } from './municipal';
 import { inTemple } from './temple';
 import { MeshBuilder, sampleAlong, type XZ } from './geometry';
 import type { RoadPath } from './roads';
@@ -90,7 +91,7 @@ interface PoleSpot {
  * instanced or merged ('detail-' names, so the distance toggling in CityScene applies),
  * deterministic per road id, and hard-capped. Visual only — no colliders.
  */
-export function buildPowerDetails(paths: RoadPath[], bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null, busStationZone: BusStationZone | null = null): THREE.Group {
+export function buildPowerDetails(paths: RoadPath[], bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null, busStationZone: BusStationZone | null = null, municipalZone: MunicipalZone | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'powerDetails';
   const poles: THREE.Matrix4[] = [];
@@ -163,8 +164,9 @@ export function buildPowerDetails(paths: RoadPath[], bazaarCentre: XZ | null = n
       && !(bazaarCentre && roadCrossesDisc(pts, bazaarCentre));
     // MAH-003: roads inside the station rectangle (Campus Rd frontage,
     // Adarsh road, the highway edge) get the same dense detailed poles
-    // as the bus-park disc.
-    const inBand = inBazaar(mid[0], mid[1], bazaarCentre) || lanesBand || inBusPark(mid[0], mid[1], busParkCentre) || inBusStation(mid[0], mid[1], busStationZone) || inHospital(mid[0], mid[1], hospitalCentre) || inTemple(mid[0], mid[1], templeCentre) || inCampus(mid[0], mid[1], campusCentre);
+    // as the bus-park disc. MAH-004: the municipal frontages (Airport
+    // Rd, Street-1, Hospital Link, City Hall Road) get them too.
+    const inBand = inBazaar(mid[0], mid[1], bazaarCentre) || lanesBand || inBusPark(mid[0], mid[1], busParkCentre) || inBusStation(mid[0], mid[1], busStationZone) || inMunicipal(mid[0], mid[1], municipalZone) || inHospital(mid[0], mid[1], hospitalCentre) || inTemple(mid[0], mid[1], templeCentre) || inCampus(mid[0], mid[1], campusCentre);
     const spacing = inBand ? BAZAAR_POLE_SPACING : POLE_SPACING;
     let prev: PoleSpot | null = null;
     sampleAlong(pts, spacing, (x, z, dx, dz, _i, d) => {

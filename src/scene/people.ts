@@ -7,6 +7,7 @@ import { BAZAAR_RADIUS, bazaarCentre } from './bazaar';
 import { inMarketLanes, marketLanesZone } from './marketLanes';
 import { busParkCentre, busParkYaw } from './busPark';
 import { busStationLayout, busStationZone, inBusStation } from './busStation';
+import { cityHallLayout, executiveLayout, inMunicipal, municipalAnchors, municipalYaw, municipalZone, multipurposeLayout } from './municipal';
 
 /**
  * Ambient people: locals who live in the scene — walking
@@ -77,6 +78,14 @@ const IDLE_CAST: CastSpec[] = [
 // therefore every existing person's tints/starts) is unchanged.
 const STATION_IDLE_CAST: CastSpec[] = [
   { model: 'worker', height: 1.76 }, { model: 'woman-casual', height: 1.63 }, { model: 'farmer', height: 1.71 },
+];
+// MAH-004: visitors standing at the municipal buildings — at the
+// compound gateway, the west-block portico, and the City Hall foyer.
+// Appended after the station cast so the rnd() stream for every
+// existing person is unchanged. Fictional background characters —
+// no real person's identity is modelled (user directive 2026-11-30).
+const MUNICIPAL_IDLE_CAST: CastSpec[] = [
+  { model: 'businessman', height: 1.78 }, { model: 'woman-casual', height: 1.65 }, { model: 'casual', height: 1.73 },
 ];
 
 interface Collider { ring: XZ[]; height: number; minX: number; maxX: number; minZ: number; maxZ: number }
@@ -200,13 +209,32 @@ export class PeopleManager {
       }
       return false;
     };
-    const routeScore = (route: XZ[]) => (touchesBazaar(route) ? 2 : touchesLanes(route) ? 1 : touchesStation(route) ? 0.5 : 0);
+    // MAH-004: routes through the municipal zone (Airport Rd,
+    // Street-1, Hospital Link, City Hall Road) rank fourth — below
+    // bazaar, lanes and station routes — and are exempt from the
+    // 320 m park-centre filter (City Hall sits ~555 m from the
+    // executive office). Earlier priorities are untouched: municipal
+    // routes only fill free slots.
+    const muAnchors = municipalAnchors(data, proj);
+    const muZone = municipalZone(data, proj, muAnchors);
+    const touchesMunicipal = (route: XZ[]): boolean => {
+      if (!muZone) return false;
+      for (let i = 0; i < route.length; i++) {
+        if (inMunicipal(route[i][0], route[i][1], muZone)) return true;
+        if (i > 0) {
+          const mx = (route[i - 1][0] + route[i][0]) / 2, mz = (route[i - 1][1] + route[i][1]) / 2;
+          if (inMunicipal(mx, mz, muZone)) return true;
+        }
+      }
+      return false;
+    };
+    const routeScore = (route: XZ[]) => (touchesBazaar(route) ? 2 : touchesLanes(route) ? 1 : touchesStation(route) ? 0.5 : touchesMunicipal(route) ? 0.25 : 0);
     const streetRoutes = data.roads
       .filter((r) => r.cls !== 'path')
       .map((r) => routeOf(r.line))
       .filter((r) => lengthOf(r) >= 120)
       .filter((r) => parkRing ? r.every((pt) => !pointInRing(pt[0], pt[1], parkRing)) : true)
-      .filter((r) => touchesStation(r) || Math.hypot(r[Math.floor(r.length / 2)][0] - centre[0], r[Math.floor(r.length / 2)][1] - centre[1]) < 320)
+      .filter((r) => touchesStation(r) || touchesMunicipal(r) || Math.hypot(r[Math.floor(r.length / 2)][0] - centre[0], r[Math.floor(r.length / 2)][1] - centre[1]) < 320)
       .sort((r1, r2) => routeScore(r2) - routeScore(r1))
       .slice(0, 4);
 
@@ -278,6 +306,23 @@ export class PeopleManager {
       const lay = busStationLayout(stationCentre, busParkYaw(data, proj, stationCentre), station, 0x3b57a);
       STATION_IDLE_CAST.forEach((spec, i) => {
         const spot = lay.idlerSpots[i];
+        if (spot) addIdler(spec, spot.at, spot.face);
+      });
+    }
+
+    // MAH-004 municipal idlers: visitors at the executive compound
+    // gateway + west-block portico, and at the City Hall foyer
+    // (spots from the same layouts the geometry uses, municipal.ts).
+    // Appended after the station idlers so the rnd() stream for
+    // every existing person is unchanged. Fictional background
+    // characters only.
+    {
+      const spots: { at: XZ; face: XZ }[] = [];
+      if (muZone) spots.push(...executiveLayout(muZone, 0x4d75a).idlerSpots.slice(0, 2));
+      if (muAnchors.cityHall) spots.push(...cityHallLayout(muAnchors.cityHall, municipalYaw(data, proj, muAnchors.cityHall)).idlerSpots.slice(0, 1));
+      else if (muAnchors.multipurpose) spots.push(...multipurposeLayout(muAnchors.multipurpose, municipalYaw(data, proj, muAnchors.multipurpose)).idlerSpots);
+      MUNICIPAL_IDLE_CAST.forEach((spec, i) => {
+        const spot = spots[i];
         if (spot) addIdler(spec, spot.at, spot.face);
       });
     }

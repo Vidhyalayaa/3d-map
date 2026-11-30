@@ -8,6 +8,7 @@ import { inBusPark } from './busPark';
 import { inHospital } from './hospital';
 import { inMarketLanes, type MarketLanesZone } from './marketLanes';
 import { inBusStation, type BusStationZone } from './busStation';
+import { inMunicipal, type MunicipalZone } from './municipal';
 import { DetailCollector } from './details';
 import { MeshBuilder, type XZ } from './geometry';
 import { PrototypeCollector } from './prototypes';
@@ -100,6 +101,14 @@ export interface BuildOptions {
    *  rectangle is far from the bazaar disc, so MAH-001/002 behaviour
    *  is unchanged. */
   busStationZone?: BusStationZone | null;
+  /** MAH-004 municipal zone (see municipal.ts): civic-archetype
+   *  buildings inside the compound rectangle / satellite discs (the
+   *  institutional surroundings on real footprints — education
+   *  office, Red Cross warehouse) get utility boxes and downpipes
+   *  plus per-building paint jitter. The MAH-002 lanes rect and the
+   *  AREA-004 hospital band are excluded, so those areas keep their
+   *  established treatment byte-identical. */
+  municipalZone?: MunicipalZone | null;
 }
 
 export interface BuildingUniforms {
@@ -169,9 +178,16 @@ export function buildBuildings(list: Building[], proj: LocalProjection, opts: Bu
     // outside the disc (the predicate excludes the disc, so inBz buildings
     // are untouched).
     const inLanes = inMarketLanes(ccx, ccz, opts.marketLanesZone ?? null, opts.bazaarCentre ?? null);
+    // MAH-004: the same per-building paint jitter on the municipal
+    // compound + satellite discs, excluding the MAH-002 lanes rect
+    // and the AREA-004 hospital band (shared boundary strips keep
+    // their established colours).
+    const inMu = inMunicipal(ccx, ccz, opts.municipalZone ?? null)
+      && !inMarketLanes(ccx, ccz, opts.marketLanesZone ?? null, opts.bazaarCentre ?? null)
+      && !inHospital(ccx, ccz, opts.hospitalCentre ?? null);
     facade.set(b.color ?? '#f0e6d2');
     roofCol.set(b.roofColor ?? '#d2cbbb');
-    if (inBz || inLanes) {
+    if (inBz || inLanes || inMu) {
       facade.offsetHSL(((h % 21) - 10) / 500, (((h >> 5) % 21) - 10) / 250, (((h >> 10) % 21) - 10) / 200);
       roofCol.offsetHSL((((h >> 3) % 15) - 7) / 600, (((h >> 8) % 15) - 7) / 300, (((h >> 13) % 15) - 7) / 250);
     }
@@ -279,6 +295,28 @@ export function buildBuildings(list: Building[], proj: LocalProjection, opts: Bu
         details.rooftop(rect.centre, mid(rear), Math.atan2(-rect.axis[1], rect.axis[0]), y1, facade, h, inBz);
         details.parapet(rings[0], y1, facade);
       }
+    } else if (arch === 'civic' && !b.isPart && y1 < 30 && rect.short > 2.5
+      && inMunicipal(rect.centre[0], rect.centre[1], opts.municipalZone ?? null)
+      && !inMarketLanes(rect.centre[0], rect.centre[1], opts.marketLanesZone ?? null, opts.bazaarCentre ?? null)
+      && !inHospital(rect.centre[0], rect.centre[1], opts.hospitalCentre ?? null)) {
+      // MAH-004: civic buildings on real footprints inside the
+      // municipal zone (institutional surroundings — education
+      // office, Red Cross warehouse) get institutional hardware
+      // (entrance canopy, meter/junction box, downpipe), not
+      // shopfronts. The MAH-002 lanes rect and AREA-004 hospital
+      // band are excluded so those areas keep their established
+      // treatment byte-identical.
+      const [c0, c1, c2, c3] = rect.corners;
+      const d01 = Math.hypot(c1[0] - c0[0], c1[1] - c0[1]);
+      const sides: [XZ, XZ][] = d01 < rect.long - 1e-6 ? [[c0, c1], [c2, c3]] : [[c1, c2], [c3, c0]];
+      const mid = (s: [XZ, XZ]): XZ => [(s[0][0] + s[1][0]) / 2, (s[0][1] + s[1][1]) / 2];
+      const dist = (s: [XZ, XZ]) => opts.roadDistance?.(...mid(s)) ?? 0;
+      const front = dist(sides[0]) <= dist(sides[1]) ? sides[0] : sides[1];
+      const m = mid(front);
+      const [a, c] = (front[1][0] - front[0][0]) * (rect.centre[1] - m[1]) - (front[1][1] - front[0][1]) * (rect.centre[0] - m[0]) > 0 ? [front[1], front[0]] : front;
+      details.canopy(a, c, h);
+      details.utilityBox(a, c, h);
+      details.downpipe(a, c, y1, h);
     } else if (arch === 'generic' && b.roof === 'flat' && y1 < 25 && area < 400 && rect.short > 3) {
       details.rooftop(rect.centre, rect.corners[2], Math.atan2(-rect.axis[1], rect.axis[0]), y1, facade, h, inBz);
       details.parapet(rings[0], y1, facade);

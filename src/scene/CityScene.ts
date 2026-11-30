@@ -30,6 +30,7 @@ import { bazaarCentre } from './bazaar';
 import { marketLanesZone } from './marketLanes';
 import { busParkCentre } from './busPark';
 import { busStationZone } from './busStation';
+import { municipalAnchors, municipalZone } from './municipal';
 import { ACTIVE_REGION } from '../config';
 import { Explore } from './explore';
 import { prepareSpatialGraphics, type SpatialGraphics } from './spatialGraphics';
@@ -65,6 +66,11 @@ const SMALL_DETAILS = new Set([
   'detail-dustbins',
   'detail-park-dustbins',
   'detail-speed-breakers',
+  // MAH-004: forecourt cars/motorcycles hide past 200 m like the
+  // other small street objects; the compound/blocks/city-hall
+  // meshes are landmarks and stay visible.
+  'detail-municipal-cars',
+  'detail-municipal-motorcycles',
 ]);
 
 interface WorldSceneChunk {
@@ -504,7 +510,7 @@ export class CityScene {
     const attractors = data.pois.filter((p) => /market|school|college|university|hospital|place_of_worship|stadium/.test(p.kind)).map((p) => proj.project(p.pos));
     this.roadPaths = built.paths;
     const bzCentre = bazaarCentre(data, proj);
-    this.traffic = new Traffic(built.paths, built.railPaths, attractors, MOBILE ? 1100 : 2400, MOBILE ? 300 : 700, ACTIVE_REGION.drivingSide, bzCentre, marketLanesZone(data, proj, bzCentre), busStationZone(data, proj, busParkCentre(data, proj)));
+    this.traffic = new Traffic(built.paths, built.railPaths, attractors, MOBILE ? 1100 : 2400, MOBILE ? 300 : 700, ACTIVE_REGION.drivingSide, bzCentre, marketLanesZone(data, proj, bzCentre), busStationZone(data, proj, busParkCentre(data, proj)), municipalZone(data, proj, municipalAnchors(data, proj)));
     this.mainThreadSlices.traffic = performance.now() - tTraffic;
     this.scene.add(this.traffic.group);
 
