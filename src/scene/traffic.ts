@@ -65,6 +65,8 @@ interface Walker {
   color: THREE.Color;
   /** Skin-tone variant (index into WALKER_SKINS). */
   skin: number;
+  /** Detail Round 4: carries a backpack (bag geometry variant). */
+  bag: boolean;
   /** Height scale (0.92–1.08) and build/width scale (0.9–1.12). */
   hScale: number;
   wScale: number;
@@ -117,9 +119,39 @@ function fixed(w: number, h: number, l: number, y0: number, z: number, hex: stri
   return g;
 }
 
+/** Like box(), but tint=2: the dark desaturated derivative of the instance
+ *  colour (trousers under a coloured shirt — Detail Round 4). Vertex colour
+ *  keeps box()'s dust gradient, so the result is tintCol × dust. */
+function trousersBox(w: number, h: number, l: number, y0: number, z = 0): THREE.BufferGeometry {
+  const g = box(w, h, l, y0, z);
+  (g.getAttribute('tint').array as Float32Array).fill(2);
+  return g;
+}
+
+/**
+ * Pedestrian body (Detail Round 4): trousers (tint=2, varied per person),
+ * shirt + arms (tint=1 instance colour), skin-tone head. The bag variant
+ * adds a dark backpack box. 50 tris plain / 60 with bag (was 30).
+ */
+export function walkerGeometry(skin: string, bag: boolean): THREE.BufferGeometry {
+  const parts = [
+    trousersBox(0.4, 0.85, 0.26, 0.0, 0),
+    box(0.46, 0.6, 0.28, 0.85, 0),
+    box(0.09, 0.52, 0.11, 0.92, 0).translate(-0.28, 0, 0),
+    box(0.09, 0.52, 0.11, 0.92, 0).translate(0.28, 0, 0),
+    fixed(0.24, 0.26, 0.24, 1.47, 0, skin),
+  ];
+  if (bag) parts.push(fixed(0.32, 0.42, 0.15, 0.95, -0.22, '#3a3f47'));
+  return mergeGeometries(parts)!;
+}
+
 /**
  * Per-vertex `tint`: 1 takes the instance colour (paint, clothes), 0 keeps the vertex colour,
  * so one instanced mesh per kind can mix painted and fixed-colour parts (#28).
+ * Detail Round 4 adds tint=2: a dark, desaturated derivative of the instance
+ * colour — trousers under a coloured shirt, passengers in a coloured tempu —
+ * so clothing varies per person without a second colour channel. Tint 0/1
+ * behaviour is byte-identical to before (clamp + same mix).
  */
 export function applyTint(mat: THREE.Material) {
   const prev = mat.onBeforeCompile.bind(mat);
@@ -134,7 +166,12 @@ export function applyTint(mat: THREE.Material) {
           vColor.rgb *= color.rgb;
         #endif
         #ifdef USE_INSTANCING_COLOR
-          vColor.rgb *= mix(vec3(1.0), instanceColor.rgb, tint);
+          vec3 tintCol = mix(vec3(1.0), instanceColor.rgb, clamp(tint, 0.0, 1.0));
+          if (tint > 1.5) {
+            float tintGrey = dot(instanceColor.rgb, vec3(0.333));
+            tintCol = mix(instanceColor.rgb, vec3(tintGrey), 0.7) * 0.42;
+          }
+          vColor.rgb *= tintCol;
         #endif`,
       );
   };
@@ -144,37 +181,64 @@ export function applyTint(mat: THREE.Material) {
 
 const GLASS = '#10141c', TYRE = '#131315', SKIN = '#c99a7a', HELMET = '#e6e6e6';
 
-/** Low-poly models, one per kind; the instance colour tints the shade 1 parts. */
+/** Low-poly models, one per kind; the instance colour tints the shade 1 parts.
+ *  Detail Round 4 additions (same meshes, no new draw calls): rider legs on
+ *  moto/bicycle, blank red plates on cars (no readable text invented), bus
+ *  underbody + blank destination box, truck cargo takes the cab colour
+ *  (shade 0.82) instead of one fixed pale, tempu rear passengers. */
 export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.BufferGeometry {
   switch (kind) {
     case 'moto':
       // Dark bike with wheels; rider = torso in a coloured shirt, arms reaching forward
-      // to the handlebar, light helmet. Four boxes, there are thousands.
+      // to the handlebar, light helmet, legs angled down to the pegs either side.
       return mergeGeometries([
         fixed(0.42, 0.85, 1.8, 0.0, 0, '#2f3238'),
         box(0.46, 0.62, 0.36, 0.85, -0.12),
         box(0.44, 0.14, 0.55, 1.15, 0.18),
         fixed(0.3, 0.3, 0.32, 1.47, -0.08, HELMET),
+        fixed(0.1, 0.55, 0.12, 0, 0, '#2d3138').rotateX(0.7).translate(-0.24, 0.45, 0.1),
+        fixed(0.1, 0.55, 0.12, 0, 0, '#2d3138').rotateX(0.7).translate(0.24, 0.45, 0.1),
       ])!;
     case 'bicycle':
-      return mergeGeometries([fixed(0.1, 0.8, 1.65, 0.0, 0, '#3a3a3a'), box(0.42, 0.62, 0.3, 0.85, -0.15), fixed(0.24, 0.26, 0.26, 1.47, -0.1, skin)])!;
+      // Frame slab, rider torso + head, legs frozen mid-pedal (one forward,
+      // one back — reads as pedalling at street distance).
+      return mergeGeometries([
+        fixed(0.1, 0.8, 1.65, 0.0, 0, '#3a3a3a'),
+        box(0.42, 0.62, 0.3, 0.85, -0.15),
+        fixed(0.24, 0.26, 0.26, 1.47, -0.1, skin),
+        fixed(0.11, 0.52, 0.13, 0, 0, '#2d3138').rotateX(0.55).translate(-0.1, 0.55, 0.02),
+        fixed(0.11, 0.52, 0.13, 0, 0, '#2d3138').rotateX(-0.55).translate(0.1, 0.55, -0.18),
+      ])!;
     case 'car':
       // Painted body and roof, dark glass cabin, one dark underbody slab for the tyres
-      // (reads the same as two axle boxes at street distance, 12 tris cheaper).
+      // (reads the same as two axle boxes at street distance, 12 tris cheaper),
+      // blank red plates front/rear (Nepal plates are red; no text invented).
       return mergeGeometries([
         box(1.8, 0.62, 4.3, 0.32),
         fixed(1.62, 0.55, 2.25, 0.94, -0.2, GLASS),
         box(1.56, 0.08, 1.9, 1.49, -0.25),
         fixed(1.9, 0.6, 3.32, 0.0, 0, TYRE),
+        fixed(0.52, 0.13, 0.03, 0.42, 2.16, '#a52a2a'),
+        fixed(0.52, 0.13, 0.03, 0.42, -2.16, '#a52a2a'),
       ])!;
     case 'bus':
       // Two-tone like Nepal's local buses: painted lower body, dark window band,
-      // pale roof that stays pale whatever the livery colour is.
-      return mergeGeometries([box(2.5, 1.3, 11, 0.35), fixed(2.52, 1.0, 10.4, 1.65, 0.1, GLASS), fixed(2.5, 0.4, 11, 2.65, 0, '#e9e7e0')])!;
+      // pale roof that stays pale whatever the livery colour is, dark underbody
+      // slab, blank pale destination box on the front (no text invented).
+      return mergeGeometries([
+        box(2.5, 1.3, 11, 0.35),
+        fixed(2.52, 1.0, 10.4, 1.65, 0.1, GLASS),
+        fixed(2.5, 0.4, 11, 2.65, 0, '#e9e7e0'),
+        fixed(2.4, 0.35, 10.2, 0.0, 0, TYRE),
+        fixed(1.1, 0.35, 0.06, 2.05, 5.52, '#e9e7e0'),
+      ])!;
     case 'truck':
-      return mergeGeometries([box(2.3, 1.2, 2.1, 0.5, 2.65), fixed(2.32, 0.7, 1.9, 1.7, 2.7, GLASS), fixed(2.4, 2.6, 5.2, 0.55, -1.2, '#d9d8d2'), fixed(2.5, 0.75, 7.0, 0.0, 0.4, TYRE)])!;
+      // Cab + glass, cargo box in the cab colour at shade 0.82 (painted cargo
+      // bodies are the local norm; the old fixed pale read as one fleet).
+      return mergeGeometries([box(2.3, 1.2, 2.1, 0.5, 2.65), fixed(2.32, 0.7, 1.9, 1.7, 2.7, GLASS), box(2.4, 2.6, 5.2, 0.55, -1.2, 0.82), fixed(2.5, 0.75, 7.0, 0.0, 0.4, TYRE)])!;
     case 'tempu':
-      // E-rickshaw: boxy three-wheeler, open sides under a canopy, driver up front (+z).
+      // E-rickshaw: boxy three-wheeler, open sides under a canopy, driver up front (+z),
+      // two passengers on the rear bench (tint=2 clothing, skin-tone heads).
       // Proportions follow the player tuktuk in rideVehicles.ts (1.3 m wide, ~2.4 m long,
       // canopy top ~1.95 m).
       return mergeGeometries([
@@ -190,22 +254,28 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
         fixed(1.36, 0.5, 0.45, 0.0, -0.82, TYRE),
         box(0.42, 0.55, 0.3, 0.85, 0.62),
         fixed(0.24, 0.26, 0.24, 1.42, 0.62, skin),
+        trousersBox(0.4, 0.5, 0.26, 0.85, -0.55).translate(-0.32, 0, 0),
+        trousersBox(0.4, 0.5, 0.26, 0.85, -0.55).translate(0.32, 0, 0),
+        fixed(0.22, 0.24, 0.22, 1.37, -0.55, skin).translate(-0.32, 0, 0),
+        fixed(0.22, 0.24, 0.22, 1.37, -0.55, skin).translate(0.32, 0, 0),
       ])!;
   }
 }
 
+/** Detail Round 4 widens every palette (appended colours only — the spawn
+ *  stream draws the same number of r() values; only the lookup changes). */
 const PALETTE: Record<VehicleKind, string[]> = {
-  moto: ['#e9e9e9', '#1f2024', '#c0392b', '#2e86de', '#8e44ad', '#d35400', '#7f8c8d', '#e84393', '#16a085', '#f39c12'],
-  bicycle: ['#2d3436', '#0984e3', '#00b894', '#fdcb6e', '#d63031', '#6c5ce7'],
-  car: ['#f2f2f2', '#2b2d33', '#bdc3c7', '#c0392b', '#2e86de', '#7f8c8d', '#ffffff', '#1e3799', '#7b241c', '#b7950b', '#145a32', '#5d6d7e'],
-  bus: ['#27ae60', '#2e86de', '#16a085', '#e67e22', '#c0392b', '#f5f5f5', '#7d3c98'],
-  truck: ['#f0f0f0', '#2980b9', '#c0392b', '#f39c12', '#1e8449', '#e67e22'],
-  tempu: ['#1f9d55', '#f5c542', '#2e86de', '#e74c3c', '#f2f2f2', '#e67e22', '#12a5a0'],
+  moto: ['#e9e9e9', '#1f2024', '#c0392b', '#2e86de', '#8e44ad', '#d35400', '#7f8c8d', '#e84393', '#16a085', '#f39c12', '#5d6d7e', '#7b241c', '#145a32', '#b7950b'],
+  bicycle: ['#2d3436', '#0984e3', '#00b894', '#fdcb6e', '#d63031', '#6c5ce7', '#e17055', '#636e72'],
+  car: ['#f2f2f2', '#2b2d33', '#bdc3c7', '#c0392b', '#2e86de', '#7f8c8d', '#ffffff', '#1e3799', '#7b241c', '#b7950b', '#145a32', '#5d6d7e', '#95a5a6', '#4a4e69', '#8d6e63', '#37474f'],
+  bus: ['#27ae60', '#2e86de', '#16a085', '#e67e22', '#c0392b', '#f5f5f5', '#7d3c98', '#d35400', '#1e8449'],
+  truck: ['#f0f0f0', '#2980b9', '#c0392b', '#f39c12', '#1e8449', '#e67e22', '#5d6d7e', '#7b241c'],
+  tempu: ['#1f9d55', '#f5c542', '#2e86de', '#e74c3c', '#f2f2f2', '#e67e22', '#12a5a0', '#27ae60', '#d35400'],
 };
-const CLOTHES = ['#2d3436', '#0984e3', '#d63031', '#fdcb6e', '#00b894', '#e17055', '#f5f6fa', '#6c5ce7', '#b03a5b', '#1abc9c', '#e67e22', '#8e6e53', '#34495e', '#c2185b'];
+const CLOTHES = ['#2d3436', '#0984e3', '#d63031', '#fdcb6e', '#00b894', '#e17055', '#f5f6fa', '#6c5ce7', '#b03a5b', '#1abc9c', '#e67e22', '#8e6e53', '#34495e', '#c2185b', '#7b2d26', '#d9a441', '#7fb3d5', '#1e6b52', '#e5989b', '#606c38', '#283618', '#dda15e'];
 /** MAH-001 deep pass: bazaar-band pedestrians draw from a wider everyday
  *  palette (kurta/sari/shirt colour blocks) so the crowd reads varied. */
-const BAZAAR_CLOTHES = [...CLOTHES, '#7b2d26', '#d9a441', '#7fb3d5', '#efe6d0', '#1e6b52', '#e5989b', '#3d348b', '#b5542c', '#f4f1de', '#606c38'];
+const BAZAAR_CLOTHES = [...CLOTHES, '#efe6d0', '#3d348b', '#b5542c', '#f4f1de', '#9b2226', '#ee9b00', '#005f73', '#94d2bd'];
 
 /** Parked cars are static dressing: same silhouette as the traffic car minus the
  * separate roof slab (30 tris instead of 40), which funds richer tree crowns. */
@@ -241,7 +311,8 @@ export class Traffic {
   /** Instanced body meshes keyed by kind + skin tone (see bodyKeyOf). */
   readonly bodies = new Map<string, THREE.InstancedMesh>();
   readonly lights: THREE.InstancedMesh;
-  /** One instanced mesh per skin tone (WALKER_SKINS), indexed by tone; null when a tone has no walkers. */
+  /** One instanced mesh per skin tone × bag variant (WALKER_SKINS × 2, Detail
+   *  Round 4), indexed skin * 2 + (bag ? 1 : 0); null when a variant is empty. */
   readonly walkers: (THREE.InstancedMesh | null)[] = [];
   readonly trains: THREE.InstancedMesh | null = null;
   readonly overlay: THREE.Mesh | null = null;
@@ -503,24 +574,29 @@ export class Traffic {
         const side = r() < 0.5 ? -1 : 1;
         const lateral = p.road.cls === 'path' ? (r() - 0.5) * 1.2 : side * (p.road.width / 2 + (band ? 0.3 + r() * 0.6 : 0.7 + r() * 1.1));
         const palette = band || station || municipal || districtAdmin || mahParks || chowk || eye || highway || airport || hospitalRoad || university ? BAZAAR_CLOTHES : CLOTHES;
-        this.people.push({ path: i, d: r() * p.length, dir: r() < 0.5 ? 1 : -1, lateral, speed: 1.1 + r() * 0.5, threshold: r(), color: new THREE.Color(palette[Math.floor(r() * palette.length)]), skin: r() < 0.5 ? 0 : 1, hScale: 0.92 + r() * 0.16, wScale: 0.9 + r() * 0.22 });
+        // Detail Round 4: backpack carriers (~25%) from the spawn-index
+        // hash, not the shared RNG stream — spawn sequence unchanged.
+        const bag = (((this.people.length + 1) * 2246822519) >>> 9) % 4 === 0;
+        this.people.push({ path: i, d: r() * p.length, dir: r() < 0.5 ? 1 : -1, lateral, speed: 1.1 + r() * 0.5, threshold: r(), color: new THREE.Color(palette[Math.floor(r() * palette.length)]), skin: r() < 0.5 ? 0 : 1, bag, hScale: 0.92 + r() * 0.16, wScale: 0.9 + r() * 0.22 });
       }
     });
     if (this.people.length) {
-      // One mesh per skin tone so heads/hands vary across the crowd; shirts take the
-      // instance colour, trousers stay dark. Trouser tones vary a little per tone mesh.
-      const trousers = ['#2d3138', '#3d3428'];
+      // One mesh per skin tone so heads vary across the crowd; shirts take the
+      // instance colour, trousers are its dark derivative (tint=2, Round 4).
+      // Detail Round 4 splits each tone into plain / backpack variants, so
+      // walkers[skin * 2 + (bag ? 1 : 0)] is a person's mesh (+2 draw calls).
       WALKER_SKINS.forEach((skin, si) => {
-        const mine = this.people.filter((w) => w.skin === si);
-        if (!mine.length) { this.walkers.push(null); return; }
-        const body = mergeGeometries([fixed(0.4, 0.85, 0.26, 0.0, 0, trousers[si]), box(0.46, 0.6, 0.28, 0.85, 0), fixed(0.24, 0.26, 0.24, 1.47, 0, skin)])!;
-        const mesh = new THREE.InstancedMesh(body, applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), mine.length);
-        mesh.name = 'pedestrians';
-        mesh.castShadow = false;
-        mesh.frustumCulled = false;
-        mine.forEach((w, k) => mesh.setColorAt(k, w.color));
-        this.walkers.push(mesh);
-        this.group.add(mesh);
+        for (const bag of [false, true]) {
+          const mine = this.people.filter((w) => w.skin === si && w.bag === bag);
+          if (!mine.length) { this.walkers.push(null); continue; }
+          const mesh = new THREE.InstancedMesh(walkerGeometry(skin, bag), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), mine.length);
+          mesh.name = 'pedestrians';
+          mesh.castShadow = false;
+          mesh.frustumCulled = false;
+          mine.forEach((w, k) => mesh.setColorAt(k, w.color));
+          this.walkers.push(mesh);
+          this.group.add(mesh);
+        }
       });
     }
 
@@ -857,15 +933,16 @@ export class Traffic {
       pointAt(p, w.d, w.lateral, this.pos, this.dir);
       if (focus && this.pos.distanceToSquared(focus) > 140 * 140) continue;
       if (w.dir < 0) this.dir.negate();
-      const mesh = this.walkers[w.skin];
+      const mi = w.skin * 2 + (w.bag ? 1 : 0);
+      const mesh = this.walkers[mi];
       if (!mesh) continue;
-      const k = counts[w.skin]++;
+      const k = counts[mi]++;
       t.position.copy(this.pos);
       t.rotation.set(0, Math.atan2(this.dir.x, this.dir.z), 0);
       t.scale.set(w.wScale, w.hScale, w.wScale);
       t.updateMatrix();
       mesh.setMatrixAt(k, t.matrix);
-      if (writeInstanceColor(mesh, k, w.color)) dirty[w.skin] = true;
+      if (writeInstanceColor(mesh, k, w.color)) dirty[mi] = true;
     }
     this.walkers.forEach((mesh, si) => {
       if (!mesh) return;

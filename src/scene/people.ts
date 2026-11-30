@@ -46,9 +46,43 @@ function makeBody(spec: CastSpec, tint?: { top?: string; trousers?: string }): B
   return createCharacterBody(spec.model, spec.height, tint);
 }
 
-/** Everyday clothing colours for the cast (deterministic per person at spawn). */
-const TOP_TINTS = ['#b03a5b', '#1abc9c', '#e67e22', '#34495e', '#c2185b', '#f5f6fa', '#2e86de', '#27ae60', '#8e6e53', '#fdcb6e', '#7d3c98', '#c0392b'];
-const TROUSER_TINTS = ['#2d3138', '#3d3428', '#1f3a5f', '#4a4a4a', '#5d4037'];
+/** Everyday clothing colours for the cast (deterministic per person at spawn).
+ *  Detail Round 4 widens both palettes to local everyday wear (kurta/sari/
+ *  shirt blocks, school-day brights, work clothes). The spawn stream draws
+ *  the same number of rnd() values as before — only the colour lookup
+ *  changes, so every existing person's route, speed and start is untouched. */
+const TOP_TINTS = ['#b03a5b', '#1abc9c', '#e67e22', '#34495e', '#c2185b', '#f5f6fa', '#2e86de', '#27ae60', '#8e6e53', '#fdcb6e', '#7d3c98', '#c0392b', '#7b2d26', '#d9a441', '#7fb3d5', '#efe6d0', '#1e6b52', '#e5989b', '#3d348b', '#b5542c', '#606c38', '#f4f1de', '#283618', '#dda15e'];
+const TROUSER_TINTS = ['#2d3138', '#3d3428', '#1f3a5f', '#4a4a4a', '#5d4037', '#23272e', '#4a3728', '#2f3e46', '#6b705c', '#3a2e2a'];
+
+/**
+ * Detail Round 4 per-person variety, derived from the person's
+ * existing seed (already drawn from the spawn stream — these
+ * helpers consume NO new rnd() draws, so the cast's routes,
+ * speeds, starts and tints are exactly as before).
+ *
+ * Skin tones multiply the model's own skin colour (warm local
+ * range, lightest first). Hair colours run black/brown with a
+ * grey tail for older reads (biased dark). Phase desyncs the
+ * walk/idle cycles so the cast does not move in lock-step.
+ * Body scale is a ±5% height / ±6% width jitter around the
+ * cast spec — build variety, feet stay on the ground.
+ */
+export const SKIN_TONES = ['#ffffff', '#f0d7b8', '#e3bc8f', '#cb9a68', '#a9764a'];
+export const HAIR_COLOURS = ['#17120e', '#241a12', '#33241a', '#4a3826', '#7d7468', '#a49a8c'];
+const frac = (x: number) => x - Math.floor(x);
+export function skinToneFor(seed: number): string {
+  return SKIN_TONES[Math.min(SKIN_TONES.length - 1, Math.floor(frac(seed) * SKIN_TONES.length))];
+}
+export function hairColourFor(seed: number): string {
+  return HAIR_COLOURS[Math.min(HAIR_COLOURS.length - 1, Math.floor(Math.pow(frac(seed * 3.7), 1.8) * HAIR_COLOURS.length))];
+}
+export function phaseFor(seed: number): number {
+  return frac(seed * 7.3) * 1.33;
+}
+/** [width, height] scale jitter around the cast spec. */
+export function bodyScaleFor(seed: number): [number, number] {
+  return [0.94 + frac(seed * 9.7) * 0.12, 0.95 + frac(seed * 5.1) * 0.1];
+}
 
 type XZ = [number, number];
 
@@ -527,6 +561,16 @@ export class PeopleManager {
 
     let seed = 7;
     const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    // Detail Round 4: per-person skin tone, hair colour, animation
+    // phase and build scale from the person's existing seed — no
+    // new rnd() draws, so the cast stream is unchanged.
+    const dress = (person: Person) => {
+      person.body.setSkinTone(skinToneFor(person.seed));
+      person.body.setHairColour(hairColourFor(person.seed));
+      person.body.setPhase(phaseFor(person.seed));
+      const [w, h] = bodyScaleFor(person.seed);
+      person.body.root.scale.set(w, h, w);
+    };
     const addWalker = (spec: CastSpec, route: XZ[], speed: number) => {
       if (route.length < 2) return;
       const body = makeBody(spec, { top: TOP_TINTS[Math.floor(rnd() * TOP_TINTS.length)], trousers: TROUSER_TINTS[Math.floor(rnd() * TROUSER_TINTS.length)] });
@@ -544,6 +588,7 @@ export class PeopleManager {
       body.root.position.copy(person.pos);
       body.root.rotation.y = person.yaw;
       m.people.push(person);
+      dress(person);
       m.group.add(body.root);
     };
     const addIdler = (spec: CastSpec, at: XZ, face: XZ) => {
@@ -551,10 +596,12 @@ export class PeopleManager {
       const yaw = Math.atan2(-(face[0] - at[0]), -(face[1] - at[1]));
       body.root.position.set(at[0], 0, at[1]);
       body.root.rotation.y = yaw;
-      m.people.push({
+      const person: Person = {
         body, mode: 'idle', route: [], cum: [0], total: 0, dist: 0, dir: 1, speed: 0, blend: 0,
         offset: 0, yaw, baseYaw: yaw, seed: rnd() * 10, pos: new THREE.Vector3(at[0], 0, at[1]),
-      });
+      };
+      m.people.push(person);
+      dress(person);
       m.group.add(body.root);
     };
 

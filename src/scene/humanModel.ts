@@ -47,13 +47,23 @@ interface Template {
    * clothing. One-piece outfits (overalls) land in a single
    * band and dye as one piece. */
   partByMaterial: Map<string, ClothingPart>;
+  /** Detail Round 4: material names that are skin / hair, so
+   * a body can take a per-person skin tone and hair colour.
+   * Empty for texture-atlas models (Anne) whose skin and
+   * hair are painted into one atlas material. */
+  skinMaterials: Set<string>;
+  hairMaterials: Set<string>;
 }
 
 const NON_CLOTHING = /skin|hair|eye|brow|moustache|beard|teeth|tongue/i;
+const SKIN_MATERIAL = /skin/i;
+const HAIR_MATERIAL = /hair|moustache/i;
 
-function classifyParts(scene: THREE.Group, height: number): Map<string, ClothingPart> {
+export function classifyParts(scene: THREE.Group, height: number): { parts: Map<string, ClothingPart>; skin: Set<string>; hair: Set<string> } {
   scene.updateMatrixWorld(true);
   const parts = new Map<string, ClothingPart>();
+  const skin = new Set<string>();
+  const hair = new Set<string>();
   const v = new THREE.Vector3();
   scene.traverse((o) => {
     const mesh = o as THREE.Mesh;
@@ -66,12 +76,18 @@ function classifyParts(scene: THREE.Group, height: number): Map<string, Clothing
     ys.sort((a, b) => a - b);
     const band = ys[Math.floor(ys.length / 2)] / height;
     for (const mat of materials) {
-      if (!mat || parts.has(mat.name) || NON_CLOTHING.test(mat.name)) continue;
+      if (!mat) continue;
+      // Detail Round 4: record skin/hair material names for the
+      // per-body tone/colour setters; they stay unclassified as
+      // clothing exactly as before.
+      if (SKIN_MATERIAL.test(mat.name)) skin.add(mat.name);
+      else if (HAIR_MATERIAL.test(mat.name)) hair.add(mat.name);
+      if (parts.has(mat.name) || NON_CLOTHING.test(mat.name)) continue;
       if (band >= 0.16 && band < 0.54) parts.set(mat.name, 'trousers');
       else if (band >= 0.54) parts.set(mat.name, 'top');
     }
   });
-  return parts;
+  return { parts, skin, hair };
 }
 
 const templates = new Map<CharacterModel, Template>();
@@ -95,7 +111,8 @@ export function loadCharacters(): Promise<void> {
         // triple-prefixed but end in plain Idle/Walk/Run.
         for (const clip of gltf.animations) clips.set(clip.name.split('|').pop()!.replace(/^Female_/, ''), clip);
         const height = box.max.y - box.min.y;
-        templates.set(name, { scene: gltf.scene as THREE.Group, clips, height, partByMaterial: classifyParts(gltf.scene as THREE.Group, height) });
+        const classified = classifyParts(gltf.scene as THREE.Group, height);
+        templates.set(name, { scene: gltf.scene as THREE.Group, clips, height, partByMaterial: classified.parts, skinMaterials: classified.skin, hairMaterials: classified.hair });
       }));
     })().catch((error: unknown) => {
       loadPromise = null;
@@ -117,6 +134,16 @@ export interface CharacterBody {
    * original colour. Only this body's own cloned materials
    * change; the template and other bodies are untouched. */
   setTint: (part: ClothingPart, colour: string | null) => void;
+  /** Detail Round 4: multiply this body's skin materials by
+   * a warm tone (e.g. '#dcb184' darkens/warms the model's
+   * own skin colour). No-op on atlas models (Anne). */
+  setSkinTone: (mul: string) => void;
+  /** Detail Round 4: set this body's hair colour (black /
+   * brown / grey for older reads). No-op on atlas models. */
+  setHairColour: (colour: string) => void;
+  /** Detail Round 4: advance the animation clock once by
+   * `seconds` so a crowd does not walk in lock-step. */
+  setPhase: (seconds: number) => void;
   dispose: () => void;
 }
 
@@ -138,6 +165,10 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
   // Clone materials per body so clothing tints never leak
   // into the template or the other bodies sharing it.
   const partMaterials: Record<ClothingPart, { material: THREE.MeshStandardMaterial; original: THREE.Color }[]> = { top: [], trousers: [] };
+  // Detail Round 4: this body's own skin/hair material clones,
+  // for the per-person tone/colour setters below.
+  const skinEntries: { material: THREE.MeshStandardMaterial; original: THREE.Color }[] = [];
+  const hairEntries: { material: THREE.MeshStandardMaterial; original: THREE.Color }[] = [];
   inner.traverse((o) => {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh) return;
@@ -146,6 +177,8 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
       const cloned = mat.clone() as THREE.MeshStandardMaterial;
       const part = tpl.partByMaterial.get(mat.name);
       if (part) partMaterials[part].push({ material: cloned, original: cloned.color.clone() });
+      if (tpl.skinMaterials.has(mat.name)) skinEntries.push({ material: cloned, original: cloned.color.clone() });
+      if (tpl.hairMaterials.has(mat.name)) hairEntries.push({ material: cloned, original: cloned.color.clone() });
       return cloned;
     };
     mesh.material = Array.isArray(mesh.material) ? mesh.material.map(cloneMaterial) : cloneMaterial(mesh.material);
@@ -156,6 +189,13 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
       if (colour) entry.material.color.set(colour);
       else entry.material.color.copy(entry.original);
     }
+  };
+  const setSkinTone = (mul: string) => {
+    const m = new THREE.Color(mul);
+    for (const entry of skinEntries) entry.material.color.copy(entry.original).multiply(m);
+  };
+  const setHairColour = (colour: string) => {
+    for (const entry of hairEntries) entry.material.color.set(colour);
   };
   if (tint.top) setTint('top', tint.top);
   if (tint.trousers) setTint('trousers', tint.trousers);
@@ -177,6 +217,13 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
   return {
     root,
     setTint,
+    setSkinTone,
+    setHairColour,
+    setPhase(seconds: number) {
+      // Advance every playing clip's clock once; weights are
+      // untouched, so the body simply starts mid-stride.
+      mixer.update(seconds);
+    },
     update(dt: number, speed: number) {
       const moving = speed > 0.12;
       const runW = THREE.MathUtils.clamp((speed - 3.0) / 1.2, 0, 1);

@@ -26,9 +26,10 @@ import { nearestOnRing } from './park';
 import type { RoadPath } from './roads';
 import { applyTint, parkedCarGeometry } from './traffic';
 
-/** Muted colours for parked cars, as in the traffic palette but duller. */
-const PARKED_COLORS = ['#d8d8d8', '#3a3d44', '#9aa0a6', '#7d2e2e', '#33506e', '#5d6d5a', '#8a7a5b', '#4c4c4c'] as const;
-const BIKE_COLORS = ['#2f3238', '#5b3a3a', '#33506e', '#3f4a3f'] as const;
+/** Muted colours for parked cars, as in the traffic palette but duller.
+ *  Detail Round 4 appends a few more everyday tones (lookup only). */
+const PARKED_COLORS = ['#d8d8d8', '#3a3d44', '#9aa0a6', '#7d2e2e', '#33506e', '#5d6d5a', '#8a7a5b', '#4c4c4c', '#6e7f8d', '#8d6e63', '#546e7a', '#a1887f'] as const;
+const BIKE_COLORS = ['#2f3238', '#5b3a3a', '#33506e', '#3f4a3f', '#7a2e2e', '#2e4a7a', '#c8c8c8'] as const;
 /** Wood / painted-metal tones for vendor carts (thelas). */
 const CART_COLORS = ['#8a6f4d', '#7a7f85', '#6d5a44', '#5d6d5a', '#9a4a38'] as const;
 /** Bright tarp colours over street-vendor carts. */
@@ -103,6 +104,38 @@ function bikeGeometry(): THREE.BufferGeometry {
     new THREE.BoxGeometry(0.34, 0.12, 0.7).translate(0, 0.78, -0.3),
     new THREE.BoxGeometry(0.5, 0.08, 0.1).translate(0, 0.95, 0.72),
   ])!;
+}
+
+/** Parked scooter (Detail Round 4): step-through silhouette — rear body and
+ *  seat, flat floorboard, sloped front shield, handlebar. 60 tris. */
+export function scooterGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    new THREE.BoxGeometry(0.36, 0.5, 1.1).translate(0, 0.45, -0.25),
+    new THREE.BoxGeometry(0.34, 0.1, 0.6).translate(0, 0.78, -0.35),
+    new THREE.BoxGeometry(0.3, 0.08, 0.5).translate(0, 0.22, 0.25),
+    new THREE.BoxGeometry(0.34, 0.65, 0.12).rotateX(-0.25).translate(0, 0.62, 0.62),
+    new THREE.BoxGeometry(0.44, 0.07, 0.09).translate(0, 1.0, 0.55),
+  ])!;
+}
+
+/** Deterministic 0–1 hash of a world position (Detail Round 4 post-passes:
+ *  scooter split + parked-car scale variety consume no RNG draws). */
+export function positionHash(x: number, z: number): number {
+  const s = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
+  return s - Math.floor(s);
+}
+
+/** ~40% of parked two-wheelers are scooters (position-hash split). */
+export function isScooterAt(x: number, z: number): boolean {
+  return positionHash(x, z) < 0.4;
+}
+
+/** Parked-car build variety: ~25% taller SUV-like, ~15% lower hatch-like. */
+export function parkedCarScale(x: number, z: number): [number, number, number] {
+  const h = positionHash(x * 1.7 + 31.7, z * 1.3 - 17.3);
+  if (h < 0.25) return [1, 1.16, 0.94];
+  if (h < 0.4) return [0.98, 0.92, 1];
+  return [1, 1, 1];
 }
 
 /** Vendor pushcart (thela): bed with a goods pile, two wheels and two legs, front +z. */
@@ -731,6 +764,30 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
     }
   }
 
+  // Detail Round 4 post-passes (position-hash only — no RNG draws, so every
+  // established placement above is byte-identical):
+  // 1) ~40% of parked two-wheelers become scooters (step-through variant).
+  const scooters: THREE.Matrix4[] = [];
+  const scooterColors: THREE.Color[] = [];
+  for (let i = bikes.length - 1; i >= 0; i--) {
+    const e = bikes[i].elements;
+    if (isScooterAt(e[12], e[14])) {
+      scooters.push(bikes[i]);
+      scooterColors.push(bikeColors[i]);
+      bikes.splice(i, 1);
+      bikeColors.splice(i, 1);
+    }
+  }
+  // 2) Parked cars gain build variety (taller SUV-like / lower hatch-like).
+  {
+    const p = new THREE.Vector3(), qq = new THREE.Quaternion(), ss = new THREE.Vector3();
+    for (const mm of cars) {
+      mm.decompose(p, qq, ss);
+      const [sx, sy, sz] = parkedCarScale(p.x, p.z);
+      if (sx !== 1 || sy !== 1 || sz !== 1) mm.compose(p, qq, ss.set(sx, sy, sz));
+    }
+  }
+
   const add = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[], colors?: THREE.Color[]) => {
     if (!list.length) return;
     const inst = new THREE.InstancedMesh(geo, mat, list.length);
@@ -745,6 +802,7 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
   add('detail-dustbins', binGeometry(), new THREE.MeshLambertMaterial({ color: '#4a5560' }), bins);
   add('detail-parked-cars', parkedCarGeometry(), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), cars, carColors);
   add('detail-parked-bikes', bikeGeometry(), new THREE.MeshLambertMaterial(), bikes, bikeColors);
+  add('detail-parked-scooters', scooterGeometry(), new THREE.MeshLambertMaterial(), scooters, scooterColors);
   add('detail-bus-stops', busStopGeometry(), new THREE.MeshLambertMaterial({ color: '#5f6a72' }), busStops);
   add('detail-vendor-carts', cartGeometry(), new THREE.MeshLambertMaterial(), carts, cartColors);
   add('detail-vendor-tarps', tarpGeometry(), new THREE.MeshLambertMaterial(), tarps, tarpColors);

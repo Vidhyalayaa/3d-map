@@ -213,9 +213,9 @@ count + upward normals; tank/dish geometry triangle budgets; balcony pot cap.
 - [x] **Round 3 — Vegetation & ground:** neem/peepal crown variants; in-plot garden shrubs;
       soil/gravel plot surfaces; ground moisture variation; crown cost held ≤36 tris.
       (Done 2026-11-30; QC note at end.)
-- [ ] **Round 4 — People & vehicles:** clothing palette widening; cyclist/rider variety;
+- [x] **Round 4 — People & vehicles:** clothing palette widening; cyclist/rider variety;
       scooter vs motorcycle parked variety; density matched to verified activity; faces
-      remain beyond engine (recorded).
+      remain beyond engine (recorded). (Done 2026-11-30; QC note at end.)
 - [ ] **Round 5 — Furniture, materials & lighting:** pole trim 106→~40 tris; wire sag +
       service drops; double-arm lamps; house meter boxes; shared weathering pass; cross-mode
       lighting/AO consistency.
@@ -564,6 +564,151 @@ asserted counts unchanged (all 463 prior tests pass unmodified).
 **Remaining (Rounds 4–5, one by one, each verified + pushed as its own
 commit):** Round 4 people/vehicles (clothing palette, cyclist variety,
 verified densities — faces beyond engine, recorded); Round 5
+furniture/materials/lighting (power-pole trim 106→~40 tris, wire sag +
+service drops, double-arm lamps, house meter boxes, real-mode triangle
+investigation). MAH-015 waits until the user names it.
+
+---
+
+## DETAIL ROUND 4 — QC note (appended at build completion, 2026-11-30)
+
+12-point inspection, same style as Rounds 1–3. Status: **QUALITY INSPECTION
+complete; FULLY COMPLETED not claimed** (engine/data limits below). No
+photorealism is claimed — people read as real humans as far as this engine
+allows (user rule 2026-11-30), faces remain beyond it. Round 4 ran after
+Round 3 (1653ecc); bench baseline below is the post-Round-3 demo.
+
+1. **Scope held.** Round 4 only (people & vehicles). Round 5 not started.
+   Files changed this session (mtime evidence, session start epoch
+   1796043060): `src/scene/humanModel.ts` (append-last body API +
+   skin/hair material recording), `src/scene/people.ts` (palette widening
+   + seed-derived variety), `src/scene/traffic.ts` (tint=2 shader branch,
+   walker/vehicle geometry, palette appends), `src/scene/streetDetails.ts`
+   (scooter variant + parked-car scale post-passes, palette appends), new
+   `tests/detailRound4.test.ts`, and this file. Protected-file mtime diff
+   vs pre-session snapshot: identical for all 14 MAH modules +
+   `hospital.ts` + `park.ts` + `explore.ts` (controls) +
+   `buildings.ts`/`details.ts`/`roofs.ts`/`realistic.ts` (Round 1) +
+   `roads.ts` (Round 2) + `landscape.ts`/`visualPatches.ts` (Round 3).
+   `groundDetails.ts` untouched — hand pumps stay, per user rule.
+   `trafficModel.ts` untouched (mixes/densities unchanged).
+2. **Audit delta.** Already present before this round: 9 rigged GLTF
+   characters with clothing tints (walkers + per-area idlers), low-poly
+   instanced pedestrians (2 skin tones, shirt colour, fixed trousers),
+   6 vehicle kinds with riders (moto helmet, bicycle/tempu skin-tone
+   heads), parked cars/bikes, vendor carts. Added by this round: GLTF
+   skin-tone/hair-colour/phase/build variety, wider clothing palettes
+   everywhere, pedestrian arms + trouser variety + backpacks, rider legs
+   (moto/bicycle), tempu rear passengers, blank red car plates, bus
+   underbody + blank destination box, truck cargo in cab colour, parked
+   scooter variant, parked-car build variety.
+3. **GLTF cast variety (seed-derived, zero new draws).** `humanModel.ts`
+   now records skin/hair material names at load (`classifyParts` also
+   returns them; clothing classification unchanged) and each body gains
+   `setSkinTone` (warm multiply over the model's own skin), `setHairColour`
+   (black→grey, biased dark) and `setPhase` (one mixer advance so the cast
+   does not walk in lock-step). `people.ts` derives all four (plus a
+   ±5% height / ±6% width build jitter, feet on the ground) from the
+   person's existing seed via pure helpers (`skinToneFor`,
+   `hairColourFor`, `phaseFor`, `bodyScaleFor`) — **no new rnd() draws**,
+   so every existing person's route, speed, start and tint draws are
+   byte-identical. `TOP_TINTS` 12→24 and `TROUSER_TINTS` 5→10 (lookup
+   only). Honest limits: Anne's texture-atlas materials cannot take
+   skin/hair tints (no-op there); heights stay adult-proportioned (a
+   scaled adult is not a child — no child depictions, per MAH-012);
+   bags/hats on GLTF bodies would need bone attachment the facade does
+   not expose — bags went to the instanced pedestrians instead;
+   sitting poses skipped (only the two women models carry a Sitting
+   clip and seat positions are not exposed to the people system).
+   **Faces remain beyond the engine — recorded, not claimed** (heads
+   keep the models' own clean treatment; no fake facial features added).
+4. **Instanced pedestrians.** `walkerGeometry(skin, bag)` (exported):
+   trousers now tint=2, shirt + new arms tint=1, skin-tone head, optional
+   dark backpack — 50 tris plain / 60 with bag (was 30). The `applyTint`
+   shader gains the tint=2 branch (dark desaturated derivative of the
+   instance colour); tint 0/1 output is unchanged (clamp + same mix,
+   pinned by test). Backpack carriers (~25%) come from a spawn-index
+   hash, not the RNG stream. Walkers split skin × bag = 4 meshes
+   (+2 draw calls); `walkers[skin*2 + bag]`. Speed/stride variety already
+   existed (per-person speed + height/width scale) and is untouched.
+5. **Riders & passengers.** Moto riders gain legs angled to the pegs;
+   cyclists gain legs frozen mid-pedal (one forward, one back — static
+   instanced geometry cannot articulate, recorded). Tempus gain two rear
+   passengers (tint=2 clothing, skin-tone heads, seated under the
+   canopy). Helmet colour variety was **not** split into extra meshes
+   (draw-call budget; the white helmet stays — recorded). Riders remain
+   seated on their vehicles exactly as before (geometry-only additions,
+   no placement changes).
+6. **Vehicles.** Cars gain blank red plates front/rear (Nepal plates are
+   red; **no readable text or numbers invented**). Buses gain a dark
+   underbody slab + blank pale destination box (no text). Truck cargo
+   boxes take the cab colour at shade 0.82 (painted cargo bodies are the
+   local norm) instead of one fixed pale. Headlights remain night-only
+   quads (off in day, as before). Per-kind triangles: moto 60, car 60,
+   bus 50, truck 40, bicycle 50, tempu 160 (pinned by test). Parked-car
+   geometry deliberately unchanged (30 tris — it funded the Round 1
+   crowns; plates at kerb distance are low-value, recorded).
+7. **Parked two-wheelers & cars.** ~40% of parked bikes become scooters
+   (step-through: floorboard, front shield, seat — 60 tris) as
+   `detail-parked-scooters` (+1 draw call), split by **position hash in
+   a post-pass** — the per-road RNG streams in `streetDetails.ts` are
+   untouched, so every established placement (benches, bins, cars,
+   carts…) is byte-identical (pinned by fixture: same counts, same first
+   positions, bikes+scooters = baseline total). Parked cars gain build
+   variety by the same post-pass (25% taller SUV-like, 15% lower
+   hatch-like via instance scale; no new mesh). `PARKED_COLORS` 8→12,
+   `BIKE_COLORS` 4→7 (lookup only).
+8. **Density honesty.** No densities changed: traffic mixes, hour
+   profiles, walker/vehicle caps and per-area boosts are untouched
+   (`trafficModel.ts` not modified). Demo accounting confirms identical
+   stats (vehicles 1,043 shown at hour 12, people 281, same per-kind
+   mix). Fixture counts equal the pre-round baseline exactly (pinned by
+   test). **No ambulances or emergency vehicles** — `VEHICLE_KINDS` is
+   pinned to the six verified kinds; no double-deckers/trams/other
+   unverified types. No exaggerated traffic or artificial crowds
+   (user spec, MAH-013).
+9. **Palettes.** Traffic `PALETTE`/`CLOTHES`/`BAZAAR_CLOTHES` widened by
+   appends only (same r() draw counts; only colour mapping shifts — no
+   test pinned colours, all 482 prior tests pass unmodified).
+10. **Tests.** `npm test`: **500/500 pass** (482 pre-existing + 18 new in
+    `tests/detailRound4.test.ts` — per-kind geometry budgets, blank-plate
+    colour, tempu passenger tint/skin, walker arms/tint channels,
+    applyTint shader branch, fixture counts = baseline, backpack share,
+    construction determinism, spawn caps, no-emergency-kinds, scooter
+    geometry + hash helpers + fixture split with positions preserved,
+    GLTF helper ranges/distribution, classifyParts skin/hair bands).
+    `npm run typecheck` clean; `npm run build` clean.
+11. **Bench (demo, budget ≤40 calls / ≤300k tris).** Before (post-Round-3
+    dist): 35 calls / 208,387 tris. After (fresh build): **37 calls /
+    231,487 tris, two identical runs** (+2 calls: the two backpack walker
+    meshes; +23,100 rendered tris from arms/legs/passengers/plates).
+    Unculled geometry accounting (same pipeline as the session baseline):
+    723,997 → 794,973 tris (+70,976), meshes 114 → 117 (traffic vehicles
+    132,470 → 188,690; pedestrians 13,320 → 23,320; parked cars
+    unchanged 22,350). buildMs ~3.8–4.2k / mainThreadMaxMs ~113 remain
+    over timing budgets — pre-existing SwiftShader/VM artefacts,
+    unchanged in character.
+12. **GLSL.** 0 shader compile/link errors in all 4 modes (color / mono /
+    real / pixel), verified by loading the demo city in each mode and
+    collecting console errors. The single recurring message in every
+    mode is the pre-existing `PCFSoftShadowMap` deprecation warning
+    (three r186) — not a shader error, unrelated to this round.
+
+**Honest limits.** Realistic faces remain beyond the engine (recorded —
+no facial features claimed or faked). Anne (atlas model) takes no
+skin/hair tints. Cyclist legs are a frozen mid-pedal pose (instanced
+geometry cannot articulate). Helmet colours stay single (white) to hold
+the draw-call budget. Sitting poses not added (only 2 of 9 models carry
+a Sitting clip; seat positions are not exposed to the people system).
+GLTF bags/hats not added (no bone-attachment facade). Child proportions
+not depicted (adult cast scaled ±5% only; MAH-012 no-child-depictions
+rule stands). Parked cars keep the 30-tri geometry (no plates). All
+variation is hash/seed-derived parametric dressing on verified character
+— no per-person identities, no readable invented text, no new vehicle
+types, densities unchanged. Earlier areas' derivations and asserted
+counts unchanged (all 482 prior tests pass unmodified).
+
+**Remaining (Round 5, verified + pushed as its own commit):** Round 5
 furniture/materials/lighting (power-pole trim 106→~40 tris, wire sag +
 service drops, double-arm lamps, house meter boxes, real-mode triangle
 investigation). MAH-015 waits until the user names it.
