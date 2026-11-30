@@ -9,7 +9,7 @@ import { buildLandmarkDetails } from './landmarkDetails';
 import { minAreaRect } from './roofs';
 import type { RoadPath } from './roads';
 import type { SpatialGrid } from './spatial';
-import { patchCrownSway, patchGroundTone, patchWaterGlint } from './visualPatches';
+import { patchBarkTone, patchCrownSway, patchFoliageTone, patchGroundTone, patchWaterGlint } from './visualPatches';
 import { bazaarCentre, BAZAAR_RADIUS } from './bazaar';
 import { busParkCentre, BUS_PARK_RADIUS } from './busPark';
 import { busStationZone } from './busStation';
@@ -867,6 +867,9 @@ export function buildLandscape(
     if (tuftMats.length) {
       const tuftMat = new THREE.MeshLambertMaterial({ flatShading: true });
       patchCrownSway(tuftMat, -0.1, 0.5, 0.02);
+      // Vegetation Round 1: tufts get the foliage tone (full base-to-
+      // tip gradient — they have no baked vertex shading).
+      patchFoliageTone(tuftMat, -0.55, 1.1, 1, 1);
       const tufts = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.55, 0), tuftMat, tuftMats.length);
       tuftMats.forEach((mm, i) => tufts.setMatrixAt(i, mm));
       tuftColors.forEach((c, i) => tufts.setColorAt(i, c));
@@ -1054,7 +1057,10 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
   // Open-ended trunk: caps sit underground / inside the crown, so they are pure cost.
   // 4 radial segments are plenty at trunk thickness and save 2 tris per tree.
   const trunk = new THREE.CylinderGeometry(0.18, 0.25, 2.8, 4, 1, true).translate(0, 1.4, 0);
-  const trunks = new THREE.InstancedMesh(trunk, new THREE.MeshLambertMaterial({ color: '#7a5a3c' }), spots.length);
+  const trunkMat = new THREE.MeshLambertMaterial({ color: '#7a5a3c' });
+  // Vegetation Round 1: bark fissures + per-trunk tint (shader only).
+  patchBarkTone(trunkMat);
+  const trunks = new THREE.InstancedMesh(trunk, trunkMat, spots.length);
   // Bark tone variation for bazaar-band trees (instance-colour multipliers
   // around 1.0; white elsewhere so nothing outside the band changes).
   // Separate rng so the shared draw sequence is untouched.
@@ -1081,6 +1087,10 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
   const crownMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
   // Gentle wind sway so the canopy feels alive (realistic view re-applies it to its own crown material).
   patchCrownSway(crownMat);
+  // Vegetation Round 1: leaf-cluster breakup + per-tree hue drift +
+  // sun-top warmth (shader only; crowns keep their baked vertex
+  // gradient, so the shader gradient dose is gentle).
+  patchFoliageTone(crownMat, 2.2, 3.5, 1, 0.35);
   const crowns = new THREE.InstancedMesh(crown, crownMat, Math.max(1, spots.length));
   // One shared transform per tree so trunk and crown stay aligned; mango crowns only
   // widen/squash horizontally, keeping the same height scale as their trunk. A slight

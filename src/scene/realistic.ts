@@ -319,14 +319,29 @@ const SURFACES = {
     float greenness = diffuseColor.g - max(diffuseColor.r, diffuseColor.b);
     // Park lawns (exact park area colour) get mow stripes, as in the stylised view.
     float parkMask = 1.0 - smoothstep(0.04, 0.09, distance(diffuseColor.rgb, ${lin3('#82bf5f')}));
+    // Vegetation Round 1: scrub/forest floor (exact forest area
+    // colour) separates from lawn and field — deeper shade, coarser
+    // mottle, leaf-litter speckle. Field season tints stay clear of
+    // this mask (pinned by test), as in the stylised ground shader.
+    float scrubMask = 1.0 - smoothstep(0.015, 0.05, distance(diffuseColor.rgb, ${lin3('#639f4b')}));
     if (greenness > 0.05) {
       // Lawn: two scales of colour variation, dry patches, blade grain.
       float n = rFbm(p * 0.12);
       vec3 lush = vec3(0.13, 0.25, 0.05), dry = vec3(0.32, 0.33, 0.13);
       vec3 grass = mix(lush, dry, smoothstep(0.45, 0.8, rFbm(p * 0.035 + 7.0)) * 0.7);
       grass *= 0.75 + 0.5 * n;
+      // Fields (non-park, non-scrub green): a touch drier in patches
+      // than kept lawn (parametric season character, not crop state).
+      float fieldM = (1.0 - parkMask) * (1.0 - scrubMask);
+      grass = mix(grass, grass * vec3(1.10, 1.0, 0.78), fieldM * smoothstep(0.5, 0.85, rFbm(p * 0.05 + 43.0)) * 0.5);
+      // Scrub/forest floor: deep shade green, coarse mottle.
+      vec3 scrub = vec3(0.07, 0.15, 0.04) * (0.7 + 0.6 * rFbm(p * 0.22 + 31.0));
+      grass = mix(grass, scrub, scrubMask * 0.85);
       float blade = mix(0.5, rNoise(p * 16.0), rAA(p.x * 16.0));
+      grass *= 1.0 + (rNoise(p * 42.0) - 0.5) * 0.12 * rAA(p.x * 42.0);
       diffuseColor.rgb = mix(diffuseColor.rgb * 0.45, grass, 0.75) * (0.85 + 0.3 * blade);
+      float litter = step(0.86, rHash(floor(p * 6.0) + 37.0));
+      diffuseColor.rgb *= 1.0 - litter * 0.14 * scrubMask * rAA(p.x * 6.0);
       diffuseColor.rgb *= mix(1.0, 0.93 + 0.12 * (0.5 + 0.5 * sin(p.x * 2.62)), parkMask);
       rRough = 0.97;
       rH = blade * 0.04;
@@ -358,16 +373,31 @@ const SURFACES = {
   `,
   foliage: /* glsl */ `
     vec2 p = vWPos.xz * 2.6 + vWPos.y * 1.9;
-    float leaf = rNoise(p) * 0.6 + rNoise(p * 2.7) * 0.4;
-    diffuseColor.rgb *= 0.7 + 0.55 * leaf;
+    // Vegetation Round 1: three leaf-cluster octaves + a fine sparkle
+    // octave (screen-faded), per-tree hue drift from the instance
+    // hash, and sun-warmed up-facing leaves over cool shaded
+    // undersides (fake translucency feel). Parametric variation,
+    // never a per-tree species claim.
+    float leaf = rNoise(p) * 0.45 + rNoise(p * 2.7) * 0.35 + rNoise(p * 6.1) * 0.2;
+    float sparkle = rNoise(p * 13.0);
+    diffuseColor.rgb *= 0.66 + 0.6 * leaf;
+    diffuseColor.rgb *= 1.0 + (sparkle - 0.5) * 0.18 * rAA(p.x * 13.0);
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.12, 1.03, 0.74), smoothstep(0.62, 0.95, vFolHash) * 0.4);
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.84, 0.95, 0.80), (1.0 - smoothstep(0.05, 0.38, vFolHash)) * 0.4);
+    float upW = smoothstep(-0.7, 0.9, vWNormal.y);
+    diffuseColor.rgb *= mix(vec3(0.88, 0.94, 1.0), vec3(1.08, 1.04, 0.90), upW);
     rRough = 0.85;
-    rH = leaf * 0.35;
+    rH = leaf * 0.35 + sparkle * 0.12;
   `,
   bark: /* glsl */ `
-    float n = rNoise(vec2((vWPos.x + vWPos.z) * 9.0, vWPos.y * 6.0));
-    diffuseColor.rgb *= 0.7 + 0.4 * n;
+    // Vegetation Round 1: elongated vertical fissures + fine grain,
+    // ground grime near the soil line.
+    float fiss = rNoise(vec2((vWPos.x + vWPos.z) * 9.0, vWPos.y * 1.1));
+    float grain = rNoise(vec2((vWPos.x - vWPos.z) * 14.0, vWPos.y * 7.0));
+    diffuseColor.rgb *= 0.62 + 0.45 * fiss + 0.18 * grain;
+    diffuseColor.rgb *= mix(0.72, 1.0, smoothstep(0.0, 0.7, vWPos.y));
     rRough = 0.95;
-    rH = n * 0.05;
+    rH = fiss * 0.08;
   `,
   paint: /* glsl */ `
     rRough = 0.28; rMetal = 0.45;
@@ -400,6 +430,9 @@ function surfaceMaterial(orig: THREE.Material, surface: Surface, o: SurfaceOptio
     envMapIntensity: o.envMapIntensity ?? 1,
   });
   Object.assign(mat.userData, orig.userData);
+  // The copied boolean would make patchCrownSway no-op on this fresh
+  // material (the numeric sway params ride along for re-application).
+  delete mat.userData.crownSwayPatched;
   // Bazaar-core band (centre rides in the source material's userData from
   // the stylised patches): asphalt gets cracks/potholes, soil gets the
   // micro-detail treatment, inside the band only.
@@ -445,8 +478,24 @@ function surfaceMaterial(orig: THREE.Material, surface: Surface, o: SurfaceOptio
         shader.uniforms.uDaMax = { value: new THREE.Vector2(orig.userData.daMaxX as number, orig.userData.daMaxZ as number) };
       }
       injectVertex(shader);
+      // Vegetation Round 1: foliage gets a per-instance hash varying
+      // (instance-origin hash, deterministic) for per-tree hue drift.
+      if (surface === 'foliage') {
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', '#include <common>\nvarying float vFolHash;')
+          .replace('#include <project_vertex>', `#include <project_vertex>
+      {
+        float folHash = 0.5;
+        #ifdef USE_INSTANCING
+          vec2 folHp = fract(instanceMatrix[3].xz * vec2(0.1234, 0.0456) + 0.731);
+          folHp += dot(folHp, folHp + 45.32);
+          folHash = fract(folHp.x * folHp.y);
+        #endif
+        vFolHash = folHash;
+      }`);
+      }
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>\n${NOISE}${bz || ml || bs || mu || da ? '\nvarying vec2 vLocal;' : ''}${bz || ml ? '\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${ml ? '\nuniform vec2 uLanesMin;\nuniform vec2 uLanesMax;' : ''}${bs ? '\nuniform vec2 uBsMin;\nuniform vec2 uBsMax;' : ''}${mu ? '\nuniform vec2 uMuMin;\nuniform vec2 uMuMax;\nuniform vec3 uMuCity;\nuniform vec3 uMuMulti;' : ''}${da ? '\nuniform vec2 uDaMin;\nuniform vec2 uDaMax;' : ''}`)
+        .replace('#include <common>', `#include <common>\n${NOISE}${surface === 'foliage' ? '\nvarying float vFolHash;' : ''}${bz || ml || bs || mu || da ? '\nvarying vec2 vLocal;' : ''}${bz || ml ? '\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${ml ? '\nuniform vec2 uLanesMin;\nuniform vec2 uLanesMax;' : ''}${bs ? '\nuniform vec2 uBsMin;\nuniform vec2 uBsMax;' : ''}${mu ? '\nuniform vec2 uMuMin;\nuniform vec2 uMuMax;\nuniform vec3 uMuCity;\nuniform vec3 uMuMulti;' : ''}${da ? '\nuniform vec2 uDaMin;\nuniform vec2 uDaMax;' : ''}`)
         .replace('#include <color_fragment>', `#include <color_fragment>\nrRough = roughness; rMetal = metalness; rH = 0.0;\n{${code}}`)
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = rRough;')
         .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = rMetal;')
@@ -1018,6 +1067,20 @@ export class Realism {
           return surfaceMaterial(m, 'paint');
         case 'lamps':
           return surfaceMaterial(m, 'plain', { roughness: 0.4, metalness: 0.7 });
+        case 'detail-bushes':
+        case 'detail-plot-shrubs':
+        case 'detail-lane-tufts': {
+          // Vegetation Round 1: shrubs/tufts are foliage, not concrete
+          // (they fell into the detail-* default before); keep their
+          // stylised-view wind sway (params ride in the source userData).
+          const fol = surfaceMaterial(m, 'foliage', { envMapIntensity: 0.6 });
+          patchCrownSway(fol, (m.userData.crownSwayBase as number) ?? 2.2, (m.userData.crownSwaySpan as number) ?? 3.5, (m.userData.crownSwayAmp as number) ?? 0.07);
+          return fol;
+        }
+        case 'detail-grass-patches':
+          return surfaceMaterial(m, 'greens');
+        case 'detail-plot-soil':
+          return surfaceMaterial(m, 'soil');
         case 'detail-tanks':
           return surfaceMaterial(m, 'plain', { roughness: 0.18, metalness: 0.9 });
         case 'detail-railings':

@@ -39,6 +39,7 @@ export function lin3(hex: string): string {
 // branches below key on the exact vertex colour, so they only fire on those areas).
 const PARK_GREEN = lin3('#82bf5f'); // AREA_COLORS.park
 const PLAZA_CREAM = lin3('#e2d8c2'); // AREA_COLORS.plaza
+const FOREST_GREEN = lin3('#639f4b'); // AREA_COLORS.forest
 
 /**
  * World-space tonal variation for flat ground layers (greens, earth slab): two
@@ -266,6 +267,28 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
             diffuseColor.rgb *= mix(1.0, mix(0.74, paverTone, joint), plazaMask);
             float polish = smoothstep(0.55, 0.85, vpFbm(gp * 0.06 + 23.0));
             diffuseColor.rgb *= 1.0 - 0.07 * polish * plazaMask;
+          }
+          // Vegetation Round 1 close-range grass detail on greenish
+          // ground: cluster mottling + blade-scale speckle (faded with
+          // distance so it never shimmers), worn straw patches where
+          // foot traffic thins the grass, and scrub/forest floor
+          // (exact forest area colour) reading darker and denser than
+          // lawn with leaf-litter speckle. Tonal only, no new uniforms
+          // (serialize-safe); park/plaza branches above unchanged.
+          // Field season tints stay clear of the scrub mask (pinned by
+          // test), so fields never enter the forest-floor branch.
+          float vegFade = clamp(1.0 - length(vViewPosition) / 220.0, 0.0, 1.0);
+          float vegClump = vpNoise(gp * 1.4 + 71.0);
+          float vegBlade = vpNoise(gp * 9.0);
+          diffuseColor.rgb *= 1.0 + (vegClump - 0.5) * 0.16 * greenish;
+          diffuseColor.rgb *= 1.0 + (vegBlade - 0.5) * 0.14 * greenish * vegFade;
+          float vegWorn = smoothstep(0.60, 0.88, vpFbm(gp * 0.11 + 97.0));
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.18, 1.06, 0.66), vegWorn * greenish * 0.38);
+          float scrubMask = 1.0 - smoothstep(0.015, 0.05, distance(baseCol, ${FOREST_GREEN}));
+          if (scrubMask > 0.001) {
+            diffuseColor.rgb *= mix(1.0, 0.82 + 0.3 * vpFbm(gp * 0.3 + 13.0), scrubMask);
+            float vegLitter = step(0.86, vpHash(floor(gp * 6.0) + 37.0));
+            diffuseColor.rgb *= 1.0 - vegLitter * 0.12 * scrubMask * vegFade;
           }
           ${bazaarCentre ? `
           // Bazaar core ground micro-detail: damp soil patches, dry dust
@@ -631,5 +654,135 @@ export function patchParkStone(mat: THREE.Material) {
       );
   };
   mat.customProgramCacheKey = () => `${prevKey}|parkStone`;
+  mat.needsUpdate = true;
+}
+
+const FOL_NOISE = /* glsl */ `
+float folHash2(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float folNoise(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(folHash2(i), folHash2(i + vec2(1, 0)), u.x), mix(folHash2(i + vec2(0, 1)), folHash2(i + vec2(1, 1)), u.x), u.y); }
+`;
+
+/**
+ * Vegetation Round 1 foliage tone for instanced greenery (tree crowns,
+ * bushes/shrubs, grass tufts) in the stylised view: per-instance hue
+ * drift from a hash of the instance origin (deterministic, no rng
+ * draws — some crowns lean dry yellow-green, some deep shade green),
+ * leaf-cluster noise breakup at two world scales so canopies never
+ * read as smooth blobs, sun-warmed up-facing facets with cool shaded
+ * undersides, and a base-to-top light gradient (`base`/`span` map
+ * local height, `grad` scales it — crowns already carry a baked
+ * vertex gradient so they take a gentle dose; bushes/tufts have no
+ * vertex colours and take the full gradient). `strength` scales the
+ * hue drift and noise breakup. Tonal only, zero triangles, zero new
+ * draw calls; variation is parametric character, never a per-tree
+ * species claim. Chains after patchCrownSway (sway untouched).
+ */
+export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, strength = 1, grad = 0.35) {
+  if (mat.userData.foliageTonePatched) return;
+  mat.userData.foliageTonePatched = true;
+  mat.userData.foliageTone = 1;
+  mat.userData.foliageBase = base;
+  mat.userData.foliageSpan = span;
+  mat.userData.foliageStrength = strength;
+  mat.userData.foliageGrad = grad;
+  const prev = mat.onBeforeCompile.bind(mat);
+  const prevKey = mat.customProgramCacheKey();
+  const f = (n: number) => n.toFixed(3);
+  mat.onBeforeCompile = (shader, renderer) => {
+    prev(shader, renderer);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vFolWorld;\nvarying vec3 vFolLocal;\nvarying vec2 vFolInst;\nvarying float vFolUp;')
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+        {
+          vec4 folWP = vec4(transformed, 1.0);
+          vFolInst = vec2(0.0);
+          #ifdef USE_INSTANCING
+            folWP = instanceMatrix * folWP;
+            vFolInst = instanceMatrix[3].xz;
+          #endif
+          vFolWorld = (modelMatrix * folWP).xyz;
+          vFolLocal = position;
+          vFolUp = objectNormal.y;
+        }`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vFolWorld;\nvarying vec3 vFolLocal;\nvarying vec2 vFolInst;\nvarying float vFolUp;\n${FOL_NOISE}`)
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        {
+          float folH = folHash2(vFolInst * 0.173 + 7.31);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.13, 1.04, 0.72), smoothstep(0.62, 0.95, folH) * 0.42 * ${f(strength)});
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.80, 0.93, 0.77), (1.0 - smoothstep(0.05, 0.38, folH)) * 0.42 * ${f(strength)});
+          float folFade = clamp(1.0 - length(vViewPosition) / 350.0, 0.0, 1.0);
+          float folClump = folNoise(vFolWorld.xz * 1.35 + vFolWorld.y * 0.9 + folH * 23.0);
+          float folLeaf = folNoise(vFolWorld.xz * 4.2 + vFolWorld.y * 2.6 + folH * 41.0);
+          diffuseColor.rgb *= 1.0 + (folClump - 0.5) * 0.36 * ${f(strength)};
+          diffuseColor.rgb *= 1.0 + (folLeaf - 0.5) * 0.24 * folFade * ${f(strength)};
+          float folUpW = smoothstep(-0.7, 0.9, vFolUp);
+          diffuseColor.rgb *= mix(vec3(0.87, 0.93, 1.02), vec3(1.09, 1.05, 0.90), folUpW);
+          float folHgt = clamp((vFolLocal.y - ${f(base)}) / ${f(span)}, 0.0, 1.0);
+          diffuseColor.rgb *= mix(1.0 - 0.24 * ${f(grad)}, 1.0 + 0.13 * ${f(grad)}, folHgt);
+        }`,
+      );
+  };
+  mat.customProgramCacheKey = () => `${prevKey}|foliage${base}/${span}/${strength}/${grad}`;
+  mat.needsUpdate = true;
+}
+
+const BARK_NOISE = /* glsl */ `
+float barkHash2(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float barkNoise(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(barkHash2(i), barkHash2(i + vec2(1, 0)), u.x), mix(barkHash2(i + vec2(0, 1)), barkHash2(i + vec2(1, 1)), u.x), u.y); }
+`;
+
+/**
+ * Vegetation Round 1 bark tone for tree trunks in the stylised view
+ * (real mode has its own bark surface): per-trunk tint from an
+ * instance-origin hash (every trunk varies, not only the special
+ * bands' instance colours), vertical fissure streaks + fine grain in
+ * object space, and ground grime near the soil line. Tonal only.
+ */
+export function patchBarkTone(mat: THREE.Material) {
+  if (mat.userData.barkTonePatched) return;
+  mat.userData.barkTonePatched = true;
+  mat.userData.barkTone = 1;
+  const prev = mat.onBeforeCompile.bind(mat);
+  const prevKey = mat.customProgramCacheKey();
+  mat.onBeforeCompile = (shader, renderer) => {
+    prev(shader, renderer);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vBarkLocal;\nvarying vec2 vBarkInst;')
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+        {
+          vBarkInst = vec2(0.0);
+          #ifdef USE_INSTANCING
+            vBarkInst = instanceMatrix[3].xz;
+          #endif
+          vBarkLocal = position;
+        }`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vBarkLocal;\nvarying vec2 vBarkInst;\n${BARK_NOISE}`)
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        {
+          float barkH = barkHash2(vBarkInst * 0.291 + 3.17);
+          diffuseColor.rgb *= 0.86 + 0.26 * barkH;
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.06, 0.98, 0.88), barkH * 0.35);
+          float barkFiss = barkNoise(vec2(dot(vBarkLocal.xz, vec2(0.8, 0.6)) * 9.0, vBarkLocal.y * 0.55) + barkH * 17.0);
+          float barkGrain = barkNoise(vec2(dot(vBarkLocal.xz, vec2(-0.6, 0.8)) * 16.0, vBarkLocal.y * 2.2) + barkH * 29.0);
+          diffuseColor.rgb *= 0.78 + 0.34 * barkFiss + 0.14 * barkGrain;
+          diffuseColor.rgb *= mix(0.74, 1.0, smoothstep(0.0, 0.65, vBarkLocal.y));
+        }`,
+      );
+  };
+  mat.customProgramCacheKey = () => `${prevKey}|barkTone`;
   mat.needsUpdate = true;
 }

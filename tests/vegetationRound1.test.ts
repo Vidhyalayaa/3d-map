@@ -1,0 +1,202 @@
+import * as THREE from 'three';
+import { describe, expect, it } from 'vitest';
+import { generateDemoCity } from '../src/data/demo';
+import { buildCity } from '../src/scene/buildCity';
+import { crownGeometry, fieldTint } from '../src/scene/landscape';
+import { Realism, crownGeometry as realCrownGeometry } from '../src/scene/realistic';
+import { deserializeObjects, serializeObject } from '../src/scene/serialize';
+import { patchFoliageTone, patchGroundTone } from '../src/scene/visualPatches';
+
+const bbox = { south: 10.75, west: 106.65, north: 10.756, east: 106.656 };
+
+const fakeShader = () => ({
+  vertexShader: '#include <common>\n#include <begin_vertex>\n#include <project_vertex>',
+  fragmentShader: '#include <common>\n#include <color_fragment>\n#include <roughnessmap_fragment>\n#include <metalnessmap_fragment>\n#include <normal_fragment_maps>\nvoid main() {}\n#include <dithering_fragment>',
+  uniforms: {} as Record<string, unknown>,
+});
+
+const compile = (mat: THREE.Material) => {
+  const s = fakeShader();
+  mat.onBeforeCompile(s as never, undefined as never);
+  return s;
+};
+
+const instByName = (root: THREE.Object3D, name: string) => root.getObjectByName(name) as THREE.InstancedMesh | undefined;
+
+const tris = (g: THREE.BufferGeometry) => (g.index ? g.index.count : g.getAttribute('position').count) / 3;
+
+const unculledTris = (root: THREE.Object3D) => {
+  let t = 0;
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    const inst = (o as THREE.InstancedMesh).isInstancedMesh ? (o as THREE.InstancedMesh).count : 1;
+    t += tris(m.geometry) * inst;
+  });
+  return t;
+};
+
+// Baseline measured on this fixture before Vegetation Round 1
+// (44c7424): the round changes LOOK only — counts must not move.
+const BASELINE_COUNTS: Record<string, number> = {
+  crowns: 1682,
+  trunks: 1682,
+  'detail-bushes': 580,
+  'detail-plot-shrubs': 278,
+  'detail-lane-tufts': 455,
+  'detail-grass-patches': 56,
+  'detail-plot-pots': 64,
+  'detail-hand-pumps': 19,
+};
+
+describe('VEGETATION ROUND 1 — counts and geometry unchanged (look only)', () => {
+  it('vegetation instance counts match the pre-round baseline', () => {
+    const { group } = buildCity(generateDemoCity(bbox));
+    for (const [name, count] of Object.entries(BASELINE_COUNTS)) {
+      expect(instByName(group, name)?.count, name).toBe(count);
+    }
+  });
+
+  it('is deterministic: two builds give identical matrices and instance colours', () => {
+    const a = buildCity(generateDemoCity(bbox)).group;
+    const b = buildCity(generateDemoCity(bbox)).group;
+    for (const name of ['crowns', 'trunks', 'detail-bushes', 'detail-plot-shrubs', 'detail-lane-tufts']) {
+      const ia = instByName(a, name)!;
+      const ib = instByName(b, name)!;
+      expect(Array.from(ia.instanceMatrix.array), name).toEqual(Array.from(ib.instanceMatrix.array));
+      expect(Array.from(ia.instanceColor!.array), name).toEqual(Array.from(ib.instanceColor!.array));
+    }
+  });
+
+  it('crown triangle budgets unchanged (36 colour / 180 real) and totals pinned', () => {
+    expect(tris(crownGeometry())).toBe(36);
+    expect(tris(realCrownGeometry())).toBe(180);
+    const { group } = buildCity(generateDemoCity(bbox));
+    expect(unculledTris(group)).toBe(411811);
+    const realism = new Realism({} as THREE.WebGLRenderer);
+    realism.apply(group);
+    expect(unculledTris(group)).toBe(654019);
+    realism.restore();
+    expect(unculledTris(group)).toBe(411811);
+  });
+});
+
+describe('VEGETATION ROUND 1 — stylised foliage/bark patches', () => {
+  it('crowns carry foliage tone chained after sway; trunks carry bark tone', () => {
+    const { group } = buildCity(generateDemoCity(bbox));
+    const crownMat = (group.getObjectByName('crowns') as THREE.Mesh).material as THREE.Material;
+    expect(crownMat.userData.foliageTone).toBe(1);
+    expect(crownMat.userData.foliageBase).toBe(2.2);
+    expect(crownMat.userData.foliageGrad).toBe(0.35);
+    const cs = compile(crownMat);
+    expect(cs.vertexShader).toContain('swayW'); // Animation R1 sway preserved
+    expect(cs.vertexShader).toContain('vFolWorld');
+    expect(cs.fragmentShader).toContain('folClump');
+    expect(cs.vertexShader).toContain('instanceMatrix[3].xz'); // per-instance hash input
+
+    const trunkMat = (group.getObjectByName('trunks') as THREE.Mesh).material as THREE.Material;
+    expect(trunkMat.userData.barkTone).toBe(1);
+    const ts = compile(trunkMat);
+    expect(ts.fragmentShader).toContain('barkFiss');
+    expect(ts.fragmentShader).toContain('vBarkLocal');
+  });
+
+  it('bushes, plot shrubs and tufts carry foliage tone with full gradient', () => {
+    const { group } = buildCity(generateDemoCity(bbox));
+    for (const name of ['detail-bushes', 'detail-plot-shrubs', 'detail-lane-tufts']) {
+      const mat = (group.getObjectByName(name) as THREE.Mesh).material as THREE.Material;
+      expect(mat.userData.foliageTone, name).toBe(1);
+      expect(mat.userData.foliageGrad, name).toBe(1);
+      const s = compile(mat);
+      expect(s.fragmentShader, name).toContain('folClump');
+      expect(s.vertexShader, name).toContain('swayW');
+    }
+  });
+
+  it('patchFoliageTone is idempotent and ground append adds no uniforms', () => {
+    const mat = new THREE.MeshLambertMaterial({ flatShading: true });
+    patchFoliageTone(mat, -0.55, 1.1, 1, 1);
+    const key1 = mat.customProgramCacheKey();
+    patchFoliageTone(mat, -0.55, 1.1, 1, 1);
+    expect(mat.customProgramCacheKey()).toBe(key1);
+
+    const ground = new THREE.MeshLambertMaterial({ vertexColors: true });
+    patchGroundTone(ground);
+    const s = compile(ground);
+    expect(s.fragmentShader).toContain('vegBlade');
+    expect(s.fragmentShader).toContain('vegWorn');
+    expect(s.fragmentShader).toContain('scrubMask');
+    expect(s.fragmentShader).toContain('dampM'); // Round 3 moisture still there
+    expect(Object.keys(s.uniforms)).toHaveLength(0);
+  });
+
+  it('serialize round-trip re-applies foliage and bark patches', () => {
+    const built = buildCity(generateDemoCity(bbox));
+    const { objects } = serializeObject(built.group);
+    const g = deserializeObjects(structuredClone(objects));
+    const crowns = g.getObjectByName('crowns') as THREE.InstancedMesh;
+    expect(crowns.count).toBe(BASELINE_COUNTS.crowns);
+    expect(compile(crowns.material as THREE.Material).fragmentShader).toContain('folClump');
+    const trunks = g.getObjectByName('trunks') as THREE.Mesh;
+    expect(compile(trunks.material as THREE.Material).fragmentShader).toContain('barkFiss');
+    const bushes = g.getObjectByName('detail-bushes') as THREE.Mesh;
+    expect(compile(bushes.material as THREE.Material).fragmentShader).toContain('folClump');
+    const tufts = g.getObjectByName('detail-lane-tufts') as THREE.Mesh;
+    expect(compile(tufts.material as THREE.Material).fragmentShader).toContain('folClump');
+  });
+});
+
+describe('VEGETATION ROUND 1 — scrub mask clearance', () => {
+  const forest = new THREE.Color('#639f4b');
+  const dist = (a: THREE.Color, b: THREE.Color) => Math.hypot(a.r - b.r, a.g - b.g, a.b - b.b);
+
+  it('field season tints stay clear of the scrub (forest) mask', () => {
+    for (let i = 0; i < 500; i++) {
+      expect(dist(fieldTint(`way/${i}`), forest)).toBeGreaterThan(0.05);
+    }
+  });
+
+  it('other ground colours stay clear of the scrub mask', () => {
+    for (const hex of ['#82bf5f', '#96c96e', '#e2d8c2', '#a2ba6c', '#ded0ac', '#c9b088', '#a8895e', '#d9c9a3', '#8a7a5c', '#c8a878', '#54a0d2', '#b9b4aa']) {
+      expect(dist(new THREE.Color(hex), forest), hex).toBeGreaterThan(0.05);
+    }
+    expect(dist(forest, forest)).toBe(0); // forest areas themselves match exactly
+  });
+});
+
+describe('VEGETATION ROUND 1 — realistic view surfaces', () => {
+  it('crowns get foliage with sway restored and per-tree hash', () => {
+    const { group } = buildCity(generateDemoCity(bbox));
+    const realism = new Realism({} as THREE.WebGLRenderer);
+    realism.apply(group);
+    const crowns = group.getObjectByName('crowns') as THREE.Mesh;
+    const s = compile(crowns.material as THREE.Material);
+    expect(s.vertexShader).toContain('swayW'); // sway re-application works again
+    expect(s.vertexShader).toContain('vFolHash');
+    expect(s.fragmentShader).toContain('sparkle');
+    expect(s.fragmentShader).toContain('vFolHash');
+    realism.restore();
+  });
+
+  it('bushes/shrubs/tufts are foliage (not concrete) with sway; patches/soil mapped', () => {
+    const { group } = buildCity(generateDemoCity(bbox));
+    const realism = new Realism({} as THREE.WebGLRenderer);
+    realism.apply(group);
+    for (const name of ['detail-bushes', 'detail-plot-shrubs', 'detail-lane-tufts']) {
+      const s = compile((group.getObjectByName(name) as THREE.Mesh).material as THREE.Material);
+      expect(s.fragmentShader, name).toContain('sparkle'); // foliage surface
+      expect(s.fragmentShader, name).not.toContain('abs(vWNormal.y) < 0.5'); // not concrete rain streaks
+      expect(s.vertexShader, name).toContain('swayW');
+    }
+    const patches = compile((group.getObjectByName('detail-grass-patches') as THREE.Mesh).material as THREE.Material);
+    expect(patches.fragmentShader).toContain('scrubMask'); // greens surface
+    const soil = compile((group.getObjectByName('detail-plot-soil') as THREE.Mesh).material as THREE.Material);
+    expect(soil.fragmentShader).toContain('0.36, 0.33, 0.27'); // soil surface
+    const trunks = compile((group.getObjectByName('trunks') as THREE.Mesh).material as THREE.Material);
+    expect(trunks.fragmentShader).toContain('fiss'); // upgraded bark surface
+    const greens = compile((group.getObjectByName('greens') as THREE.Mesh).material as THREE.Material);
+    expect(greens.fragmentShader).toContain('scrubMask');
+    expect(greens.fragmentShader).toContain('fieldM');
+    realism.restore();
+  });
+});

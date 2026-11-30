@@ -14,7 +14,7 @@ import { inDistrictAdmin, type DistrictAdminZone } from './districtAdmin';
 import { TEMPLE_RADIUS, inTemple } from './temple';
 import type { XZ } from './geometry';
 import type { SpatialGrid } from './spatial';
-import { patchCrownSway, patchParkStone } from './visualPatches';
+import { patchCrownSway, patchFoliageTone, patchParkStone } from './visualPatches';
 
 /** Varied shrub greens, close to the tree crown palette but a touch deeper. */
 const BUSH_COLORS = ['#3f8a35', '#4f9d3a', '#5cae45', '#35702e', '#69b84d', '#2f6b2f'] as const;
@@ -857,6 +857,11 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
   const bushMat = new THREE.MeshLambertMaterial({ flatShading: true });
   // Same wind sway as the tree crowns, scaled down to shrub size.
   patchCrownSway(bushMat, -0.3, 1.1, 0.03);
+  // Vegetation Round 1: shrubs/hedges get the foliage tone (leaf-
+  // cluster breakup, per-shrub hue drift, dark base → lit top) so
+  // they stop reading as plain green diamonds. Shared by
+  // detail-bushes and detail-plot-shrubs (same material).
+  patchFoliageTone(bushMat, -0.55, 1.1, 1, 1);
   add('detail-bushes', bush, bushMat, bushes, bushColors);
   const wallBox = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
   add('detail-walls', wallBox, new THREE.MeshLambertMaterial(), walls, wallColors);
