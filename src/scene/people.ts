@@ -10,6 +10,7 @@ import { busStationLayout, busStationZone, inBusStation } from './busStation';
 import { cityHallLayout, executiveLayout, inMunicipal, municipalAnchors, municipalYaw, municipalZone, multipurposeLayout } from './municipal';
 import { cdoQuarterLayout, districtAdminAnchors, districtAdminLayout, districtAdminYaw, districtAdminZone, inDistrictAdmin, trafficOfficeLayout } from './districtAdmin';
 import { inStatuePark, mahendraParkAnchors, mahendraParksZone, statueParkLayout, triangularParkLayout } from './mahendraParks';
+import { inMadannChowk, madannChowkAnchors, madannChowkLayout, madannChowkZone } from './madannChowk';
 
 /**
  * Ambient people: locals who live in the scene — walking
@@ -106,6 +107,14 @@ const DISTRICT_ADMIN_IDLE_CAST: CastSpec[] = [
 const MAH_PARKS_IDLE_CAST: CastSpec[] = [
   { model: 'casual', height: 1.74 }, { model: 'woman-casual', height: 1.66 }, { model: 'worker', height: 1.78 },
   { model: 'woman-casual', height: 1.64 }, { model: 'casual', height: 1.72 }, { model: 'businessman', height: 1.76 },
+];
+// MAH-007: people at Madann Chowk — by the island, the Khula
+// Manch field corner and the SE shopfront corner. Appended
+// after the parks cast so the rnd() stream for every existing
+// person is unchanged. Fictional background characters — no
+// real person's identity is modelled.
+const CHOWK_IDLE_CAST: CastSpec[] = [
+  { model: 'casual', height: 1.73 }, { model: 'woman-casual', height: 1.65 }, { model: 'worker', height: 1.77 },
 ];
 
 interface Collider { ring: XZ[]; height: number; minX: number; maxX: number; minZ: number; maxZ: number }
@@ -285,13 +294,29 @@ export class PeopleManager {
       }
       return false;
     };
-    const routeScore = (route: XZ[]) => (touchesBazaar(route) ? 2 : touchesLanes(route) ? 1 : touchesStation(route) ? 0.5 : touchesMunicipal(route) ? 0.25 : touchesDistrictAdmin(route) ? 0.125 : touchesMahParks(route) ? 0.0625 : 0);
+    // MAH-007: routes touching the Madann Chowk junction disc
+    // rank seventh — below every earlier tier — and are exempt
+    // from the 320 m park-centre filter. The junction idlers
+    // appended at the end populate the island and corners.
+    const chowkZone = madannChowkZone(data, proj, madannChowkAnchors(data, proj));
+    const touchesChowk = (route: XZ[]): boolean => {
+      if (!chowkZone) return false;
+      for (let i = 0; i < route.length; i++) {
+        if (inMadannChowk(route[i][0], route[i][1], chowkZone)) return true;
+        if (i > 0) {
+          const mx = (route[i - 1][0] + route[i][0]) / 2, mz = (route[i - 1][1] + route[i][1]) / 2;
+          if (inMadannChowk(mx, mz, chowkZone)) return true;
+        }
+      }
+      return false;
+    };
+    const routeScore = (route: XZ[]) => (touchesBazaar(route) ? 2 : touchesLanes(route) ? 1 : touchesStation(route) ? 0.5 : touchesMunicipal(route) ? 0.25 : touchesDistrictAdmin(route) ? 0.125 : touchesMahParks(route) ? 0.0625 : touchesChowk(route) ? 0.03125 : 0);
     const streetRoutes = data.roads
       .filter((r) => r.cls !== 'path')
       .map((r) => routeOf(r.line))
       .filter((r) => lengthOf(r) >= 120)
       .filter((r) => parkRing ? r.every((pt) => !pointInRing(pt[0], pt[1], parkRing)) : true)
-      .filter((r) => touchesStation(r) || touchesMunicipal(r) || touchesDistrictAdmin(r) || touchesMahParks(r) || Math.hypot(r[Math.floor(r.length / 2)][0] - centre[0], r[Math.floor(r.length / 2)][1] - centre[1]) < 320)
+      .filter((r) => touchesStation(r) || touchesMunicipal(r) || touchesDistrictAdmin(r) || touchesMahParks(r) || touchesChowk(r) || Math.hypot(r[Math.floor(r.length / 2)][0] - centre[0], r[Math.floor(r.length / 2)][1] - centre[1]) < 320)
       .sort((r1, r2) => routeScore(r2) - routeScore(r1))
       .slice(0, 4);
 
@@ -423,6 +448,20 @@ export class PeopleManager {
         }
       }
       MAH_PARKS_IDLE_CAST.forEach((spec, i) => {
+        const spot = spots[i];
+        if (spot) addIdler(spec, spot.at, spot.face);
+      });
+    }
+
+    // MAH-007 Madann Chowk idlers: at the island edge, the
+    // Khula Manch field corner and the SE shopfront corner
+    // (spots from the same layout the geometry uses,
+    // madannChowk.ts). Appended after the park idlers so the
+    // rnd() stream for every existing person is unchanged.
+    // Fictional background characters only.
+    if (chowkZone) {
+      const spots = madannChowkLayout(chowkZone, 0x7007).idlerSpots;
+      CHOWK_IDLE_CAST.forEach((spec, i) => {
         const spot = spots[i];
         if (spot) addIdler(spec, spot.at, spot.face);
       });

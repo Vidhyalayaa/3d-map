@@ -13,6 +13,7 @@ import { templeCentre, templeYaw } from './temple';
 import { municipalAnchors, municipalYaw, municipalZone } from './municipal';
 import { districtAdminAnchors, districtAdminYaw, districtAdminZone } from './districtAdmin';
 import { mahendraParkAnchors, mahendraParkYaw, mahendraParksZone } from './mahendraParks';
+import { madannChowkAnchors, madannChowkYaw, madannChowkZone } from './madannChowk';
 import { buildBuildings } from './buildings';
 import { buildLandscape } from './landscape';
 import { sampleAlong } from './geometry';
@@ -85,11 +86,19 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
   // bundled snapshot's manual features) — park.ts is untouched.
   const mahParks = mahendraParkAnchors(data, proj);
   const mahParksZone = mahendraParksZone(data, proj, mahParks);
+  // MAH-007 Madann Chowk (see madannChowk.ts): the bazaar NW
+  // junction (Airport Rd × Campus Rd / Street Number 5),
+  // name-classified (double-n only — the NH01 "Madan Chowk" is
+  // a different junction and never matches), with the junction
+  // node and arms derived from the road graph. Null when the
+  // dataset has no Madann Chowk anchor.
+  const chowk = madannChowkAnchors(data, proj);
+  const chowkZone = madannChowkZone(data, proj, chowk);
   const roads = buildRoads(data.roads, data.rails, proj, bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone);
   group.add(roads.group);
   const roadDist = roadDistanceField(roads.paths);
-  group.add(buildStreetDetails(roads.paths, vendorAnchors(data, proj, roadDist, bazaar, lanes), centralParkRing(data, proj), bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone, mahParksZone));
-  group.add(buildPoiDetails(poiSpots(data, proj), temple, campus, station, busPark, muZone, municipal, daZone, districtAdmin, mahParksZone, mahParks));
+  group.add(buildStreetDetails(roads.paths, vendorAnchors(data, proj, roadDist, bazaar, lanes), centralParkRing(data, proj), bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone, mahParksZone, chowkZone));
+  group.add(buildPoiDetails(poiSpots(data, proj), temple, campus, station, busPark, muZone, municipal, daZone, districtAdmin, mahParksZone, mahParks, chowkZone, chowk));
   group.add(buildPowerDetails(roads.paths, bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone));
   onProgress(0.3, 'Buildings');
   const b = buildBuildings(data.buildings, proj, {
@@ -113,7 +122,7 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
 }
 
 /** POI kinds (OSM amenity / OpenFreeMap class) that anchor street-level detail in poiDetails. */
-const POI_DETAIL_KINDS = new Set(['fuel', 'charging_station', 'school', 'college', 'university', 'kindergarten', 'bus_station', 'station', 'marketplace', 'hospital', 'place_of_worship', 'townhall', 'town_hall', 'government', 'park']);
+const POI_DETAIL_KINDS = new Set(['fuel', 'charging_station', 'school', 'college', 'university', 'kindergarten', 'bus_station', 'station', 'marketplace', 'hospital', 'place_of_worship', 'townhall', 'town_hall', 'government', 'park', 'attraction']);
 
 /** Projected POI anchors for poiDetails: real POIs only, deterministic yaw per POI id.
  *  Bus stations, hospitals, temples and schools instead align to their frontage road (see
@@ -139,7 +148,9 @@ function poiSpots(data: CityData, proj: LocalProjection): PoiSpot[] {
                 ? districtAdminYaw(data, proj, [x, z])
                 : poi.kind === 'park'
                   ? mahendraParkYaw(data, proj, [x, z])
-                  : rng(seed ^ 0x9e37)() * Math.PI * 2;
+                  : poi.kind === 'attraction'
+                    ? madannChowkYaw(data, proj, [x, z])
+                    : rng(seed ^ 0x9e37)() * Math.PI * 2;
     spots.push({ x, z, yaw, seed, kind: poi.kind });
   }
   return spots;

@@ -152,6 +152,14 @@ export function generateDemoCity(bbox: BBox, seed = 7): CityData {
         polygon: [[ll(W * 0.02, D * 0.26), ll(W * 0.34, D * 0.30), ll(W * 0.16, D * 0.48)]],
         kind: 'park',
       },
+      // MAH-007 Khula Manch (see madannChowk.ts): a grass field
+      // NW of the demo Madann Chowk junction (the real field is
+      // the open ground NW of the bazaar junction).
+      {
+        id: 'demo/chowk/field',
+        polygon: [[ll(W * 0.086 - 100, -D * 0.026 - 100), ll(W * 0.086 - 10, -D * 0.026 - 100), ll(W * 0.086 - 10, -D * 0.026 - 10), ll(W * 0.086 - 100, -D * 0.026 - 10)]],
+        kind: 'grass',
+      },
     ],
     waterways: [{ id: 'demo/river', line: river.map(([x, z]) => ll(x, z)), width: riverWidth }],
     trees,
@@ -192,6 +200,9 @@ export function generateDemoCity(bbox: BBox, seed = 7): CityData {
       // MAH-006 park anchors (see mahendraParks.ts).
       { id: 'demo/park/0', pos: ll(W * 0.30, D * 0.03), name: 'Demo Mahendra Statue Park', kind: 'park' },
       { id: 'demo/park/1', pos: ll(W * 0.174, D * 0.346), name: 'Demo Triangular Park', kind: 'park' },
+      // MAH-007 Madann Chowk anchor (see madannChowk.ts): on a
+      // demo grid junction, with the grass field NW of it.
+      { id: 'demo/chowk/0', pos: ll(W * 0.086, -D * 0.026), name: 'Demo Madann Chowk', kind: 'attraction' },
     ],
     source: 'Demo (offline)',
   };

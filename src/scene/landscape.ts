@@ -19,6 +19,7 @@ import { inMarketLanes, marketLanesZone, type MarketLanesZone } from './marketLa
 import { inMunicipal, municipalAnchors, municipalZone } from './municipal';
 import { districtAdminAnchors, districtAdminZone, inDistrictAdmin } from './districtAdmin';
 import { distToParkRing, mahendraParkAnchors, mahendraParksZone } from './mahendraParks';
+import { madannChowkAnchors, madannChowkZone } from './madannChowk';
 import { templeCentre, TEMPLE_RADIUS } from './temple';
 import { centralParkRing } from './park';
 
@@ -92,6 +93,12 @@ export function buildLandscape(
   // measured rows. Their real OSM trees still get mature scale
   // via allParkRings below.
   const mahParksZone = mahendraParksZone(data, proj, mahendraParkAnchors(data, proj));
+  // MAH-007 Madann Chowk zone (see madannChowk.ts): the real
+  // OSM trees around the junction and the Khula Manch field
+  // (imagery: trees on the field + street trees at the
+  // corners) get mature scale via the boost chain below. Null
+  // without a Madann Chowk anchor.
+  const chowkZone = madannChowkZone(data, proj, madannChowkAnchors(data, proj));
   const ringCentre = (ring: XZ[]): XZ => {
     let x = 0, z = 0;
     for (const [px, pz] of ring) { x += px; z += pz; }
@@ -347,6 +354,20 @@ export function buildLandscape(
         if (d < 120) {
           const parkK = 1.05 + (k - 0.8) * 1.1;
           k += (parkK - k) * (1 - d / 120);
+          boosted = true;
+        }
+      }
+      if (!boosted && chowkZone) {
+        // MAH-007: real OSM trees around the Madann Chowk
+        // junction and the Khula Manch field (imagery: trees
+        // across the field + mature street trees at the
+        // corners): mature scale tapering across the junction
+        // disc. No trees are invented. Runs after every earlier
+        // area's boost — MAH-001/002/006 keep theirs.
+        const d = Math.hypot(x - chowkZone.junction[0], z - chowkZone.junction[1]);
+        if (d < chowkZone.radius) {
+          const parkK = 1.05 + (k - 0.8) * 1.1;
+          k += (parkK - k) * (1 - d / chowkZone.radius);
           boosted = true;
         }
       }

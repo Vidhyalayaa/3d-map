@@ -5,6 +5,7 @@ import { busStationLayout, STATION_VEHICLE_SCALE, type BusStationZone } from './
 import { cityHallLayout, executiveLayout, multipurposeLayout, MAX_MUNICIPAL_CARS, MAX_MUNICIPAL_MOTOS, type MunicipalAnchors, type MunicipalZone } from './municipal';
 import { cdoQuarterLayout, districtAdminLayout, trafficOfficeLayout, type DistrictAdminAnchors, type DistrictAdminZone } from './districtAdmin';
 import { statueParkLayout, triangularParkLayout, type MahendraParkAnchors, type MahendraParksZone } from './mahendraParks';
+import { madannChowkLayout, type MadannChowkAnchors, type MadannChowkZone } from './madannChowk';
 import { pointInRing } from '../geo/projection';
 import type { XZ } from './geometry';
 import { applyTint, vehicleGeometry } from './traffic';
@@ -1041,6 +1042,44 @@ function goalpostGeometry(): THREE.BufferGeometry {
   ])!;
 }
 
+/**
+ * MAH-007 Madann Chowk island: two-tier circular concrete
+ * platform (2011 photo: tiered circular platform; 2025 imagery
+ * diameter ~8–12 m) with a black-and-white painted kerb ring
+ * (B/W kerbs verified at this junction) and a plain central
+ * pole. The central feature's identity is UNVERIFIED (OSM
+ * historic=wayside_cross; imagery cannot read it) — no statue
+ * form or name is invented.
+ */
+function chowkIslandGeometry(r: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.CylinderGeometry(r, r, 0.25, 24).translate(0, 0.125, 0), '#b9b4a8'),
+    tintGeo(new THREE.CylinderGeometry(r * 0.72, r * 0.72, 0.25, 24).translate(0, 0.375, 0), '#c4beb2'),
+    tintGeo(new THREE.CylinderGeometry(0.07, 0.07, 2.6, 6).translate(0, 1.8, 0), '#5f6a72'),
+    tintGeo(new THREE.BoxGeometry(0.3, 0.25, 0.3).translate(0, 3.2, 0), '#5f6a72'),
+  ];
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    parts.push(tintGeo(
+      new THREE.BoxGeometry(r * 0.5, 0.14, 0.18).rotateY(-a).translate(Math.cos(a) * (r - 0.05), 0.07, Math.sin(a) * (r - 0.05)),
+      i % 2 ? '#f0ece2' : '#2e2e30',
+    ));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/**
+ * MAH-007 Khula Manch field wall: plain low concrete wall
+ * (imagery: curved south wall on the field edge;
+ * construction detail UNVERIFIED).
+ */
+function fieldWallGeometry(len: number): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(len, 0.7, 0.25).translate(0, 0.35, 0), '#b9b4a8'),
+    tintGeo(new THREE.BoxGeometry(len, 0.08, 0.32).translate(0, 0.74, 0), '#a39d90'),
+  ])!;
+}
+
 /** MAH-006 park bench: brown slats (imagery: brown bench seen). */
 function parkBenchGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [
@@ -1065,7 +1104,7 @@ function parkBenchGeometry(): THREE.BufferGeometry {
  * campus.ts), never at every place of worship or school.
  * Everything is instanced ('detail-' names), deterministic per POI seed, and capped.
  */
-export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null): THREE.Group {
+export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null, chowkZone: MadannChowkZone | null = null, chowkAnchors: MadannChowkAnchors | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'poiDetails';
   const fuel: THREE.Matrix4[] = [];
@@ -1128,6 +1167,9 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   const mpStatueGeos: THREE.BufferGeometry[] = [];
   const mpBustGeos: THREE.BufferGeometry[] = [];
   const mpTriGeos: THREE.BufferGeometry[] = [];
+  // MAH-007 Madann Chowk (madannChowk.ts): the island, field
+  // wall and goalposts merge into one mesh.
+  const mcGeos: THREE.BufferGeometry[] = [];
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
   const place = (list: THREE.Matrix4[], x: number, z: number, yaw: number) =>
@@ -1145,6 +1187,7 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   let campuses = 0;
   let statueParks = 0;
   let triangularParks = 0;
+  let madannChowks = 0;
   for (const spot of spots) {
     const r = rng(spot.seed ^ 0x51f7);
     const fx = Math.cos(spot.yaw), fz = -Math.sin(spot.yaw); // local +x in world space
@@ -1411,6 +1454,20 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
         mpTriGeos.push(xform(goalpostGeometry(), lay.goalpost.x, lay.goalpost.z, lay.goalpost.yaw));
         for (const b of lay.benches) mpTriGeos.push(xform(parkBenchGeometry(), b.x, b.z, b.yaw));
       }
+    } else if (spot.kind === 'attraction') {
+      // MAH-007: only the classified Madann Chowk anchor builds
+      // (madannChowk.ts) — the island, Khula Manch wall and
+      // goalposts, at most once. Every other attraction pin
+      // (including any NH01 "Madan Chowk" pin, which the
+      // double-n name pattern can never match) builds nothing.
+      if (madannChowks < 1 && chowkZone && chowkAnchors?.chowk
+        && Math.hypot(spot.x - chowkAnchors.chowk[0], spot.z - chowkAnchors.chowk[1]) <= 6) {
+        madannChowks++;
+        const lay = madannChowkLayout(chowkZone, spot.seed);
+        mcGeos.push(xform(chowkIslandGeometry(lay.island.r), lay.island.x, lay.island.z, 0));
+        for (const wseg of lay.fieldWall) mcGeos.push(xform(fieldWallGeometry(wseg.len), wseg.x, wseg.z, wseg.yaw));
+        for (const g of lay.goalposts) mcGeos.push(xform(goalpostGeometry(), g.x, g.z, g.yaw));
+      }
     }
   }
 
@@ -1487,5 +1544,7 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   addMerged('detail-statue-park', nonIndexed(mpStatueGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
   addMerged('detail-statue-bust', nonIndexed(mpBustGeos), new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.35, roughness: 0.4 }));
   addMerged('detail-triangular-park', nonIndexed(mpTriGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
+  // MAH-007 Madann Chowk mesh (empty list adds nothing).
+  addMerged('detail-madann-chowk', nonIndexed(mcGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
   return group;
 }
