@@ -36,6 +36,28 @@ export interface BuildingsResult {
 /** Facade material codes packed into aSeed (see the shader). */
 const MATERIAL_CODE: Record<NonNullable<Building['material']> | 'none', number> = { none: 0, glass: 1, brick: 2, metal: 3, concrete: 0 };
 
+/**
+ * Archetype codes packed into aSeed (DETAIL ROUND 1): the integer seed code is
+ * `heightSource + 4 × material + 16 × archetype`, so the facade shaders can
+ * treat houses, shops, civic and industrial buildings differently instead of
+ * drawing one generic facade everywhere. The random fraction is unchanged, so
+ * existing hash patterns (lit windows, paint variance) are preserved.
+ */
+export const ARCHETYPE_CODE: Record<NonNullable<Building['archetype']>, number> = {
+  generic: 0, tube: 1, shophouse: 2, villa: 3, apartment: 4, office: 5, civic: 6, industrial: 7, temple: 8, church: 9,
+};
+
+/** TS mirror of the shader's aSeed decode (kept in sync with both building shaders). */
+export function seedParts(seed: number): { source: number; material: number; archetype: number; frac: number } {
+  const code = Math.floor(seed + 0.001);
+  return {
+    source: code % 4,
+    material: Math.floor(code / 4) % 4,
+    archetype: Math.floor(code / 16),
+    frac: seed - Math.floor(seed),
+  };
+}
+
 const signedArea = (r: XZ[]) => {
   let a = 0;
   for (let i = 0; i < r.length; i++) {
@@ -171,9 +193,10 @@ export function buildBuildings(list: Building[], proj: LocalProjection, opts: Bu
     const bid = ids.length;
     ids.push(b.id);
 
-    // aSeed = heightSource code + 4 × material code + per-building random fraction.
+    // aSeed = heightSource code + 4 × material code + 16 × archetype code + per-building random fraction.
     const h = hashString(b.id);
-    const seed = HEIGHT_SOURCE_CODE[b.heightSource] + 4 * MATERIAL_CODE[b.material ?? 'none'] + (h % 10007) / 10008;
+    const seed = HEIGHT_SOURCE_CODE[b.heightSource] + 4 * MATERIAL_CODE[b.material ?? 'none']
+      + 16 * ARCHETYPE_CODE[b.archetype ?? 'generic'] + (h % 10007) / 10008;
     const y0 = b.minHeight;
     const y1 = b.height;
     // MAH-001 deep pass: per-building paint jitter inside the bazaar band so no
@@ -308,6 +331,9 @@ export function buildBuildings(list: Building[], proj: LocalProjection, opts: Bu
         if (deep && !shuttered) details.displayWindow(a, c, h);
         details.utilityBox(a, c, h);
         details.downpipe(a, c, y1, h);
+        // DETAIL ROUND 1: external staircase to the first-floor balcony on a
+        // hash subset of band frontages (catalogue character).
+        details.externalStair(a, c, LEVEL_H, h);
       } else details.canopy(a, c, h);
       if (b.roof === 'flat') {
         details.rooftop(rect.centre, mid(rear), Math.atan2(-rect.axis[1], rect.axis[0]), y1, facade, h, inBz);
@@ -337,9 +363,26 @@ export function buildBuildings(list: Building[], proj: LocalProjection, opts: Bu
       details.canopy(a, c, h);
       details.utilityBox(a, c, h);
       details.downpipe(a, c, y1, h);
-    } else if (arch === 'generic' && b.roof === 'flat' && y1 < 25 && area < 400 && rect.short > 3) {
-      details.rooftop(rect.centre, rect.corners[2], Math.atan2(-rect.axis[1], rect.axis[0]), y1, facade, h, inBz);
-      details.parapet(rings[0], y1, facade);
+    } else if ((arch === 'villa' || arch === 'generic') && !b.isPart && y1 < 25 && rect.short > 3) {
+      // DETAIL ROUND 1: detached houses (the west/south residential blocks)
+      // previously got no street-level detail at all. Road-facing frontage:
+      // porch on pillars + steps, balcony on a hash subset, downpipe/AC.
+      // Flat-roof houses keep the established rooftop + parapet treatment
+      // (same area gate as the old generic-only branch).
+      const levels = Math.max(1, Math.round(y1 / LEVEL_H));
+      const [c0, c1, c2, c3] = rect.corners;
+      const d01 = Math.hypot(c1[0] - c0[0], c1[1] - c0[1]);
+      const sides: [XZ, XZ][] = d01 < rect.long - 1e-6 ? [[c0, c1], [c2, c3]] : [[c1, c2], [c3, c0]];
+      const mid = (s: [XZ, XZ]): XZ => [(s[0][0] + s[1][0]) / 2, (s[0][1] + s[1][1]) / 2];
+      const dist = (s: [XZ, XZ]) => opts.roadDistance?.(...mid(s)) ?? 0;
+      const front = dist(sides[0]) <= dist(sides[1]) ? sides[0] : sides[1];
+      const m = mid(front);
+      const [a, c] = (front[1][0] - front[0][0]) * (rect.centre[1] - m[1]) - (front[1][1] - front[0][1]) * (rect.centre[0] - m[0]) > 0 ? [front[1], front[0]] : front;
+      details.houseFront(a, c, levels, LEVEL_H, h);
+      if (b.roof === 'flat' && area < 400) {
+        details.rooftop(rect.centre, rect.corners[2], Math.atan2(-rect.axis[1], rect.axis[0]), y1, facade, h, inBz);
+        details.parapet(rings[0], y1, facade);
+      }
     }
   });
 
@@ -424,7 +467,11 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
         vec3 bN = normalize(cross(dFdx(vWPos), dFdy(vWPos)));
         float code = floor(vSeed + 0.001);
         float src = mod(code, 4.0);
-        float matCode = floor(code / 4.0 + 0.001);
+        float matCode = mod(floor(code / 4.0 + 0.001), 4.0);
+        // DETAIL ROUND 1: archetype code (0 generic, 1 tube, 2 shophouse, 3 villa,
+        // 4 apartment, 5 office, 6 civic, 7 industrial, 8 temple, 9 church).
+        float archCode = floor(code / 16.0 + 0.001);
+        float rndB = fract(vSeed);
         // Facade materials (#5): 1 glass curtain wall, 2 brick, 3 metal cladding.
         if (matCode > 1.5 && matCode < 2.5) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.13, 0.07), 0.55);
         if (matCode > 2.5) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.38, 0.41, 0.45), 0.6);
@@ -436,17 +483,40 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
         if (abs(bN.y) < 0.3 && vWPos.y > 0.6) {
           vec2 t = normalize(vec2(-bN.z, bN.x));
           float u = dot(vWPos.xz, t);
-          float cellW = 3.2;
+          // DETAIL ROUND 1: per-building window grid — cell width and window
+          // proportions vary by seed so no two facades repeat the same rhythm;
+          // industrial buildings get sparse small openings, civic taller ones.
+          float cellW = 2.7 + 1.3 * h21(vec2(rndB * 7.0, 2.3));
           float cellH = 3.3;
           vec2 cell = vec2(floor(u / cellW), floor(vWPos.y / cellH));
           vec2 f = vec2(fract(u / cellW), fract(vWPos.y / cellH));
           float aa = fwidth(u / cellW) * 1.5;
           bool glassWall = matCode > 0.5 && matCode < 1.5;
-          float wx0 = glassWall ? 0.05 : 0.22, wx1 = glassWall ? 0.95 : 0.78;
-          float wy0 = glassWall ? 0.08 : 0.32, wy1 = glassWall ? 0.92 : 0.82;
+          float winHalf = 0.20 + 0.10 * h21(vec2(rndB * 11.0, 4.1)); // window half-width in cell units
+          float winTop = 0.78 + 0.10 * h21(vec2(rndB * 13.0, 6.7));
+          if (archCode > 5.5 && archCode < 6.5) winTop = 0.88; // civic: taller openings
+          float wx0 = glassWall ? 0.05 : 0.5 - winHalf, wx1 = glassWall ? 0.95 : 0.5 + winHalf;
+          float wy0 = glassWall ? 0.08 : 0.32, wy1 = glassWall ? 0.92 : winTop;
           float mx = smoothstep(wx0 - aa, wx0 + aa, f.x) * (1.0 - smoothstep(wx1 - aa, wx1 + aa, f.x));
           float my = smoothstep(wy0, wy0 + 0.04, f.y) * (1.0 - smoothstep(wy1, wy1 + 0.04, f.y));
-          winMask = mx * my;
+          // Some cells are blank wall (stairwells, party walls, storage): a hash
+          // subset per building; industrial sheds are mostly blank.
+          float blankP = archCode > 6.5 && archCode < 7.5 ? 0.55 : 0.10;
+          float hasWin = glassWall ? 1.0 : step(blankP, h21(cell * 1.3 + rndB * 23.0));
+          // Ground-floor door cells (same hash as the established doorway) draw a
+          // door instead of a window (DETAIL ROUND 1).
+          float doorCell = (cell.y < 0.5 && !glassWall) ? step(0.3, h21(vec2(cell.x * 5.0, rndB * 19.0))) : 0.0;
+          winMask = mx * my * hasWin * (1.0 - doorCell);
+          // Exposed brick with mortar joints on brick-material walls.
+          if (matCode > 1.5 && matCode < 2.5) {
+            vec2 bp = vec2(u / 0.25, vWPos.y / 0.075);
+            bp.x += mod(floor(bp.y), 2.0) * 0.5;
+            vec2 bf = fract(bp);
+            float mortar = smoothstep(0.0, 0.10, min(min(bf.x, 1.0 - bf.x), min(bf.y, 1.0 - bf.y) * 3.0));
+            vec3 brickCol = mix(vec3(0.55, 0.52, 0.47), mix(vec3(0.40, 0.15, 0.08), vec3(0.52, 0.22, 0.12), h21(floor(bp))), mortar);
+            float bAA = clamp(1.0 - fwidth(bp.y) * 2.0, 0.0, 1.0);
+            diffuseColor.rgb = mix(diffuseColor.rgb, brickCol, bAA);
+          }
           float r = h21(cell + fract(vSeed) * 97.0);
           float floorDark = step(0.82, h21(vec2(cell.y, fract(vSeed) * 31.0)));
           winLit = step(r, uLit) * (1.0 - floorDark);
@@ -477,17 +547,46 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
             diffuseColor.rgb *= 1.0 + 0.12 * sill;
             float underWin = mx * (1.0 - smoothstep(0.0, wy0, f.y)) * step(0.55, h21(vec2(cell.x * 1.3, cell.y + fract(vSeed) * 41.0)));
             diffuseColor.rgb *= 1.0 - 0.14 * underWin * clamp(f.y / wy0, 0.0, 1.0);
+            // DETAIL ROUND 1: window frame (white / dark wood / grey per building)
+            // and iron grills on a hash subset of buildings (Terai house character).
+            vec3 frameCol = mix(vec3(0.82, 0.80, 0.74), vec3(0.23, 0.16, 0.10), step(0.55, h21(vec2(rndB * 19.0, 3.3))));
+            frameCol = mix(frameCol, vec3(0.45, 0.46, 0.48), step(0.8, h21(vec2(rndB * 19.0, 3.3))) * 0.7);
+            float frx = smoothstep(wx0 - 0.045 - aa, wx0 - 0.045 + aa, f.x) * (1.0 - smoothstep(wx1 + 0.045 - aa, wx1 + 0.045 + aa, f.x));
+            float fry = smoothstep(wy0 - 0.035, wy0 - 0.005, f.y) * (1.0 - smoothstep(wy1 + 0.005, wy1 + 0.035, f.y));
+            float frameRing = max(frx * fry * hasWin * (1.0 - doorCell) - winMask, 0.0);
+            diffuseColor.rgb = mix(diffuseColor.rgb, frameCol, frameRing * 0.9);
+            float grillOn = step(0.45, h21(vec2(rndB * 17.0, 8.9)));
+            float lx = (f.x - wx0) / max(wx1 - wx0, 0.01);
+            float ly = (f.y - wy0) / max(wy1 - wy0, 0.01);
+            float bars = max(smoothstep(0.78, 0.92, fract(lx * 5.0)), (1.0 - smoothstep(0.03, 0.09, abs(ly - 0.5))) * 0.9);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.10, 0.10, 0.11), bars * winMask * grillOn * 0.9);
+            winBright *= 1.0 - 0.35 * bars * grillOn;
           }
           // Some windows are shuttered / boarded (common in the bazaar): darker
           // brown-grey instead of glass, and never lit at night.
           float shuttered = step(0.88, h21(cell * 3.1 + fract(vSeed) * 53.0));
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.13, 0.1), winMask * shuttered * (1.0 - step(0.5, uNight)) * 0.85);
           winLit *= 1.0 - shuttered;
-          // Ground floor: a dark doorway at the centre of one ground-floor cell
-          // (eye-level detail; the procedural door the canopies/steps line up with).
-          if (cell.y < 0.5) {
-            float du = step(0.42, f.x) * (1.0 - step(0.58, f.x)) * (1.0 - step(0.72, f.y));
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.07, 0.06, 0.05), du * step(0.3, h21(vec2(cell.x * 5.0, fract(vSeed) * 19.0))));
+          // Ground floor door (DETAIL ROUND 1): framed, panelled double leaf with
+          // centre seam and lintel shadow, colour per building (dark wood / blue /
+          // green / maroon). Same cells as the established doorway, so the
+          // geometry canopies/steps still line up with it.
+          if (doorCell > 0.5) {
+            float dx0 = 0.38, dx1 = 0.62, dy1 = 0.74;
+            float dFrame = smoothstep(dx0 - 0.05 - aa, dx0 - 0.05 + aa, f.x) * (1.0 - smoothstep(dx1 + 0.05 - aa, dx1 + 0.05 + aa, f.x))
+              * (1.0 - smoothstep(dy1 + 0.02, dy1 + 0.06, f.y));
+            float dLeaf = smoothstep(dx0 - aa, dx0 + aa, f.x) * (1.0 - smoothstep(dx1 - aa, dx1 + aa, f.x))
+              * (1.0 - smoothstep(dy1 - 0.02, dy1 + 0.02, f.y));
+            float dPick = h21(vec2(rndB * 29.0, 1.9));
+            vec3 doorCol = dPick < 0.45 ? vec3(0.20, 0.13, 0.08) : dPick < 0.65 ? vec3(0.10, 0.22, 0.45) : dPick < 0.85 ? vec3(0.10, 0.30, 0.18) : vec3(0.35, 0.10, 0.12);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.78, 0.75, 0.68), dFrame * 0.9);
+            diffuseColor.rgb = mix(diffuseColor.rgb, doorCol, dLeaf * 0.95);
+            float seam = (1.0 - smoothstep(0.0, 0.02, abs(f.x - 0.5))) * dLeaf;
+            float panel = (smoothstep(0.10, 0.12, f.y) * (1.0 - smoothstep(0.30, 0.32, f.y))
+              + smoothstep(0.42, 0.44, f.y) * (1.0 - smoothstep(0.62, 0.64, f.y))) * dLeaf;
+            diffuseColor.rgb *= 1.0 - 0.25 * seam - 0.10 * panel;
+            float lintel = smoothstep(dy1 + 0.06, dy1 + 0.10, f.y) * (1.0 - smoothstep(dy1 + 0.14, dy1 + 0.20, f.y)) * dFrame;
+            diffuseColor.rgb *= 1.0 - 0.18 * lintel;
           }
         }
         // Weathering so walls and roofs read as plaster, concrete and metal rather than plastic (#28):
@@ -517,11 +616,20 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
             diffuseColor.rgb *= 1.0 - 0.12 * (1.0 - smoothstep(0.0, 0.03, fy)) + 0.05 * smoothstep(0.03, 0.06, fy) * (1.0 - smoothstep(0.06, 0.1, fy));
             // Terai dust splash zone: warm tan grime near the ground.
             diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.03, 0.96, 0.86), (1.0 - smoothstep(0.0, 1.6, vWPos.y)) * 0.45);
+            // DETAIL ROUND 1: peeling paint — patches where the coat has failed
+            // to bare plaster (never over window glass).
+            float peelAmt = 0.55 * h21(vec2(rndB * 23.0, 9.4));
+            float peel = smoothstep(0.66, 0.82, fbm3(vec2(u2, vWPos.y) * 0.45 + seedOff + 41.0)) * peelAmt;
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.60, 0.57, 0.50), peel * (1.0 - winMask));
           } else if (bN.y > 0.97) {
             diffuseColor.rgb *= 0.8 + 0.3 * fbm3(vWPos.xz * 0.3 + seedOff);
             // Damp stains pooling on flat concrete roofs.
             float stain = smoothstep(0.62, 0.85, fbm3(vWPos.xz * 0.22 + seedOff + 29.0));
             diffuseColor.rgb *= 1.0 - 0.18 * stain;
+            // DETAIL ROUND 1: weathered black-grey flat roofs are very common in
+            // the catalogue — a per-building dark variant.
+            float darkRoof = step(0.55, h21(vec2(floor(vSeed * 3.0), 5.9)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.55 + vec3(0.05), darkRoof * 0.6);
           } else {
             // Pitched roofs: corrugated tin / tile rows with rust weathering
             // (satellite: blue tin dominant, rust patches and down-slope streaks).
@@ -532,6 +640,11 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
             float wave = 0.5 + 0.5 * sin(a2 * 6.2831 / 0.19);
             float aa2 = clamp(1.0 - fwidth(a2 / 0.19) * 3.0, 0.0, 1.0);
             diffuseColor.rgb *= 0.85 + 0.15 * wave * aa2;
+            // DETAIL ROUND 1: sheet seams every ~0.9 m, each sheet weathering at
+            // its own rate (the real-mode shader already had these).
+            float sheet = h21(vec2(floor(a2 / 0.9), rndB * 31.0));
+            float seam = smoothstep(0.0, 0.05, abs(fract(a2 / 0.9) - 0.5) * 2.0);
+            diffuseColor.rgb *= (0.92 + 0.14 * sheet) * mix(0.82, 1.0, seam);
             float rust = smoothstep(0.6, 0.9, fbm3(vWPos.xz * 0.45 + seedOff + 13.0));
             float streak = smoothstep(0.6, 0.95, vn(vec2(a2 * 2.5, s2 * 0.12 + seedOff)));
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.38, 0.2, 0.11), max(rust * 0.55, streak * 0.3));

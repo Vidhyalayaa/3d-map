@@ -12,6 +12,15 @@ const MAX_VERTICAL_SIGNS = 500;
 const MAX_CLOTHESLINES = 300;
 const MAX_SHUTTERS = 400;
 const MAX_DISPLAY_WINDOWS = 400;
+/** DETAIL ROUND 1 caps: detached-house frontages, external staircases, balcony pots. */
+const MAX_HOUSE_FRONTS = 600;
+const MAX_STAIRS = 300;
+const MAX_POTS = 250;
+
+/** Lattice-concrete balcony railing paints (catalogue: blue / green / white) + iron / wood. */
+const RAIL_COLORS = ['#3b3f46', '#f2efe8', '#7a5236', '#2b6cb0', '#2f7d4f', '#e8e4da'] as const;
+/** Potted-plant greens for balcony pots (catalogue: potted plants on balconies). */
+const POT_GREENS = ['#3f8a35', '#4f9d3a', '#35702e', '#5cae45'] as const;
 
 /** Grey / blue painted steel of bazaar roller shutters (Google Earth catalogue). */
 const SHUTTER_COLORS = ['#8a9099', '#5f7f9e', '#7d838a', '#6b7f96'] as const;
@@ -85,6 +94,12 @@ export class DetailCollector {
   private clotheslines: THREE.Matrix4[] = [];
   private clotheslineColors: THREE.Color[] = [];
   private steps: THREE.Matrix4[] = [];
+  /** DETAIL ROUND 1: porch pillars, external stair flights/landings, balcony pots. */
+  private pillars: THREE.Matrix4[] = [];
+  private stairs: THREE.Matrix4[] = [];
+  private pots: THREE.Matrix4[] = [];
+  private potColors: THREE.Color[] = [];
+  private houseFronts = 0;
   private q = new THREE.Quaternion();
   private up = new THREE.Vector3(0, 1, 0);
 
@@ -121,7 +136,12 @@ export class DetailCollector {
     const w = len * (0.6 + r() * 0.25);
     const depth = 0.9 + r() * 0.4;
     const mx = (a[0] + b[0]) / 2, mz = (a[1] + b[1]) / 2;
-    const railColor = new THREE.Color(r() < 0.5 ? '#3b3f46' : r() < 0.5 ? '#f2efe8' : '#7a5236');
+    // DETAIL ROUND 1: lattice-railing paints from their own stream. The two
+    // legacy draws are still consumed (and discarded) so the established
+    // balcony rng sequence (slabs, skips, laundry) is byte-identical.
+    void (r() < 0.5 ? 0 : r() < 0.5 ? 1 : 2);
+    const railColor = new THREE.Color(pick(rng(seed ^ 0x51c0de), RAIL_COLORS));
+    const rp = rng(seed ^ 0x70f1a5); // balcony pots stream (own, see above)
     for (let f = 1; f < Math.floor(levels); f++) {
       if (r() < 0.12) continue; // some storeys enclosed
       const y = f * floorH;
@@ -132,6 +152,13 @@ export class DetailCollector {
       if (this.clotheslines.length < MAX_CLOTHESLINES && r() < 0.35) {
         this.place(this.clotheslines, mx + nx * (depth + 0.05), y + 1.05, mz + nz * (depth + 0.05), yaw, w * 0.8, 1, 1);
         this.clotheslineColors.push(new THREE.Color(pick(r, CLOTH_COLORS)));
+      }
+      // Potted plants on some balcony slabs (catalogue), own stream + cap.
+      if (this.pots.length < MAX_POTS && rp() < 0.3) {
+        const px = mx + tx * w * (rp() - 0.5) * 0.8 + nx * (depth - 0.15);
+        const pz = mz + tz * w * (rp() - 0.5) * 0.8 + nz * (depth - 0.15);
+        this.place(this.pots, px, y + 0.16, pz, yaw, 0.22, 0.3, 0.22);
+        this.potColors.push(new THREE.Color(pick(rp, POT_GREENS)));
       }
     }
   }
@@ -280,6 +307,75 @@ export class DetailCollector {
     this.place(this.steps, mx + nx * 0.22, 0.16, mz + nz * 0.22, yaw, Math.min(2.0, len * 0.36), 0.16, 0.55);
   }
 
+  /**
+   * Detached-house frontage (DETAIL ROUND 1): entrance steps, a porch canopy
+   * on two slim pillars (veranda pillars — catalogue character), a balcony
+   * with lattice-coloured railing on upper floors of a hash subset (Street
+   * View verified in the west block), plus downpipe/AC on hash subsets.
+   * Front edge a→b, outward normal right of a→b (same convention as
+   * balconies()). Parametric placement, deterministic per building seed,
+   * hard-capped. Villa/generic houses previously got no street-level detail.
+   */
+  houseFront(a: XZ, b: XZ, levels: number, floorH: number, seed: number) {
+    if (this.houseFronts >= MAX_HOUSE_FRONTS) return;
+    const r = rng(seed ^ 0x2f6e2b1);
+    const { len, tx, tz, nx, nz, yaw, mx, mz } = this.frontFrame(a, b);
+    if (len < 3.5 || len > 18) return;
+    this.houseFronts++;
+    // Porch: sloped canopy on two pillars + two entrance steps, centred.
+    const porchW = Math.min(2.6, len * 0.34);
+    const depth = 1.15;
+    this.placeSloped(this.canopies, mx + nx * depth * 0.5, 2.55, mz + nz * depth * 0.5, yaw, 0.16, porchW, 0.1, depth);
+    for (const t of [-0.42, 0.42]) {
+      this.place(this.pillars, mx + tx * porchW * t + nx * (depth - 0.08), 0, mz + tz * porchW * t + nz * (depth - 0.08), yaw, 0.13, 2.55, 0.13);
+    }
+    this.place(this.steps, mx + nx * 0.5, 0, mz + nz * 0.5, yaw, porchW * 0.85, 0.16, 0.95);
+    this.place(this.steps, mx + nx * 0.25, 0.16, mz + nz * 0.25, yaw, porchW * 0.85, 0.16, 0.6);
+    // Balcony (front + side rails) on upper floors for a hash subset of
+    // low-rise houses (the verified detached-house character is 1–3 storeys;
+    // taller blocks are apartments, a different archetype).
+    if (levels >= 2 && levels <= 4 && r() < 0.55) {
+      const bw = Math.min(len * 0.55, 5.5);
+      const bd = 0.95 + r() * 0.3;
+      const railColor = new THREE.Color(pick(r, RAIL_COLORS));
+      for (let f = 1; f < Math.floor(levels); f++) {
+        if (r() < 0.15) continue;
+        const y = f * floorH;
+        this.place(this.slabs, mx + nx * bd * 0.5, y, mz + nz * bd * 0.5, yaw, bw, 0.16, bd);
+        this.place(this.rails, mx + nx * bd, y + 0.5, mz + nz * bd, yaw, bw, 1.0, 0.06);
+        this.railColors.push(railColor);
+        for (const t of [-0.5, 0.5]) {
+          this.place(this.rails, mx + tx * bw * t + nx * bd * 0.5, y + 0.5, mz + tz * bw * t + nz * bd * 0.5, yaw + Math.PI / 2, bd, 1.0, 0.06);
+          this.railColors.push(railColor);
+        }
+      }
+    }
+    // Rain downpipe + AC units on hash subsets (established placements).
+    this.downpipe(a, b, levels * floorH, seed);
+    this.acUnits(a, b, levels, floorH, seed);
+  }
+
+  /**
+   * External staircase (DETAIL ROUND 1): a straight flight from the street
+   * to the first-floor balcony — catalogue character on bazaar tube houses.
+   * Parametric, hash-gated (~28% of eligible fronts), capped. Sloped flight
+   * box + landing box, folded into detail-boxes.
+   */
+  externalStair(a: XZ, b: XZ, floorH: number, seed: number) {
+    if (this.stairs.length >= MAX_STAIRS * 2) return;
+    const r = rng(seed ^ 0x4d2a91);
+    if (r() < 0.72) return;
+    const { len, tx, tz, nx, nz, yaw, mx, mz } = this.frontFrame(a, b);
+    if (len < 3 || len > 12) return;
+    const side = r() < 0.5 ? -0.3 : 0.3;
+    const bx = mx + tx * len * side, bz = mz + tz * len * side;
+    const run = 2.2;
+    const pitch = Math.atan2(floorH, run);
+    const flightLen = Math.hypot(floorH, run);
+    this.placeSloped(this.stairs, bx + nx * run * 0.5, floorH * 0.5, bz + nz * run * 0.5, yaw, pitch, 0.9, 0.12, flightLen);
+    this.place(this.stairs, bx + nx * 0.45, floorH - 0.12, bz + nz * 0.45, yaw, 0.9, 0.12, 0.9);
+  }
+
   /** Low parapet walls (0.5 m high, 0.15 m thick) along the outer ring of a flat roof. */
   parapet(ring: XZ[], roofY: number, facade: THREE.Color) {
     const color = facade.clone().multiplyScalar(0.95);
@@ -358,7 +454,8 @@ export class DetailCollector {
       + this.parapets.length + this.panels.length + this.antennas.length + this.dishes.length
       + this.verticalSigns.length + this.clotheslines.length + this.steps.length + this.shutters.length
       + this.utilityBoxes.length + this.downpipes.length + this.displayWindows.length
-      + this.thresholds.length + this.lightFixtures.length;
+      + this.thresholds.length + this.lightFixtures.length
+      + this.pillars.length + this.stairs.length + this.pots.length;
   }
 
   build(): THREE.Group {
@@ -401,6 +498,9 @@ export class DetailCollector {
     pushBoxes(this.displayWindows, this.displayColors);
     pushBoxes(this.thresholds, undefined, '#4a4238');
     pushBoxes(this.lightFixtures, undefined, '#e8e0c8');
+    pushBoxes(this.pillars, undefined, '#cfc8b8');
+    pushBoxes(this.stairs, undefined, '#b5aea0');
+    pushBoxes(this.pots, this.potColors);
     if (boxes.length) {
       const inst = new THREE.InstancedMesh(box, new THREE.MeshLambertMaterial(), boxes.length);
       boxes.forEach((b, i) => { inst.setMatrixAt(i, b.m); inst.setColorAt(i, b.c); });
@@ -418,15 +518,17 @@ export class DetailCollector {
       g.add(balconyView);
     }
     // Horizontal stainless tank (bồn nước inox) on a small stand.
-    const tank = new THREE.CylinderGeometry(0.55, 0.55, 1.7, 8).rotateZ(Math.PI / 2);
+    // DETAIL ROUND 1: 6 radial segments instead of 8 (32→24 tris; at tank size
+    // the silhouette is unchanged) — funds the house-frontage geometry.
+    const tank = new THREE.CylinderGeometry(0.55, 0.55, 1.7, 6).rotateZ(Math.PI / 2);
     add('detail-tanks', tank, new THREE.MeshStandardMaterial({ color: '#dfe3e8', metalness: 0.6, roughness: 0.3 }), this.tanks);
     // Black plastic water tank (Sintex-style): short wide cylinder, base at y=0.
-    const blackTank = new THREE.CylinderGeometry(0.55, 0.58, 1.05, 8).translate(0, 0.525, 0);
+    const blackTank = new THREE.CylinderGeometry(0.55, 0.58, 1.05, 6).translate(0, 0.525, 0);
     add('detail-black-tanks', blackTank, new THREE.MeshLambertMaterial({ color: '#1d1f24' }), this.blackTanks);
     // Solar water heater: tilted collector panel with a horizontal tank along its top edge.
     const heater = mergeGeometries([
       new THREE.BoxGeometry(1.3, 0.06, 1.0).rotateX(-0.5).translate(0, 0.42, 0),
-      new THREE.CylinderGeometry(0.26, 0.26, 1.3, 7).rotateZ(Math.PI / 2).translate(0, 0.78, -0.32),
+      new THREE.CylinderGeometry(0.26, 0.26, 1.3, 6).rotateZ(Math.PI / 2).translate(0, 0.78, -0.32),
       new THREE.BoxGeometry(0.07, 0.4, 0.07).translate(-0.55, 0.2, 0.38),
       new THREE.BoxGeometry(0.07, 0.4, 0.07).translate(0.55, 0.2, 0.38),
     ])!;
@@ -445,7 +547,8 @@ export class DetailCollector {
     add('detail-ac-units', acBox, new THREE.MeshLambertMaterial({ color: '#d9d9d3' }), this.acBoxes);
     add('detail-solar-panels', box.clone(), new THREE.MeshStandardMaterial({ color: '#16283f', metalness: 0.4, roughness: 0.35 }), this.panels);
     // Satellite dish: shallow spherical cap opening upwards, tilted by the instance matrix.
-    const dish = new THREE.SphereGeometry(0.45, 8, 4, 0, Math.PI * 2, 0, 1.0).rotateX(Math.PI * 0.85);
+    // DETAIL ROUND 1: 6×3 segments instead of 8×4 (56→30 tris).
+    const dish = new THREE.SphereGeometry(0.45, 6, 3, 0, Math.PI * 2, 0, 1.0).rotateX(Math.PI * 0.85);
     add('detail-dishes', dish, new THREE.MeshLambertMaterial({ color: '#e5e7eb', side: THREE.DoubleSide }), this.dishes);
     add('detail-clotheslines', clotheslineGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), this.clotheslines, this.clotheslineColors);
     return g;

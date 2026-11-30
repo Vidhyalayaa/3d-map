@@ -572,7 +572,10 @@ function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
         vec3 bN = normalize(cross(dFdx(vWPos), dFdy(vWPos)));
         float code = floor(vSeed + 0.001);
         float src = mod(code, 4.0);
-        float matCode = floor(code / 4.0 + 0.001);
+        float matCode = mod(floor(code / 4.0 + 0.001), 4.0);
+        // DETAIL ROUND 1: archetype code (0 generic, 1 tube, 2 shophouse, 3 villa,
+        // 4 apartment, 5 office, 6 civic, 7 industrial, 8 temple, 9 church).
+        float archCode = floor(code / 16.0 + 0.001);
         float rnd = fract(vSeed);
         rRough = 0.9; rMetal = 0.0; rH = 0.0;
         winMask = 0.0; winLit = 0.0; winColor = vec3(0.0); winBright = 0.3 + 0.7 * rHash(vWPos.xz * 0.37 + floor(vWPos.y / 3.3));
@@ -585,13 +588,22 @@ function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
           vec2 t = normalize(vec2(-bN.z, bN.x));
           float u = dot(vWPos.xz, t);
           float y = vWPos.y;
-          float cellW = 3.2, cellH = 3.3;
+          // DETAIL ROUND 1: per-building window grid (same variation as the
+          // stylised shader) so facades do not repeat one rhythm city-wide.
+          float cellW = 2.7 + 1.3 * rHash(vec2(rnd * 7.0, 2.3)), cellH = 3.3;
           vec2 cell = vec2(floor(u / cellW), floor(y / cellH));
           vec2 f = vec2(fract(u / cellW), fract(y / cellH));
           float aa = clamp(fwidth(u / cellW) * 1.2, 0.002, 0.2);
           float r = rHash(cell + rnd * 97.0);
           bool glassWall = matCode > 0.5 && matCode < 1.5;
           bool ground = cell.y < 0.5 && !glassWall;
+          // Archetype-aware ground floor: shophouses (and a hash share of tube
+          // houses — the bazaar frontages) keep shopfronts; houses get a door
+          // and windows; industrial sheds get a wide shutter door.
+          bool shopFront = archCode > 1.5 && archCode < 2.5
+            || (archCode > 0.5 && archCode < 1.5 && rHash(vec2(rnd * 31.0, 4.7)) < 0.4);
+          bool shedDoor = archCode > 6.5 && archCode < 7.5;
+          float doorCell = (ground && !shopFront) ? step(0.3, rHash(vec2(cell.x * 5.0, rnd * 19.0))) : 0.0;
           // Plaster: large blotches, fine grain, rain streaks under every slab, splash zone.
           float blot = rFbm(vec2(u, y) * 0.3 + rnd * 50.0);
           float grain = rNoise(vec2(u, y) * 11.0);
@@ -628,7 +640,7 @@ function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
             winMask = isGlass;
             winLit = step(r, uLit * 1.25) * (1.0 - step(0.82, rHash(vec2(cell.y, rnd * 31.0))));
             winColor = mix(vec3(1.0, 0.85, 0.6), vec3(0.9, 0.95, 1.0), step(0.5, rHash(cell.yx)));
-          } else if (ground) {
+          } else if (ground && shopFront) {
             // Ground floor: open shop fronts and rolling shutters (cửa cuốn).
             float m = box(f, vec2(0.05, 0.0), vec2(0.95, 0.82), aa);
             if (r < 0.45) {
@@ -651,14 +663,22 @@ function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
             base = mix(base, signCol * 0.8 + 0.1, sign);
             rH += sign * 0.06;
           } else {
-            // Upper floors: slab ledge, recessed framed windows with reflective glass, AC units.
+            // Upper floors (and house ground floors): slab ledge, recessed framed
+            // windows with reflective glass, AC units.
             float ledge = 1.0 - smoothstep(0.05, 0.075, f.y);
             base *= 1.0 + 0.08 * ledge;
             rH += ledge * 0.05;
             float hw = mix(0.2, 0.32, rHash(vec2(rnd, 1.7)));
-            vec2 a0 = vec2(0.5 - hw, 0.3), a1 = vec2(0.5 + hw, 0.85);
+            float winTop = archCode > 5.5 && archCode < 6.5 ? 0.9 : 0.78 + 0.1 * rHash(vec2(rnd * 13.0, 6.7));
+            vec2 a0 = vec2(0.5 - hw, 0.3), a1 = vec2(0.5 + hw, winTop);
             float frame = box(f, a0 - vec2(0.035, 0.03), a1 + vec2(0.035, 0.03), aa);
             float win = box(f, a0, a1, aa);
+            // DETAIL ROUND 1: blank wall cells (stairwells, party walls); sheds
+            // are mostly blank. House ground-floor door cells draw a door below.
+            float blankP = shedDoor ? 0.55 : 0.10;
+            float hasWin = step(blankP, rHash(cell * 1.3 + rnd * 23.0));
+            win *= hasWin * (1.0 - doorCell);
+            frame *= hasWin * (1.0 - doorCell);
             float sill = box(f, vec2(a0.x - 0.05, a0.y - 0.06), vec2(a1.x + 0.05, a0.y - 0.03), aa);
             vec3 frameCol = mix(vec3(0.85, 0.85, 0.82), vec3(0.2, 0.2, 0.22), step(0.6, rHash(vec2(rnd, 9.0))));
             base = mix(base, frameCol, (frame - win) * 0.9);
@@ -673,10 +693,49 @@ function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
             winMask = win;
             winLit = step(r, uLit) * (1.0 - step(0.82, rHash(vec2(cell.y, rnd * 31.0))));
             winColor = mix(vec3(1.0, 0.72, 0.42), vec3(0.9, 0.93, 1.0), step(0.8, rHash(cell.yx + rnd)));
+            // DETAIL ROUND 1: iron window grills on a hash subset of buildings.
+            float grillOn = step(0.45, rHash(vec2(rnd * 17.0, 8.9)));
+            float lx = (f.x - a0.x) / max(a1.x - a0.x, 0.01);
+            float ly = (f.y - a0.y) / max(a1.y - a0.y, 0.01);
+            float bars = max(smoothstep(0.78, 0.92, fract(lx * 5.0)), (1.0 - smoothstep(0.03, 0.09, abs(ly - 0.5))) * 0.9);
+            base = mix(base, vec3(0.10, 0.10, 0.11), bars * win * grillOn * 0.9);
+            rH += bars * win * grillOn * 0.02;
+            winBright *= 1.0 - 0.35 * bars * grillOn;
             // Air-conditioner boxes beside some windows.
             float ac = box(f, vec2(0.84, 0.32), vec2(0.97, 0.5), aa) * step(0.7, rHash(cell + 11.0));
             base = mix(base, vec3(0.82, 0.82, 0.8), ac);
             rH += ac * 0.08;
+            // DETAIL ROUND 1: house ground-floor door (framed, panelled; colour
+            // per building) and the industrial wide shutter door.
+            if (ground && doorCell > 0.5 && !shedDoor) {
+              float dFrame = box(f, vec2(0.33, 0.0), vec2(0.67, 0.78), aa);
+              float dLeaf = box(f, vec2(0.38, 0.0), vec2(0.62, 0.74), aa);
+              float dPick = rHash(vec2(rnd * 29.0, 1.9));
+              vec3 doorCol = dPick < 0.45 ? vec3(0.20, 0.13, 0.08) : dPick < 0.65 ? vec3(0.10, 0.22, 0.45) : dPick < 0.85 ? vec3(0.10, 0.30, 0.18) : vec3(0.35, 0.10, 0.12);
+              base = mix(base, vec3(0.78, 0.75, 0.68), dFrame * 0.9);
+              base = mix(base, doorCol, dLeaf * 0.95);
+              float seam = (1.0 - smoothstep(0.0, 0.02, abs(f.x - 0.5))) * dLeaf;
+              base *= 1.0 - 0.25 * seam;
+              rH += dFrame * 0.03 - dLeaf * 0.02;
+              rRough = mix(rRough, 0.6, dLeaf);
+            }
+            if (ground && shedDoor) {
+              float m = box(f, vec2(0.08, 0.0), vec2(0.92, 0.8), aa);
+              float ribs = 0.5 + 0.5 * sin(y * 6.2831 / 0.09) * rAA(y / 0.09);
+              base = mix(base, vec3(0.45, 0.47, 0.5) * (0.85 + 0.15 * ribs), m);
+              rMetal = mix(rMetal, 0.6, m); rRough = mix(rRough, 0.5, m);
+              rH += m * ribs * 0.008 - m * 0.04;
+            }
+          }
+          // DETAIL ROUND 1: peeling paint — coat failed to bare plaster in
+          // patches (never over glass, never on brick/glass walls).
+          if (matCode < 1.5 || matCode > 2.5) {
+            if (!glassWall) {
+              float peelAmt = 0.55 * rHash(vec2(rnd * 23.0, 9.4));
+              float peel = smoothstep(0.66, 0.82, rFbm(vec2(u, y) * 0.45 + rnd * 41.0)) * peelAmt;
+              base = mix(base, vec3(0.60, 0.57, 0.50), peel * (1.0 - winMask));
+              rH -= peel * 0.01;
+            }
           }
         } else if (bN.y > 0.97) {
           // ---- Flat roofs: weathered concrete, damp stains, waterproofing patches ----
@@ -687,6 +746,10 @@ function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
           base = mix(base, base * vec3(0.55, 0.58, 0.5), stain * 0.7);
           float membrane = smoothstep(0.7, 0.72, rFbm(p * 0.05 + 21.0)) * step(0.5, rnd);
           base = mix(base, vec3(0.35, 0.36, 0.38), membrane);
+          // DETAIL ROUND 1: weathered black-grey flat roofs (very common in the
+          // catalogue) — per-building dark variant.
+          float darkRoof = step(0.55, rHash(vec2(floor(vSeed * 3.0), 5.9)));
+          base = mix(base, base * 0.55 + vec3(0.05), darkRoof * 0.6);
           rRough = mix(0.95, 0.3, uWet);
           rH = rNoise(p * 6.0) * 0.03;
         } else {

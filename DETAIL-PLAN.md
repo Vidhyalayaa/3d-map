@@ -1,0 +1,304 @@
+# DETAIL PASS — Plan (2026-11-30)
+
+User directive (2026-11-30): *"make everything real and details one by one"*. This document
+starts a cross-cutting detail series for the Mahendranagar 3D map: push every element of the
+scene to the maximum realistic detail this engine allows, **one element at a time**, each round
+verified and pushed as its own commit. Round 1 (buildings & facades) is built with this plan;
+Rounds 2–5 follow one by one.
+
+## Engine honesty (binding, restated)
+
+This is a stylized Three.js map inside a fixed performance budget. **Photo-true per-building
+facades and realistic human faces are beyond reach.** "Real" in this series means: maximum
+data-driven detail — real footprints, positions, heights (heuristic where the data has none),
+roof shapes and colours from the data, individually varied per building/plot by deterministic
+hash (never one generic design repeated), and character verified against real Mahendranagar
+imagery (MAH verification notes + Google Earth catalogue). Parametric placements (a balcony
+here, a tank there) are flagged as parametric in each round's QC note. Nothing is invented:
+no readable fake text, no storeys beyond data, no household details.
+
+## Budget — measured, not assumed
+
+Demo bench (`?demo&bench`, 800×800 m, 1,141 buildings), measured 2026-11-30 on this VM:
+
+| Metric | Measured (before) | Budget |
+|---|---|---|
+| Draw calls | **35** | ≤ 40 |
+| Triangles (rendered, one frame) | **293,459 – 294,735** (two runs) | ≤ 300,000 |
+| buildMs | 3,659–3,743 | 1,500 (pre-existing SwiftShader/VM artefact) |
+| mainThreadMaxMs | 88–92 | 60 (pre-existing SwiftShader/VM artefact) |
+
+The recorded MAH-013 figure (265,331 tris) does not reproduce on this VM today; the two fresh
+runs agree with each other (±1.3k from animated people/traffic). **Real headroom is only
+~5–7k rendered triangles and ~5 draw calls.** The bench script's CI gate is budget × 1.2, but
+this series holds the strict ≤300k line.
+
+Unculled geometry audit (buildCity output, same demo): 554,911 tris total. Biggest consumers:
+
+| Mesh | Tris (unculled) | Instances | Notes |
+|---|---|---|---|
+| `detail-boxes` | 113,868 | 9,489 | Shared unit-box instancing for ALL facade detail (parapets 3,048, balconies 2,880, canopies+steps 2,370, …) |
+| `crowns` | 75,852 | 2,107 | Tree crowns, 36 tris each |
+| `detail-power-poles-bazaar` | 45,474 | 429 | 106 tris/pole — Round 5 optimization candidate |
+| `detail-parked-cars` | 22,380 | 746 | 30 tris each |
+| `detail-dustbins` | 18,536 | 331 | 56 tris each |
+| `buildings` (exact) | 13,540 | 1 | Demo is exact-only (≤2,500 buildings); streamed world uses prototypes |
+| `detail-black-tanks` | 12,128 | 379 | 32 tris each (8-sided cylinder) |
+| `detail-walls-bazaar` + `detail-walls` | 25,080 | 2,090 | Compound walls + coping |
+
+### How detail fits (strategy for all rounds)
+
+1. **Shader first (zero triangles).** Both building shaders (stylised Lambert in
+   `buildings.ts`, PBR in `realistic.ts`) already draw windows from world position. Facade
+   richness — frames, grills, doors, brick joints, peeling paint, per-building variation —
+   goes in the shader wherever possible. This is the only way to add detail city-wide
+   without touching the triangle budget.
+2. **Merged/instanced geometry only.** New 3D detail rides in existing instanced meshes
+   (`detail-boxes`, tanks, walls…) or at most one new instanced mesh per round (draw calls
+   35/40). No per-building meshes.
+3. **Density trims to fund additions.** Round 1 trims rooftop geometry segment counts
+   (tanks/dishes) to pay for new house-frontage geometry. Later rounds should do the same
+   (power poles at 106 tris are the biggest single trim candidate).
+4. **Hard caps + hash gates.** Every new placement is deterministic (building-id hash),
+   data-gated (archetype/roof/road proximity), and capped, so counts are testable and
+   earlier areas' derivations never shift.
+
+## Audit — current vs target per element
+
+### Buildings & facades (Round 1 — this round)
+
+**Now:** Two procedural shaders (stylised + real) draw window grids from world position:
+fixed 3.2×3.3 m cells for every building; stylised has plain glass rectangles (recess/sill/
+grime, crude dark doorway, no frames, no grills, brick = colour mix only); real mode has
+framed windows, brick joints, shopfront ground floors on *every* building, AC boxes. Geometry
+detail (`details.ts`): balconies, AC units, shopfronts (awning/signboard/shutter/display
+window), canopies+steps, parapets, rooftop huts/tanks/panels/antennas/dishes — **but only for
+`tube`/`shophouse` archetypes** (plus civic hardware in MAH-004/005 zones). `villa` (258 of
+1,825 snapshot buildings) and most `generic` houses get **no street-level geometry at all**.
+Colours come from Mahendranagar palettes in `data/buildings.ts` (plaster whites/creams,
+exposed brick, blue tin dominant) — good. Per-building paint jitter exists only inside
+MAH-001/002/004/005 bands (shader adds mild variance everywhere).
+
+**Missing vs verified character:** window grills; window frames (stylised); per-building
+window size/placement variety; real doors (framed, panelled); house porches/veranda pillars
+(catalogue: veranda pillars, tiled overhangs); balconies on detached 2-storey houses
+(Street View verified, west block); lattice balcony railings painted blue/green/white
+(catalogue); external staircases (catalogue, bazaar); potted plants on balconies
+(catalogue); peeling paint; weathered black-grey flat roofs (catalogue: very common);
+downpipes on houses (now bazaar/civic only).
+
+**Round 1 targets:** see "Round 1 build" below.
+
+### Roofs (Round 1, with facades)
+
+**Now:** Flat caps + parapets (tube/generic-small only); gabled/hipped/pyramidal/dome/pagoda
+geometry in `roofs.ts`; corrugated wave + rust in both shaders (real also has clay tiles +
+sheet seams); flat-roof stains. Rooftop clutter via `details.rooftop()` (stair hut, black/
+stainless tanks, solar panel/heater, antenna, dish, clotheslines in bazaar).
+
+**Missing:** ridge caps on pitched roofs; parapets/rooftop on more archetypes; weathered
+black-grey flat-roof variant; sheet seams in stylised shader.
+
+### Roads & lanes (Round 2)
+
+**Now:** Ribbon geometry with kerbs (black-white stripe shader), wear/cracks/pothole patches
+in bands, zebra crossings, speed breakers, manholes, markings mesh, dirt shoulders via
+ground tone patch; widths from data (EST where imagery-derived).
+
+**Targets:** lane-level realism — dirt/gravel lane surfaces from `surface` tags where present,
+open drains along residential lanes (verified character; unverified network — parametric,
+flagged), culvert slabs at lane crossings, footpath slabs/overgrowth edges, road-edge gravel
+already partial, puddle/damp darkening in real mode, junction aprons. Verify per-lane widths
+stay data-governed.
+
+### Vegetation & ground (Round 3)
+
+**Now:** Two crown shapes (plain + mango, 35% mango), slim row near Eye Marg, trunks, bushes,
+grass patches, flower dots, leaf litter, rocks, riverbank boulders; ground tone shader
+(soil/dust variation), park greens.
+
+**Targets:** crown variety (neem/peepal silhouettes), plot-tree density matched to verified
+blocks (west denser than south — already data-driven via OSM trees; add garden shrubs inside
+walled plots where data allows), soil/gravel plot surfaces, drainage-aware ground darkening,
+grass texture variation in real mode. Keep crown cost ≤36 tris/tree.
+
+### People & vehicles (Round 4)
+
+**Now:** GLB character models (9 variants) with clothing tints, walkers/idlers with
+hour profiles; vehicles moto/car/bus/truck/bicycle/tempu with riders, parked cars/bikes,
+vendor carts. User rule: people stay as real humans as far as the engine allows (proportions,
+skin tones, varied clothing, feet on ground).
+
+**Targets:** clothing colour variety per person (already tinted — widen palette to local
+everyday wear), cyclist posture, tempu/bus interior hints, parked-vehicle variety (scooters
+vs motorcycles), crowd density matched to verified activity (no exaggerated traffic).
+Realistic faces remain beyond the engine — recorded, not claimed.
+
+### Street furniture, materials & lighting (Round 5)
+
+**Now:** Power poles + tangled wires (powerDetails), lamps + night pools, benches, dustbins,
+billboards, bus shelters, hand pumps (kept per user rule), gates/walls, transformers;
+sun/sky/time-of-day, night lit windows, mono/real/pixel modes.
+
+**Targets:** pole geometry trim (106→~40 tris) to fund wire sag variety + service drops to
+houses; meter boxes on house fronts (exists for shops); lamp variety (double-arm verified);
+material weathering pass on walls/furniture (rust, dust) via shared patches; shadow/AO
+consistency check across modes.
+
+## Round 1 build — Buildings & Facades (this round)
+
+All changes additive/append-last in the shared detail systems. No MAH zone module, no
+`hospital.ts`/`park.ts`/`explore.ts` touched. Hand pumps untouched.
+
+### 1a. Archetype-aware seed (enables data-driven facades in shader)
+
+`aSeed` currently packs height-source (2 bits) + material (2 bits) + random fraction.
+Round 1 extends the integer code with the building archetype (×16), decoded in both shaders
+(`mat = mod(floor(code/4),4)`, `arch = floor(code/16)`). The random fraction is unchanged, so
+existing hash patterns (lit windows, paint variance) are preserved. This lets the shaders
+treat houses, shops, civic and industrial buildings differently instead of one generic facade.
+
+### 1b. Shader facade upgrades (both building shaders, zero triangles)
+
+- **Per-building window grid**: cell width 2.7–4.0 m and window proportions vary by building
+  seed; window presence per cell hash-varied (some blank wall cells).
+- **Window frames**: frame border around glass; frame colour per building (white / dark wood
+  brown / grey — catalogue: dark wood windows).
+- **Window grills**: iron bars (verticals + mid-rail) over glass on a hash-chosen subset of
+  windows/buildings; never on glass curtain walls.
+- **Doors**: framed, panelled door with lintel at ground floor (stylised); in real mode the
+  ground floor becomes archetype-aware — tube/shophouse keep shopfronts/shutters, houses
+  (villa/generic/tube-residential mix by hash) get door + windows, industrial gets a wide
+  shutter door and few windows, civic gets taller openings.
+- **Brick joints** in the stylised shader (real mode already has them).
+- **Peeling paint**: noise patches where paint has failed to plaster grey (a hint of brick on
+  some), intensity per building.
+- **Flat-roof weathered variant**: per-building mix toward weathered black-grey (catalogue:
+  very common) in both shaders; sheet seams added to stylised pitched roofs.
+
+### 1c. Geometry upgrades (merged into existing instanced meshes)
+
+- **Detached-house frontage** (`villa` + `generic`, new `DetailCollector.houseFront`):
+  entrance steps, porch canopy on two slim pillars (veranda pillars — verified), balcony +
+  lattice-coloured railing for ≥2 storeys on a hash subset (Street View verified), downpipe
+  and AC unit on hash subsets. Front edge = road-facing side (same rule as tube houses).
+  Hard cap so the streamed world stays bounded.
+- **External staircase** (new `DetailCollector.externalStair`): sloped flight + landing to
+  the first-floor balcony on a hash subset of bazaar-band tube houses (catalogue character),
+  capped.
+- **Balcony potted plants**: small green box on a hash subset of balcony slabs (catalogue),
+  capped.
+- **Lattice railing colours**: rail palette gains painted blue/green (catalogue).
+- **Ridge caps** on pitched roofs (`roofs.ts pitched()`): two thin quads along the ridge.
+- **Rooftop/parapet extension**: flat-roof `villa`/`generic` houses join the existing
+  rooftop()+parapet treatment (previously generic-small only).
+
+### 1d. Budget funding (geometry density trims, counts unchanged)
+
+- Black tanks 8→6 radial segments; stainless tanks 8→6; satellite dishes 8×4→6×3 sphere.
+  Instance counts identical; ~8–9k tris freed (unculled, demo) to fund 1c.
+
+### 1e. Tests
+
+New `tests/detailRound1.test.ts`: seed encode/decode round-trip (archetype + material +
+source preserved); houseFront determinism + cap + archetype gating (tube never double-treated);
+externalStair determinism + cap; villa fixture gains frontage detail; ridge-cap triangle
+count + upward normals; tank/dish geometry triangle budgets; balcony pot cap.
+
+## Rounds 2–5 checklist (later, one by one)
+
+- [ ] **Round 2 — Roads & lanes:** surface-tag-driven lane materials; open drains (parametric,
+      flagged); culvert slabs; footpath slabs; junction aprons; real-mode damp/puddle
+      darkening; width fidelity re-check vs MAH notes.
+- [ ] **Round 3 — Vegetation & ground:** neem/peepal crown variants; in-plot garden shrubs;
+      soil/gravel plot surfaces; ground moisture variation; crown cost held ≤36 tris.
+- [ ] **Round 4 — People & vehicles:** clothing palette widening; cyclist/rider variety;
+      scooter vs motorcycle parked variety; density matched to verified activity; faces
+      remain beyond engine (recorded).
+- [ ] **Round 5 — Furniture, materials & lighting:** pole trim 106→~40 tris; wire sag +
+      service drops; double-arm lamps; house meter boxes; shared weathering pass; cross-mode
+      lighting/AO consistency.
+
+Each round: audit delta → build → typecheck/tests/build → bench before/after → GLSL 0 errors
+in color/mono/real/pixel → untouched-evidence → QC note appended here → parent pushes as its
+own commit.
+
+---
+
+## DETAIL ROUND 1 — QC note (appended at build completion, 2026-11-30)
+
+12-point inspection, same style as the MAH rounds. Status: **QUALITY INSPECTION complete;
+FULLY COMPLETED not claimed** (engine/data limits below). No photorealism is claimed —
+this is engine-ceiling detail from real data.
+
+1. **Scope held.** Round 1 only (buildings & facades + roofs). Rounds 2–5 not started.
+   No MAH zone module, `hospital.ts`, `park.ts`, or `explore.ts` (controls) modified —
+   mtime evidence: all 16 protected files last modified 2026-11-29 15:09 → 2026-11-30
+   10:17 UTC, before this session (~11:08 UTC); this round's edits are confined to
+   `src/scene/buildings.ts`, `src/scene/details.ts`, `src/scene/roofs.ts`,
+   `src/scene/realistic.ts`, new `tests/detailRound1.test.ts`, and this file.
+   Hand pumps (`groundDetails.ts`) untouched, per user rule.
+2. **Audit + plan.** Per-element current-vs-target audit above, grounded in the MAH
+   verification notes and the Google Earth catalogue (lattice railings painted
+   blue/green/white, external staircases, veranda pillars, potted plants, weathered
+   black-grey flat roofs, black rooftop tanks).
+3. **Archetype-aware seed.** `aSeed` now packs height-source (2 bits) + material
+   (2 bits) + archetype (×16) + fraction. The fraction formula is unchanged, so all
+   established hash patterns (lit windows, paint variance, detail placements) are
+   preserved. `ARCHETYPE_CODE` + `seedParts()` exported from `buildings.ts`; both
+   shaders decode identically. No tests pinned seed values before; new tests pin the
+   round-trip.
+4. **Stylised shader facade upgrade (zero triangles).** Per-building window cell
+   width 2.7–4.0 m, varied window proportions, blank wall cells (10%; industrial 55%),
+   window frames (white / dark wood / grey per building), iron grills on ~55% of
+   buildings, framed panelled doors with lintel (wood/blue/green/maroon), brick joints
+   for brick material, peeling paint (masked off windows), weathered black-grey
+   flat-roof variant, sheet seams on pitched roofs, civic taller openings.
+5. **Real-mode shader facade upgrade (zero triangles).** Same seed decode; archetype-
+   aware ground floors — shopfronts for shophouse (and 40% of tube by hash), wide
+   shutter door for industrial, house doors for villa/generic/residential tube;
+   blank cells, grills, peeling paint (non-brick, non-glass), dark flat-roof variant.
+   Houses no longer get shopfronts by default.
+6. **Geometry upgrades (merged into existing instanced meshes, 0 new draw calls).**
+   `DetailCollector.houseFront` (cap 600): porch canopy on two pillars + entrance
+   steps for villa/generic houses (previously no street-level detail at all — 258 of
+   1,825 snapshot buildings), balcony + lattice-coloured railing on a hash subset of
+   2–4 storey houses, downpipe/AC on hash subsets. `externalStair` (cap 300, ~28% of
+   eligible bazaar-band fronts): sloped flight + landing. Balcony pots (cap 250).
+   Ridge caps on pitched roofs (`roofs.ts`). Flat-roof villa houses join the existing
+   rooftop + parapet treatment. Demo effect: +883 `detail-boxes` instances.
+7. **Budget funding.** Black tanks 8→6 radial segments (32→24 tris), stainless tanks
+   8→6, satellite dishes 8×4→6×3 (56→30 tris). Instance counts identical.
+8. **Tests.** `npm test`: **430/430 pass** (420 pre-existing + 10 new in
+   `tests/detailRound1.test.ts` — seed round-trip, houseFront determinism/cap/gates,
+   externalStair rate/cap, villa frontage through `buildBuildings`, ridge-cap
+   triangles + underside invariant, tank/dish triangle budgets, pot cap).
+   `npm run typecheck` clean; `npm run build` clean.
+9. **Bench (demo, budget ≤40 calls / ≤300k tris).** Before (session start,
+   pre-existing dist): 35 calls / 293,459–294,735 tris. After (fresh build): **35
+   calls / 275,099 tris, two identical runs.** Unculled geometry accounting (same
+   pipeline): 554,911 → 559,933 tris (+5,022 net: +13.5k additions, −8.5k trims).
+   buildMs ~3.6k / mainThreadMaxMs 82–115 remain over their timing budgets —
+   pre-existing SwiftShader/VM artefacts, unchanged in character. Real mode measured
+   34 calls / 1,198,339 tris on the demo; Round 1's total geometry delta is +5k
+   unculled, so this is not attributable to Round 1 — flagged for the Round 5
+   materials/lighting pass.
+10. **GLSL.** 0 shader errors in all 4 colour modes (color / mono / real / pixel),
+    verified by loading the demo city in each mode and collecting shader/program
+    console errors.
+11. **Honest limits.** No photo-true per-building facades (impossible in this engine —
+    recorded in the plan). Building heights remain heuristic where data has none.
+    Parametric placements flagged: house balconies, external stairs, balcony pots,
+    AC units, downpipes, rooftop clutter (incl. solar panels/heaters) are
+    hash-gated parametric placements matching verified character as a class — they
+    are NOT per-building surveyed facts. No readable invented text anywhere (signs
+    remain blank/colour only). No storeys beyond data. Earlier areas' derivations
+    and asserted counts unchanged (all 420 prior tests pass unmodified).
+12. **Remaining (Rounds 2–5, one by one, each verified + pushed as its own commit):**
+    Round 2 roads/lanes (surface-tag materials, parametric open drains flagged,
+    culvert slabs, junction aprons); Round 3 vegetation/ground (neem/peepal crowns,
+    in-plot shrubs, soil/gravel plots); Round 4 people/vehicles (clothing palette,
+    cyclist variety, verified densities — faces beyond engine, recorded); Round 5
+    furniture/materials/lighting (power-pole trim 106→~40 tris, wire sag + service
+    drops, double-arm lamps, house meter boxes, real-mode triangle investigation).
+    MAH-014 still waits until the user names it.

@@ -115,6 +115,19 @@ export function pitched(mb: MeshBuilder, rect: XZ[], y: number, rise: number, hi
   mb.setColor(roof);
   mb.triDown(V(p0, y), V(p2, y), V(p1, y));
   mb.triDown(V(p0, y), V(p3, y), V(p2, y));
+  // DETAIL ROUND 1: ridge cap — two thin quads straddling the ridge line so
+  // pitched roofs read as sheeted/tiled construction, not folded paper.
+  const rd = new THREE.Vector2(R1.x - R3.x, R1.z - R3.z);
+  if (rd.lengthSq() > 0.04) {
+    rd.normalize();
+    const px = -rd.y * 0.18, pz = rd.x * 0.18;
+    const drop = 0.06;
+    mb.setColor(roof.clone().multiplyScalar(0.85));
+    mb.triOut(R3, R1, new THREE.Vector3(R1.x + px, R1.y - drop, R1.z + pz), centre);
+    mb.triOut(R3, new THREE.Vector3(R1.x + px, R1.y - drop, R1.z + pz), new THREE.Vector3(R3.x + px, R3.y - drop, R3.z + pz), centre);
+    mb.triOut(R1, R3, new THREE.Vector3(R3.x - px, R3.y - drop, R3.z - pz), centre);
+    mb.triOut(R1, new THREE.Vector3(R3.x - px, R3.y - drop, R3.z - pz), new THREE.Vector3(R1.x - px, R1.y - drop, R1.z - pz), centre);
+  }
   return y + rise;
 }
 
