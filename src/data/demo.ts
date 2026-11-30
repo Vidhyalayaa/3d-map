@@ -52,12 +52,27 @@ export function generateDemoCity(bbox: BBox, seed = 7): CityData {
   // Street 1" so the Governments Parking forecourt derives
   // there. Road ids/order unchanged — names only.
   let street1Idx = -1;
+  // MAH-012 University Road + Science Campus Road (see
+  // universityRoad.ts): two N–S grid roads carry the two
+  // corridor names so the demo exercises both MAH-012
+  // corridors (the real roads run NW–SE ~100–200 m apart
+  // and meet at Pusplal Chowk; the demo grid roads are
+  // parallel N–S — demo geometry ≠ real geometry, names
+  // only). Road ids/order unchanged.
+  let universityIdx = -1, universityX = 0, universityDist = Infinity;
+  let scienceIdx = -1, scienceX = 0, scienceDist = Infinity;
   for (let x = x0 + 35; x < x1; x += step) {
     const idx = roads.length;
     addRoad([[x, z0], [x, z1]], 'residential', 2);
     if (street1Idx < 0 && x > W * 0.086 + 20) street1Idx = idx;
+    const du = Math.abs(x - (x0 + W * 0.27));
+    if (du < universityDist) { universityDist = du; universityIdx = idx; universityX = x; }
+    const ds = Math.abs(x - (x0 + W * 0.48));
+    if (ds < scienceDist) { scienceDist = ds; scienceIdx = idx; scienceX = x; }
   }
   if (street1Idx >= 0) roads[street1Idx].name = 'Demo Street 1';
+  if (universityIdx >= 0) roads[universityIdx].name = 'Demo University Road';
+  if (scienceIdx >= 0 && scienceIdx !== universityIdx) roads[scienceIdx].name = 'Demo Science Campus Road';
   let airportIdx = -1;
   let airportDist = Infinity;
   let airportZ = 0;
@@ -269,6 +284,22 @@ export function generateDemoCity(bbox: BBox, seed = 7): CityData {
       { id: 'demo/med/2', pos: ll(W * 0.36, -D * 0.026 + 88), name: 'Demo Veterinary Hospital', kind: 'veterinary' },
       { id: 'demo/med/3', pos: ll(W * 0.315, -D * 0.026 + 46), name: 'Demo Optical Care', kind: 'optician' },
       { id: 'demo/med/4', pos: ll(W * 0.29, -D * 0.026 + 105), name: 'Demo Red Cross Warehouse', kind: 'warehouse' },
+      // MAH-012 education anchors (see universityRoad.ts):
+      // the Science Campus + Sunrise + a girls hostel along
+      // the demo Science Campus Road (east), the Multiple
+      // Campus + University + an academy school along the
+      // demo University Road (west) — the real arrangement
+      // (Science Campus east, Multiple Campus/FWU west,
+      // Sunrise on its connector), scaled to the demo grid.
+      // Kinds are 'education' (not school/college) so
+      // AREA-006's campus anchor pick and the school-yard
+      // counts are untouched; MAH-012 classifies by name.
+      { id: 'demo/edu/0', pos: ll(scienceX + 25, D * 0.25), name: 'Demo Science Campus', kind: 'education' },
+      { id: 'demo/edu/1', pos: ll(universityX + 25, D * 0.20), name: 'Demo Multiple Campus', kind: 'education' },
+      { id: 'demo/edu/2', pos: ll(universityX - 25, -D * 0.05), name: 'Demo University', kind: 'education' },
+      { id: 'demo/edu/3', pos: ll(scienceX + 25, D * 0.05), name: 'Demo Sunrise School', kind: 'education' },
+      { id: 'demo/edu/4', pos: ll(universityX + 25, -D * 0.15), name: 'Demo Academy School', kind: 'education' },
+      { id: 'demo/edu/5', pos: ll(scienceX - 25, D * 0.35), name: 'Demo Girls Hostel', kind: 'education' },
     ],
     source: 'Demo (offline)',
   };

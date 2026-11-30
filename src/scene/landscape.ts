@@ -24,6 +24,7 @@ import { eyeHospitalAnchors, eyeHospitalZone } from './eyeHospital';
 import { highwayAnchors, highwayDistance, highwayZone } from './highwayFrontage';
 import { airportRoadAnchors, airportRoadDistance, airportRoadZone } from './airportRoad';
 import { hospitalRoadAnchors, hospitalRoadDistance, hospitalRoadZone } from './hospitalRoad';
+import { universityRoadAnchors, universityRoadDistance, universityRoadZone } from './universityRoad';
 import { templeCentre, TEMPLE_RADIUS } from './temple';
 import { centralParkRing } from './park';
 
@@ -129,6 +130,13 @@ export function buildLandscape(
   // via the boost chain below. Null without a named
   // corridor road.
   const hrZone = hospitalRoadZone(data, proj, hospitalRoadAnchors(data, proj));
+  // MAH-012 University Road + Science Campus Road corridors
+  // (see universityRoad.ts): the real OSM trees along both
+  // education roads (imagery: campus shade trees and
+  // roadside trees along the frontages) get mature scale
+  // via the boost chain below. Null without a named
+  // corridor road.
+  const urZone = universityRoadZone(data, proj, universityRoadAnchors(data, proj));
   const ringCentre = (ring: XZ[]): XZ => {
     let x = 0, z = 0;
     for (const [px, pz] of ring) { x += px; z += pz; }
@@ -456,6 +464,23 @@ export function buildLandscape(
         // earlier area's boost — AREA-004/MAH-008 keep
         // theirs where the corridors overlap them.
         const d = hospitalRoadDistance(x, z, hrZone);
+        if (d < 45) {
+          const parkK = 1.05 + (k - 0.8) * 1.1;
+          k += (parkK - k) * (1 - d / 45);
+          boosted = true;
+        }
+      }
+      if (!boosted && urZone) {
+        // MAH-012: real OSM trees along the University Road +
+        // Science Campus Road corridors (imagery: mature
+        // campus shade trees at the institutions, roadside
+        // trees along the frontages): mature scale tapering
+        // across the corridor bands. No trees are invented.
+        // Runs after every earlier area's boost — AREA-006
+        // keeps its campus boost where the corridors overlap
+        // it (the campus block below still applies to trees
+        // this boost does not reach).
+        const d = universityRoadDistance(x, z, urZone);
         if (d < 45) {
           const parkK = 1.05 + (k - 0.8) * 1.1;
           k += (parkK - k) * (1 - d / 45);

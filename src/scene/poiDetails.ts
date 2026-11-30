@@ -10,6 +10,7 @@ import { eyeHospitalLayout, type EyeHospitalAnchors, type EyeHospitalZone } from
 import { highwayLayout, inHighwayFrontage, type HighwayZone } from './highwayFrontage';
 import { airportRoadLayout, type AirportRoadZone } from './airportRoad';
 import { hospitalRoadLayout, type HospitalRoadZone } from './hospitalRoad';
+import { universityRoadLayout, type UniversityRoadZone } from './universityRoad';
 import { pointInRing } from '../geo/projection';
 import type { XZ } from './geometry';
 import { applyTint, vehicleGeometry } from './traffic';
@@ -768,6 +769,85 @@ function pharmacyFrontageGeometry(): THREE.BufferGeometry {
 }
 
 /**
+ * MAH-012 Pusplal Chowk apron (verified Y/X junction where
+ * Campus Rd and Science Campus Road meet at the triangular
+ * park's south apex): a low concrete apron slab. Form
+ * generic — no lettering, no invented island furniture.
+ */
+function pusplalApronGeometry(w: number, d: number): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(w, 0.1, d).translate(0, 0.05, 0), '#b9b4aa'),
+    tintGeo(new THREE.BoxGeometry(w * 0.9, 0.06, d * 0.9).translate(0, 0.13, 0), '#c9c4b8'),
+  ])!;
+}
+
+/**
+ * MAH-012 football pitch markings (verified: white-marked
+ * pitch ~100×60 m EST on the FWU / Siddhanath Multiple
+ * Campus maidan): boundary lines, halfway line and centre
+ * circle as thin white strips just above the grass. Drawn
+ * only on a qualifying grass/field area in the data — the
+ * catalogue's dirt cricket pitch was NOT observed and is
+ * not modelled.
+ */
+function footballPitchGeometry(w: number, d: number): THREE.BufferGeometry {
+  const t = 0.12; // line width
+  const y = 0.06;
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(w, 0.02, t).translate(0, y, -d / 2), '#f2f0ea'),
+    tintGeo(new THREE.BoxGeometry(w, 0.02, t).translate(0, y, d / 2), '#f2f0ea'),
+    tintGeo(new THREE.BoxGeometry(t, 0.02, d).translate(-w / 2, y, 0), '#f2f0ea'),
+    tintGeo(new THREE.BoxGeometry(t, 0.02, d).translate(w / 2, y, 0), '#f2f0ea'),
+    tintGeo(new THREE.BoxGeometry(t, 0.02, d).translate(0, y, 0), '#f2f0ea'),
+    tintGeo(new THREE.RingGeometry(9.0, 9.3, 28).rotateX(-Math.PI / 2).translate(0, y, 0), '#f2f0ea'),
+    tintGeo(new THREE.CylinderGeometry(0.3, 0.3, 0.02, 10).translate(0, y, 0), '#f2f0ea'),
+  ];
+  return mergeGeometries(parts)!;
+}
+
+/** MAH-012 Sunrise compound wall segment (photo-verified grey wall + coping). */
+function sunriseWallGeometry(len: number): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(len, 1.8, 0.25).translate(0, 0.9, 0), '#9a948a'),
+    tintGeo(new THREE.BoxGeometry(len, 0.08, 0.32).translate(0, 1.84, 0), '#b9b4aa'),
+  ])!;
+}
+
+/**
+ * MAH-012 Sunrise gate (photo-verified maroon gate + arch):
+ * two maroon posts, a maroon gate leaf and an arch beam
+ * above. The SUNRISE lettering is recorded in the
+ * reference only — no readable text is modelled.
+ */
+function sunriseGateGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(0.35, 2.6, 0.35).translate(-2.5, 1.3, 0), '#6e1423'),
+    tintGeo(new THREE.BoxGeometry(0.35, 2.6, 0.35).translate(2.5, 1.3, 0), '#6e1423'),
+    tintGeo(new THREE.BoxGeometry(5.4, 0.5, 0.3).translate(0, 2.75, 0), '#6e1423'),
+    tintGeo(new THREE.BoxGeometry(4.6, 1.4, 0.08).translate(0, 0.85, 0), '#6e1423'),
+  ])!;
+}
+
+/**
+ * MAH-012 school frontage treatment (generic paved
+ * forecourt at named school/college anchors — schools all
+ * have dirt/grass yards and forecourts; no wall or gate is
+ * claimed beyond Sunrise's photo-verified compound): a
+ * paved slab + a bench. Local +z faces the carriageway.
+ */
+function schoolFrontageGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(9, 0.08, 4).translate(0, 0.04, 0), '#c9c4b8'),
+    tintGeo(new THREE.BoxGeometry(1.9, 0.07, 0.45).translate(-2.5, 0.46, 1.2), '#6d5a44'),
+    tintGeo(new THREE.BoxGeometry(1.9, 0.4, 0.06).translate(-2.5, 0.72, 0.95), '#6d5a44'),
+  ];
+  for (const lx of [-3.3, -1.7]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.08, 0.44, 0.4).translate(lx, 0.22, 1.15), '#4a4238'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/**
  * MAH-004 Multipurpose Building: 1-storey yellow/cream hall with
  * blue trim under a red gabled roof (triangular prism), verandah on
  * posts, paved forecourt, metal gate + railing on the +z (road)
@@ -1459,7 +1539,7 @@ function eyeWallGeometry(len: number): THREE.BufferGeometry {
  * campus.ts), never at every place of worship or school.
  * Everything is instanced ('detail-' names), deterministic per POI seed, and capped.
  */
-export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null, chowkZone: MadannChowkZone | null = null, chowkAnchors: MadannChowkAnchors | null = null, eyeZone: EyeHospitalZone | null = null, eyeAnchors: EyeHospitalAnchors | null = null, highwayZone: HighwayZone | null = null, airportZone: AirportRoadZone | null = null, hospitalRoadZone: HospitalRoadZone | null = null): THREE.Group {
+export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null, chowkZone: MadannChowkZone | null = null, chowkAnchors: MadannChowkAnchors | null = null, eyeZone: EyeHospitalZone | null = null, eyeAnchors: EyeHospitalAnchors | null = null, highwayZone: HighwayZone | null = null, airportZone: AirportRoadZone | null = null, hospitalRoadZone: HospitalRoadZone | null = null, universityZone: UniversityRoadZone | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'poiDetails';
   const fuel: THREE.Matrix4[] = [];
@@ -1543,6 +1623,11 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   // chowk island/shelter, culvert parapets, veterinary
   // exterior and pharmacy frontages merge into one mesh.
   const hrGeos: THREE.BufferGeometry[] = [];
+  // MAH-012 University Road + Science Campus Road
+  // (universityRoad.ts): the Pusplal apron, maidan football
+  // markings, Sunrise compound, stream parapets and school
+  // frontages merge into one mesh.
+  const urGeos: THREE.BufferGeometry[] = [];
   const hwTempus: THREE.Matrix4[] = [];
   const hwTempuColors: THREE.Color[] = [];
   const q = new THREE.Quaternion();
@@ -1943,6 +2028,29 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
     for (const f of lay.pharmacyFrontages) hrGeos.push(xform(pharmacyFrontageGeometry(), f.x, f.z, f.yaw));
   }
 
+  // MAH-012 corridor structures (universityRoad.ts): built
+  // once from the derived zone, not per POI — the Pusplal
+  // Chowk apron (where the two data corridors meet), the
+  // maidan football markings (only on a qualifying
+  // grass/field area), the Sunrise compound exterior
+  // (photo-verified grey wall + maroon gate), stream
+  // parapets on bridge-flagged segments, and school
+  // frontage treatment at named school/college anchors.
+  // The triangular park interior (MAH-006) and the
+  // AREA-006 cricket pitch are never duplicated. Empty
+  // without a zone.
+  if (universityZone) {
+    const lay = universityRoadLayout(universityZone);
+    if (lay.pusplalApron) urGeos.push(xform(pusplalApronGeometry(lay.pusplalApron.w, lay.pusplalApron.d), lay.pusplalApron.x, lay.pusplalApron.z, lay.pusplalApron.yaw));
+    if (lay.footballPitch) urGeos.push(xform(footballPitchGeometry(lay.footballPitch.w, lay.footballPitch.d), lay.footballPitch.x, lay.footballPitch.z, lay.footballPitch.yaw));
+    if (lay.sunrise) {
+      for (const wseg of lay.sunrise.walls) urGeos.push(xform(sunriseWallGeometry(wseg.len), wseg.x, wseg.z, wseg.yaw));
+      urGeos.push(xform(sunriseGateGeometry(), lay.sunrise.gate.x, lay.sunrise.gate.z, lay.sunrise.gate.yaw));
+    }
+    for (const p of lay.streamParapets) urGeos.push(xform(culvertParapetGeometry(p.len), p.x, p.z, p.yaw));
+    for (const f of lay.schoolFrontages) urGeos.push(xform(schoolFrontageGeometry(), f.x, f.z, f.yaw));
+  }
+
   const add = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[], colors?: THREE.Color[]) => {
     if (!list.length) return;
     const inst = new THREE.InstancedMesh(geo, mat, list.length);
@@ -2028,6 +2136,8 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   addMerged('detail-airport-road', nonIndexed(arGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
   // MAH-011 Hospital Road + Eye Marg mesh (empty list adds nothing).
   addMerged('detail-hospital-road', nonIndexed(hrGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
+  // MAH-012 University Road + Science Campus Road mesh (empty list adds nothing).
+  addMerged('detail-university-road', nonIndexed(urGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
   add('detail-fuel-stations-dark', fuelGeometryDark(), new THREE.MeshLambertMaterial({ vertexColors: true }), fuelDark);
   add('detail-fuel-stations-rusty', fuelGeometryRusty(), new THREE.MeshLambertMaterial({ vertexColors: true }), fuelRusty);
   return group;
