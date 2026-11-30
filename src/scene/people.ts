@@ -14,6 +14,7 @@ import { inMadannChowk, madannChowkAnchors, madannChowkLayout, madannChowkZone }
 import { eyeHospitalAnchors, eyeHospitalLayout, eyeHospitalZone, inEyeHospital } from './eyeHospital';
 import { highwayAnchors, highwayLayout, highwayZone, inHighwayFrontage } from './highwayFrontage';
 import { airportRoadAnchors, airportRoadLayout, airportRoadZone, inAirportRoad } from './airportRoad';
+import { hospitalRoadAnchors, hospitalRoadLayout, hospitalRoadZone, inHospitalRoad } from './hospitalRoad';
 
 /**
  * Ambient people: locals who live in the scene — walking
@@ -148,6 +149,16 @@ const HIGHWAY_IDLE_CAST: CastSpec[] = [
 // only — no real person's identity is modelled.
 const AIRPORT_IDLE_CAST: CastSpec[] = [
   { model: 'woman-casual', height: 1.62 }, { model: 'casual', height: 1.74 }, { model: 'worker', height: 1.7 },
+];
+// MAH-011: people along Hospital Road + Eye Marg — at the
+// Hospital Chowk corner, at the hospital forecourt mouth,
+// and outside the pharmacy frontages (ordinary public
+// activity only — no patients, no medical activity).
+// Appended after the airport cast so the rnd() stream for
+// every existing person is unchanged. Fictional background
+// characters only — no real person's identity is modelled.
+const HOSPITAL_ROAD_IDLE_CAST: CastSpec[] = [
+  { model: 'casual', height: 1.73 }, { model: 'woman-casual', height: 1.65 }, { model: 'businessman', height: 1.77 },
 ];
 
 interface Collider { ring: XZ[]; height: number; minX: number; maxX: number; minZ: number; maxZ: number }
@@ -392,13 +403,31 @@ export class PeopleManager {
       }
       return false;
     };
-    const routeScore = (route: XZ[]) => (touchesBazaar(route) ? 2 : touchesLanes(route) ? 1 : touchesStation(route) ? 0.5 : touchesMunicipal(route) ? 0.25 : touchesDistrictAdmin(route) ? 0.125 : touchesMahParks(route) ? 0.0625 : touchesChowk(route) ? 0.03125 : touchesEye(route) ? 0.015625 : touchesHighway(route) ? 0.0078125 : touchesAirport(route) ? 0.00390625 : 0);
+    // MAH-011: routes touching either medical corridor
+    // (Hospital Road / Eye Marg) rank eleventh — below every
+    // earlier tier — and are exempt from the 320 m
+    // park-centre filter. The corridor idlers appended at
+    // the end populate the chowk corner and the pharmacy
+    // frontages.
+    const hrZone = hospitalRoadZone(data, proj, hospitalRoadAnchors(data, proj));
+    const touchesHospitalRoad = (route: XZ[]): boolean => {
+      if (!hrZone) return false;
+      for (let i = 0; i < route.length; i++) {
+        if (inHospitalRoad(route[i][0], route[i][1], hrZone)) return true;
+        if (i > 0) {
+          const mx = (route[i - 1][0] + route[i][0]) / 2, mz = (route[i - 1][1] + route[i][1]) / 2;
+          if (inHospitalRoad(mx, mz, hrZone)) return true;
+        }
+      }
+      return false;
+    };
+    const routeScore = (route: XZ[]) => (touchesBazaar(route) ? 2 : touchesLanes(route) ? 1 : touchesStation(route) ? 0.5 : touchesMunicipal(route) ? 0.25 : touchesDistrictAdmin(route) ? 0.125 : touchesMahParks(route) ? 0.0625 : touchesChowk(route) ? 0.03125 : touchesEye(route) ? 0.015625 : touchesHighway(route) ? 0.0078125 : touchesAirport(route) ? 0.00390625 : touchesHospitalRoad(route) ? 0.001953125 : 0);
     const streetRoutes = data.roads
       .filter((r) => r.cls !== 'path')
       .map((r) => routeOf(r.line))
       .filter((r) => lengthOf(r) >= 120)
       .filter((r) => parkRing ? r.every((pt) => !pointInRing(pt[0], pt[1], parkRing)) : true)
-      .filter((r) => touchesStation(r) || touchesMunicipal(r) || touchesDistrictAdmin(r) || touchesMahParks(r) || touchesChowk(r) || touchesEye(r) || touchesHighway(r) || touchesAirport(r) || Math.hypot(r[Math.floor(r.length / 2)][0] - centre[0], r[Math.floor(r.length / 2)][1] - centre[1]) < 320)
+      .filter((r) => touchesStation(r) || touchesMunicipal(r) || touchesDistrictAdmin(r) || touchesMahParks(r) || touchesChowk(r) || touchesEye(r) || touchesHighway(r) || touchesAirport(r) || touchesHospitalRoad(r) || Math.hypot(r[Math.floor(r.length / 2)][0] - centre[0], r[Math.floor(r.length / 2)][1] - centre[1]) < 320)
       .sort((r1, r2) => routeScore(r2) - routeScore(r1))
       .slice(0, 4);
 
@@ -591,6 +620,22 @@ export class PeopleManager {
     if (arZone) {
       const spots = airportRoadLayout(arZone).idlerSpots;
       AIRPORT_IDLE_CAST.forEach((spec, i) => {
+        const spot = spots[i];
+        if (spot) addIdler(spec, spot.at, spot.face);
+      });
+    }
+
+    // MAH-011 Hospital Road + Eye Marg idlers: at the
+    // Hospital Chowk corner, at the hospital forecourt
+    // mouth, and outside the pharmacy frontages (spots from
+    // the same layout the geometry uses, hospitalRoad.ts).
+    // Ordinary public activity only — no patients and no
+    // medical activity. Appended after the airport idlers
+    // so the rnd() stream for every existing person is
+    // unchanged. Fictional background characters only.
+    if (hrZone) {
+      const spots = hospitalRoadLayout(hrZone).idlerSpots;
+      HOSPITAL_ROAD_IDLE_CAST.forEach((spec, i) => {
         const spot = spots[i];
         if (spot) addIdler(spec, spot.at, spot.face);
       });

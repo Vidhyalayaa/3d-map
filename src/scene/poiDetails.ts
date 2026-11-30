@@ -9,6 +9,7 @@ import { madannChowkLayout, type MadannChowkAnchors, type MadannChowkZone } from
 import { eyeHospitalLayout, type EyeHospitalAnchors, type EyeHospitalZone } from './eyeHospital';
 import { highwayLayout, inHighwayFrontage, type HighwayZone } from './highwayFrontage';
 import { airportRoadLayout, type AirportRoadZone } from './airportRoad';
+import { hospitalRoadLayout, type HospitalRoadZone } from './hospitalRoad';
 import { pointInRing } from '../geo/projection';
 import type { XZ } from './geometry';
 import { applyTint, vehicleGeometry } from './traffic';
@@ -678,6 +679,92 @@ function centreMarkerGeometry(): THREE.BufferGeometry {
     tintGeo(new THREE.CylinderGeometry(0.16, 0.24, 0.85, 8).translate(0, 0.425, 0), '#b9b4aa'),
     tintGeo(new THREE.CylinderGeometry(0.18, 0.18, 0.12, 8).translate(0, 0.79, 0), '#e8e4da'),
   ])!;
+}
+
+/**
+ * MAH-011 Hospital Chowk splitter island (verified triangular
+ * island at the NW corner of Hospital Rd × Hospital Link):
+ * a low concrete triangular slab with a lighter top. Form
+ * generic — no lettering.
+ */
+function splitterIslandGeometry(r: number): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.CylinderGeometry(r, r, 0.22, 3).translate(0, 0.11, 0), '#b9b4aa'),
+    tintGeo(new THREE.CylinderGeometry(r * 0.68, r * 0.68, 0.08, 3).translate(0, 0.26, 0), '#e8e4da'),
+  ])!;
+}
+
+/**
+ * MAH-011 bus shelter (verified: one shelter with a red/blue
+ * roof on the east side of Hospital Link just north of
+ * Hospital Chowk, Street View Sep 2024): two concrete end
+ * posts + back posts, blue roof slab with a red fascia
+ * strip, bench. Open face is local +z (toward the road).
+ */
+function hospitalShelterGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(5.2, 0.16, 2.2).translate(0, 2.55, 0), '#2e5f9e'),
+    tintGeo(new THREE.BoxGeometry(5.3, 0.28, 0.08).translate(0, 2.38, 1.08), '#b03a30'),
+    tintGeo(new THREE.BoxGeometry(4.6, 0.07, 0.45).translate(0, 0.48, -0.55), '#6d5a44'),
+  ];
+  for (const sx of [-2.3, 2.3]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.28, 2.5, 0.28).translate(sx, 1.25, -0.85), '#b9b4aa'));
+    parts.push(tintGeo(new THREE.BoxGeometry(0.28, 2.5, 0.28).translate(sx, 1.25, 0.85), '#b9b4aa'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/**
+ * MAH-011 culvert parapet (verified: concrete culvert
+ * parapets on Eye Marg near the Eye Hospital; bridge
+ * segment on Hospital Rd W of Hospital Chowk): a low
+ * concrete wall with a lighter cap, along the road edge.
+ */
+function culvertParapetGeometry(len: number): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(len, 0.55, 0.25).translate(0, 0.28, 0), '#b9b4aa'),
+    tintGeo(new THREE.BoxGeometry(len, 0.08, 0.33).translate(0, 0.59, 0), '#e8e4da'),
+  ])!;
+}
+
+/** MAH-011 veterinary compound wall segment (plain masonry + coping). */
+function vetWallGeometry(len: number): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(len, 1.5, 0.25).translate(0, 0.75, 0), '#e8e2d4'),
+    tintGeo(new THREE.BoxGeometry(len, 0.08, 0.32).translate(0, 1.54, 0), '#b9b4aa'),
+  ])!;
+}
+
+/**
+ * MAH-011 veterinary open waiting shed (verified open shed in
+ * the compound): four posts + a flat metal roof slab.
+ */
+function vetShedGeometry(len: number, dep: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(len, 0.1, dep).translate(0, 2.4, 0), '#7d8a96'),
+  ];
+  for (const sx of [-len / 2 + 0.3, len / 2 - 0.3]) for (const sz of [-dep / 2 + 0.3, dep / 2 - 0.3]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.12, 2.4, 0.12).translate(sx, 1.2, sz), '#5a5e63'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/**
+ * MAH-011 pharmacy shopfront treatment (verified shop rows
+ * at Hospital Chowk — Shaubhagya Medico's blue-front row):
+ * a paved slab + a blue awning on two posts + a counter
+ * block. Local +z faces the carriageway. No lettering.
+ */
+function pharmacyFrontageGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(8, 0.08, 3).translate(0, 0.04, 0), '#9a948a'),
+    tintGeo(new THREE.BoxGeometry(7.6, 0.08, 1.8).translate(0, 2.5, 0.4), '#2e5f9e'),
+    tintGeo(new THREE.BoxGeometry(6.5, 0.9, 0.5).translate(0, 0.45, -0.9), '#e8e4da'),
+  ];
+  for (const sx of [-3.4, 3.4]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.1, 2.5, 0.1).translate(sx, 1.25, 1.2), '#5a5e63'));
+  }
+  return mergeGeometries(parts)!;
 }
 
 /**
@@ -1372,7 +1459,7 @@ function eyeWallGeometry(len: number): THREE.BufferGeometry {
  * campus.ts), never at every place of worship or school.
  * Everything is instanced ('detail-' names), deterministic per POI seed, and capped.
  */
-export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null, chowkZone: MadannChowkZone | null = null, chowkAnchors: MadannChowkAnchors | null = null, eyeZone: EyeHospitalZone | null = null, eyeAnchors: EyeHospitalAnchors | null = null, highwayZone: HighwayZone | null = null, airportZone: AirportRoadZone | null = null): THREE.Group {
+export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null, chowkZone: MadannChowkZone | null = null, chowkAnchors: MadannChowkAnchors | null = null, eyeZone: EyeHospitalZone | null = null, eyeAnchors: EyeHospitalAnchors | null = null, highwayZone: HighwayZone | null = null, airportZone: AirportRoadZone | null = null, hospitalRoadZone: HospitalRoadZone | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'poiDetails';
   const fuel: THREE.Matrix4[] = [];
@@ -1452,6 +1539,10 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   const fuelRusty: THREE.Matrix4[] = [];
   const hwGeos: THREE.BufferGeometry[] = [];
   const arGeos: THREE.BufferGeometry[] = [];
+  // MAH-011 Hospital Road + Eye Marg (hospitalRoad.ts): the
+  // chowk island/shelter, culvert parapets, veterinary
+  // exterior and pharmacy frontages merge into one mesh.
+  const hrGeos: THREE.BufferGeometry[] = [];
   const hwTempus: THREE.Matrix4[] = [];
   const hwTempuColors: THREE.Color[] = [];
   const q = new THREE.Quaternion();
@@ -1831,6 +1922,27 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
     if (lay.centreMarker) arGeos.push(xform(centreMarkerGeometry(), lay.centreMarker.x, lay.centreMarker.z, lay.centreMarker.yaw));
   }
 
+  // MAH-011 corridor structures (hospitalRoad.ts): built
+  // once from the derived zone, not per POI — the Hospital
+  // Chowk splitter island + Hospital Link bus shelter
+  // (name-gated), culvert parapets on bridge-flagged
+  // segments, the veterinary compound exterior, and the
+  // pharmacy shopfront treatment at named medical POIs.
+  // The Mahakali torana (AREA-004) and the Eye Hospital
+  // compound (MAH-008) are never duplicated. Empty without
+  // a zone.
+  if (hospitalRoadZone) {
+    const lay = hospitalRoadLayout(hospitalRoadZone);
+    if (lay.splitterIsland) hrGeos.push(xform(splitterIslandGeometry(lay.splitterIsland.r), lay.splitterIsland.x, lay.splitterIsland.z, lay.splitterIsland.yaw));
+    if (lay.busShelter) hrGeos.push(xform(hospitalShelterGeometry(), lay.busShelter.x, lay.busShelter.z, lay.busShelter.yaw));
+    for (const p of lay.culvertParapets) hrGeos.push(xform(culvertParapetGeometry(p.len), p.x, p.z, p.yaw));
+    if (lay.veterinary) {
+      for (const wseg of lay.veterinary.walls) hrGeos.push(xform(vetWallGeometry(wseg.len), wseg.x, wseg.z, wseg.yaw));
+      hrGeos.push(xform(vetShedGeometry(lay.veterinary.shed.len, lay.veterinary.shed.dep), lay.veterinary.shed.x, lay.veterinary.shed.z, lay.veterinary.shed.yaw));
+    }
+    for (const f of lay.pharmacyFrontages) hrGeos.push(xform(pharmacyFrontageGeometry(), f.x, f.z, f.yaw));
+  }
+
   const add = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[], colors?: THREE.Color[]) => {
     if (!list.length) return;
     const inst = new THREE.InstancedMesh(geo, mat, list.length);
@@ -1914,6 +2026,8 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   add('detail-highway-tempus', vehicleGeometry('tempu'), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), hwTempus, hwTempuColors);
   // MAH-010 Airport Road mesh (empty list adds nothing).
   addMerged('detail-airport-road', nonIndexed(arGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
+  // MAH-011 Hospital Road + Eye Marg mesh (empty list adds nothing).
+  addMerged('detail-hospital-road', nonIndexed(hrGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
   add('detail-fuel-stations-dark', fuelGeometryDark(), new THREE.MeshLambertMaterial({ vertexColors: true }), fuelDark);
   add('detail-fuel-stations-rusty', fuelGeometryRusty(), new THREE.MeshLambertMaterial({ vertexColors: true }), fuelRusty);
   return group;

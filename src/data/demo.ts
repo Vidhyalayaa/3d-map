@@ -60,13 +60,37 @@ export function generateDemoCity(bbox: BBox, seed = 7): CityData {
   if (street1Idx >= 0) roads[street1Idx].name = 'Demo Street 1';
   let airportIdx = -1;
   let airportDist = Infinity;
+  let airportZ = 0;
+  const ewRoads: { idx: number; z: number }[] = [];
   for (let z = z0 + 35; z < z1; z += step) {
     const idx = roads.length;
     addRoad([[x0, z], [x1, z]], 'residential', 2);
+    ewRoads.push({ idx, z });
     const d = Math.abs(z + D * 0.026);
-    if (d < airportDist) { airportDist = d; airportIdx = idx; }
+    if (d < airportDist) { airportDist = d; airportIdx = idx; airportZ = z; }
   }
   if (airportIdx >= 0) roads[airportIdx].name = 'Demo Airport Road';
+  // MAH-011 Hospital Road + Eye Hospital Marg (see
+  // hospitalRoad.ts): the next two E–W grid roads south of
+  // the demo Airport Road carry the two corridor names so
+  // the demo exercises both MAH-011 corridors (the real
+  // roads run ~250 m / ~420 m south of Airport Rd; the demo
+  // grid step is 70 m — demo spacing ≠ real spacing, names
+  // only). The demo Eye Hospital POI below sits just south
+  // of the Eye Marg road, as in the real place.
+  const nearestEw = (target: number, exclude: Set<number>) => {
+    let best = -1, bestD = Infinity;
+    for (const e of ewRoads) {
+      if (exclude.has(e.idx)) continue;
+      const d = Math.abs(e.z - target);
+      if (d < bestD) { bestD = d; best = e.idx; }
+    }
+    return best;
+  };
+  const hospitalIdx = nearestEw(airportZ + step, new Set([airportIdx]));
+  if (hospitalIdx >= 0) roads[hospitalIdx].name = 'Demo Hospital Road';
+  const eyeMargIdx = nearestEw(airportZ + step * 2, new Set([airportIdx, hospitalIdx]));
+  if (eyeMargIdx >= 0) roads[eyeMargIdx].name = 'Demo Eye Hospital Marg';
 
   // Bridges across the river for the arterials happen naturally (roads drawn over water).
 
@@ -232,6 +256,19 @@ export function generateDemoCity(bbox: BBox, seed = 7): CityData {
       // The demo Provincial Hospital (west) keeps AREA-004's
       // torana + garden; the eye anchor builds its own layout.
       { id: 'demo/eye/0', pos: ll(W * 0.342, D * 0.208), name: 'Demo Mahendranagar Eye Hospital', kind: 'hospital' },
+      // MAH-011 medical anchors (see hospitalRoad.ts): a
+      // pharmacy + dental clinic on the north side of the
+      // demo Hospital Road, the veterinary hospital on its
+      // south side, an optical shop just north of the road
+      // (the real one fronts Hospital Link), and a Red Cross
+      // warehouse between the two corridors — the real
+      // arrangement, scaled to the demo grid. Kinds are NOT
+      // 'hospital' so AREA-004's anchor pick is untouched.
+      { id: 'demo/med/0', pos: ll(W * 0.26, -D * 0.026 + 58), name: 'Demo Medico Pharmacy', kind: 'pharmacy' },
+      { id: 'demo/med/1', pos: ll(W * 0.23, -D * 0.026 + 58), name: 'Demo Dental Hospital', kind: 'clinic' },
+      { id: 'demo/med/2', pos: ll(W * 0.36, -D * 0.026 + 88), name: 'Demo Veterinary Hospital', kind: 'veterinary' },
+      { id: 'demo/med/3', pos: ll(W * 0.315, -D * 0.026 + 46), name: 'Demo Optical Care', kind: 'optician' },
+      { id: 'demo/med/4', pos: ll(W * 0.29, -D * 0.026 + 105), name: 'Demo Red Cross Warehouse', kind: 'warehouse' },
     ],
     source: 'Demo (offline)',
   };

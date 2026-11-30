@@ -23,6 +23,7 @@ import { madannChowkAnchors, madannChowkZone } from './madannChowk';
 import { eyeHospitalAnchors, eyeHospitalZone } from './eyeHospital';
 import { highwayAnchors, highwayDistance, highwayZone } from './highwayFrontage';
 import { airportRoadAnchors, airportRoadDistance, airportRoadZone } from './airportRoad';
+import { hospitalRoadAnchors, hospitalRoadDistance, hospitalRoadZone } from './hospitalRoad';
 import { templeCentre, TEMPLE_RADIUS } from './temple';
 import { centralParkRing } from './park';
 
@@ -121,6 +122,13 @@ export function buildLandscape(
   // the boost chain below. Null without an Airport-named
   // road.
   const arZone = airportRoadZone(data, proj, airportRoadAnchors(data, proj));
+  // MAH-011 Hospital Road + Eye Marg corridors (see
+  // hospitalRoad.ts): the real OSM trees along both medical
+  // roads (imagery: compound trees between the roads, the
+  // Eco Park forest edge S of Eye Marg) get mature scale
+  // via the boost chain below. Null without a named
+  // corridor road.
+  const hrZone = hospitalRoadZone(data, proj, hospitalRoadAnchors(data, proj));
   const ringCentre = (ring: XZ[]): XZ => {
     let x = 0, z = 0;
     for (const [px, pz] of ring) { x += px; z += pz; }
@@ -436,6 +444,21 @@ export function buildLandscape(
         if (d < arZone.halfWidth) {
           const parkK = 1.05 + (k - 0.8) * 1.1;
           k += (parkK - k) * (1 - d / arZone.halfWidth);
+          boosted = true;
+        }
+      }
+      if (!boosted && hrZone) {
+        // MAH-011: real OSM trees along the Hospital Road +
+        // Eye Marg corridors (imagery: mature compound trees
+        // between the roads, sal forest edge south of Eye
+        // Marg): mature scale tapering across the corridor
+        // bands. No trees are invented. Runs after every
+        // earlier area's boost — AREA-004/MAH-008 keep
+        // theirs where the corridors overlap them.
+        const d = hospitalRoadDistance(x, z, hrZone);
+        if (d < 45) {
+          const parkK = 1.05 + (k - 0.8) * 1.1;
+          k += (parkK - k) * (1 - d / 45);
           boosted = true;
         }
       }
