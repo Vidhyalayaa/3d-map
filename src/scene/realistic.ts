@@ -237,6 +237,44 @@ const MU_SOIL = /* glsl */ `
   }
 `;
 
+/**
+ * MAH-005 District Admin branches: swept institutional ground
+ * (dust, fine gravel, damp patches) on soil and kept-frontage wear
+ * on asphalt, over the government-cluster rectangle. Appended when
+ * the source material carries the district-admin userData
+ * (districtAdminRoad / districtAdminGround). Like the earlier
+ * realistic branches, later code paints over earlier in overlaps
+ * (the stylised shaders carry the strict yield semantics).
+ */
+const DA_MASK = /* glsl */ `
+    float daEdge = min(min(vLocal.x - uDaMin.x, uDaMax.x - vLocal.x), min(vLocal.y - uDaMin.y, uDaMax.y - vLocal.y));
+    float daM = smoothstep(-8.0, 22.0, daEdge);`;
+const DA_ASPHALT = /* glsl */ `
+  {${DA_MASK}
+    if (daM > 0.001) {
+      float gravel = step(0.86, rHash(floor(p * 12.0) + 521.0));
+      diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.12 * daM * rFade();
+      rH += gravel * 0.012 * daM;
+      float dust = smoothstep(0.5, 0.85, rFbm(p * 0.06 + 523.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.08, 1.04, 0.94), dust * daM * 0.35);
+    }
+  }
+`;
+const DA_SOIL = /* glsl */ `
+  {${DA_MASK}
+    if (daM > 0.001) {
+      float dust = smoothstep(0.5, 0.85, rFbm(p * 0.05 + 541.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.09, 1.05, 0.94), dust * daM * 0.45);
+      float damp = smoothstep(0.55, 0.85, rFbm(p * 0.04 + 547.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.80, 0.77, 0.73), damp * daM * 0.5);
+      rRough = mix(rRough, 0.55, damp * daM * 0.4);
+      float gravel = step(0.8, rHash(floor(p * 15.0) + 557.0));
+      diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.16 * daM * rFade();
+      rH += gravel * 0.02 * daM;
+    }
+  }
+`;
+
 /** Fragment code run right after the base colour is known. Sets rRough, rMetal and rH. */
 const SURFACES = {
   asphalt: /* glsl */ `
@@ -364,7 +402,10 @@ function surfaceMaterial(orig: THREE.Material, surface: Surface, o: SurfaceOptio
   const muRoad = surface === 'asphalt' && !!orig.userData.municipalRoad;
   const muSoil = surface === 'soil' && !!orig.userData.municipalGround;
   const mu = muRoad || muSoil;
-  const code = SURFACES[surface] + (bzRoad ? BAZAAR_ASPHALT : bzSoil ? BAZAAR_SOIL : '') + (mlRoad ? LANES_ASPHALT : mlSoil ? LANES_SOIL : '') + (bsRoad ? BS_ASPHALT : bsSoil ? BS_SOIL : '') + (muRoad ? MU_ASPHALT : muSoil ? MU_SOIL : '');
+  const daRoad = surface === 'asphalt' && !!orig.userData.districtAdminRoad;
+  const daSoil = surface === 'soil' && !!orig.userData.districtAdminGround;
+  const da = daRoad || daSoil;
+  const code = SURFACES[surface] + (bzRoad ? BAZAAR_ASPHALT : bzSoil ? BAZAAR_SOIL : '') + (mlRoad ? LANES_ASPHALT : mlSoil ? LANES_SOIL : '') + (bsRoad ? BS_ASPHALT : bsSoil ? BS_SOIL : '') + (muRoad ? MU_ASPHALT : muSoil ? MU_SOIL : '') + (daRoad ? DA_ASPHALT : daSoil ? DA_SOIL : '');
   if (code) {
     mat.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, realUniforms);
@@ -386,16 +427,20 @@ function surfaceMaterial(orig: THREE.Material, surface: Surface, o: SurfaceOptio
         shader.uniforms.uMuCity = { value: new THREE.Vector3(orig.userData.muCityX as number, orig.userData.muCityZ as number, orig.userData.muCityR as number) };
         shader.uniforms.uMuMulti = { value: new THREE.Vector3(orig.userData.muMultiX as number, orig.userData.muMultiZ as number, orig.userData.muMultiR as number) };
       }
+      if (da) {
+        shader.uniforms.uDaMin = { value: new THREE.Vector2(orig.userData.daMinX as number, orig.userData.daMinZ as number) };
+        shader.uniforms.uDaMax = { value: new THREE.Vector2(orig.userData.daMaxX as number, orig.userData.daMaxZ as number) };
+      }
       injectVertex(shader);
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>\n${NOISE}${bz || ml || bs || mu ? '\nvarying vec2 vLocal;' : ''}${bz || ml ? '\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${ml ? '\nuniform vec2 uLanesMin;\nuniform vec2 uLanesMax;' : ''}${bs ? '\nuniform vec2 uBsMin;\nuniform vec2 uBsMax;' : ''}${mu ? '\nuniform vec2 uMuMin;\nuniform vec2 uMuMax;\nuniform vec3 uMuCity;\nuniform vec3 uMuMulti;' : ''}`)
+        .replace('#include <common>', `#include <common>\n${NOISE}${bz || ml || bs || mu || da ? '\nvarying vec2 vLocal;' : ''}${bz || ml ? '\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${ml ? '\nuniform vec2 uLanesMin;\nuniform vec2 uLanesMax;' : ''}${bs ? '\nuniform vec2 uBsMin;\nuniform vec2 uBsMax;' : ''}${mu ? '\nuniform vec2 uMuMin;\nuniform vec2 uMuMax;\nuniform vec3 uMuCity;\nuniform vec3 uMuMulti;' : ''}${da ? '\nuniform vec2 uDaMin;\nuniform vec2 uDaMax;' : ''}`)
         .replace('#include <color_fragment>', `#include <color_fragment>\nrRough = roughness; rMetal = metalness; rH = 0.0;\n{${code}}`)
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = rRough;')
         .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = rMetal;')
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\nnormal = rBump(-vViewPosition, normal, rH * rFade());`);
       addFade(shader);
     };
-    mat.customProgramCacheKey = () => `real-${surface}${bz ? 'Bz' : ''}${ml ? 'Ml' : ''}${bs ? 'Bs' : ''}${mu ? 'Mu' : ''}`;
+    mat.customProgramCacheKey = () => `real-${surface}${bz ? 'Bz' : ''}${ml ? 'Ml' : ''}${bs ? 'Bs' : ''}${mu ? 'Mu' : ''}${da ? 'Da' : ''}`;
   }
   return mat;
 }

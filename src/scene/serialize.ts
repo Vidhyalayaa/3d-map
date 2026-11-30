@@ -133,6 +133,10 @@ function createMaterial(d: MaterialDesc, shared: { buildings?: BuildingUniforms 
       cityHall: d.userData.muCityR > 0 ? [d.userData.muCityX, d.userData.muCityZ] as [number, number] : null,
       multipurpose: d.userData.muMultiR > 0 ? [d.userData.muMultiX, d.userData.muMultiZ] as [number, number] : null,
     } : null,
+    d.userData.districtAdminRoad ? {
+      minX: d.userData.daMinX, maxX: d.userData.daMaxX, minZ: d.userData.daMinZ, maxZ: d.userData.daMaxZ,
+      compound: null, anchor: [0, 0] as [number, number],
+    } : null,
   );
   // Visual patches (visualPatches.ts) — same treatment.
   if (d.userData.groundTone) patchGroundTone(
@@ -148,6 +152,10 @@ function createMaterial(d: MaterialDesc, shared: { buildings?: BuildingUniforms 
       minX: d.userData.muMinX, maxX: d.userData.muMaxX, minZ: d.userData.muMinZ, maxZ: d.userData.muMaxZ,
       cityHall: d.userData.muCityR > 0 ? [d.userData.muCityX, d.userData.muCityZ] as [number, number] : null,
       multipurpose: d.userData.muMultiR > 0 ? [d.userData.muMultiX, d.userData.muMultiZ] as [number, number] : null,
+    } : null,
+    d.userData.districtAdminGround ? {
+      minX: d.userData.daMinX, maxX: d.userData.daMaxX, minZ: d.userData.daMinZ, maxZ: d.userData.daMaxZ,
+      compound: null, anchor: [0, 0] as [number, number],
     } : null,
   );
   if (d.userData.parkStone) patchParkStone(m);

@@ -160,6 +160,21 @@ export function generateDemoCity(bbox: BBox, seed = 7): CityData {
       { id: 'demo/municipal/0', pos: ll(W * 0.28, D * 0.05), name: 'Demo Municipal Executive Office', kind: 'townhall' },
       { id: 'demo/municipal/1', pos: ll(W * 0.05, -D * 0.38), name: 'Demo City Hall', kind: 'townhall' },
       { id: 'demo/municipal/2', pos: ll(W * 0.42, -D * 0.10), name: 'Demo Multipurpose Building', kind: 'townhall' },
+      // MAH-005 government-cluster anchors (see districtAdmin.ts):
+      // the District Administration Office west of a N–S street
+      // (Hospital Link), the CDO Quarter south of it, the Traffic
+      // Office north near the E–W road (NH01), and the Court /
+      // Ayurved / Survey / Inland Revenue offices east of the
+      // street — the real arrangement, scaled to the demo grid.
+      // City Police is a label only (no building modelled).
+      { id: 'demo/gov/0', pos: ll(W * 0.213, -D * 0.332), name: 'Demo District Administration Office', kind: 'government' },
+      { id: 'demo/gov/1', pos: ll(W * 0.213, -D * 0.226), name: 'Demo CDO Quarter', kind: 'government' },
+      { id: 'demo/gov/2', pos: ll(W * 0.213, -D * 0.415), name: 'Demo District Traffic Office', kind: 'government' },
+      { id: 'demo/gov/3', pos: ll(W * 0.350, -D * 0.347), name: 'Demo District Court', kind: 'government' },
+      { id: 'demo/gov/4', pos: ll(W * 0.350, -D * 0.166), name: 'Demo Inland Revenue Office', kind: 'government' },
+      { id: 'demo/gov/5', pos: ll(W * 0.350, -D * 0.264), name: 'Demo Survey Office', kind: 'government' },
+      { id: 'demo/gov/6', pos: ll(W * 0.350, -D * 0.302), name: 'Demo Ayurved Dispensary', kind: 'government' },
+      { id: 'demo/gov/7', pos: ll(W * 0.167, -D * 0.400), name: 'Demo City Police', kind: 'government' },
     ],
     source: 'Demo (offline)',
   };

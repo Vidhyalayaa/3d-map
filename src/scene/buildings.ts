@@ -9,6 +9,7 @@ import { inHospital } from './hospital';
 import { inMarketLanes, type MarketLanesZone } from './marketLanes';
 import { inBusStation, type BusStationZone } from './busStation';
 import { inMunicipal, type MunicipalZone } from './municipal';
+import { inDistrictAdmin, type DistrictAdminZone } from './districtAdmin';
 import { DetailCollector } from './details';
 import { MeshBuilder, type XZ } from './geometry';
 import { PrototypeCollector } from './prototypes';
@@ -109,6 +110,15 @@ export interface BuildOptions {
    *  AREA-004 hospital band are excluded, so those areas keep their
    *  established treatment byte-identical. */
   municipalZone?: MunicipalZone | null;
+  /** MAH-005 District Admin cluster zone (see districtAdmin.ts):
+   *  civic-archetype buildings inside the cluster rectangle (the
+   *  government offices on real footprints — Court, Inland
+   *  Revenue, Survey, Ayurved) get the same institutional hardware
+   *  plus per-building paint jitter. The MAH-002 lanes rect, the
+   *  AREA-004 hospital band and the MAH-004 municipal zone are
+   *  excluded, so those areas keep their established treatment
+   *  byte-identical. */
+  districtAdminZone?: DistrictAdminZone | null;
 }
 
 export interface BuildingUniforms {
@@ -185,9 +195,17 @@ export function buildBuildings(list: Building[], proj: LocalProjection, opts: Bu
     const inMu = inMunicipal(ccx, ccz, opts.municipalZone ?? null)
       && !inMarketLanes(ccx, ccz, opts.marketLanesZone ?? null, opts.bazaarCentre ?? null)
       && !inHospital(ccx, ccz, opts.hospitalCentre ?? null);
+    // MAH-005: the same per-building paint jitter on the government
+    // cluster, excluding the MAH-002 lanes rect, the AREA-004
+    // hospital band and the MAH-004 municipal zone (shared boundary
+    // strips keep their established colours).
+    const inDa = inDistrictAdmin(ccx, ccz, opts.districtAdminZone ?? null)
+      && !inMarketLanes(ccx, ccz, opts.marketLanesZone ?? null, opts.bazaarCentre ?? null)
+      && !inHospital(ccx, ccz, opts.hospitalCentre ?? null)
+      && !inMunicipal(ccx, ccz, opts.municipalZone ?? null);
     facade.set(b.color ?? '#f0e6d2');
     roofCol.set(b.roofColor ?? '#d2cbbb');
-    if (inBz || inLanes || inMu) {
+    if (inBz || inLanes || inMu || inDa) {
       facade.offsetHSL(((h % 21) - 10) / 500, (((h >> 5) % 21) - 10) / 250, (((h >> 10) % 21) - 10) / 200);
       roofCol.offsetHSL((((h >> 3) % 15) - 7) / 600, (((h >> 8) % 15) - 7) / 300, (((h >> 13) % 15) - 7) / 250);
     }
@@ -296,16 +314,18 @@ export function buildBuildings(list: Building[], proj: LocalProjection, opts: Bu
         details.parapet(rings[0], y1, facade);
       }
     } else if (arch === 'civic' && !b.isPart && y1 < 30 && rect.short > 2.5
-      && inMunicipal(rect.centre[0], rect.centre[1], opts.municipalZone ?? null)
+      && (inMunicipal(rect.centre[0], rect.centre[1], opts.municipalZone ?? null)
+        || inDistrictAdmin(rect.centre[0], rect.centre[1], opts.districtAdminZone ?? null))
       && !inMarketLanes(rect.centre[0], rect.centre[1], opts.marketLanesZone ?? null, opts.bazaarCentre ?? null)
       && !inHospital(rect.centre[0], rect.centre[1], opts.hospitalCentre ?? null)) {
-      // MAH-004: civic buildings on real footprints inside the
+      // MAH-004/005: civic buildings on real footprints inside the
       // municipal zone (institutional surroundings — education
-      // office, Red Cross warehouse) get institutional hardware
-      // (entrance canopy, meter/junction box, downpipe), not
-      // shopfronts. The MAH-002 lanes rect and AREA-004 hospital
-      // band are excluded so those areas keep their established
-      // treatment byte-identical.
+      // office, Red Cross warehouse) or the MAH-005 government
+      // cluster (Court, Inland Revenue, Survey, Ayurved on real
+      // footprints) get institutional hardware (entrance canopy,
+      // meter/junction box, downpipe), not shopfronts. The MAH-002
+      // lanes rect and AREA-004 hospital band are excluded so those
+      // areas keep their established treatment byte-identical.
       const [c0, c1, c2, c3] = rect.corners;
       const d01 = Math.hypot(c1[0] - c0[0], c1[1] - c0[1]);
       const sides: [XZ, XZ][] = d01 < rect.long - 1e-6 ? [[c0, c1], [c2, c3]] : [[c1, c2], [c3, c0]];

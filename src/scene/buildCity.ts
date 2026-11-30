@@ -11,6 +11,7 @@ import { campusCentre, campusYaw } from './campus';
 import { hospitalCentre, hospitalYaw } from './hospital';
 import { templeCentre, templeYaw } from './temple';
 import { municipalAnchors, municipalYaw, municipalZone } from './municipal';
+import { districtAdminAnchors, districtAdminYaw, districtAdminZone } from './districtAdmin';
 import { buildBuildings } from './buildings';
 import { buildLandscape } from './landscape';
 import { sampleAlong } from './geometry';
@@ -68,12 +69,20 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
   // invented.
   const municipal = municipalAnchors(data, proj);
   const muZone = municipalZone(data, proj, municipal);
-  const roads = buildRoads(data.roads, data.rails, proj, bazaar, busPark, hospital, temple, campus, lanes, station, muZone);
+  // MAH-005 District Administration Office + government cluster (see
+  // districtAdmin.ts): name-classified anchors (District Admin, CDO
+  // Quarter, Traffic Office, Court, Inland Revenue, Survey, Ayurved,
+  // City Police label-only) and the cluster rectangle derived from
+  // the anchor extent + bounding roads. Null when the dataset has
+  // no District Administration anchor (the bundled snapshot).
+  const districtAdmin = districtAdminAnchors(data, proj);
+  const daZone = districtAdminZone(data, proj, districtAdmin);
+  const roads = buildRoads(data.roads, data.rails, proj, bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone);
   group.add(roads.group);
   const roadDist = roadDistanceField(roads.paths);
-  group.add(buildStreetDetails(roads.paths, vendorAnchors(data, proj, roadDist, bazaar, lanes), centralParkRing(data, proj), bazaar, busPark, hospital, temple, campus, lanes, station, muZone));
-  group.add(buildPoiDetails(poiSpots(data, proj), temple, campus, station, busPark, muZone, municipal));
-  group.add(buildPowerDetails(roads.paths, bazaar, busPark, hospital, temple, campus, lanes, station, muZone));
+  group.add(buildStreetDetails(roads.paths, vendorAnchors(data, proj, roadDist, bazaar, lanes), centralParkRing(data, proj), bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone));
+  group.add(buildPoiDetails(poiSpots(data, proj), temple, campus, station, busPark, muZone, municipal, daZone, districtAdmin));
+  group.add(buildPowerDetails(roads.paths, bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone));
   onProgress(0.3, 'Buildings');
   const b = buildBuildings(data.buildings, proj, {
     // Preserve mapped footprint corners in neighborhood models; retain instancing for large areas.
@@ -86,6 +95,7 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
     marketLanesZone: lanes,
     busStationZone: station,
     municipalZone: muZone,
+    districtAdminZone: daZone,
   });
   group.add(b.mesh, ...b.instanced, b.details);
   onProgress(0.7, 'Trees, rivers & streetlights');
@@ -95,7 +105,7 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
 }
 
 /** POI kinds (OSM amenity / OpenFreeMap class) that anchor street-level detail in poiDetails. */
-const POI_DETAIL_KINDS = new Set(['fuel', 'charging_station', 'school', 'college', 'university', 'kindergarten', 'bus_station', 'station', 'marketplace', 'hospital', 'place_of_worship', 'townhall', 'town_hall']);
+const POI_DETAIL_KINDS = new Set(['fuel', 'charging_station', 'school', 'college', 'university', 'kindergarten', 'bus_station', 'station', 'marketplace', 'hospital', 'place_of_worship', 'townhall', 'town_hall', 'government']);
 
 /** Projected POI anchors for poiDetails: real POIs only, deterministic yaw per POI id.
  *  Bus stations, hospitals, temples and schools instead align to their frontage road (see
@@ -117,7 +127,9 @@ function poiSpots(data: CityData, proj: LocalProjection): PoiSpot[] {
             ? campusYaw(data, proj, [x, z])
             : poi.kind === 'townhall' || poi.kind === 'town_hall'
               ? municipalYaw(data, proj, [x, z])
-              : rng(seed ^ 0x9e37)() * Math.PI * 2;
+              : poi.kind === 'government'
+                ? districtAdminYaw(data, proj, [x, z])
+                : rng(seed ^ 0x9e37)() * Math.PI * 2;
     spots.push({ x, z, yaw, seed, kind: poi.kind });
   }
   return spots;

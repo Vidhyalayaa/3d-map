@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { pick, rng } from '../data/rand';
 import { busStationLayout, STATION_VEHICLE_SCALE, type BusStationZone } from './busStation';
 import { cityHallLayout, executiveLayout, multipurposeLayout, MAX_MUNICIPAL_CARS, MAX_MUNICIPAL_MOTOS, type MunicipalAnchors, type MunicipalZone } from './municipal';
+import { cdoQuarterLayout, districtAdminLayout, trafficOfficeLayout, type DistrictAdminAnchors, type DistrictAdminZone } from './districtAdmin';
 import type { XZ } from './geometry';
 import { applyTint, vehicleGeometry } from './traffic';
 
@@ -17,6 +18,8 @@ const MAX_HOSPITALS = 4;
 const MAX_TEMPLES = 1;
 const MAX_CAMPUSES = 1;
 const MAX_STATION_MOTOS = 24;
+const MAX_DA_CARS = 16;
+const MAX_DA_MOTOS = 20;
 
 /** Bus colours: red/white decorated coaches dominate the real bus park, plus traffic greens/blues. */
 const BUS_COLORS = ['#c0392b', '#f2f2f2', '#27ae60', '#2e86de', '#e67e22', '#16a085'] as const;
@@ -604,6 +607,146 @@ function multipurposeGeometry(len: number, dep: number): THREE.BufferGeometry {
 }
 
 /**
+ * MAH-005 District Admin wing: a 3-storey white/off-white flat-roof
+ * block with dark window bands on both long faces, ground-floor
+ * window grills, a dark roof slab with red-brown trim (imagery:
+ * white exterior, 3 floors, flat roof with dark/red-brown trim).
+ * The east wing carries the white portico + plain sign board on
+ * its +z face — the board carries no lettering (official text is
+ * never invented, user directive 2026-11-30).
+ */
+function districtAdminBlockGeometry(len: number, dep: number, opts: { portico?: boolean } = {}): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(len, 9.9, dep).translate(0, 4.95, 0), '#f0ece2'),
+    tintGeo(new THREE.BoxGeometry(len + 0.5, 0.2, dep + 0.5).translate(0, 10.0, 0), '#4a4a4f'),
+    tintGeo(new THREE.BoxGeometry(len + 0.1, 0.4, dep + 0.1).translate(0, 9.4, 0), '#7a3b2e'),
+  ];
+  for (const fz of [dep / 2 + 0.03, -dep / 2 - 0.03]) {
+    for (const wy of [2.0, 5.1, 8.2]) {
+      parts.push(tintGeo(new THREE.BoxGeometry(len * 0.88, 0.9, 0.06).translate(0, wy, fz), '#2b2f36'));
+    }
+    // Ground-floor window grills: thin vertical bars over the band.
+    const n = Math.max(3, Math.round(len / 1.6));
+    for (let i = 0; i <= n; i++) {
+      parts.push(tintGeo(new THREE.BoxGeometry(0.05, 1.1, 0.05).translate(-len * 0.44 + (i / n) * len * 0.88, 2.0, fz + Math.sign(fz) * 0.04), '#5a5e63'));
+    }
+  }
+  if (opts.portico) {
+    const pz = dep / 2;
+    parts.push(tintGeo(new THREE.BoxGeometry(len * 0.7, 0.15, 3.2).translate(0, 3.4, pz + 1.6), '#f2efe8'));
+    for (const cx of [-len * 0.3, -len * 0.1, len * 0.1, len * 0.3]) {
+      parts.push(tintGeo(new THREE.BoxGeometry(0.2, 3.4, 0.2).translate(cx, 1.7, pz + 2.9), '#e8e4da'));
+    }
+    // Plain sign board above the portico (lettering not modelled).
+    parts.push(tintGeo(new THREE.BoxGeometry(len * 0.55, 0.6, 0.06).translate(0, 3.9, pz + 0.04), '#f2efe8'));
+    parts.push(tintGeo(new THREE.BoxGeometry(1.6, 2.6, 0.08).translate(0, 1.3, pz + 0.04), '#2b2f36'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/** MAH-005 atrium roof: pale-blue translucent slab over the central court (imagery). */
+function atriumRoofGeometry(len: number, dep: number): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(len, 0.15, dep).translate(0, 9.6, 0), '#a8c8dc'),
+    tintGeo(new THREE.BoxGeometry(len + 0.3, 0.25, 0.3).translate(0, 9.5, dep / 2), '#8a8f96'),
+    tintGeo(new THREE.BoxGeometry(len + 0.3, 0.25, 0.3).translate(0, 9.5, -dep / 2), '#8a8f96'),
+  ])!;
+}
+
+/** MAH-005 compound wall: white plaster wall with a dark top rail (imagery). */
+function daWallGeometry(len: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(len, 1.1, 0.25).translate(0, 0.55, 0), '#f2efe8'),
+    tintGeo(new THREE.BoxGeometry(len, 0.08, 0.3).translate(0, 1.14, 0), '#3a3f45'),
+    tintGeo(new THREE.BoxGeometry(len, 0.05, 0.05).translate(0, 1.5, 0), '#3a3f45'),
+  ];
+  const n = Math.max(2, Math.round(len / 3));
+  for (let i = 0; i <= n; i++) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.09, 1.55, 0.09).translate(-len / 2 + (i / n) * len, 0.77, 0), '#3a3f45'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/**
+ * MAH-005 gate: two white posts carrying a plain board (imagery:
+ * one east gate onto Hospital Link; the gate leaf is UNVERIFIED
+ * and not modelled; the board carries no lettering).
+ */
+function daGatewayGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  for (const sx of [-3.4, 3.4]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.6, 3.6, 0.6).translate(sx, 1.8, 0), '#f2efe8'));
+    parts.push(tintGeo(new THREE.BoxGeometry(0.85, 0.2, 0.85).translate(sx, 3.7, 0), '#3a3f45'));
+  }
+  parts.push(tintGeo(new THREE.BoxGeometry(7.6, 0.7, 0.3).translate(0, 3.2, 0), '#f2efe8'));
+  parts.push(tintGeo(new THREE.BoxGeometry(7.8, 0.1, 0.4).translate(0, 3.6, 0), '#3a3f45'));
+  return mergeGeometries(parts)!;
+}
+
+/** MAH-005 zebra crossing stripes flanking the gate driveway (imagery). */
+function zebraGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 5; i++) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.5, 0.04, 3.4).translate(-2.4 + i * 1.2, 0.02, 0), '#e8e8e8'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/** MAH-005 paved driveway slab (gate to portico). */
+function drivewayGeometry(w: number, d: number): THREE.BufferGeometry {
+  return tintGeo(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2).translate(0, 0.03, 0), '#c9c4b8');
+}
+
+/** MAH-005 marked parking bay outline (imagery: some marked bays). */
+function parkingBayGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(0.12, 0.03, 5).translate(-1.25, 0.02, 0), '#e8e8e8'),
+    tintGeo(new THREE.BoxGeometry(0.12, 0.03, 5).translate(1.25, 0.02, 0), '#e8e8e8'),
+    tintGeo(new THREE.BoxGeometry(2.6, 0.03, 0.12).translate(0, 0.02, -2.5), '#e8e8e8'),
+  ])!;
+}
+
+/** MAH-005 southern-forecourt lawn (imagery: lawn/grass south). */
+function lawnGeometry(w: number, d: number): THREE.BufferGeometry {
+  return tintGeo(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2).translate(0, 0.02, 0), '#7fae56');
+}
+
+/** MAH-005 CDO Quarter house: pale walls under a dark gabled roof (imagery: dark roof). */
+function cdoHouseGeometry(len: number, dep: number): THREE.BufferGeometry {
+  const wallH = 3.6;
+  const R = (dep + 0.6) / Math.sqrt(3);
+  const roof = new THREE.CylinderGeometry(R, R, len + 0.6, 3, 1)
+    .rotateZ(Math.PI / 2).rotateX(-Math.PI / 2).scale(1, 0.22, 1).translate(0, wallH + 0.5 * R * 0.22, 0);
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(len, wallH, dep).translate(0, wallH / 2, 0), '#efe9dc'),
+    tintGeo(roof, '#4a4238'),
+    tintGeo(new THREE.BoxGeometry(len * 0.7, 0.8, 0.06).translate(0, 2.0, dep / 2 + 0.03), '#2b2f36'),
+    tintGeo(new THREE.BoxGeometry(len * 0.7, 0.8, 0.06).translate(0, 2.0, -dep / 2 - 0.03), '#2b2f36'),
+    tintGeo(new THREE.BoxGeometry(1.1, 2.2, 0.06).translate(0, 1.1, dep / 2 + 0.03), '#4a4238'),
+  ])!;
+}
+
+/** MAH-005 Traffic Office block: low block under a red/orange pitched roof (imagery). */
+function trafficOfficeGeometry(len: number, dep: number): THREE.BufferGeometry {
+  const wallH = 3.3;
+  const R = (dep + 0.6) / Math.sqrt(3);
+  const roof = new THREE.CylinderGeometry(R, R, len + 0.6, 3, 1)
+    .rotateZ(Math.PI / 2).rotateX(-Math.PI / 2).scale(1, 0.22, 1).translate(0, wallH + 0.5 * R * 0.22, 0);
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(len, wallH, dep).translate(0, wallH / 2, 0), '#efe6c8'),
+    tintGeo(roof, '#b5533c'),
+    tintGeo(new THREE.BoxGeometry(len * 0.8, 0.8, 0.06).translate(0, 1.9, dep / 2 + 0.03), '#2b2f36'),
+    tintGeo(new THREE.BoxGeometry(len * 0.8, 0.8, 0.06).translate(0, 1.9, -dep / 2 - 0.03), '#2b2f36'),
+    tintGeo(new THREE.BoxGeometry(1.2, 2.2, 0.06).translate(0, 1.1, dep / 2 + 0.03), '#4a4238'),
+  ])!;
+}
+
+/** MAH-005 Traffic Office open yard (dirt/gravel). */
+function yardGeometry(w: number, d: number): THREE.BufferGeometry {
+  return tintGeo(new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2).translate(0, 0.03, 0), '#c3ab84');
+}
+
+/**
  * Street-level detail anchored to real POIs only (computed in buildCity from
  * data.pois): petrol-pump canopies at fuel POIs, EV chargers, school yards with
  * goal posts, bus-park shelters with rows of parked buses, market tin sheds,
@@ -615,7 +758,7 @@ function multipurposeGeometry(len: number, dep: number): THREE.BufferGeometry {
  * campus.ts), never at every place of worship or school.
  * Everything is instanced ('detail-' names), deterministic per POI seed, and capped.
  */
-export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null): THREE.Group {
+export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'poiDetails';
   const fuel: THREE.Matrix4[] = [];
@@ -660,6 +803,18 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   const muMulti: THREE.Matrix4[] = [];
   let muMultiLen = 0;
   let muMultiDep = 0;
+  // MAH-005 District Admin cluster (districtAdmin.ts): the compound
+  // and blocks merge into one mesh each; the atrium roof needs a
+  // transparent material; the CDO Quarter and Traffic Office merge.
+  const daCompoundGeos: THREE.BufferGeometry[] = [];
+  const daBlockGeos: THREE.BufferGeometry[] = [];
+  const daAtriumGeos: THREE.BufferGeometry[] = [];
+  const daCdoGeos: THREE.BufferGeometry[] = [];
+  const daTrafficGeos: THREE.BufferGeometry[] = [];
+  const daCars: THREE.Matrix4[] = [];
+  const daCarColors: THREE.Color[] = [];
+  const daMotos: THREE.Matrix4[] = [];
+  const daMotoColors: THREE.Color[] = [];
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
   const place = (list: THREE.Matrix4[], x: number, z: number, yaw: number) =>
@@ -836,6 +991,56 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
         muMultiLen = lay.hall.len;
         muMultiDep = lay.hall.dep;
       }
+    } else if (spot.kind === 'government') {
+      // MAH-005: only the classified cluster anchors build — the
+      // District Admin compound (needs the derived compound
+      // rectangle), the CDO Quarter and the Traffic Office from
+      // their own anchors. The east-of-Hospital-Link offices
+      // (Court, Inland Revenue, Survey, Ayurved) get NO hero
+      // geometry — they build only from real footprints (civic
+      // detail in buildings.ts). City Police is a label with no
+      // building at its pin and builds nothing. Other government
+      // pins are out of scope.
+      if (!districtAdminAnchors) continue;
+      const near = (a: XZ | null) => a !== null && Math.hypot(spot.x - a[0], spot.z - a[1]) <= 6;
+      if (districtAdminZone && near(districtAdminAnchors.districtAdmin)) {
+        const lay = districtAdminLayout(districtAdminZone, spot.seed);
+        if (lay) {
+          for (const wseg of lay.wall) daCompoundGeos.push(xform(daWallGeometry(wseg.len), wseg.x, wseg.z, wseg.yaw));
+          daCompoundGeos.push(xform(daGatewayGeometry(), lay.gate.x, lay.gate.z, lay.gate.yaw));
+          daCompoundGeos.push(xform(drivewayGeometry(lay.driveway.w, lay.driveway.d), lay.driveway.x, lay.driveway.z, 0));
+          for (const zb of lay.zebras) daCompoundGeos.push(xform(zebraGeometry(), zb.x, zb.z, 0));
+          daCompoundGeos.push(xform(guardHutGeometry(), lay.sentry.x, lay.sentry.z, lay.sentry.yaw));
+          daCompoundGeos.push(xform(blueShedGeometry(), lay.shed.x, lay.shed.z, lay.shed.yaw));
+          daCompoundGeos.push(xform(lawnGeometry(lay.lawn.w, lay.lawn.d), lay.lawn.x, lay.lawn.z, 0));
+          for (const bay of lay.parkingBays) daCompoundGeos.push(xform(parkingBayGeometry(), bay.x, bay.z, bay.yaw));
+          lay.wings.forEach((w, i) => {
+            daBlockGeos.push(xform(districtAdminBlockGeometry(w.len, w.dep, { portico: i === 2 }), w.x, w.z, w.yaw));
+          });
+          daAtriumGeos.push(xform(atriumRoofGeometry(lay.atrium.len, lay.atrium.dep), lay.atrium.x, lay.atrium.z, 0));
+          daBlockGeos.push(xform(municipalFlagpoleGeometry(), lay.flagpole.x, lay.flagpole.z, 0));
+          for (const c of lay.cars) {
+            if (daCars.length >= MAX_DA_CARS) break;
+            place(daCars, c.x, c.z, c.yaw);
+            daCarColors.push(new THREE.Color(c.color));
+          }
+          for (const mo of lay.motos) {
+            if (daMotos.length >= MAX_DA_MOTOS) break;
+            place(daMotos, mo.x, mo.z, mo.yaw);
+            daMotoColors.push(new THREE.Color(mo.color));
+          }
+        }
+      } else if (near(districtAdminAnchors.cdoQuarter)) {
+        const lay = cdoQuarterLayout([spot.x, spot.z], spot.yaw);
+        daCdoGeos.push(xform(cdoHouseGeometry(lay.main.len, lay.main.dep), lay.main.x, lay.main.z, lay.main.yaw));
+        daCdoGeos.push(xform(cdoHouseGeometry(lay.wing.len, lay.wing.dep), lay.wing.x, lay.wing.z, lay.wing.yaw));
+        for (const wseg of lay.wall) daCdoGeos.push(xform(daWallGeometry(wseg.len), wseg.x, wseg.z, wseg.yaw));
+        daCdoGeos.push(xform(daGatewayGeometry(), lay.gate.x, lay.gate.z, lay.gate.yaw));
+      } else if (near(districtAdminAnchors.trafficOffice)) {
+        const lay = trafficOfficeLayout([spot.x, spot.z], spot.yaw);
+        daTrafficGeos.push(xform(yardGeometry(lay.yard.w, lay.yard.d), lay.yard.x, lay.yard.z, lay.yard.yaw));
+        for (const b of lay.blocks) daTrafficGeos.push(xform(trafficOfficeGeometry(b.len, b.dep), b.x, b.z, b.yaw));
+      }
     }
   }
 
@@ -894,5 +1099,14 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   add('detail-municipal-cars', vehicleGeometry('car'), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), muCars, muCarColors);
   add('detail-municipal-motorcycles', vehicleGeometry('moto'), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), muMotos, muMotoColors);
   add('detail-multipurpose-hall', multipurposeGeometry(muMultiLen || 22, muMultiDep || 12), new THREE.MeshLambertMaterial({ vertexColors: true }), muMulti);
+  // MAH-005 District Admin meshes (empty lists add nothing). The
+  // atrium roof is translucent like the bus waiting roof.
+  addMerged('detail-district-admin-compound', daCompoundGeos, new THREE.MeshLambertMaterial({ vertexColors: true }));
+  addMerged('detail-district-admin-blocks', daBlockGeos, new THREE.MeshLambertMaterial({ vertexColors: true }));
+  addMerged('detail-district-admin-atrium', daAtriumGeos, new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.55 }));
+  addMerged('detail-cdo-quarter', daCdoGeos, new THREE.MeshLambertMaterial({ vertexColors: true }));
+  addMerged('detail-traffic-office', daTrafficGeos, new THREE.MeshLambertMaterial({ vertexColors: true }));
+  add('detail-district-admin-cars', vehicleGeometry('car'), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), daCars, daCarColors);
+  add('detail-district-admin-motorcycles', vehicleGeometry('moto'), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), daMotos, daMotoColors);
   return group;
 }

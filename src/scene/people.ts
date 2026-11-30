@@ -8,6 +8,7 @@ import { inMarketLanes, marketLanesZone } from './marketLanes';
 import { busParkCentre, busParkYaw } from './busPark';
 import { busStationLayout, busStationZone, inBusStation } from './busStation';
 import { cityHallLayout, executiveLayout, inMunicipal, municipalAnchors, municipalYaw, municipalZone, multipurposeLayout } from './municipal';
+import { cdoQuarterLayout, districtAdminAnchors, districtAdminLayout, districtAdminYaw, districtAdminZone, inDistrictAdmin, trafficOfficeLayout } from './districtAdmin';
 
 /**
  * Ambient people: locals who live in the scene — walking
@@ -86,6 +87,15 @@ const STATION_IDLE_CAST: CastSpec[] = [
 // no real person's identity is modelled (user directive 2026-11-30).
 const MUNICIPAL_IDLE_CAST: CastSpec[] = [
   { model: 'businessman', height: 1.78 }, { model: 'woman-casual', height: 1.65 }, { model: 'casual', height: 1.73 },
+];
+// MAH-005: visitors standing at the District Admin compound gate +
+// portico, the CDO Quarter gate, and the Traffic Office yard.
+// Appended after the municipal cast so the rnd() stream for every
+// existing person is unchanged. Fictional background characters —
+// no real person's identity is modelled (user directive 2026-11-30).
+const DISTRICT_ADMIN_IDLE_CAST: CastSpec[] = [
+  { model: 'casual', height: 1.74 }, { model: 'woman-casual', height: 1.66 }, { model: 'businessman', height: 1.77 },
+  { model: 'worker', height: 1.72 }, { model: 'casual', height: 1.7 },
 ];
 
 interface Collider { ring: XZ[]; height: number; minX: number; maxX: number; minZ: number; maxZ: number }
@@ -228,13 +238,31 @@ export class PeopleManager {
       }
       return false;
     };
-    const routeScore = (route: XZ[]) => (touchesBazaar(route) ? 2 : touchesLanes(route) ? 1 : touchesStation(route) ? 0.5 : touchesMunicipal(route) ? 0.25 : 0);
+    // MAH-005: routes through the government cluster (NH01, Hospital
+    // Link, City Hall Road, the junction road) rank fifth — below
+    // bazaar, lanes, station and municipal routes — and are exempt
+    // from the 320 m park-centre filter. Earlier priorities are
+    // untouched: district-admin routes only fill free slots.
+    const daAnchors = districtAdminAnchors(data, proj);
+    const daZone = districtAdminZone(data, proj, daAnchors);
+    const touchesDistrictAdmin = (route: XZ[]): boolean => {
+      if (!daZone) return false;
+      for (let i = 0; i < route.length; i++) {
+        if (inDistrictAdmin(route[i][0], route[i][1], daZone)) return true;
+        if (i > 0) {
+          const mx = (route[i - 1][0] + route[i][0]) / 2, mz = (route[i - 1][1] + route[i][1]) / 2;
+          if (inDistrictAdmin(mx, mz, daZone)) return true;
+        }
+      }
+      return false;
+    };
+    const routeScore = (route: XZ[]) => (touchesBazaar(route) ? 2 : touchesLanes(route) ? 1 : touchesStation(route) ? 0.5 : touchesMunicipal(route) ? 0.25 : touchesDistrictAdmin(route) ? 0.125 : 0);
     const streetRoutes = data.roads
       .filter((r) => r.cls !== 'path')
       .map((r) => routeOf(r.line))
       .filter((r) => lengthOf(r) >= 120)
       .filter((r) => parkRing ? r.every((pt) => !pointInRing(pt[0], pt[1], parkRing)) : true)
-      .filter((r) => touchesStation(r) || touchesMunicipal(r) || Math.hypot(r[Math.floor(r.length / 2)][0] - centre[0], r[Math.floor(r.length / 2)][1] - centre[1]) < 320)
+      .filter((r) => touchesStation(r) || touchesMunicipal(r) || touchesDistrictAdmin(r) || Math.hypot(r[Math.floor(r.length / 2)][0] - centre[0], r[Math.floor(r.length / 2)][1] - centre[1]) < 320)
       .sort((r1, r2) => routeScore(r2) - routeScore(r1))
       .slice(0, 4);
 
@@ -322,6 +350,26 @@ export class PeopleManager {
       if (muAnchors.cityHall) spots.push(...cityHallLayout(muAnchors.cityHall, municipalYaw(data, proj, muAnchors.cityHall)).idlerSpots.slice(0, 1));
       else if (muAnchors.multipurpose) spots.push(...multipurposeLayout(muAnchors.multipurpose, municipalYaw(data, proj, muAnchors.multipurpose)).idlerSpots);
       MUNICIPAL_IDLE_CAST.forEach((spec, i) => {
+        const spot = spots[i];
+        if (spot) addIdler(spec, spot.at, spot.face);
+      });
+    }
+
+    // MAH-005 District Admin idlers: visitors at the compound gate
+    // + portico + forecourt, the CDO Quarter gate, and the Traffic
+    // Office yard (spots from the same layouts the geometry uses,
+    // districtAdmin.ts). Appended after the municipal idlers so the
+    // rnd() stream for every existing person is unchanged.
+    // Fictional background characters only.
+    {
+      const spots: { at: XZ; face: XZ }[] = [];
+      if (daZone) {
+        const lay = districtAdminLayout(daZone, 0xda11);
+        if (lay) spots.push(...lay.idlerSpots);
+      }
+      if (daAnchors.cdoQuarter) spots.push(...cdoQuarterLayout(daAnchors.cdoQuarter, districtAdminYaw(data, proj, daAnchors.cdoQuarter)).idlerSpots);
+      if (daAnchors.trafficOffice) spots.push(...trafficOfficeLayout(daAnchors.trafficOffice, districtAdminYaw(data, proj, daAnchors.trafficOffice)).idlerSpots);
+      DISTRICT_ADMIN_IDLE_CAST.forEach((spec, i) => {
         const spot = spots[i];
         if (spot) addIdler(spec, spot.at, spot.face);
       });

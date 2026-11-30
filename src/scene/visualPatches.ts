@@ -6,6 +6,7 @@ import { HOSPITAL_RADIUS } from './hospital';
 import type { MarketLanesZone } from './marketLanes';
 import type { BusStationZone } from './busStation';
 import { CITY_HALL_RADIUS, MULTIPURPOSE_RADIUS, type MunicipalZone } from './municipal';
+import type { DistrictAdminZone } from './districtAdmin';
 import { TEMPLE_RADIUS } from './temple';
 import { visualUniforms } from './colorMode';
 import type { XZ } from './geometry';
@@ -101,7 +102,7 @@ const PLAZA_CREAM = lin3('#e2d8c2'); // AREA_COLORS.plaza
  * ground reads on the shared strips. Object-space position
  * (`vMuLocal`).
  */
-export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null, busStationZone: BusStationZone | null = null, municipalZone: MunicipalZone | null = null) {
+export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null, busStationZone: BusStationZone | null = null, municipalZone: MunicipalZone | null = null, districtAdminZone: DistrictAdminZone | null = null) {
   // MAH-002 lanes branch needs the bazaar uniforms for its disc
   // exclusion; the zone is only ever derived when a bazaar centre
   // exists, so gate on both.
@@ -167,6 +168,13 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
     mat.userData.muMultiZ = municipalZone.multipurpose?.[1] ?? 0;
     mat.userData.muMultiR = municipalZone.multipurpose ? MULTIPURPOSE_RADIUS : 0;
   }
+  if (districtAdminZone) {
+    mat.userData.districtAdminGround = 1;
+    mat.userData.daMinX = districtAdminZone.minX;
+    mat.userData.daMaxX = districtAdminZone.maxX;
+    mat.userData.daMinZ = districtAdminZone.minZ;
+    mat.userData.daMaxZ = districtAdminZone.maxZ;
+  }
   const prev = mat.onBeforeCompile.bind(mat);
   const prevKey = mat.customProgramCacheKey();
   mat.onBeforeCompile = (shader, renderer) => {
@@ -205,11 +213,15 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
       shader.uniforms.uMuCity = { value: new THREE.Vector3(municipalZone.cityHall?.[0] ?? 0, municipalZone.cityHall?.[1] ?? 0, municipalZone.cityHall ? CITY_HALL_RADIUS : 0) };
       shader.uniforms.uMuMulti = { value: new THREE.Vector3(municipalZone.multipurpose?.[0] ?? 0, municipalZone.multipurpose?.[1] ?? 0, municipalZone.multipurpose ? MULTIPURPOSE_RADIUS : 0) };
     }
+    if (districtAdminZone) {
+      shader.uniforms.uDaMin = { value: new THREE.Vector2(districtAdminZone.minX, districtAdminZone.minZ) };
+      shader.uniforms.uDaMax = { value: new THREE.Vector2(districtAdminZone.maxX, districtAdminZone.maxZ) };
+    }
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${WORLD_POS}${bazaarCentre ? '\nvarying vec2 vBzLocal;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;' : ''}${lanes ? '\nvarying vec2 vMlLocal;' : ''}${busStationZone ? '\nvarying vec2 vBsLocal;' : ''}${municipalZone ? '\nvarying vec2 vMuLocal;' : ''}`)
-      .replace('#include <project_vertex>', `#include <project_vertex>\nvVpWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;${bazaarCentre ? '\nvBzLocal = transformed.xz;' : ''}${busParkCentre ? '\nvBpLocal = transformed.xz;' : ''}${hospitalCentre ? '\nvHsLocal = transformed.xz;' : ''}${templeCentre ? '\nvTmLocal = transformed.xz;' : ''}${campusCentre ? '\nvCmLocal = transformed.xz;' : ''}${lanes ? '\nvMlLocal = transformed.xz;' : ''}${busStationZone ? '\nvBsLocal = transformed.xz;' : ''}${municipalZone ? '\nvMuLocal = transformed.xz;' : ''}`);
+      .replace('#include <common>', `#include <common>\n${WORLD_POS}${bazaarCentre ? '\nvarying vec2 vBzLocal;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;' : ''}${lanes ? '\nvarying vec2 vMlLocal;' : ''}${busStationZone ? '\nvarying vec2 vBsLocal;' : ''}${municipalZone ? '\nvarying vec2 vMuLocal;' : ''}${districtAdminZone ? '\nvarying vec2 vDaLocal;' : ''}`)
+      .replace('#include <project_vertex>', `#include <project_vertex>\nvVpWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;${bazaarCentre ? '\nvBzLocal = transformed.xz;' : ''}${busParkCentre ? '\nvBpLocal = transformed.xz;' : ''}${hospitalCentre ? '\nvHsLocal = transformed.xz;' : ''}${templeCentre ? '\nvTmLocal = transformed.xz;' : ''}${campusCentre ? '\nvCmLocal = transformed.xz;' : ''}${lanes ? '\nvMlLocal = transformed.xz;' : ''}${busStationZone ? '\nvBsLocal = transformed.xz;' : ''}${municipalZone ? '\nvMuLocal = transformed.xz;' : ''}${districtAdminZone ? '\nvDaLocal = transformed.xz;' : ''}`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${WORLD_POS}\n${NOISE}${bazaarCentre ? '\nvarying vec2 vBzLocal;\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;\nuniform vec2 uBusParkCentre;\nuniform float uBusParkRadius;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;\nuniform vec2 uHospitalCentre;\nuniform float uHospitalRadius;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;\nuniform vec2 uTempleCentre;\nuniform float uTempleRadius;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;\nuniform vec2 uCampusCentre;\nuniform float uCampusRadius;' : ''}${lanes ? '\nvarying vec2 vMlLocal;\nuniform vec2 uLanesMin;\nuniform vec2 uLanesMax;' : ''}${busStationZone ? '\nvarying vec2 vBsLocal;\nuniform vec2 uBsMin;\nuniform vec2 uBsMax;' : ''}${municipalZone ? '\nvarying vec2 vMuLocal;\nuniform vec2 uMuMin;\nuniform vec2 uMuMax;\nuniform vec3 uMuCity;\nuniform vec3 uMuMulti;' : ''}`)
+      .replace('#include <common>', `#include <common>\n${WORLD_POS}\n${NOISE}${bazaarCentre ? '\nvarying vec2 vBzLocal;\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;\nuniform vec2 uBusParkCentre;\nuniform float uBusParkRadius;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;\nuniform vec2 uHospitalCentre;\nuniform float uHospitalRadius;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;\nuniform vec2 uTempleCentre;\nuniform float uTempleRadius;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;\nuniform vec2 uCampusCentre;\nuniform float uCampusRadius;' : ''}${lanes ? '\nvarying vec2 vMlLocal;\nuniform vec2 uLanesMin;\nuniform vec2 uLanesMax;' : ''}${busStationZone ? '\nvarying vec2 vBsLocal;\nuniform vec2 uBsMin;\nuniform vec2 uBsMax;' : ''}${municipalZone ? '\nvarying vec2 vMuLocal;\nuniform vec2 uMuMin;\nuniform vec2 uMuMax;\nuniform vec3 uMuCity;\nuniform vec3 uMuMulti;' : ''}${districtAdminZone ? '\nvarying vec2 vDaLocal;\nuniform vec2 uDaMin;\nuniform vec2 uDaMax;' : ''}`)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -432,10 +444,39 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
             float edgeWeed = step(0.93, vpHash(floor(gp * 7.0) + 421.0)) * smoothstep(0.6, 0.95, vpFbm(gp * 0.08 + 431.0));
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.42, 0.20), edgeWeed * muMask * muFade * 0.5);
           }` : ''}
+          ${districtAdminZone ? `
+          // MAH-005 government-cluster ground: swept institutional
+          // ground over the cluster (pale dust drift, fine gravel,
+          // damp patches, worn vehicle polish on the forecourts,
+          // edge weeds). Suppressed where the MAH-002 lanes /
+          // AREA-004 hospital / MAH-003 station / MAH-004 municipal
+          // masks apply (MAH-005 yields to earlier areas).
+          float daEdge = min(min(vDaLocal.x - uDaMin.x, uDaMax.x - vDaLocal.x), min(vDaLocal.y - uDaMin.y, uDaMax.y - vDaLocal.y));
+          float daMask = smoothstep(-8.0, 22.0, daEdge);
+          ${lanes ? 'daMask *= 1.0 - mlMask;' : ''}
+          ${hospitalCentre ? 'daMask *= 1.0 - hsMask;' : ''}
+          ${busStationZone ? 'daMask *= 1.0 - bsMask;' : ''}
+          ${municipalZone ? 'daMask *= 1.0 - muMask;' : ''}
+          if (daMask > 0.001) {
+            float daFade = clamp(1.0 - length(vViewPosition) / 400.0, 0.0, 1.0);
+            float dust = smoothstep(0.5, 0.85, vpFbm(gp * 0.05 + 541.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.09, 1.05, 0.94), dust * daMask * 0.45);
+            float damp = smoothstep(0.55, 0.85, vpFbm(gp * 0.04 + 547.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.80, 0.77, 0.73), damp * daMask * 0.5);
+            float gravel = step(0.8, vpHash(floor(gp * 15.0) + 557.0));
+            diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.16 * daMask * daFade;
+            float gravel2 = step(0.9, vpHash(floor(gp * 5.0) + 563.0));
+            diffuseColor.rgb *= 1.0 - gravel2 * 0.09 * daMask * daFade;
+            float polishX = smoothstep(0.55, 0.8, vpNoise(vec2(gp.x * 0.05, gp.y * 1.1) + 569.0));
+            float polishY = smoothstep(0.55, 0.8, vpNoise(vec2(gp.x * 1.1, gp.y * 0.05) + 571.0));
+            diffuseColor.rgb *= 1.0 - 0.08 * max(polishX, polishY) * daMask;
+            float edgeWeed = step(0.93, vpHash(floor(gp * 7.0) + 577.0)) * smoothstep(0.6, 0.95, vpFbm(gp * 0.08 + 587.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.42, 0.20), edgeWeed * daMask * daFade * 0.5);
+          }` : ''}
         }`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|groundTone${bazaarCentre ? 'Bz' : ''}${busParkCentre ? 'Bp' : ''}${hospitalCentre ? 'Hs' : ''}${templeCentre ? 'Tm' : ''}${campusCentre ? 'Cm' : ''}${lanes ? 'Ml' : ''}${busStationZone ? 'Bs' : ''}${municipalZone ? 'Mu' : ''}`;
+  mat.customProgramCacheKey = () => `${prevKey}|groundTone${bazaarCentre ? 'Bz' : ''}${busParkCentre ? 'Bp' : ''}${hospitalCentre ? 'Hs' : ''}${templeCentre ? 'Tm' : ''}${campusCentre ? 'Cm' : ''}${lanes ? 'Ml' : ''}${busStationZone ? 'Bs' : ''}${municipalZone ? 'Mu' : ''}${districtAdminZone ? 'Da' : ''}`;
   mat.needsUpdate = true;
 }
 

@@ -10,6 +10,7 @@ import { HOSPITAL_RADIUS, inHospital } from './hospital';
 import { inMarketLanes, type MarketLanesZone } from './marketLanes';
 import { inBusStation, type BusStationZone } from './busStation';
 import { inMunicipal, type MunicipalZone } from './municipal';
+import { inDistrictAdmin, type DistrictAdminZone } from './districtAdmin';
 import { TEMPLE_RADIUS, inTemple } from './temple';
 import type { XZ } from './geometry';
 import type { SpatialGrid } from './spatial';
@@ -140,6 +141,12 @@ export interface GroundDetailInput {
    *  outside every earlier band (those keep their own scatter
    *  untouched). Null disables it. */
   municipalZone?: MunicipalZone | null;
+  /** MAH-005 District Admin cluster zone (see districtAdmin.ts):
+   *  gates/walls inside the cluster rectangle get the same finished
+   *  hardware, and fine stones scatter over the compound forecourt
+   *  outside every earlier band (those keep their own scatter
+   *  untouched). Null disables it. */
+  districtAdminZone?: DistrictAdminZone | null;
 }
 
 /**
@@ -149,9 +156,9 @@ export interface GroundDetailInput {
  * Visual only — no colliders are registered.
  */
 export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
-  const { data, proj, footprints, width, depth, parkRings, grassRings, treeSpots, free, onRoad, bazaarCentre = null, busParkCentre = null, hospitalCentre = null, templeCentre = null, campusCentre = null, marketLanesZone = null, busStationZone = null, municipalZone = null } = input;
+  const { data, proj, footprints, width, depth, parkRings, grassRings, treeSpots, free, onRoad, bazaarCentre = null, busParkCentre = null, hospitalCentre = null, templeCentre = null, campusCentre = null, marketLanesZone = null, busStationZone = null, municipalZone = null, districtAdminZone = null } = input;
   /** Inside any detailed band (bazaar core, bus park, hospital area, temple area or campus area). */
-  const inBand = (x: number, z: number) => inBazaar(x, z, bazaarCentre) || inBusPark(x, z, busParkCentre) || inBusStation(x, z, busStationZone) || inMunicipal(x, z, municipalZone) || inHospital(x, z, hospitalCentre) || inTemple(x, z, templeCentre) || inCampus(x, z, campusCentre);
+  const inBand = (x: number, z: number) => inBazaar(x, z, bazaarCentre) || inBusPark(x, z, busParkCentre) || inBusStation(x, z, busStationZone) || inMunicipal(x, z, municipalZone) || inDistrictAdmin(x, z, districtAdminZone) || inHospital(x, z, hospitalCentre) || inTemple(x, z, templeCentre) || inCampus(x, z, campusCentre);
   /** MAH-002: inside the planned-lanes grid but outside the bazaar disc. */
   const inLanes = (x: number, z: number) => inMarketLanes(x, z, marketLanesZone, bazaarCentre);
   const group = new THREE.Group();
@@ -497,6 +504,36 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
         x = municipalZone.minX + r() * (municipalZone.maxX - municipalZone.minX);
         z = municipalZone.minZ + r() * (municipalZone.maxZ - municipalZone.minZ);
       }
+      if (inEarlier(x, z)) continue;
+      if (Math.abs(x) > width / 2 - 2 || Math.abs(z) > depth / 2 - 2) continue;
+      if (!free(x, z, 0.5) || onRoad(x, z)) continue;
+      const s = 0.4 + r() * 0.8;
+      place(rocks, x, 0.12 * s, z, r() * Math.PI * 2, s, s * 0.55, s * (0.7 + r() * 0.5));
+      rockColors.push(new THREE.Color(pick(r, ROCK_COLORS)));
+      placed++;
+    }
+  }
+
+  // --- MAH-005 District Admin forecourt stones: fine stones
+  //     scattered over the compound forecourt inside the compound
+  //     rectangle (or the cluster rectangle when no compound is
+  //     derived), OUTSIDE every earlier band incl. MAH-004 (those
+  //     keep their own scatter byte-identical) — the swept
+  //     institutional ground of the real compound. Own seed and
+  //     allowance, kept off roads/footprints. ---
+  if (districtAdminZone) {
+    const r = rng(0xda005);
+    const MAX_DA_STONES = 80;
+    const inEarlier = (x: number, z: number) =>
+      inBazaar(x, z, bazaarCentre) || inMarketLanes(x, z, marketLanesZone, bazaarCentre)
+      || inBusPark(x, z, busParkCentre) || inBusStation(x, z, busStationZone)
+      || inMunicipal(x, z, municipalZone)
+      || inHospital(x, z, hospitalCentre) || inTemple(x, z, templeCentre) || inCampus(x, z, campusCentre);
+    const rect = districtAdminZone.compound ?? districtAdminZone;
+    let placed = 0;
+    for (let i = 0; i < MAX_DA_STONES * 8 && placed < MAX_DA_STONES; i++) {
+      const x = rect.minX + r() * (rect.maxX - rect.minX);
+      const z = rect.minZ + r() * (rect.maxZ - rect.minZ);
       if (inEarlier(x, z)) continue;
       if (Math.abs(x) > width / 2 - 2 || Math.abs(z) > depth / 2 - 2) continue;
       if (!free(x, z, 0.5) || onRoad(x, z)) continue;

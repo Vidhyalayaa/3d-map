@@ -17,6 +17,7 @@ import { campusCentre, CAMPUS_RADIUS } from './campus';
 import { hospitalCentre, HOSPITAL_RADIUS } from './hospital';
 import { inMarketLanes, marketLanesZone, type MarketLanesZone } from './marketLanes';
 import { inMunicipal, municipalAnchors, municipalZone } from './municipal';
+import { districtAdminAnchors, districtAdminZone, inDistrictAdmin } from './districtAdmin';
 import { templeCentre, TEMPLE_RADIUS } from './temple';
 import { centralParkRing } from './park';
 
@@ -79,11 +80,15 @@ export function buildLandscape(
   // institutional ground reads over the compound rectangle +
   // satellite discs. Null without a municipal anchor.
   const municipal = municipalZone(data, proj, municipalAnchors(data, proj));
+  // MAH-005 District Admin cluster zone (see districtAdmin.ts):
+  // the swept institutional ground reads over the cluster
+  // rectangle. Null without a District Administration anchor.
+  const districtAdmin = districtAdminZone(data, proj, districtAdminAnchors(data, proj));
 
   // Ground slab with a little thickness so the model reads as a "tiny" diorama.
   // The top face gets world-space tonal variation so bare earth is never one flat colour.
   const slabTop = new THREE.MeshLambertMaterial({ color: GROUND_COLOR, depthWrite: false });
-  patchGroundTone(slabTop, bazaar, busPark, hospital, temple, campus, lanes, station, municipal);
+  patchGroundTone(slabTop, bazaar, busPark, hospital, temple, campus, lanes, station, municipal, districtAdmin);
   const slab = new THREE.Mesh(
     new THREE.BoxGeometry(width, 6, depth).translate(0, -3.01, 0),
     [
@@ -164,7 +169,7 @@ export function buildLandscape(
   const greenGeo = merge(greens);
   if (greenGeo) {
     const greenMat = new THREE.MeshLambertMaterial({ vertexColors: true, depthWrite: false });
-    patchGroundTone(greenMat, bazaar, busPark, hospital, temple, campus, lanes, station, municipal);
+    patchGroundTone(greenMat, bazaar, busPark, hospital, temple, campus, lanes, station, municipal, districtAdmin);
     const m = new THREE.Mesh(greenGeo, greenMat);
     m.renderOrder = -9;
     m.receiveShadow = true;
@@ -292,6 +297,18 @@ export function buildLandscape(
         k += (parkK - k) * Math.min(1, Math.max(0, edgeD) / 60);
         boosted = true;
       }
+      if (!boosted && districtAdmin && inDistrictAdmin(x, z, districtAdmin)) {
+        // MAH-005: real OSM trees in the government cluster
+        // (imagery: mature trees N/W/S of the District Admin
+        // compound, the tree belt west, groves around the Court
+        // and CDO Quarter): mature specimens like the bazaar's,
+        // tapering to street scale at the zone edge. No trees are
+        // invented — the forecourts stay open.
+        const edgeD = Math.min(x - districtAdmin.minX, districtAdmin.maxX - x, z - districtAdmin.minZ, districtAdmin.maxZ - z);
+        const parkK = 1.05 + (k - 0.8) * 1.1;
+        k += (parkK - k) * Math.min(1, Math.max(0, edgeD) / 60);
+        boosted = true;
+      }
       if (!boosted && campus) {
         // Real OSM trees at the campus (the catalogue lists tall
         // eucalyptus-like trees on the campus): mature specimens like
@@ -375,7 +392,7 @@ export function buildLandscape(
   }
 
   // Phase 3 ground detailing: shrubs, compound walls, grass patches, flowers, stones.
-  group.add(buildGroundDetails({ data, proj, footprints, width, depth, parkRings, grassRings, treeSpots: spots, free, onRoad, bazaarCentre: bazaar, busParkCentre: busPark, hospitalCentre: hospital, templeCentre: temple, campusCentre: campus, marketLanesZone: lanes, busStationZone: station, municipalZone: municipal }));
+  group.add(buildGroundDetails({ data, proj, footprints, width, depth, parkRings, grassRings, treeSpots: spots, free, onRoad, bazaarCentre: bazaar, busParkCentre: busPark, hospitalCentre: hospital, templeCentre: temple, campusCentre: campus, marketLanesZone: lanes, busStationZone: station, municipalZone: municipal, districtAdminZone: districtAdmin }));
 
   // Phase 4 landmark surroundings: flag poles, garden beds, boundary pillars, prayer flags.
   group.add(buildLandmarkDetails({ data, proj, footprints, width, depth, free, onRoad }));
