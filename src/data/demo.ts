@@ -34,8 +34,10 @@ export function generateDemoCity(bbox: BBox, seed = 7): CityData {
   }
   const riverWidth = 34;
 
-  // Arterials crossing at the centre.
-  addRoad([[x0, 0], [x1, 0]], 'primary', 6, { name: 'Truong Chinh Street' });
+  // Arterials crossing at the centre. The E–W arterial carries
+  // the MAH-009 highway name (see highwayFrontage.ts) so the
+  // demo exercises the Mahendra Highway corridor pipeline.
+  addRoad([[x0, 0], [x1, 0]], 'primary', 6, { name: 'Demo Mahendra Highway' });
   addRoad([[x0 + W * 0.1, z1], [x1 - W * 0.1, z0]], 'primary', 6, { name: 'Lang Street' });
   // Flyover over the east arm.
   addRoad([[-W * 0.05, -6], [W * 0.42, -6]], 'motorway', 4, { layer: 1, bridge: true, oneway: true });

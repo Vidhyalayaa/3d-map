@@ -12,6 +12,7 @@ import { cdoQuarterLayout, districtAdminAnchors, districtAdminLayout, districtAd
 import { inStatuePark, mahendraParkAnchors, mahendraParksZone, statueParkLayout, triangularParkLayout } from './mahendraParks';
 import { inMadannChowk, madannChowkAnchors, madannChowkLayout, madannChowkZone } from './madannChowk';
 import { eyeHospitalAnchors, eyeHospitalLayout, eyeHospitalZone, inEyeHospital } from './eyeHospital';
+import { highwayAnchors, highwayLayout, highwayZone, inHighwayFrontage } from './highwayFrontage';
 
 /**
  * Ambient people: locals who live in the scene — walking
@@ -127,7 +128,16 @@ const CHOWK_IDLE_CAST: CastSpec[] = [
 const EYE_IDLE_CAST: CastSpec[] = [
   { model: 'woman-casual', height: 1.64 }, { model: 'casual', height: 1.72 }, { model: 'businessman', height: 1.75 },
 ];
-
+// MAH-009: people along the Mahendra Highway — waiting at
+// the bus shelter, standing at the spillover apron, and at
+// the Hospital Link junction corner (ordinary public
+// activity only). Appended after the eye cast so the rnd()
+// stream for every existing person is unchanged. Fictional
+// background characters only — no real person's identity
+// is modelled.
+const HIGHWAY_IDLE_CAST: CastSpec[] = [
+  { model: 'casual', height: 1.71 }, { model: 'woman-casual', height: 1.63 }, { model: 'worker', height: 1.76 },
+];
 interface Collider { ring: XZ[]; height: number; minX: number; maxX: number; minZ: number; maxZ: number }
 const COLLIDER_CELL = 40;
 
@@ -337,13 +347,29 @@ export class PeopleManager {
       }
       return false;
     };
-    const routeScore = (route: XZ[]) => (touchesBazaar(route) ? 2 : touchesLanes(route) ? 1 : touchesStation(route) ? 0.5 : touchesMunicipal(route) ? 0.25 : touchesDistrictAdmin(route) ? 0.125 : touchesMahParks(route) ? 0.0625 : touchesChowk(route) ? 0.03125 : touchesEye(route) ? 0.015625 : 0);
+    // MAH-009: routes touching the Mahendra Highway corridor
+    // rank ninth — below every earlier tier — and are exempt
+    // from the 320 m park-centre filter. The corridor idlers
+    // appended at the end populate the shelter and apron.
+    const hwZone = highwayZone(data, proj, highwayAnchors(data, proj));
+    const touchesHighway = (route: XZ[]): boolean => {
+      if (!hwZone) return false;
+      for (let i = 0; i < route.length; i++) {
+        if (inHighwayFrontage(route[i][0], route[i][1], hwZone)) return true;
+        if (i > 0) {
+          const mx = (route[i - 1][0] + route[i][0]) / 2, mz = (route[i - 1][1] + route[i][1]) / 2;
+          if (inHighwayFrontage(mx, mz, hwZone)) return true;
+        }
+      }
+      return false;
+    };
+    const routeScore = (route: XZ[]) => (touchesBazaar(route) ? 2 : touchesLanes(route) ? 1 : touchesStation(route) ? 0.5 : touchesMunicipal(route) ? 0.25 : touchesDistrictAdmin(route) ? 0.125 : touchesMahParks(route) ? 0.0625 : touchesChowk(route) ? 0.03125 : touchesEye(route) ? 0.015625 : touchesHighway(route) ? 0.0078125 : 0);
     const streetRoutes = data.roads
       .filter((r) => r.cls !== 'path')
       .map((r) => routeOf(r.line))
       .filter((r) => lengthOf(r) >= 120)
       .filter((r) => parkRing ? r.every((pt) => !pointInRing(pt[0], pt[1], parkRing)) : true)
-      .filter((r) => touchesStation(r) || touchesMunicipal(r) || touchesDistrictAdmin(r) || touchesMahParks(r) || touchesChowk(r) || touchesEye(r) || Math.hypot(r[Math.floor(r.length / 2)][0] - centre[0], r[Math.floor(r.length / 2)][1] - centre[1]) < 320)
+      .filter((r) => touchesStation(r) || touchesMunicipal(r) || touchesDistrictAdmin(r) || touchesMahParks(r) || touchesChowk(r) || touchesEye(r) || touchesHighway(r) || Math.hypot(r[Math.floor(r.length / 2)][0] - centre[0], r[Math.floor(r.length / 2)][1] - centre[1]) < 320)
       .sort((r1, r2) => routeScore(r2) - routeScore(r1))
       .slice(0, 4);
 
@@ -505,6 +531,21 @@ export class PeopleManager {
     if (eyeZone) {
       const spots = eyeHospitalLayout(eyeZone, 0x8008).idlerSpots;
       EYE_IDLE_CAST.forEach((spec, i) => {
+        const spot = spots[i];
+        if (spot) addIdler(spec, spot.at, spot.face);
+      });
+    }
+
+    // MAH-009 Mahendra Highway idlers: waiting at the bus
+    // shelter, standing at the spillover apron, and at the
+    // Hospital Link junction corner (spots from the same
+    // layout the geometry uses, highwayFrontage.ts).
+    // Ordinary public activity only. Appended after the eye
+    // idlers so the rnd() stream for every existing person
+    // is unchanged. Fictional background characters only.
+    if (hwZone) {
+      const spots = highwayLayout(hwZone, stationCentre, 0x9009).idlerSpots;
+      HIGHWAY_IDLE_CAST.forEach((spec, i) => {
         const spot = spots[i];
         if (spot) addIdler(spec, spot.at, spot.face);
       });

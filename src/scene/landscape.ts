@@ -21,6 +21,7 @@ import { districtAdminAnchors, districtAdminZone, inDistrictAdmin } from './dist
 import { distToParkRing, mahendraParkAnchors, mahendraParksZone } from './mahendraParks';
 import { madannChowkAnchors, madannChowkZone } from './madannChowk';
 import { eyeHospitalAnchors, eyeHospitalZone } from './eyeHospital';
+import { highwayAnchors, highwayDistance, highwayZone } from './highwayFrontage';
 import { templeCentre, TEMPLE_RADIUS } from './temple';
 import { centralParkRing } from './park';
 
@@ -106,6 +107,18 @@ export function buildLandscape(
   // fronting road) get mature scale via the boost chain
   // below. Null without an eye-named hospital anchor.
   const eyeZone = eyeHospitalZone(data, proj, eyeHospitalAnchors(data, proj));
+  // MAH-009 Mahendra Highway corridor (see highwayFrontage.ts):
+  // the real OSM trees along NH01 (imagery: mature broadleaf
+  // continuous along the south verge Campus–City Hall,
+  // scattered elsewhere) get mature scale via the boost
+  // chain below. Null without a Mahendra-named highway.
+  const hwZone = highwayZone(data, proj, highwayAnchors(data, proj));
+  // MAH-010 Airport Road corridor (see airportRoad.ts): the
+  // real OSM trees along Airport Rd (imagery: scattered
+  // mature trees at the Khula Manch walls, compounds and
+  // the Governments Parking forecourt) get mature scale via
+  // the boost chain below. Null without an Airport-named
+  // road.
   const ringCentre = (ring: XZ[]): XZ => {
     let x = 0, z = 0;
     for (const [px, pz] of ring) { x += px; z += pz; }
@@ -390,6 +403,21 @@ export function buildLandscape(
         if (d < eyeZone.radius) {
           const parkK = 1.05 + (k - 0.8) * 1.1;
           k += (parkK - k) * (1 - d / eyeZone.radius);
+          boosted = true;
+        }
+      }
+      if (!boosted && hwZone) {
+        // MAH-009: real OSM trees along the NH01 corridor
+        // (imagery: mature broadleaf continuous along the
+        // south verge Campus–City Hall, scattered elsewhere):
+        // mature scale tapering across the corridor band.
+        // No trees are invented. Runs after every earlier
+        // area's boost — MAH-003/005 keep theirs where the
+        // corridor overlaps them.
+        const d = highwayDistance(x, z, hwZone);
+        if (d < hwZone.halfWidth) {
+          const parkK = 1.05 + (k - 0.8) * 1.1;
+          k += (parkK - k) * (1 - d / hwZone.halfWidth);
           boosted = true;
         }
       }

@@ -273,58 +273,6 @@ main[data-layout="split"] #city-view .toolbar { flex-wrap: nowrap; justify-conte
 .explore-touch { flex-wrap: wrap; }
 #city-view[data-player-mode="jet"] .explore-touch button { font-size: 11px; padding: 7px 10px; }
 /* Fixed game world: the map editor and snapshot picker are no longer part of the product flow. */
-body.game-world {
-  --bg: #111827;
-  --panel: rgba(28, 38, 54, 0.94);
-  --panel-solid: #1c2638;
-  --line: rgba(221, 229, 239, 0.14);
-  --text: #edf2f7;
-  --muted: #adb8c7;
-  --accent: #78c6b5;
-  --accent-2: #f0c879;
-  --ok: #7bd9a4;
-  background: var(--bg);
-  color: var(--text);
-}
-body.game-world .topbar,
-body.game-world .card,
-body.game-world .toolbar,
-body.game-world .world-search-panel,
-body.game-world dialog.info {
-  box-shadow: 0 10px 32px rgba(5, 10, 20, 0.32);
-}
-body.game-world .topbar {
-  background: rgba(28, 38, 54, 0.96);
-  border-color: rgba(221, 229, 239, 0.16);
-}
-body.game-world .world-search {
-  background: rgba(237, 242, 247, 0.055);
-  border-color: rgba(221, 229, 239, 0.16);
-}
-body.game-world .world-search:focus-within {
-  border-color: rgba(120, 198, 181, 0.82);
-  box-shadow: 0 0 0 3px rgba(120, 198, 181, 0.16);
-}
-body.game-world .world-search-panel {
-  background: #1c2638;
-  border-color: rgba(221, 229, 239, 0.16);
-}
-body.game-world .world-minimap path {
-  fill: rgba(120, 198, 181, 0.12);
-  stroke: var(--accent);
-}
-body.game-world .world-minimap circle {
-  fill: #99dfcb;
-}
-body.game-world .world-minimap .map-course {
-  color: #bfe8dc;
-}
-body.game-world button:focus-visible,
-body.game-world a:focus-visible,
-body.game-world input:focus-visible {
-  outline: 3px solid rgba(120, 198, 181, 0.9);
-  outline-offset: 3px;
-}
 body.game-world #map-view, body.game-world #splitter, body.game-world #tabs,
 body.game-world #btn-example, body.game-world #btn-google, body.game-world #btn-back,
 body.game-world #preview-area, body.game-world label[for="preview-area"] { display: none !important; }

@@ -7,6 +7,7 @@ import { cdoQuarterLayout, districtAdminLayout, trafficOfficeLayout, type Distri
 import { statueParkLayout, triangularParkLayout, type MahendraParkAnchors, type MahendraParksZone } from './mahendraParks';
 import { madannChowkLayout, type MadannChowkAnchors, type MadannChowkZone } from './madannChowk';
 import { eyeHospitalLayout, type EyeHospitalAnchors, type EyeHospitalZone } from './eyeHospital';
+import { highwayLayout, inHighwayFrontage, type HighwayZone } from './highwayFrontage';
 import { pointInRing } from '../geo/projection';
 import type { XZ } from './geometry';
 import { applyTint, vehicleGeometry } from './traffic';
@@ -65,6 +66,82 @@ function fuelGeometry(): THREE.BufferGeometry {
     parts.push(tintGeo(new THREE.BoxGeometry(0.55, 1.15, 0.45).translate(sx + 0.5, 0.72, 0), '#c0392b'));
   }
   return mergeGeometries(parts)!;
+}
+
+/**
+ * MAH-009 NH01 petrol pump, dark-canopy variant (Seti Mahakali
+ * Oil Store, verified 2026-11-30: tall DARK metal canopy —
+ * the catalogue's green canopy was NOT verified on NH01 and
+ * is never modelled as fact there). Same pump islands as
+ * fuelGeometry, taller dark canopy.
+ */
+function fuelGeometryDark(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(9.5, 0.25, 7).translate(0, 5.2, 0), '#3a3f45'),
+    tintGeo(new THREE.BoxGeometry(9.7, 0.35, 7.2).translate(0, 4.95, 0), '#d8d2c4'),
+  ];
+  for (const sx of [-4.2, 4.2]) for (const sz of [-2.9, 2.9]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.22, 5.1, 0.22).translate(sx, 2.55, sz), '#5a5e63'));
+  }
+  for (const sx of [-2.2, 2.2]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(2.4, 0.15, 1).translate(sx, 0.08, 0), '#b9b4aa'));
+    parts.push(tintGeo(new THREE.BoxGeometry(0.55, 1.15, 0.45).translate(sx - 0.5, 0.72, 0), '#e8e4da'));
+    parts.push(tintGeo(new THREE.BoxGeometry(0.55, 1.15, 0.45).translate(sx + 0.5, 0.72, 0), '#c0392b'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/**
+ * MAH-009 NH01 petrol pump, rusty-canopy variant (Bipin Oil
+ * Store, verified 2026-11-30: RUSTY corrugated canopy — not
+ * green). Same pump islands, rust-brown sheet canopy.
+ */
+function fuelGeometryRusty(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(9, 0.18, 6.5).translate(0, 4.3, 0), '#8a5a3a'),
+    tintGeo(new THREE.BoxGeometry(9.2, 0.3, 6.7).translate(0, 4.05, 0), '#6e4a30'),
+  ];
+  for (const sx of [-4, 4]) for (const sz of [-2.6, 2.6]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.2, 4.2, 0.2).translate(sx, 2.1, sz), '#7a6a58'));
+  }
+  for (const sx of [-2.2, 2.2]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(2.4, 0.15, 1).translate(sx, 0.08, 0), '#b9b4aa'));
+    parts.push(tintGeo(new THREE.BoxGeometry(0.55, 1.15, 0.45).translate(sx - 0.5, 0.72, 0), '#e8e4da'));
+    parts.push(tintGeo(new THREE.BoxGeometry(0.55, 1.15, 0.45).translate(sx + 0.5, 0.72, 0), '#c0392b'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/**
+ * MAH-009 formal bus shelter (verified: concrete shelter on
+ * the north shoulder east of Baramdev): two concrete end
+ * posts + back posts, flat concrete roof slab, bench. Open
+ * face is local +z (toward the carriageway).
+ */
+function highwayShelterGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(5.2, 0.18, 2.2).translate(0, 2.6, 0), '#c9c2b2'),
+    tintGeo(new THREE.BoxGeometry(4.6, 0.07, 0.45).translate(0, 0.48, -0.55), '#6d5a44'),
+  ];
+  for (const sx of [-2.3, 2.3]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.3, 2.6, 0.3).translate(sx, 1.3, -0.85), '#b9b4aa'));
+    parts.push(tintGeo(new THREE.BoxGeometry(0.3, 2.6, 0.3).translate(sx, 1.3, 0.85), '#b9b4aa'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/**
+ * MAH-009 speed-limit sign (verified at the Hospital Link
+ * junction): post + plain round board with a red rim. The
+ * numerals are NOT lettered (no textures in this view; the
+ * "20" is recorded in the reference only).
+ */
+function speedSignGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.CylinderGeometry(0.05, 0.05, 2.6, 6).translate(0, 1.3, 0), '#8a8f96'),
+    tintGeo(new THREE.CylinderGeometry(0.42, 0.42, 0.05, 16).rotateX(Math.PI / 2).translate(0, 2.45, 0), '#b03a30'),
+    tintGeo(new THREE.CylinderGeometry(0.33, 0.33, 0.06, 16).rotateX(Math.PI / 2).translate(0, 2.45, 0), '#f2efe8'),
+  ])!;
 }
 
 /** EV charging point: dark post with a charger head (NH01 charging stations — catalogue). */
@@ -1259,7 +1336,7 @@ function eyeWallGeometry(len: number): THREE.BufferGeometry {
  * campus.ts), never at every place of worship or school.
  * Everything is instanced ('detail-' names), deterministic per POI seed, and capped.
  */
-export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null, chowkZone: MadannChowkZone | null = null, chowkAnchors: MadannChowkAnchors | null = null, eyeZone: EyeHospitalZone | null = null, eyeAnchors: EyeHospitalAnchors | null = null): THREE.Group {
+export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null, chowkZone: MadannChowkZone | null = null, chowkAnchors: MadannChowkAnchors | null = null, eyeZone: EyeHospitalZone | null = null, eyeAnchors: EyeHospitalAnchors | null = null, highwayZone: HighwayZone | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'poiDetails';
   const fuel: THREE.Matrix4[] = [];
@@ -1330,6 +1407,16 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   const ehGeos: THREE.BufferGeometry[] = [];
   const ehMotos: THREE.Matrix4[] = [];
   const ehMotoColors: THREE.Color[] = [];
+  // MAH-009 Mahendra Highway (highwayFrontage.ts): corridor
+  // fuel POIs build the verified dark/rusty canopy variants
+  // instead of the generic green canopy (the spot still
+  // counts toward MAX_FUEL); the shelter/sign/apron merge
+  // into one mesh; the stand tempus are instanced.
+  const fuelDark: THREE.Matrix4[] = [];
+  const fuelRusty: THREE.Matrix4[] = [];
+  const hwGeos: THREE.BufferGeometry[] = [];
+  const hwTempus: THREE.Matrix4[] = [];
+  const hwTempuColors: THREE.Color[] = [];
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
   const place = (list: THREE.Matrix4[], x: number, z: number, yaw: number) =>
@@ -1354,10 +1441,26 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
     const fx = Math.cos(spot.yaw), fz = -Math.sin(spot.yaw); // local +x in world space
     const rx = Math.sin(spot.yaw), rz = Math.cos(spot.yaw); // local +z in world space
     if (spot.kind === 'fuel') {
-      if (fuel.length >= MAX_FUEL) continue;
-      place(fuel, spot.x, spot.z, spot.yaw);
+      if (fuel.length + fuelDark.length + fuelRusty.length >= MAX_FUEL) continue;
+      // MAH-009: a fuel POI inside the NH01 corridor builds
+      // one of the two verified canopy variants (Seti Mahakali
+      // dark metal / Bipin rusty corrugated — seed-picked)
+      // instead of the generic green canopy, which the
+      // 2026-11-30 imagery study did NOT verify on NH01. The
+      // spot still counts toward MAX_FUEL; fuel stations
+      // outside the corridor are unchanged.
+      if (highwayZone && inHighwayFrontage(spot.x, spot.z, highwayZone)) {
+        place(spot.seed % 2 ? fuelDark : fuelRusty, spot.x, spot.z, spot.yaw);
+      } else {
+        place(fuel, spot.x, spot.z, spot.yaw);
+      }
     } else if (spot.kind === 'charging_station') {
-      for (const off of [-1.4, 1.4]) {
+      // MAH-009: EV listings along NH01 are duplicated and
+      // the physical count is UNVERIFIED — inside the
+      // corridor place one charger per POI (conservative,
+      // flagged in the reference) instead of the generic pair.
+      const inHw = highwayZone !== null && inHighwayFrontage(spot.x, spot.z, highwayZone);
+      for (const off of inHw ? [0] : [-1.4, 1.4]) {
         if (ev.length >= MAX_EV) break;
         place(ev, spot.x + fx * off, spot.z + fz * off, spot.yaw);
       }
@@ -1661,6 +1764,24 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
     }
   }
 
+  // MAH-009 corridor structures (highwayFrontage.ts): built
+  // once from the derived zone, not per POI — the formal bus
+  // shelter east of the easternmost junction, the speed sign
+  // at the Hospital Link junction, the dirt apron opposite
+  // the Bus Park (ground only — MAH-003's spillover buses
+  // already park there and are never duplicated), and the
+  // auto-rickshaw stand tempus. Empty without a zone.
+  if (highwayZone) {
+    const lay = highwayLayout(highwayZone, stationCentre, 0x9009);
+    if (lay.busShelter) hwGeos.push(xform(highwayShelterGeometry(), lay.busShelter.x, lay.busShelter.z, lay.busShelter.yaw));
+    if (lay.speedSign) hwGeos.push(xform(speedSignGeometry(), lay.speedSign.x, lay.speedSign.z, lay.speedSign.yaw));
+    if (lay.apron) hwGeos.push(xform(dirtAccessGeometry(lay.apron.w, lay.apron.d), lay.apron.x, lay.apron.z, lay.apron.yaw));
+    for (const t of lay.tempus) {
+      place(hwTempus, t.x, t.z, t.yaw);
+      hwTempuColors.push(new THREE.Color(t.color));
+    }
+  }
+
   const add = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[], colors?: THREE.Color[]) => {
     if (!list.length) return;
     const inst = new THREE.InstancedMesh(geo, mat, list.length);
@@ -1739,5 +1860,10 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   // MAH-008 Eye Hospital meshes (empty lists add nothing).
   addMerged('detail-eye-hospital', nonIndexed(ehGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
   add('detail-eye-hospital-motorcycles', vehicleGeometry('moto'), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), ehMotos, ehMotoColors);
+  // MAH-009 Mahendra Highway meshes (empty lists add nothing).
+  addMerged('detail-mahendra-highway', nonIndexed(hwGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
+  add('detail-highway-tempus', vehicleGeometry('tempu'), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), hwTempus, hwTempuColors);
+  add('detail-fuel-stations-dark', fuelGeometryDark(), new THREE.MeshLambertMaterial({ vertexColors: true }), fuelDark);
+  add('detail-fuel-stations-rusty', fuelGeometryRusty(), new THREE.MeshLambertMaterial({ vertexColors: true }), fuelRusty);
   return group;
 }
