@@ -89,13 +89,19 @@ function benchGeometry(): THREE.BufferGeometry {
   ])!;
 }
 
-/** Dustbin: tapered cylinder with a slightly wider rim. */
-function binGeometry(): THREE.BufferGeometry {
+/** Dustbin: tapered cylinder with a slightly wider rim. Detail Round 5
+ *  trim: 7 → 6 radial segments and an open rim band (the closed body cap
+ *  sits inside it), 56 → 36 tris, same silhouette. */
+export function binGeometry(): THREE.BufferGeometry {
   return mergeGeometries([
-    new THREE.CylinderGeometry(0.3, 0.24, 0.65, 7).translate(0, 0.325, 0),
-    new THREE.CylinderGeometry(0.33, 0.33, 0.07, 7).translate(0, 0.66, 0),
+    new THREE.CylinderGeometry(0.3, 0.24, 0.65, 6).translate(0, 0.325, 0),
+    new THREE.CylinderGeometry(0.33, 0.33, 0.07, 6, 1, true).translate(0, 0.66, 0),
   ])!;
 }
+
+/** Weathered dustbin tones (Detail Round 5): faded municipal greens/greys
+ *  and rust-browns, assigned per bin by position hash (no RNG draws). */
+export const BIN_COLORS = ['#4a5560', '#55604a', '#5d5348', '#46525e', '#6b5a4a', '#3f4a3f'] as const;
 
 /** Parked motorbike without a rider: dark body block, seat and handlebar nub. */
 function bikeGeometry(): THREE.BufferGeometry {
@@ -799,7 +805,11 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
     group.add(inst);
   };
   add('detail-benches', benchGeometry(), new THREE.MeshLambertMaterial({ color: '#6d5a44' }), benches);
-  add('detail-dustbins', binGeometry(), new THREE.MeshLambertMaterial({ color: '#4a5560' }), bins);
+  // Detail Round 5: per-bin weathering colours by position hash — a
+  // post-pass over the placed matrices, so the placement RNG streams
+  // (and every established position) are untouched.
+  const binColors = bins.map((mm) => new THREE.Color(BIN_COLORS[Math.floor(positionHash(mm.elements[12] * 1.3 + 7.7, mm.elements[14] * 0.9 - 3.1) * BIN_COLORS.length) % BIN_COLORS.length]));
+  add('detail-dustbins', binGeometry(), new THREE.MeshLambertMaterial(), bins, binColors);
   add('detail-parked-cars', parkedCarGeometry(), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), cars, carColors);
   add('detail-parked-bikes', bikeGeometry(), new THREE.MeshLambertMaterial(), bikes, bikeColors);
   add('detail-parked-scooters', scooterGeometry(), new THREE.MeshLambertMaterial(), scooters, scooterColors);

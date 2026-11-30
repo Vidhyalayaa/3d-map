@@ -2,7 +2,10 @@ import * as THREE from 'three';
 
 export interface PropCollider {ring:THREE.Vector2[];height:number}
 
-const TREE_NAMES=new Set(['trunks','tree-trunks','park-palms']);
+const TREE_NAMES=new Set(['trunks','tree-trunks','park-palms',
+// Detail Round 5: double-arm lamp posts take the trunk-bounds path so the
+// collider follows the 0.2 m post base, not the 2.7 m arm span.
+'lamps-double']);
 const BOX_NAMES=new Set(['lamps','pillars','pillarCaps','park-shrubs','park-roses','bench','benches','bollards','posts']);
 const scratchMatrix=new THREE.Matrix4();
 

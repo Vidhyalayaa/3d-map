@@ -73,6 +73,23 @@ export interface LandscapeResult {
   lampBulbs: THREE.InstancedMesh | null;
 }
 
+/** ~35% of lamp posts are double-arm (Detail Round 5; index hash with its
+ *  own salt so it does not correlate with the solar-panel index rule). */
+export function isDoubleLamp(i: number): boolean {
+  return ((i * 2246822519) >>> 8) % 100 < 35;
+}
+
+/** Street-lamp post (Detail Round 5): open 5-sided post + square-tube arm
+ *  baked in at the top — 18 tris single-arm, 26 double-arm (arms were
+ *  12-tri boxes before this round). Local +x = arm direction. */
+export function lampGeometry(doubleArm: boolean): THREE.BufferGeometry {
+  const arm = (dir: number) => new THREE.CylinderGeometry(0.07 / Math.SQRT2, 0.07 / Math.SQRT2, 1.3, 4, 1, true)
+    .rotateZ(Math.PI / 2).rotateX(Math.PI / 4).translate(dir * 0.65, 5.95, 0);
+  const parts = [new THREE.CylinderGeometry(0.08, 0.1, 6, 5, 1, true).translate(0, 3, 0), arm(1)];
+  if (doubleArm) parts.push(arm(-1));
+  return mergeGeometries(parts)!;
+}
+
 export function buildLandscape(
   data: CityData,
   proj: LocalProjection,
@@ -772,14 +789,18 @@ export function buildLandscape(
   const lampList = lampSpots.filter(([x, , z]) => Math.abs(x) < width / 2 && Math.abs(z) < depth / 2 && !footprints.contains(x, z, 0));
   if (lampList.length) {
     // Post + arm in ONE geometry (one draw call instead of two): open-ended 5-sided post
-    // (caps are underground / under the arm) with the arm box baked in at the top.
-    const post = mergeGeometries([
-      new THREE.CylinderGeometry(0.08, 0.1, 6, 5, 1, true).translate(0, 3, 0),
-      new THREE.BoxGeometry(1.3, 0.07, 0.07).translate(0.65, 5.95, 0),
-    ])!;
-    const bulb = new THREE.SphereGeometry(0.35, 5, 3);
-    lamps = new THREE.InstancedMesh(post, new THREE.MeshLambertMaterial({ color: '#55585f' }), lampList.length);
-    lampBulbs = new THREE.InstancedMesh(bulb, new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 2.8, 1.4), toneMapped: false }), lampList.length);
+    // (caps are underground / under the arm) with the arm baked in at the top.
+    // Detail Round 5: arms are square tubes (8 tris, was 12-tri boxes) and
+    // ~35% of posts carry a second arm on the far side — double-arm lamps
+    // are verified character (Street View SV1 solar lamps, MAH-013 notes;
+    // Airport Rd lamps mostly double-arm, MAH-014 notes). Which posts are
+    // double is an index hash (lamp spots carry no road class) — parametric,
+    // flagged. Double-arm posts ride their own mesh ('lamps-double', +1
+    // draw call); bulbs gain a second instance per double post, so the
+    // night light pools (derived from bulb matrices) follow automatically.
+    const singles: THREE.Matrix4[] = [];
+    const doubles: THREE.Matrix4[] = [];
+    const bulbMats: THREE.Matrix4[] = [];
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const up = new THREE.Vector3(0, 1, 0);
@@ -787,13 +808,35 @@ export function buildLandscape(
     // Spots store travel direction × side; (oz, -ox) points back towards the carriageway.
     // Bulb sits at (oz, -ox) from the post; local +x rotated by yaw gives (cos, -sin).
     lampList.forEach(([x, y, z, ox, oz], i) => {
-      lamps!.setMatrixAt(i, m.compose(new THREE.Vector3(x, y, z), q.setFromAxisAngle(up, Math.atan2(ox, oz)), one));
-      lampBulbs!.setMatrixAt(i, m.makeTranslation(x + oz * 1.2, y + 6, z - ox * 1.2));
+      const mat = m.compose(new THREE.Vector3(x, y, z), q.setFromAxisAngle(up, Math.atan2(ox, oz)), one).clone();
+      bulbMats.push(new THREE.Matrix4().makeTranslation(x + oz * 1.2, y + 6, z - ox * 1.2));
+      if (isDoubleLamp(i)) {
+        doubles.push(mat);
+        bulbMats.push(new THREE.Matrix4().makeTranslation(x - oz * 1.2, y + 6, z + ox * 1.2));
+      } else {
+        singles.push(mat);
+      }
     });
-    lamps.name = 'lamps';
+    const lampMat = new THREE.MeshLambertMaterial({ color: '#55585f' });
+    if (singles.length) {
+      lamps = new THREE.InstancedMesh(lampGeometry(false), lampMat, singles.length);
+      singles.forEach((mm, i) => lamps!.setMatrixAt(i, mm));
+      lamps.name = 'lamps';
+      group.add(lamps);
+    }
+    if (doubles.length) {
+      const dbl = new THREE.InstancedMesh(lampGeometry(true), lampMat, doubles.length);
+      doubles.forEach((mm, i) => dbl.setMatrixAt(i, mm));
+      dbl.name = 'lamps-double';
+      group.add(dbl);
+      if (!lamps) lamps = dbl;
+    }
+    const bulb = new THREE.SphereGeometry(0.35, 5, 3);
+    lampBulbs = new THREE.InstancedMesh(bulb, new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 2.8, 1.4), toneMapped: false }), bulbMats.length);
+    bulbMats.forEach((mm, i) => lampBulbs!.setMatrixAt(i, mm));
     lampBulbs.name = 'lampBulbs';
     lampBulbs.visible = false;
-    group.add(lamps, lampBulbs);
+    group.add(lampBulbs);
     // Solar panels on a share of the posts (solar street lights are common in Bhimdatta):
     // small tilted slabs at the post top, facing the carriageway side.
     const panelSpots = lampList.filter((_, i) => (i * 2654435761 >>> 8) % 10 < 4);

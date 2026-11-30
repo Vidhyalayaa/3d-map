@@ -216,9 +216,9 @@ count + upward normals; tank/dish geometry triangle budgets; balcony pot cap.
 - [x] **Round 4 — People & vehicles:** clothing palette widening; cyclist/rider variety;
       scooter vs motorcycle parked variety; density matched to verified activity; faces
       remain beyond engine (recorded). (Done 2026-11-30; QC note at end.)
-- [ ] **Round 5 — Furniture, materials & lighting:** pole trim 106→~40 tris; wire sag +
+- [x] **Round 5 — Furniture, materials & lighting:** pole trim 106→~40 tris; wire sag +
       service drops; double-arm lamps; house meter boxes; shared weathering pass; cross-mode
-      lighting/AO consistency.
+      lighting/AO consistency. (Done 2026-11-30; QC note at end.)
 
 Each round: audit delta → build → typecheck/tests/build → bench before/after → GLSL 0 errors
 in color/mono/real/pixel → untouched-evidence → QC note appended here → parent pushes as its
@@ -712,3 +712,194 @@ counts unchanged (all 482 prior tests pass unmodified).
 furniture/materials/lighting (power-pole trim 106→~40 tris, wire sag +
 service drops, double-arm lamps, house meter boxes, real-mode triangle
 investigation). MAH-015 waits until the user names it.
+
+---
+
+## DETAIL ROUND 5 — QC note (appended at build completion, 2026-11-30)
+
+12-point inspection, same style as Rounds 1–4. Status: **QUALITY INSPECTION
+complete; FULLY COMPLETED not claimed** (engine/data limits below). No
+photorealism is claimed — this is engine-ceiling detail from real data.
+Round 5 ran after Round 4 (486ecf1); bench baselines below are the
+post-Round-4 demo. This round closes the detail series (R1–R5).
+
+1. **Scope held.** Round 5 only (street furniture, materials & lighting).
+   Files changed this session (mtime diff vs pre-session snapshot,
+   session start epoch 1796044208): `src/scene/powerDetails.ts` (pole
+   trim/variation, telecom boxes, wire sag variety, service drops),
+   `src/scene/buildCity.ts` (one append-last argument — house anchors),
+   `src/scene/landscape.ts` (lamp section only: double-arm variant +
+   arm trim; crown/vegetation systems untouched — diff hunks confined
+   to lines 76–92 helpers and 792–839 lamp section),
+   `src/scene/streetDetails.ts` (dustbin geometry trim + bin colours
+   only — Round 4 parked cars/scooters untouched),
+   `src/scene/groundDetails.ts` (appended meter-box pass only — walls,
+   gates, Round 3 plot greenery and hand-pump code untouched),
+   `src/scene/CityScene.ts` (two `SMALL_DETAILS` names + lamp-bulb
+   warm-up), `src/scene/propColliders.ts` (`lamps-double` post-base
+   collider), `src/scene/realistic.ts` (real-mode crown tessellation
+   only — facade systems untouched), new `tests/detailRound5.test.ts`,
+   and this file. Protected-file mtime diff vs pre-session snapshot:
+   identical for all 14 MAH modules + `hospital.ts` + `park.ts` +
+   `explore.ts` (controls) + `buildings.ts`/`details.ts`/`roofs.ts`
+   (Round 1) + `roads.ts` (Round 2) + `visualPatches.ts` (Round 3) +
+   `humanModel.ts`/`people.ts`/`traffic.ts` (Round 4). Hand pumps
+   (`detail-hand-pumps`, 31 instances on the demo) untouched, per user
+   rule (also test-asserted).
+2. **Audit delta.** Already present before this round: poles + wires +
+   transformers (powerDetails), single-arm lamps + bulbs + solar panels
+   (landscape), benches/dustbins/billboards/bus shelters/direction
+   signs (streetDetails), gates/walls/hand pumps (groundDetails), shop
+   utility boxes (details.ts), lamp light pools + night windows
+   (nightLights/CityScene). Added by this round: pole geometry trim +
+   per-pole variation, pole telecom boxes, per-span sag variety,
+   pole→house service drops, double-arm lamps, house meter boxes,
+   dustbin trim + weathering colours, pole/transformer weathering
+   tints, lamp-bulb dusk warm-up, real-mode crown trim.
+3. **Pole trim (the funding saver).** Bazaar pole 106 → **44 tris**
+   (crossarm/telecom boxes → square tubes 8 tris each, foundation box
+   → capped square tube, insulator bumps dropped — 9 cm boxes at
+   8.6 m are sub-pixel from the street; wires still land on the
+   crossarm ends). Standard pole 34 → 26 tris. Transformer 56 → 48
+   tris (7 → 6 segments). Silhouettes pinned by test (9 m height,
+   1.7 m crossarm span). Demo effect: `detail-power-poles-bazaar`
+   45,474 → 18,876 tris, `detail-power-poles` 8,806 → 6,734,
+   `detail-transformers` 6,104 → 5,232 (unculled).
+4. **Per-pole variation (zero RNG draws).** `poleVariation(x, z)` —
+   height 0.92–1.08×, crossarm length 0.88–1.12×, shaft thickness
+   0.92–1.08×, lean ±0.6° — pure position hash, so every established
+   per-road draw (side, transformer rolls) is preserved. Wire attach
+   heights/offsets follow each pole's scale (`span` now takes per-end
+   heights); transformer height follows. Crossarm *count* stays two
+   on every pole (a single-arm variant would cost a draw call; length
+   variation covers the read) — recorded. Per-span sag varies ±35%
+   around base (`sagFor`, midpoint hash). Parametric, flagged: which
+   pole leans how is hash-chosen, matching verified character as a
+   class (concrete poles ~every 30–40 m on lanes, MAH-013 notes;
+   dense poles + wire bundles, MAH-014 notes) — positions remain the
+   established data-anchored spacing, never surveyed.
+5. **Telecom boxes + service drops.** Telecom/junction cabinets
+   (0.5×0.7 m + conduit stub, 24 tris) on a ~15% hash subset of poles
+   at ~3.1 m facing the road, capped at 200 (`detail-telecom-boxes`,
+   demo 102) — SV2 character (MAH-013 notes), parametric, flagged.
+   Service drops: from pole (~6.4 m) to the nearest house wall within
+   18 m on a ~55% hash subset, capped at 400, merged into the existing
+   wires mesh (0 new draw calls; demo +1,776 wire tris ≈ 296 drops).
+   House anchors are real building rings + heights passed append-last
+   from buildCity (capped 6,000). Topology is pole-to-house only — no
+   wire network beyond road-following spans is invented; without
+   anchors, drops never derive (test-pinned).
+6. **Double-arm lamps.** ~35% of lamp posts (index hash, own salt) get
+   a second arm on the far side — verified character (Street View SV1
+   double-arm solar lamps, MAH-013; Airport Rd lamps mostly
+   double-arm, MAH-014). Lamp spots carry no road class, so which
+   posts are double is parametric, flagged. Arms trimmed to square
+   tubes (single 22 → 18 tris, double 26). Double posts ride
+   `lamps-double` (+1 draw call); bulbs gain a second instance per
+   double post (demo 732 → 986 bulbs) so night light pools follow
+   automatically. Solar-panel index rule unchanged (test-pinned).
+   Double-arm post colliders follow the 0.2 m post base via the
+   trunk-bounds path (`propColliders.ts`), not the 2.7 m arm span.
+   Demo: 478 single + 254 double posts.
+7. **House meter boxes.** Appended pass in `groundDetails.ts` on
+   exactly the wall-eligible subset (same first hash draw replicated;
+   walls/Round 3 passes untouched): grey cabinet (0.42×0.58 m) +
+   conduit stub on the house wall beside the gate edge at ~1.1 m, on
+   a ~70% hash subset, capped at 700 houses (`detail-meter-boxes`,
+   demo 224 houses / 448 instances). Clearance: centre outside the
+   footprint (back face 2 cm clear of the wall — no overlap into
+   buildings), off carriageways, in bounds (test-pinned). Shops keep
+   their existing utility boxes (details.ts); no double-treatment.
+   Parametric, flagged; no readable text.
+8. **Dustbins + weathering.** Bin geometry 56 → 36 tris (7 → 6
+   segments, open rim band over the closed body cap; demo
+   19,768 → 12,708 tris). Placements byte-identical (geometry-only
+   change; test-pinned determinism). Per-bin weathering colours by
+   position-hash post-pass (faded greens/greys/rust-browns) — no RNG
+   draws, placement streams untouched. Poles/transformers/telecom
+   boxes gain per-instance weathering tints (0.82–1.06 grey
+   multiplier, position hash). Boundary pillars already exist
+   (landmarkDetails Phase 4 + gate pillar caps) — not duplicated.
+   Pole-mounted signs not added: existing blank direction signs +
+   billboards already carry that character; no readable invented
+   text anywhere. No zebra crossings added, no street clocks
+   (verified absent), no fences beyond compounds.
+9. **Lighting polish.** Lamp bulbs now warm up with dusk
+   (smoothstep ramp on bulb colour alongside the existing pool
+   intensity ramp) instead of snapping to full brightness at
+   night > 0.35. New geometry casts/receives shadows via the
+   existing instancing helpers; meter-box wall offset (2 cm) and
+   plinth cap avoid coplanar z-fighting. Cross-mode check: GLSL 0
+   errors in color/mono/real/pixel (see 12); mono patching applies
+   to the new Lambert materials automatically (instance colours
+   multiply through).
+10. **Real-mode triangle investigation (measured).** Before this
+    round: real mode **36 calls / 1,164,737 rendered tris** vs colour
+    mode 37 / 229,807 on the same demo. Attribution: the entire
+    delta (+934,930) is the real-mode crown geometry swap —
+    2,107 demo crowns × (480 − 36) tris = 935,508 (run variance
+    accounts for the difference). **Pre-existing, not Round 1 or
+    Round 5 related** (the swap predates the detail series; Round
+    1's +5k unculled delta was never the cause). Fix applied within
+    scope: satellite crown blobs detail 1 → 0 (main blob keeps
+    detail 1), 480 → 180 tris/crown, same layout/lumps/colours/
+    blended normals. After: real mode **37 calls / 536,429 tris**
+    (−54%). The remaining excess over the 300k line is the
+    deliberate real-mode fidelity choice (main-blob tessellation +
+    PBR); hitting ≤300k in real mode would require gutting the
+    crown design to ≤~69 tris/tree, recorded rather than forced.
+    The 40/300k budget gates the default colour mode (bench), which
+    this round holds (see 11).
+11. **Tests + bench.** `npm test`: **516/516 pass** (500 pre-existing
+    + 16 new in `tests/detailRound5.test.ts` — geometry budgets,
+    silhouette pins, variation ranges/distribution, sag range,
+    build determinism + applied variation, telecom share/cap,
+    service-drop derivation/cap/reach + pole-placement invariance,
+    lamp budgets/share/split/bulb doubling/solar-rule preservation,
+    bin budget/determinism/colour variety, meter-box
+    cap/clearance/determinism/tall-exclusion + hand pumps still
+    build, real crown 180 tris). `npm run typecheck` clean;
+    `npm run build` clean. **Bench (demo, budget ≤40 / ≤300k):**
+    before 37 calls / 229,807 tris → after **38 calls / 233,599
+    tris** (two runs 233,719/233,599; +1 call = double-arm posts;
+    telecom/meter meshes are small-detail distance-hidden at the
+    bench camera). Unculled accounting (same pipeline): 611,945 →
+    **589,127 tris (−22,818)**, meshes 102 → 105 — the round funded
+    itself from the pole/bin trims; rendered count rises slightly
+    because service-drop wires and double-arm posts render at the
+    bench camera while many trimmed poles sit outside the frustum.
+    buildMs ~4.1k / mainThreadMaxMs ~76–115 remain over timing
+    budgets — pre-existing SwiftShader/VM artefacts, unchanged in
+    character.
+12. **GLSL.** 0 shader compile/link errors in all 4 modes (color /
+    mono / real / pixel), verified by loading the demo city in each
+    mode (pixel via its toggle) and collecting console errors. The
+    single recurring message in every mode is the pre-existing
+    `PCFSoftShadowMap` deprecation warning (three r186) — not a
+    shader error, unrelated to this round.
+
+**Honest limits.** Pole positions remain data-anchored spacing (pole
+positions outside Street View frames are UNVERIFIED per MAH-013/014
+notes); per-pole variation, telecom-box and meter-box placement,
+double-arm share, sag variety and service-drop targets are
+hash-chosen parametric dressing on verified character as a class —
+not surveyed per-pole/per-house facts. Insulator bumps dropped as
+sub-pixel (recorded). Crossarm count stays two per pole. Service
+drops attach at the nearest wall point with a generic height rule —
+individual house wiring is not surveyed. Real mode remains over the
+300k line by deliberate fidelity choice (see 10). Earlier areas'
+derivations and asserted counts unchanged (all 500 prior tests pass
+unmodified).
+
+**DETAIL SERIES CLOSE-OUT (Rounds 1–5, all complete):** R1 buildings
+& facades (8487946), R2 roads & lanes (b5c7dee), R3 vegetation &
+ground (1653ecc), R4 people & vehicles (486ecf1), R5 furniture,
+materials & lighting (this round). Every element of the scene has
+been pushed to the engine's data-driven ceiling one by one, each
+round verified (typecheck/tests/build/bench/GLSL/untouched-evidence)
+and pushed as its own commit. Standing limits, recorded across the
+series: no photo-true facades or faces (engine ceiling), heights
+heuristic where data has none, parametric placements flagged per
+round, stream water/drainage networks unverified and unmodelled,
+real-mode triangles over the default-mode budget by fidelity
+choice. MAH-015 waits until the user names it.

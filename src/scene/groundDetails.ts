@@ -47,6 +47,10 @@ const MAX_GATES = 800;
 export const MAX_PLOT_SOIL = 900;
 export const MAX_PLOT_SHRUBS = 900;
 export const MAX_PLOT_POTS = 400;
+/** Detail Round 5: house meter boxes on walled-plot houses (capped). */
+export const MAX_METER_BOXES = 700;
+/** Meter-box greys (Detail Round 5): weathered utility-cabinet tones. */
+export const METER_COLORS = ['#8a8f94', '#7d848c', '#9aa0a3', '#6e7a72'] as const;
 /** Dry soil / gravel yard tones for walled-plot ground surfaces. */
 const PLOT_SOIL_COLORS = ['#c9b088', '#bfa87e', '#d3bf9c', '#b3a184', '#c2b299'] as const;
 
@@ -223,6 +227,9 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
   const plotShrubColors: THREE.Color[] = [];
   const plotPots: THREE.Matrix4[] = [];
   const plotPotColors: THREE.Color[] = [];
+  // Round 5 house meter boxes (own cap, filled by the appended pass below).
+  const meterBoxes: THREE.Matrix4[] = [];
+  const meterColors: THREE.Color[] = [];
 
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
@@ -770,6 +777,68 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
     }
   }
 
+  // --- Round 5 house meter boxes: small grey cabinets on house walls
+  //     beside the gate of walled plots (shops already carry utility
+  //     boxes from details.ts; detached houses get theirs here).
+  //     Targets exactly the wall-eligible subset (same first hash draw
+  //     replicated — the walls and Round 3 passes are untouched), own
+  //     placement rng per building, own cap. Parametric placement
+  //     matching verified character as a class (utility clutter on
+  //     every frontage, catalogue); which house gets one is
+  //     hash-chosen. No readable text. Clearance: box centre outside
+  //     the footprint (back face 2 cm clear of the wall — no overlap
+  //     into the building), off carriageways, in bounds. ---
+  {
+    for (const b of data.buildings) {
+      if (meterBoxes.length >= MAX_METER_BOXES) break;
+      if (b.isPart || b.height > 15 || b.minHeight > 0.5) continue;
+      const h = hashString(b.id);
+      if (rng(h ^ 0x77c3d9)() > 0.35) continue; // same walled-plot subset as the walls pass
+      const ring = b.polygon[0]?.map((p) => proj.project(p));
+      if (!ring || ring.length < 3) continue;
+      let area2 = 0, cx = 0, cz = 0;
+      for (let i = 0; i < ring.length; i++) {
+        const [x1, z1] = ring[i];
+        const [x2, z2] = ring[(i + 1) % ring.length];
+        area2 += x1 * z2 - x2 * z1;
+        cx += x1; cz += z1;
+      }
+      const area = Math.abs(area2) / 2;
+      if (area < 20 || area > 400) continue;
+      cx /= ring.length; cz /= ring.length;
+      let avgR = 0;
+      for (const [x, z] of ring) avgR += Math.hypot(x - cx, z - cz);
+      avgR /= ring.length;
+      if (avgR < 1.5) continue;
+      const r = rng(h ^ 0x5e7e5);
+      if (r() > 0.7) continue; // most walled houses carry a meter box
+      // Longest edge carries the gate (same rule as the walls pass);
+      // the meter box sits on that wall, beside the gate gap.
+      let gateEdge = 0, gateLen = 0;
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring[i], c = ring[(i + 1) % ring.length];
+        const len = Math.hypot(c[0] - a[0], c[1] - a[1]);
+        if (len > gateLen) { gateLen = len; gateEdge = i; }
+      }
+      if (gateLen < 2.5) continue;
+      const a = ring[gateEdge], c = ring[(gateEdge + 1) % ring.length];
+      const t = r() < 0.5 ? 0.22 : 0.78;
+      const wx = a[0] + (c[0] - a[0]) * t, wz = a[1] + (c[1] - a[1]) * t;
+      const ol = Math.hypot(wx - cx, wz - cz) || 1;
+      const ox = (wx - cx) / ol, oz = (wz - cz) / ol;
+      const px = wx + ox * 0.1, pz = wz + oz * 0.1;
+      if (pointInRing(px, pz, ring) || footprints.contains(px, pz, 0) || onRoad(px, pz)) continue;
+      if (Math.abs(px) > width / 2 - 1 || Math.abs(pz) > depth / 2 - 1) continue;
+      const yaw = Math.atan2(ox, oz);
+      const color = new THREE.Color(pick(r, METER_COLORS));
+      place(meterBoxes, px, 1.05, pz, yaw, 0.42, 0.58, 0.16);
+      meterColors.push(color);
+      // Conduit stub rising from the cabinet toward the eaves.
+      place(meterBoxes, wx + ox * 0.06, 1.63, wz + oz * 0.06, yaw, 0.07, 0.9, 0.07);
+      meterColors.push(color);
+    }
+  }
+
   const add = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[], colors?: THREE.Color[], renderOrder?: number) => {
     if (!list.length) return;
     const inst = new THREE.InstancedMesh(geo, mat, list.length);
@@ -812,6 +881,8 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
   add('detail-plot-soil', patchBox, new THREE.MeshLambertMaterial({ depthWrite: false }), plotSoil, plotSoilColors, -8);
   add('detail-plot-shrubs', bush, bushMat, plotShrubs, plotShrubColors);
   add('detail-plot-pots', plotPotGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), plotPots, plotPotColors);
+  // Round 5 house meter boxes ride the unit wall box (see the appended pass).
+  add('detail-meter-boxes', wallBox, new THREE.MeshLambertMaterial(), meterBoxes, meterColors);
 
   return group;
 }

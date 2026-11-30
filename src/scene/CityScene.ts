@@ -92,6 +92,10 @@ const SMALL_DETAILS = new Set([
   'detail-plot-shrubs',
   'detail-plot-pots',
   'detail-lane-tufts',
+  // Round 5 furniture smalls: pole telecom boxes and house meter boxes
+  // hide past ~200 m like the other small street dressing.
+  'detail-telecom-boxes',
+  'detail-meter-boxes',
 ]);
 
 interface WorldSceneChunk {
@@ -801,7 +805,13 @@ export class CityScene {
     this.bloom.threshold = s.night > 0.5 ? 0.8 : 0.95;
     this.applyStreetGlow();
     if (this.buildingUniforms) this.buildingUniforms.uNight.value = s.night;
-    if (this.lampBulbs) this.lampBulbs.visible = s.night > 0.35;
+    if (this.lampBulbs) {
+      this.lampBulbs.visible = s.night > 0.35;
+      // Detail Round 5: bulbs warm up with dusk instead of snapping to
+      // full brightness (the ground pools already ramp the same way).
+      const warm = THREE.MathUtils.smoothstep(s.night, 0.35, 0.8);
+      (this.lampBulbs.material as THREE.MeshBasicMaterial).color.setRGB(0.3 + 3.7 * warm, 0.22 + 2.58 * warm, 0.12 + 1.28 * warm);
+    }
     if (this.lampPools) {
       this.lampPools.visible = s.night > 0.3;
       (this.lampPools.userData.material as THREE.ShaderMaterial).uniforms.uIntensity.value = THREE.MathUtils.smoothstep(s.night, 0.3, 0.8) * (this.colorMode === 'real' ? 0.75 : 0.45);

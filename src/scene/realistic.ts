@@ -824,8 +824,14 @@ function addFade(shader: THREE.WebGLProgramParametersWithUniforms) {
     .replace('#include <dithering_fragment>', '#include <dithering_fragment>\nif (any(isnan(gl_FragColor))) gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);');
 }
 
-/** Leafy crown made of a few lumpy blobs, darker at the bottom (self-shadowing), soft normals. */
-function crownGeometry(): THREE.BufferGeometry {
+/** Leafy crown made of a few lumpy blobs, darker at the bottom (self-shadowing), soft normals.
+ *  Detail Round 5 trim: the main blob keeps detail 1; the five satellite
+ *  blobs (mostly occluded by it) drop to detail 0 — 480 → 180 tris per
+ *  crown. Same blob layout, lumps, colours and blended normals; this was
+ *  the whole of the real-mode triangle excess (measured: real mode
+ *  1,164,737 rendered tris vs 229,807 in colour mode on the demo, the
+ *  delta matching 2,107 crowns × 444 extra tris). */
+export function crownGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const blobs: [number, number, number, number][] = [
     [0, 4.6, 0, 1.45], [0.9, 4.0, 0.3, 1.1], [-0.8, 4.1, 0.5, 1.05], [0.2, 3.9, -0.95, 1.1], [-0.3, 5.3, -0.2, 0.95], [0.5, 4.9, 0.8, 0.85],
@@ -834,7 +840,7 @@ function crownGeometry(): THREE.BufferGeometry {
   const v = new THREE.Vector3();
   const n = new THREE.Vector3();
   blobs.forEach(([x, y, z, r], bi) => {
-    const g = new THREE.IcosahedronGeometry(r, 1);
+    const g = new THREE.IcosahedronGeometry(r, bi === 0 ? 1 : 0);
     const pos = g.getAttribute('position') as THREE.BufferAttribute;
     const colors = new Float32Array(pos.count * 3);
     for (let i = 0; i < pos.count; i++) {

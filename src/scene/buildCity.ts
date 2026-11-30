@@ -173,7 +173,16 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
   const roadDist = roadDistanceField(roads.paths);
   group.add(buildStreetDetails(roads.paths, vendorAnchors(data, proj, roadDist, bazaar, lanes), centralParkRing(data, proj), bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone, mahParksZone, chowkZone, eyeZone, hwZone, arZone, hrZone, urZone, rbZone, wfZone));
   group.add(buildPoiDetails(poiSpots(data, proj), temple, campus, station, busPark, muZone, municipal, daZone, districtAdmin, mahParksZone, mahParks, chowkZone, chowk, eyeZone, eye, hwZone, arZone, hrZone, urZone, rbZone, wfZone));
-  group.add(buildPowerDetails(roads.paths, bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone, hwZone, arZone, hrZone, urZone, rbZone, wfZone));
+  // Detail Round 5: house anchors for pole service drops (projected
+  // footprint rings + heights, real buildings only, capped).
+  const houseAnchors: { ring: [number, number][]; height: number }[] = [];
+  for (const b of data.buildings) {
+    if (houseAnchors.length >= 6000) break;
+    if (b.isPart || b.height < 2.5) continue;
+    const ring = b.polygon[0]?.map((p) => proj.project(p));
+    if (ring && ring.length >= 3) houseAnchors.push({ ring, height: b.height });
+  }
+  group.add(buildPowerDetails(roads.paths, bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone, hwZone, arZone, hrZone, urZone, rbZone, wfZone, houseAnchors));
   onProgress(0.3, 'Buildings');
   const b = buildBuildings(data.buildings, proj, {
     // Preserve mapped footprint corners in neighborhood models; retain instancing for large areas.
