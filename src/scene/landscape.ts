@@ -12,6 +12,7 @@ import type { SpatialGrid } from './spatial';
 import { patchCrownSway, patchGroundTone, patchWaterGlint } from './visualPatches';
 import { bazaarCentre, BAZAAR_RADIUS } from './bazaar';
 import { busParkCentre, BUS_PARK_RADIUS } from './busPark';
+import { busStationZone } from './busStation';
 import { campusCentre, CAMPUS_RADIUS } from './campus';
 import { hospitalCentre, HOSPITAL_RADIUS } from './hospital';
 import { inMarketLanes, marketLanesZone, type MarketLanesZone } from './marketLanes';
@@ -58,6 +59,9 @@ export function buildLandscape(
   // Bus park band (see busPark.ts): the gravel-apron ground shader, mature
   // shade trees and detailed gates are gated to it. Null without a POI.
   const busPark = busParkCentre(data, proj);
+  // MAH-003 bus station rectangle (see busStation.ts): the concrete/
+  // mud ground reads over the station ground.
+  const station = busStationZone(data, proj, busPark);
   // Hospital band (see hospital.ts): the swept-courtyard ground shader,
   // mature grove trees and detailed gates are gated to it. Null without
   // a hospital anchor.
@@ -74,7 +78,7 @@ export function buildLandscape(
   // Ground slab with a little thickness so the model reads as a "tiny" diorama.
   // The top face gets world-space tonal variation so bare earth is never one flat colour.
   const slabTop = new THREE.MeshLambertMaterial({ color: GROUND_COLOR, depthWrite: false });
-  patchGroundTone(slabTop, bazaar, busPark, hospital, temple, campus, lanes);
+  patchGroundTone(slabTop, bazaar, busPark, hospital, temple, campus, lanes, station);
   const slab = new THREE.Mesh(
     new THREE.BoxGeometry(width, 6, depth).translate(0, -3.01, 0),
     [
@@ -155,7 +159,7 @@ export function buildLandscape(
   const greenGeo = merge(greens);
   if (greenGeo) {
     const greenMat = new THREE.MeshLambertMaterial({ vertexColors: true, depthWrite: false });
-    patchGroundTone(greenMat, bazaar, busPark, hospital, temple, campus, lanes);
+    patchGroundTone(greenMat, bazaar, busPark, hospital, temple, campus, lanes, station);
     const m = new THREE.Mesh(greenGeo, greenMat);
     m.renderOrder = -9;
     m.receiveShadow = true;
@@ -355,7 +359,7 @@ export function buildLandscape(
   }
 
   // Phase 3 ground detailing: shrubs, compound walls, grass patches, flowers, stones.
-  group.add(buildGroundDetails({ data, proj, footprints, width, depth, parkRings, grassRings, treeSpots: spots, free, onRoad, bazaarCentre: bazaar, busParkCentre: busPark, hospitalCentre: hospital, templeCentre: temple, campusCentre: campus, marketLanesZone: lanes }));
+  group.add(buildGroundDetails({ data, proj, footprints, width, depth, parkRings, grassRings, treeSpots: spots, free, onRoad, bazaarCentre: bazaar, busParkCentre: busPark, hospitalCentre: hospital, templeCentre: temple, campusCentre: campus, marketLanesZone: lanes, busStationZone: station }));
 
   // Phase 4 landmark surroundings: flag poles, garden beds, boundary pillars, prayer flags.
   group.add(buildLandmarkDetails({ data, proj, footprints, width, depth, free, onRoad }));

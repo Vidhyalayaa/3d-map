@@ -109,14 +109,21 @@ describe('bus park band (AREA-003)', () => {
 
   it('builds the terminus layout in the demo city (kiosks + bus rows)', () => {
     const { group } = buildCity(generateDemoCity({ south: 10.75, west: 106.65, north: 10.756, east: 106.656 }));
+    // MAH-003: the demo terminus is the anchor station, so it now
+    // builds the deep imagery layout (see busStation.ts and
+    // tests/busStation.test.ts): five southern-edge kiosks, the
+    // station shelters instead of the generic pair, and a parked
+    // fleet scaled to the demo ground (smaller than the real
+    // station's ~45–55).
     const kiosks = group.getObjectByName('detail-bus-kiosks') as THREE.InstancedMesh | undefined;
     expect(kiosks).toBeDefined();
-    expect(kiosks!.count).toBe(3);
+    expect(kiosks!.count).toBe(5);
     const buses = group.getObjectByName('detail-parked-buses') as THREE.InstancedMesh | undefined;
     expect(buses).toBeDefined();
-    // Three rows of eight plus four angled at the entrance (catalogue: 30+ at the real park).
-    expect(buses!.count).toBe(28);
-    const shelters = group.getObjectByName('detail-bus-shelters') as THREE.InstancedMesh | undefined;
-    expect(shelters!.count).toBe(2);
+    expect(buses!.count).toBeGreaterThanOrEqual(18);
+    expect(buses!.count).toBeLessThanOrEqual(40);
+    expect(group.getObjectByName('detail-bus-shelters')).toBeUndefined();
+    const shelters = group.getObjectByName('detail-bus-shelters-station') as THREE.InstancedMesh | undefined;
+    expect(shelters!.count).toBe(1);
   });
 });

@@ -8,6 +8,7 @@ import { BUS_PARK_RADIUS, inBusPark } from './busPark';
 import { CAMPUS_RADIUS, inCampus } from './campus';
 import { HOSPITAL_RADIUS, inHospital } from './hospital';
 import { inMarketLanes, type MarketLanesZone } from './marketLanes';
+import { inBusStation, type BusStationZone } from './busStation';
 import { TEMPLE_RADIUS, inTemple } from './temple';
 import type { XZ } from './geometry';
 import type { SpatialGrid } from './spatial';
@@ -126,6 +127,12 @@ export interface GroundDetailInput {
    *  bazaar disc are untouched), and leaf litter gathers under the
    *  lanes' mature trees. Null disables it. */
   marketLanesZone?: MarketLanesZone | null;
+  /** MAH-003 bus-station zone (see busStation.ts): gates/walls inside
+   *  the station rectangle get the same finished hardware, and gravel
+   *  stones scatter over the dirt/gravel ground outside the AREA-003
+   *  disc (the disc keeps its own scatter untouched). Null disables
+   *  it. */
+  busStationZone?: BusStationZone | null;
 }
 
 /**
@@ -135,9 +142,9 @@ export interface GroundDetailInput {
  * Visual only — no colliders are registered.
  */
 export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
-  const { data, proj, footprints, width, depth, parkRings, grassRings, treeSpots, free, onRoad, bazaarCentre = null, busParkCentre = null, hospitalCentre = null, templeCentre = null, campusCentre = null, marketLanesZone = null } = input;
+  const { data, proj, footprints, width, depth, parkRings, grassRings, treeSpots, free, onRoad, bazaarCentre = null, busParkCentre = null, hospitalCentre = null, templeCentre = null, campusCentre = null, marketLanesZone = null, busStationZone = null } = input;
   /** Inside any detailed band (bazaar core, bus park, hospital area, temple area or campus area). */
-  const inBand = (x: number, z: number) => inBazaar(x, z, bazaarCentre) || inBusPark(x, z, busParkCentre) || inHospital(x, z, hospitalCentre) || inTemple(x, z, templeCentre) || inCampus(x, z, campusCentre);
+  const inBand = (x: number, z: number) => inBazaar(x, z, bazaarCentre) || inBusPark(x, z, busParkCentre) || inBusStation(x, z, busStationZone) || inHospital(x, z, hospitalCentre) || inTemple(x, z, templeCentre) || inCampus(x, z, campusCentre);
   /** MAH-002: inside the planned-lanes grid but outside the bazaar disc. */
   const inLanes = (x: number, z: number) => inMarketLanes(x, z, marketLanesZone, bazaarCentre);
   const group = new THREE.Group();
@@ -423,6 +430,28 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
       const d = Math.sqrt(r()) * (BUS_PARK_RADIUS - 8);
       const x = busParkCentre[0] + Math.cos(a) * d;
       const z = busParkCentre[1] + Math.sin(a) * d;
+      if (Math.abs(x) > width / 2 - 2 || Math.abs(z) > depth / 2 - 2) continue;
+      if (!free(x, z, 0.5) || onRoad(x, z)) continue;
+      const s = 0.5 + r() * 1.0;
+      place(rocks, x, 0.12 * s, z, r() * Math.PI * 2, s, s * 0.55, s * (0.7 + r() * 0.5));
+      rockColors.push(new THREE.Color(pick(r, ROCK_COLORS)));
+      placed++;
+    }
+  }
+
+  // --- MAH-003 station gravel: loose stones over the dirt/gravel
+  //     station ground inside the rectangle but OUTSIDE the AREA-003
+  //     disc (the disc keeps its own scatter above, byte-identical) —
+  //     the rough western overflow and southern parking of the real
+  //     ground. Own seed and allowance, kept off roads/footprints. ---
+  if (busStationZone) {
+    const r = rng(0x3b57a1);
+    const MAX_STATION_STONES = 90;
+    let placed = 0;
+    for (let i = 0; i < MAX_STATION_STONES * 8 && placed < MAX_STATION_STONES; i++) {
+      const x = busStationZone.minX + r() * (busStationZone.maxX - busStationZone.minX);
+      const z = busStationZone.minZ + r() * (busStationZone.maxZ - busStationZone.minZ);
+      if (busParkCentre && Math.hypot(x - busParkCentre[0], z - busParkCentre[1]) <= BUS_PARK_RADIUS) continue;
       if (Math.abs(x) > width / 2 - 2 || Math.abs(z) > depth / 2 - 2) continue;
       if (!free(x, z, 0.5) || onRoad(x, z)) continue;
       const s = 0.5 + r() * 1.0;

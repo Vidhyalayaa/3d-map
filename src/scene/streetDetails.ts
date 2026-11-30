@@ -4,6 +4,7 @@ import { hashString, pick, rng } from '../data/rand';
 import type { RoadClass } from '../data/types';
 import { inBazaar } from './bazaar';
 import { inBusPark } from './busPark';
+import { inBusStation, type BusStationZone } from './busStation';
 import { inCampus } from './campus';
 import { inHospital } from './hospital';
 import { inMarketLanes, type MarketLanesZone } from './marketLanes';
@@ -198,7 +199,7 @@ function busStopGeometry(): THREE.BufferGeometry {
  * Everything is instanced ('detail-' names, so the distance toggling in CityScene
  * applies), deterministic per road id / spot seed, and capped so huge scenes stay cheap.
  */
-export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] = [], parkRing: XZ[] | null = null, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null): THREE.Group {
+export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] = [], parkRing: XZ[] | null = null, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null, busStationZone: BusStationZone | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'streetDetails';
   // Central Park surroundings band (~120 m from the boundary ring): the
@@ -215,6 +216,9 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
   // Bus park band (see busPark.ts): waiting crowds — denser benches and
   // dustbins, motorbike rows and apron gravel along the frontage roads.
   const inBp = (x: number, z: number) => inBusPark(x, z, busParkCentre);
+  // MAH-003 station rectangle: the same dense bench/bin/bike-row
+  // treatment as the bus-park disc, over the full station ground.
+  const inBs = (x: number, z: number) => inBusStation(x, z, busStationZone);
   // Hospital band (see hospital.ts): patients and visitors wait outside —
   // denser benches and dustbins, motorbike rows and courtyard gravel
   // along Hospital Link and the campus streets.
@@ -299,7 +303,7 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
         if (benches.length >= 500 || !clearOfEnds(d)) return;
         const pd = parkNear(x, z);
         const inBand = pd !== null && pd.d < PARK_BAND;
-        if (r() > (inBand || inBp(x, z) || inHs(x, z) || inTm(x, z) || inCm(x, z) ? 0.8 : 0.35)) return;
+        if (r() > (inBand || inBp(x, z) || inBs(x, z) || inHs(x, z) || inTm(x, z) || inCm(x, z) ? 0.8 : 0.35)) return;
         const side = r() < 0.5 ? 1 : -1;
         const off = side * (road.width / 2 + 1.15);
         const bx = x - dz * off, bz = z + dx * off;
@@ -323,7 +327,7 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
       sampleAlong(pts, 35, (x, z, dx, dz, _i, d) => {
         if (bins.length >= 700 || !clearOfEnds(d)) return;
         const pd = parkNear(x, z);
-        if (r() > ((pd !== null && pd.d < PARK_BAND) || inBz(x, z) || inMl(x, z) || inBp(x, z) || inHs(x, z) || inTm(x, z) || inCm(x, z) ? 0.65 : 0.3)) return;
+        if (r() > ((pd !== null && pd.d < PARK_BAND) || inBz(x, z) || inMl(x, z) || inBp(x, z) || inBs(x, z) || inHs(x, z) || inTm(x, z) || inCm(x, z) ? 0.65 : 0.3)) return;
         const side = r() < 0.5 ? 1 : -1;
         const off = side * (road.width / 2 + 0.75);
         place(bins, x - dz * off, z + dx * off, r() * Math.PI * 2);
@@ -457,7 +461,7 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
     const roadMid = pts[Math.floor(pts.length / 2)];
     const roadInBz = inBz(roadMid[0], roadMid[1]);
     const roadInMl = inMl(roadMid[0], roadMid[1]);
-    if (roadInBz || roadInMl || inBp(roadMid[0], roadMid[1]) || inHs(roadMid[0], roadMid[1]) || inTm(roadMid[0], roadMid[1]) || inCm(roadMid[0], roadMid[1])) {
+    if (roadInBz || roadInMl || inBp(roadMid[0], roadMid[1]) || inBs(roadMid[0], roadMid[1]) || inHs(roadMid[0], roadMid[1]) || inTm(roadMid[0], roadMid[1]) || inCm(roadMid[0], roadMid[1])) {
       // MAH-002: a lanes-qualified road may cross the MAH-001 disc;
       // keep the disc's own kerb treatment untouched by skipping disc
       // sample points on such roads.

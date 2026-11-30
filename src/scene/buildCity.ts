@@ -6,6 +6,7 @@ import { LocalProjection } from '../geo/projection';
 import { BAZAAR_RADIUS, bazaarCentre, inBazaar } from './bazaar';
 import { inMarketLanes, marketLanesZone, type MarketLanesZone } from './marketLanes';
 import { busParkCentre, busParkYaw } from './busPark';
+import { busStationZone } from './busStation';
 import { campusCentre, campusYaw } from './campus';
 import { hospitalCentre, hospitalYaw } from './hospital';
 import { templeCentre, templeYaw } from './temple';
@@ -43,6 +44,11 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
   // The bus park as one place (see busPark.ts): computed from the data,
   // null when the dataset has no bus-station POI.
   const busPark = busParkCentre(data, proj);
+  // MAH-003 bus station rectangle (see busStation.ts): the station
+  // ground derived from its bounding roads around the POI anchor.
+  // Null when the boundary cannot be established — the AREA-003 disc
+  // behaviour then stands alone.
+  const station = busStationZone(data, proj, busPark);
   // The provincial hospital area as one place (see hospital.ts): computed
   // from the data, null when the dataset has no hospital anchor.
   const hospital = hospitalCentre(data, proj);
@@ -53,12 +59,12 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
   // campus.ts): computed from the data, null when the dataset has no
   // campus anchor.
   const campus = campusCentre(data, proj);
-  const roads = buildRoads(data.roads, data.rails, proj, bazaar, busPark, hospital, temple, campus, lanes);
+  const roads = buildRoads(data.roads, data.rails, proj, bazaar, busPark, hospital, temple, campus, lanes, station);
   group.add(roads.group);
   const roadDist = roadDistanceField(roads.paths);
-  group.add(buildStreetDetails(roads.paths, vendorAnchors(data, proj, roadDist, bazaar, lanes), centralParkRing(data, proj), bazaar, busPark, hospital, temple, campus, lanes));
-  group.add(buildPoiDetails(poiSpots(data, proj), temple, campus));
-  group.add(buildPowerDetails(roads.paths, bazaar, busPark, hospital, temple, campus, lanes));
+  group.add(buildStreetDetails(roads.paths, vendorAnchors(data, proj, roadDist, bazaar, lanes), centralParkRing(data, proj), bazaar, busPark, hospital, temple, campus, lanes, station));
+  group.add(buildPoiDetails(poiSpots(data, proj), temple, campus, station, busPark));
+  group.add(buildPowerDetails(roads.paths, bazaar, busPark, hospital, temple, campus, lanes, station));
   onProgress(0.3, 'Buildings');
   const b = buildBuildings(data.buildings, proj, {
     // Preserve mapped footprint corners in neighborhood models; retain instancing for large areas.
@@ -69,6 +75,7 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
     busParkCentre: busPark,
     hospitalCentre: hospital,
     marketLanesZone: lanes,
+    busStationZone: station,
   });
   group.add(b.mesh, ...b.instanced, b.details);
   onProgress(0.7, 'Trees, rivers & streetlights');

@@ -10,6 +10,7 @@ import { pointAt, type RailPath, type RoadPath, TUNNEL_COVERED } from './roads';
 import { FREE_SPEED, kindMix, loadColor, roadLoad, VEHICLE_KINDS, type VehicleKind, walkProfile } from './trafficModel';
 import { BAZAAR_RADIUS } from './bazaar';
 import { inMarketLanes, type MarketLanesZone } from './marketLanes';
+import { inBusStation, type BusStationZone } from './busStation';
 
 export { hourProfile as densityAt } from './trafficModel';
 
@@ -267,7 +268,7 @@ export class Traffic {
    * @param attractors local x/z of markets, schools, hospitals… (raise traffic nearby)
    * @param maxVehicles cap on simulated vehicles (fewer on phones)
    */
-  constructor(readonly paths: RoadPath[], private readonly rails: RailPath[], attractors: XZ[] = [], maxVehicles = 2400, maxPeople = 700, private readonly drivingSide: RegionProfile['drivingSide'] = 'right', private readonly bazaarCentre: XZ | null = null, private readonly marketLanesZone: MarketLanesZone | null = null) {
+  constructor(readonly paths: RoadPath[], private readonly rails: RailPath[], attractors: XZ[] = [], maxVehicles = 2400, maxPeople = 700, private readonly drivingSide: RegionProfile['drivingSide'] = 'right', private readonly bazaarCentre: XZ | null = null, private readonly marketLanesZone: MarketLanesZone | null = null, private readonly busStationZone: BusStationZone | null = null) {
     this.group.name = 'traffic';
     const n = paths.length;
     this.ratio = new Float32Array(n);
@@ -294,8 +295,12 @@ export class Traffic {
       // MAH-001 deep pass: the bazaar band is the commercial heart — streets
       // inside it carry market-level traffic even where the snapshot has no
       // market POI to act as an attractor. MAH-002 extends the same load
-      // to the planned market lanes outside the disc.
-      if (this.inBazaarBand(mid) || this.inLanesBand(mid)) b += 0.24;
+      // to the planned market lanes outside the disc. MAH-003 adds the
+      // bus-station rectangle: the highway frontage, Campus Rd and
+      // Adarsh road carry terminus-level traffic (buses/tempos arrive
+      // and leave along the surrounding roads; the station interior
+      // itself has no mapped drivable paths).
+      if (this.inBazaarBand(mid) || this.inLanesBand(mid) || this.inStationBand(mid)) b += 0.24;
       this.boost[i] = Math.min(1.5, b);
     }
 
@@ -381,17 +386,23 @@ export class Traffic {
     // town — denser crowds, a tighter footpath line (wall-to-wall frontages
     // leave no room for the usual sidewalk offset; measured frontages sit
     // ~4 m from the centreline), and the wider everyday clothing palette.
+    // MAH-003: station streets (Campus Rd, Adarsh road, the highway
+    // frontage) carry the same passenger density and palette — people
+    // heading to and from the buses — but keep the normal sidewalk
+    // offset (these are wide roads, not gallis).
     const bandOf = (p: RoadPath) => this.inBazaarBand(p.pts[Math.floor(p.pts.length / 2)]) || this.inLanesBand(p.pts[Math.floor(p.pts.length / 2)]);
-    const wWant = walkable.map(({ p, i }) => (p.length / 100) * (p.road.cls === 'path' ? 3 : p.road.cls === 'residential' ? 2 : 4) * this.boost[i] ** 2 * (bandOf(p) ? 1.8 : 1));
+    const stationOf = (p: RoadPath) => this.inStationBand(p.pts[Math.floor(p.pts.length / 2)]);
+    const wWant = walkable.map(({ p, i }) => (p.length / 100) * (p.road.cls === 'path' ? 3 : p.road.cls === 'residential' ? 2 : 4) * this.boost[i] ** 2 * (bandOf(p) || stationOf(p) ? 1.8 : 1));
     const wTotal = wWant.reduce((a, b) => a + b, 0);
     const wScale = wTotal > maxPeople ? maxPeople / wTotal : 1;
     walkable.forEach(({ p, i }, j) => {
       const band = bandOf(p);
+      const station = stationOf(p);
       const count = Math.floor(wWant[j] * wScale + r());
       for (let c = 0; c < count; c++) {
         const side = r() < 0.5 ? -1 : 1;
         const lateral = p.road.cls === 'path' ? (r() - 0.5) * 1.2 : side * (p.road.width / 2 + (band ? 0.3 + r() * 0.6 : 0.7 + r() * 1.1));
-        const palette = band ? BAZAAR_CLOTHES : CLOTHES;
+        const palette = band || station ? BAZAAR_CLOTHES : CLOTHES;
         this.people.push({ path: i, d: r() * p.length, dir: r() < 0.5 ? 1 : -1, lateral, speed: 1.1 + r() * 0.5, threshold: r(), color: new THREE.Color(palette[Math.floor(r() * palette.length)]), skin: r() < 0.5 ? 0 : 1, hScale: 0.92 + r() * 0.16, wScale: 0.9 + r() * 0.22 });
       }
     });
@@ -439,6 +450,12 @@ export class Traffic {
    *  rectangle outside the bazaar disc; no zone → false). */
   private inLanesBand(mid: XZ): boolean {
     return inMarketLanes(mid[0], mid[1], this.marketLanesZone, this.bazaarCentre);
+  }
+
+  /** True when a path midpoint lies in the MAH-003 bus-station
+   *  rectangle (no zone → false). */
+  private inStationBand(mid: XZ): boolean {
+    return inBusStation(mid[0], mid[1], this.busStationZone);
   }
 
   /** Lane position: cars and buses in lanes, motorbikes and bicycles spread towards the kerb. */

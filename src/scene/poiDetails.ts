@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { pick, rng } from '../data/rand';
+import { busStationLayout, STATION_VEHICLE_SCALE, type BusStationZone } from './busStation';
 import type { XZ } from './geometry';
 import { applyTint, vehicleGeometry } from './traffic';
 
@@ -8,15 +9,19 @@ const MAX_FUEL = 40;
 const MAX_EV = 80;
 const MAX_SCHOOLS = 80;
 const MAX_BUS_STATIONS = 8;
-const MAX_BUSES = 120;
+const MAX_BUSES = 168;
 const MAX_KIOSKS = 24;
 const MAX_MARKET_SHEDS = 40;
 const MAX_HOSPITALS = 4;
 const MAX_TEMPLES = 1;
 const MAX_CAMPUSES = 1;
+const MAX_STATION_MOTOS = 24;
 
 /** Bus colours: red/white decorated coaches dominate the real bus park, plus traffic greens/blues. */
 const BUS_COLORS = ['#c0392b', '#f2f2f2', '#27ae60', '#2e86de', '#e67e22', '#16a085'] as const;
+
+/** Parked-motorcycle colours at the station shop row (plain everyday bikes). */
+const MOTO_COLORS = ['#2f3238', '#c0392b', '#2e5f9e', '#3d6b35', '#7a4a2b', '#5a5e63'] as const;
 
 /** A real POI (fuel / school / bus station / charger / marketplace) projected to scene space. */
 export interface PoiSpot {
@@ -99,6 +104,127 @@ function kioskGeometry(): THREE.BufferGeometry {
     tintGeo(new THREE.BoxGeometry(2.3, 0.08, 0.5).translate(0, 1.02, 1.3), '#8a8f96'),
     tintGeo(new THREE.BoxGeometry(2.7, 0.12, 2.7).translate(0, 2.42, 0), '#7d8a96'),
   ])!;
+}
+
+/**
+ * MAH-003 station shelter: a long open-sided corrugated roof on steel
+ * columns with a bench line (imagery: two parallel ~60–70 m shelters in
+ * the northern third, light-grey roofs; a third darker one mid-south).
+ * Length and roof tint are parameters so the anchor station's three
+ * shelters share one builder; generic bus stations keep the shorter
+ * busShelterGeometry above.
+ */
+function stationShelterGeometry(len: number, roofHex: string): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(len, 0.1, 11).translate(0, 4.2, 0), roofHex),
+    tintGeo(new THREE.BoxGeometry(len + 0.2, 0.3, 11.2).translate(0, 4.0, 0), '#5f6e7a'),
+    tintGeo(new THREE.BoxGeometry(len - 4, 0.07, 0.5).translate(0, 0.5, -3.4), '#6d5a44'),
+  ];
+  const n = Math.max(2, Math.round(len / 5.5));
+  for (let i = 0; i <= n; i++) {
+    const sx = -len / 2 + (i / n) * len;
+    parts.push(tintGeo(new THREE.BoxGeometry(0.16, 4.2, 0.16).translate(sx, 2.1, -5.2), '#5a5e63'));
+    parts.push(tintGeo(new THREE.BoxGeometry(0.16, 4.2, 0.16).translate(sx, 2.1, 5.2), '#5a5e63'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/**
+ * MAH-003 ticket-counter building: the southern of the northern pair —
+ * a long single-storey open-front block with a dark ticket-window band
+ * on a raised platform and blue steel columns (imagery, place photos).
+ * The pale sign band carries no lettering (no textures in this view).
+ */
+function ticketBuildingGeometry(len: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(len, 3.0, 5).translate(0, 1.5, 0), '#ddd6c4'),
+    tintGeo(new THREE.BoxGeometry(len + 0.6, 0.15, 5.8).translate(0, 3.1, 0), '#7d8a96'),
+    // Ticket-window band + counter ledge on the +z (bay) face.
+    tintGeo(new THREE.BoxGeometry(len * 0.9, 0.8, 0.08).translate(0, 1.55, 2.53), '#2b2f36'),
+    tintGeo(new THREE.BoxGeometry(len * 0.9, 0.08, 0.5).translate(0, 1.1, 2.72), '#8a8f96'),
+    // Pale sign band above the windows (lettering not modelled).
+    tintGeo(new THREE.BoxGeometry(len * 0.5, 0.5, 0.06).translate(0, 2.62, 2.53), '#f2efe8'),
+    // Raised platform along the front.
+    tintGeo(new THREE.BoxGeometry(len + 1, 0.35, 2.2).translate(0, 0.18, 3.6), '#b9b4aa'),
+  ];
+  const n = Math.max(2, Math.round(len / 4));
+  for (let i = 0; i <= n; i++) {
+    const sx = -len / 2 + (i / n) * len;
+    parts.push(tintGeo(new THREE.BoxGeometry(0.18, 3.0, 0.18).translate(sx, 1.5, 2.62), '#2e5f9e'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/**
+ * MAH-003 waiting benches: three slatted bench rows on blue columns —
+ * the waiting area beside the northern bays (imagery: benches under a
+ * blue translucent roof on blue columns). The roof is a separate
+ * translucent mesh (waitingRoofGeometry).
+ */
+function waitingBenchesGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  for (const bz of [-1.6, 0, 1.6]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(8.6, 0.07, 0.5).translate(0, 0.48, bz), '#6d5a44'));
+    parts.push(tintGeo(new THREE.BoxGeometry(8.6, 0.4, 0.06).translate(0, 0.85, bz - 0.28), '#6d5a44'));
+    for (const lx of [-4, 0, 4]) parts.push(tintGeo(new THREE.BoxGeometry(0.12, 0.48, 0.44).translate(lx, 0.24, bz), '#4a4238'));
+  }
+  for (const sx of [-4.6, 4.6]) for (const sz of [-2.2, 2.2]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.14, 2.7, 0.14).translate(sx, 1.35, sz), '#2e5f9e'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/** Blue translucent waiting-area roof slab (own transparent material). */
+function waitingRoofGeometry(): THREE.BufferGeometry {
+  return tintGeo(new THREE.BoxGeometry(10, 0.08, 5.2).translate(0, 2.74, 0), '#4a86c8');
+}
+
+/**
+ * MAH-003 station wall + fence: a low weathered blue concrete wall
+ * with steel posts and two rails above (imagery: blue wall +
+ * chain-link fence separating southern parking from the interior; the
+ * mesh itself is suggested by the rails — no alpha textures here).
+ */
+function stationWallGeometry(len: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(len, 0.9, 0.25).translate(0, 0.45, 0), '#3a5f8a'),
+    tintGeo(new THREE.BoxGeometry(len, 0.06, 0.06).translate(0, 1.85, 0), '#8a8f96'),
+    tintGeo(new THREE.BoxGeometry(len, 0.05, 0.05).translate(0, 1.35, 0), '#8a8f96'),
+  ];
+  const n = Math.max(2, Math.round(len / 3));
+  for (let i = 0; i <= n; i++) {
+    const sx = -len / 2 + (i / n) * len;
+    parts.push(tintGeo(new THREE.BoxGeometry(0.1, 1.9, 0.1).translate(sx, 0.95, 0), '#5a5e63'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/**
+ * MAH-003 concrete apron: a pale slab under the northern shelters and
+ * ticket building with black-and-white striped kerb blocks around its
+ * edge (imagery: concrete apron with B/W kerbs in the developed north;
+ * dirt/gravel elsewhere — the ground shader carries that contrast).
+ */
+function apronSlabGeometry(w: number, d: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(w, 0.06, d).translate(0, 0.03, 0), '#c9c4b8'),
+  ];
+  const seg = 2;
+  const nx = Math.max(2, Math.round(w / seg));
+  const nz = Math.max(2, Math.round(d / seg));
+  for (let i = 0; i < nx; i++) {
+    const x = -w / 2 + ((i + 0.5) / nx) * w;
+    const hex = i % 2 === 0 ? '#22242a' : '#e8e4da';
+    parts.push(tintGeo(new THREE.BoxGeometry(w / nx, 0.18, 0.3).translate(x, 0.09, -d / 2 + 0.15), hex));
+    parts.push(tintGeo(new THREE.BoxGeometry(w / nx, 0.18, 0.3).translate(x, 0.09, d / 2 - 0.15), hex));
+  }
+  for (let i = 0; i < nz; i++) {
+    const z = -d / 2 + ((i + 0.5) / nz) * d;
+    const hex = i % 2 === 0 ? '#e8e4da' : '#22242a';
+    parts.push(tintGeo(new THREE.BoxGeometry(0.3, 0.18, d / nz).translate(-w / 2 + 0.15, 0.09, z), hex));
+    parts.push(tintGeo(new THREE.BoxGeometry(0.3, 0.18, d / nz).translate(w / 2 - 0.15, 0.09, z), hex));
+  }
+  return mergeGeometries(parts)!;
 }
 
 /**
@@ -259,7 +385,7 @@ function marketShedGeometry(): THREE.BufferGeometry {
  * campus.ts), never at every place of worship or school.
  * Everything is instanced ('detail-' names), deterministic per POI seed, and capped.
  */
-export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null): THREE.Group {
+export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'poiDetails';
   const fuel: THREE.Matrix4[] = [];
@@ -269,6 +395,21 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   const kiosks: THREE.Matrix4[] = [];
   const buses: THREE.Matrix4[] = [];
   const busColors: THREE.Color[] = [];
+  // MAH-003 anchor-station layout (busStation.ts): one terminus gets
+  // the imagery layout; other bus stations keep the generic one above.
+  const stSheltersLight: THREE.Matrix4[] = [];
+  const stSheltersDark: THREE.Matrix4[] = [];
+  const stTicket: THREE.Matrix4[] = [];
+  const stWaiting: THREE.Matrix4[] = [];
+  const stApron: THREE.Matrix4[] = [];
+  const stMotos: THREE.Matrix4[] = [];
+  const stMotoColors: THREE.Color[] = [];
+  const stWallGeos: THREE.BufferGeometry[] = [];
+  let stShelterLightLen = 0;
+  let stShelterDarkLen = 0;
+  let stTicketLen = 0;
+  let stApronW = 0;
+  let stApronD = 0;
   const sheds: THREE.Matrix4[] = [];
   const gates: THREE.Matrix4[] = [];
   const gardens: THREE.Matrix4[] = [];
@@ -280,6 +421,9 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   const up = new THREE.Vector3(0, 1, 0);
   const place = (list: THREE.Matrix4[], x: number, z: number, yaw: number) =>
     list.push(new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), q.setFromAxisAngle(up, yaw), new THREE.Vector3(1, 1, 1)));
+  /** Like place(), with a non-uniform scale (minibus/van variants of the bus geometry). */
+  const place3 = (list: THREE.Matrix4[], x: number, z: number, yaw: number, sx: number, sy: number, sz: number) =>
+    list.push(new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z), q.setFromAxisAngle(up, yaw), new THREE.Vector3(sx, sy, sz)));
 
   let busStations = 0;
   let hospitals = 0;
@@ -314,6 +458,50 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
     } else if (spot.kind === 'bus_station' || spot.kind === 'station') {
       if (busStations >= MAX_BUS_STATIONS) continue;
       busStations++;
+      // MAH-003: the anchor terminus (the spot that computed the
+      // bus-park centre, within 6 m of it) gets the imagery layout —
+      // two northern shelters, the ticket-counter building, waiting
+      // benches, a third darker shelter mid-south, the blue wall +
+      // fence, the B/W-kerb concrete apron, southern-edge kiosks and
+      // ~45–55 parked buses/vans nose-in (see busStation.ts). Other
+      // bus stations keep the generic layout below.
+      const isAnchor = stationZone !== null && stationCentre !== null
+        && Math.hypot(spot.x - stationCentre[0], spot.z - stationCentre[1]) <= 6;
+      if (isAnchor) {
+        const lay = busStationLayout([spot.x, spot.z], spot.yaw, stationZone, spot.seed);
+        place(stSheltersLight, lay.shelterLight.x, lay.shelterLight.z, lay.shelterLight.yaw);
+        stShelterLightLen = lay.shelterLight.len;
+        place(stSheltersDark, lay.shelterDark.x, lay.shelterDark.z, lay.shelterDark.yaw);
+        stShelterDarkLen = lay.shelterDark.len;
+        place(stTicket, lay.ticket.x, lay.ticket.z, lay.ticket.yaw);
+        stTicketLen = lay.ticket.len;
+        place(stWaiting, lay.waiting.x, lay.waiting.z, lay.waiting.yaw);
+        place(stApron, lay.apron.x, lay.apron.z, lay.apron.yaw);
+        stApronW = lay.apron.w;
+        stApronD = lay.apron.d;
+        for (const wseg of lay.wall) {
+          const g = stationWallGeometry(wseg.len);
+          g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(wseg.x, 0, wseg.z), new THREE.Quaternion().setFromAxisAngle(up, wseg.yaw), new THREE.Vector3(1, 1, 1)));
+          stWallGeos.push(g);
+        }
+        for (const k of lay.kiosks) {
+          if (kiosks.length >= MAX_KIOSKS) break;
+          place(kiosks, k.x, k.z, k.yaw);
+        }
+        for (const b of lay.buses) {
+          if (buses.length >= MAX_BUSES) break;
+          const [sx, sy, sz] = STATION_VEHICLE_SCALE[b.kind];
+          place3(buses, b.x, b.z, b.yaw, sx, sy, sz);
+          busColors.push(new THREE.Color(b.color));
+        }
+        const mr = rng(spot.seed ^ 0x6d6f74);
+        for (const mo of lay.motos) {
+          if (stMotos.length >= MAX_STATION_MOTOS) break;
+          place(stMotos, mo.x, mo.z, mo.yaw);
+          stMotoColors.push(new THREE.Color(pick(mr, MOTO_COLORS)));
+        }
+        continue;
+      }
       // Two long shelters behind the bus rows, ticket kiosks on the shelter
       // line, then three rows of parked buses plus a few angled at the
       // entrance end — the real terminus layout (catalogue: 30+ buses).
@@ -386,5 +574,20 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   add('detail-temple-courtyards', checkeredCourtyardGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), courtyards);
   add('detail-campus-pitches', cricketPitchGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), pitches);
   add('detail-campus-pavilions', pavilionGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), pavilions);
+  // MAH-003 anchor-station meshes (empty lists add nothing).
+  add('detail-bus-shelters-station', stationShelterGeometry(stShelterLightLen || 64, '#aeb6ba'), new THREE.MeshLambertMaterial({ vertexColors: true }), stSheltersLight);
+  add('detail-bus-shelters-dark', stationShelterGeometry(stShelterDarkLen || 56, '#6e6257'), new THREE.MeshLambertMaterial({ vertexColors: true }), stSheltersDark);
+  add('detail-bus-ticket', ticketBuildingGeometry(stTicketLen || 60), new THREE.MeshLambertMaterial({ vertexColors: true }), stTicket);
+  add('detail-bus-waiting-benches', waitingBenchesGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), stWaiting);
+  add('detail-bus-waiting-roof', waitingRoofGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.55 }), stWaiting);
+  add('detail-bus-apron', apronSlabGeometry(stApronW || 60, stApronD || 30), new THREE.MeshLambertMaterial({ vertexColors: true }), stApron);
+  add('detail-station-motorcycles', vehicleGeometry('moto'), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), stMotos, stMotoColors);
+  if (stWallGeos.length) {
+    const wallMesh = new THREE.Mesh(mergeGeometries(stWallGeos)!, new THREE.MeshLambertMaterial({ vertexColors: true }));
+    wallMesh.castShadow = true;
+    wallMesh.receiveShadow = true;
+    wallMesh.name = 'detail-bus-wall';
+    group.add(wallMesh);
+  }
   return group;
 }

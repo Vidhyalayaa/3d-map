@@ -7,6 +7,7 @@ import { inBazaar } from './bazaar';
 import { inBusPark } from './busPark';
 import { inHospital } from './hospital';
 import { inMarketLanes, type MarketLanesZone } from './marketLanes';
+import { inBusStation, type BusStationZone } from './busStation';
 import { DetailCollector } from './details';
 import { MeshBuilder, type XZ } from './geometry';
 import { PrototypeCollector } from './prototypes';
@@ -93,6 +94,12 @@ export interface BuildOptions {
    *  bazaar core; the disc itself is excluded by the predicate, so
    *  MAH-001 behaviour is unchanged. */
   marketLanesZone?: MarketLanesZone | null;
+  /** MAH-003 bus-station zone (see busStation.ts): tube houses inside
+   *  the station rectangle (the eastern shop row on Campus Rd and the
+   *  southern-edge sheds) get the same deep shopfront treatment; the
+   *  rectangle is far from the bazaar disc, so MAH-001/002 behaviour
+   *  is unchanged. */
+  busStationZone?: BusStationZone | null;
 }
 
 export interface BuildingUniforms {
@@ -245,17 +252,23 @@ export function buildBuildings(list: Building[], proj: LocalProjection, opts: Bu
       // disc are the same wall-to-wall shops (imagery: continuous
       // shopfronts on every lane) — same signal, same deep treatment.
       const inLanesShop = arch === 'tube' && inMarketLanes(rect.centre[0], rect.centre[1], opts.marketLanesZone ?? null, opts.bazaarCentre ?? null);
+      // MAH-003: the tube houses inside the station rectangle are the
+      // Campus Rd shop row and the southern-edge sheds (imagery:
+      // continuous single-storey shops along the eastern building's
+      // frontage) — same signal, same deep treatment.
+      const inStationShop = arch === 'tube' && inBusStation(rect.centre[0], rect.centre[1], opts.busStationZone ?? null);
       const bandShop = arch === 'tube'
-        && (inBzShop || inLanesShop || inBusPark(rect.centre[0], rect.centre[1], opts.busParkCentre ?? null) || inHospital(rect.centre[0], rect.centre[1], opts.hospitalCentre ?? null))
+        && (inBzShop || inLanesShop || inStationShop || inBusPark(rect.centre[0], rect.centre[1], opts.busParkCentre ?? null) || inHospital(rect.centre[0], rect.centre[1], opts.hospitalCentre ?? null))
         && dist(front) <= 10;
       if (arch === 'shophouse' || RETAIL_KINDS.has(b.kind)) details.shopFront(a, c, h);
       else if (bandShop) {
         // MAH-001 deep pass applies inside the bazaar band; MAH-002 extends
-        // it to the market lanes outside the disc. The bus-park and
-        // hospital bands keep the established treatment byte-identical.
+        // it to the market lanes outside the disc; MAH-003 extends it to
+        // the bus-station shop row. The bus-park disc and hospital bands
+        // keep the established treatment byte-identical.
         // (Rooftop deep stays bazaar-only below: its only effect is
         // clotheslines, whose shared cap is already saturated city-wide.)
-        const deep = inBzShop || inLanesShop;
+        const deep = inBzShop || inLanesShop || inStationShop;
         details.shopFront(a, c, h, true, deep);
         const shuttered = details.rollerShutter(a, c, h, deep);
         if (deep && !shuttered) details.displayWindow(a, c, h);

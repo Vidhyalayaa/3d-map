@@ -5,6 +5,8 @@ import { createCharacterBody, charactersReady, type CharacterBody, type Characte
 import { centralParkColliders } from './park';
 import { BAZAAR_RADIUS, bazaarCentre } from './bazaar';
 import { inMarketLanes, marketLanesZone } from './marketLanes';
+import { busParkCentre, busParkYaw } from './busPark';
+import { busStationLayout, busStationZone, inBusStation } from './busStation';
 
 /**
  * Ambient people: locals who live in the scene — walking
@@ -68,6 +70,13 @@ const STREET_CAST: CastSpec[] = [
 ];
 const IDLE_CAST: CastSpec[] = [
   { model: 'farmer', height: 1.74 }, { model: 'anne', height: 1.66 }, { model: 'casual', height: 1.80 },
+];
+// MAH-003: passengers standing at the bus station — under the northern
+// shelter, at the ticket counter, and by the waiting benches. Appended
+// after every existing cast member so the shared rnd() stream (and
+// therefore every existing person's tints/starts) is unchanged.
+const STATION_IDLE_CAST: CastSpec[] = [
+  { model: 'worker', height: 1.76 }, { model: 'woman-casual', height: 1.63 }, { model: 'farmer', height: 1.71 },
 ];
 
 interface Collider { ring: XZ[]; height: number; minX: number; maxX: number; minZ: number; maxZ: number }
@@ -172,13 +181,32 @@ export class PeopleManager {
       }
       return false;
     };
-    const routeScore = (route: XZ[]) => (touchesBazaar(route) ? 2 : touchesLanes(route) ? 1 : 0);
+    // MAH-003: routes through the bus-station rectangle (Campus Rd,
+    // Adarsh road, the highway frontage) rank third — below bazaar and
+    // lanes routes — and are exempt from the 320 m park-centre filter
+    // (the station sits ~600 m north of the park; without the
+    // exemption no station route could ever be picked). Bazaar/lanes
+    // priority is untouched: station routes only fill free slots.
+    const stationCentre = busParkCentre(data, proj);
+    const station = busStationZone(data, proj, stationCentre);
+    const touchesStation = (route: XZ[]): boolean => {
+      if (!station) return false;
+      for (let i = 0; i < route.length; i++) {
+        if (inBusStation(route[i][0], route[i][1], station)) return true;
+        if (i > 0) {
+          const mx = (route[i - 1][0] + route[i][0]) / 2, mz = (route[i - 1][1] + route[i][1]) / 2;
+          if (inBusStation(mx, mz, station)) return true;
+        }
+      }
+      return false;
+    };
+    const routeScore = (route: XZ[]) => (touchesBazaar(route) ? 2 : touchesLanes(route) ? 1 : touchesStation(route) ? 0.5 : 0);
     const streetRoutes = data.roads
       .filter((r) => r.cls !== 'path')
       .map((r) => routeOf(r.line))
       .filter((r) => lengthOf(r) >= 120)
       .filter((r) => parkRing ? r.every((pt) => !pointInRing(pt[0], pt[1], parkRing)) : true)
-      .filter((r) => Math.hypot(r[Math.floor(r.length / 2)][0] - centre[0], r[Math.floor(r.length / 2)][1] - centre[1]) < 320)
+      .filter((r) => touchesStation(r) || Math.hypot(r[Math.floor(r.length / 2)][0] - centre[0], r[Math.floor(r.length / 2)][1] - centre[1]) < 320)
       .sort((r1, r2) => routeScore(r2) - routeScore(r1))
       .slice(0, 4);
 
@@ -240,6 +268,19 @@ export class PeopleManager {
       memorialSpot,
     ];
     IDLE_CAST.forEach((spec, i) => addIdler(spec, idleSpots[i], centre));
+
+    // MAH-003 station idlers: passengers waiting at the terminus —
+    // under the northern shelter, at the ticket counter, by the
+    // waiting benches (spots from the same layout the geometry uses,
+    // busStation.ts). Appended last so the rnd() stream for every
+    // existing person is unchanged.
+    if (station && stationCentre) {
+      const lay = busStationLayout(stationCentre, busParkYaw(data, proj, stationCentre), station, 0x3b57a);
+      STATION_IDLE_CAST.forEach((spec, i) => {
+        const spot = lay.idlerSpots[i];
+        if (spot) addIdler(spec, spot.at, spot.face);
+      });
+    }
 
     scene.add(m.group);
     return m;
