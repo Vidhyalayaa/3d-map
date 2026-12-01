@@ -79,27 +79,43 @@ export function buildHelicopterGeometry(): THREE.BufferGeometry {
     // Tail rotor: hub + 2 blades in the YZ plane (tag 2, spins around X).
     { geo: cyl(0.07, 0.07, 0.16, 0.12, TAIL_PIVOT[0], TAIL_PIVOT[1], 0, Math.PI / 2), color: DARK, rotor: 2 },
     { geo: box(0.04, 1.15, 0.15, 0.12, TAIL_PIVOT[0], TAIL_PIVOT[1]), color: DARK, rotor: 2 },
+    // Animation Round 2: rotor blur discs (tags 3/4) — translucent via
+    // screen-door dithering in the fragment shader, fading in with rotor
+    // speed (uDisc). Same merged mesh, same single draw call.
+    { geo: new THREE.CircleGeometry(4.5, 24).rotateX(-Math.PI / 2).translate(MAIN_PIVOT[0], MAIN_Y, MAIN_PIVOT[1]), color: '#3a4046', rotor: 3 },
+    { geo: new THREE.CircleGeometry(0.62, 16).rotateY(Math.PI / 2).translate(0.12, TAIL_PIVOT[0], TAIL_PIVOT[1]), color: '#3a4046', rotor: 4 },
   ];
   return mergeGeometries(parts.map(finish))!;
 }
 
-/** Material whose vertex shader spins the tagged rotor vertices. */
-export function helicopterMaterial(): { material: THREE.MeshLambertMaterial; rotor: { value: number } } {
+/**
+ * Material whose vertex shader spins the tagged rotor vertices.
+ * Animation Round 2: the fragment shader dithers the blur discs (tags 3/4)
+ * in as the rotor spools up (`uDisc` 0→1) and fades the solid blades out
+ * by the same factor, so at full speed the rotors read as translucent
+ * blur discs instead of strobing blades — still one opaque draw call
+ * (screen-door transparency needs no sorting).
+ */
+export function helicopterMaterial(): { material: THREE.MeshLambertMaterial; rotor: { value: number }; disc: { value: number } } {
   const rotor = { value: 0 };
-  const material = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const disc = { value: 0 };
+  const material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uRotor = rotor;
+    shader.uniforms.uDisc = disc;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uRotor;\nattribute float rotor;')
+      .replace('#include <common>', '#include <common>\nuniform float uRotor;\nattribute float rotor;\nvarying float vRotor;\nvarying vec3 vLocal;')
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
+        vRotor = rotor;
+        vLocal = position;
         if (rotor > 0.5 && rotor < 1.5) {
           float rc = cos(uRotor), rs = sin(uRotor);
           vec2 rp = vec2(transformed.x - ${MAIN_PIVOT[0].toFixed(2)}, transformed.z - ${MAIN_PIVOT[1].toFixed(2)});
           transformed.x = ${MAIN_PIVOT[0].toFixed(2)} + rp.x * rc - rp.y * rs;
           transformed.z = ${MAIN_PIVOT[1].toFixed(2)} + rp.x * rs + rp.y * rc;
-        } else if (rotor > 1.5) {
+        } else if (rotor > 1.5 && rotor < 2.5) {
           float ta = uRotor * ${TAIL_RATIO.toFixed(1)};
           float tc = cos(ta), ts = sin(ta);
           vec2 tp = vec2(transformed.y - ${TAIL_PIVOT[0].toFixed(2)}, transformed.z - ${TAIL_PIVOT[1].toFixed(2)});
@@ -107,9 +123,26 @@ export function helicopterMaterial(): { material: THREE.MeshLambertMaterial; rot
           transformed.z = ${TAIL_PIVOT[1].toFixed(2)} + tp.x * ts + tp.y * tc;
         }`,
       );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uDisc;\nvarying float vRotor;\nvarying vec3 vLocal;')
+      .replace(
+        '#include <clipping_planes_fragment>',
+        `#include <clipping_planes_fragment>
+        if (vRotor > 0.5) {
+          float dith = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+          if (vRotor > 2.5) {
+            float rr = vRotor < 3.5
+              ? length(vLocal.xz - vec2(${MAIN_PIVOT[0].toFixed(2)}, ${MAIN_PIVOT[1].toFixed(2)})) / 4.5
+              : length(vLocal.yz - vec2(${TAIL_PIVOT[0].toFixed(2)}, ${TAIL_PIVOT[1].toFixed(2)})) / 0.62;
+            if (dith > uDisc * 0.6 * smoothstep(1.0, 0.9, rr)) discard;
+          } else if (dith < uDisc * 0.75) {
+            discard;
+          }
+        }`,
+      );
   };
   material.customProgramCacheKey = () => 'ambient-helicopter';
-  return { material, rotor };
+  return { material, rotor, disc };
 }
 
 /**
@@ -124,6 +157,9 @@ export class HelicopterFlight {
   pitch = 0;
   speed = 0;
   rotorAngle = 0;
+  /** Animation Round 2: rotor speed (rad/s), spooling up from rest so the
+   *  blur discs can fade in with it instead of popping on. */
+  rotorSpeed = 0;
   private theta = 0;
   private prevYaw = 0;
   private prevY = 0;
@@ -167,9 +203,16 @@ export class HelicopterFlight {
     this.yaw = Math.atan2(-vx, -vz);
   }
 
+  /** Blur-disc opacity 0–1: follows the rotor spool-up (Animation Round 2). */
+  get discAlpha(): number {
+    return THREE.MathUtils.clamp(this.rotorSpeed / ROTOR_RAD_PER_S, 0, 1);
+  }
+
   update(dt: number): void {
     if (dt <= 0) return;
-    this.rotorAngle += ROTOR_RAD_PER_S * dt;
+    // Spool the rotor up over ~3 s (10 rad/s²), then hold full speed.
+    this.rotorSpeed = Math.min(ROTOR_RAD_PER_S, this.rotorSpeed + 10 * dt);
+    this.rotorAngle += this.rotorSpeed * dt;
     // Ease toward cruise (gentle 3 m/s²) — no sudden speed changes.
     const limit = 3 * dt;
     this.speed += Math.max(-limit, Math.min(limit, this.cruise - this.speed));
@@ -200,11 +243,13 @@ export class AmbientHelicopter {
   readonly mesh: THREE.Mesh;
   readonly flight: HelicopterFlight;
   private readonly rotor: { value: number };
+  private readonly disc: { value: number };
 
   constructor(centre: [number, number], radius: number, altitude = 85) {
     this.flight = new HelicopterFlight(centre, radius, altitude);
-    const { material, rotor } = helicopterMaterial();
+    const { material, rotor, disc } = helicopterMaterial();
     this.rotor = rotor;
+    this.disc = disc;
     this.mesh = new THREE.Mesh(buildHelicopterGeometry(), material);
     this.mesh.name = 'ambient-helicopter';
     this.mesh.rotation.order = 'YXZ';
@@ -221,6 +266,7 @@ export class AmbientHelicopter {
     this.mesh.position.copy(this.flight.pos);
     this.mesh.rotation.set(this.flight.pitch, this.flight.yaw, this.flight.bank);
     this.rotor.value = this.flight.rotorAngle;
+    this.disc.value = this.flight.discAlpha;
   }
 
   dispose(): void {

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { CityData } from '../data/types';
 import { pointInRing, type LocalProjection } from '../geo/projection';
 import { createCharacterBody, charactersReady, type CharacterBody, type CharacterModel } from './humanModel';
+import { headYawFor } from './traffic';
 import { centralParkColliders } from './park';
 import { BAZAAR_RADIUS, bazaarCentre } from './bazaar';
 import { inMarketLanes, marketLanesZone } from './marketLanes';
@@ -99,6 +100,9 @@ interface Person {
    *  clip rate both use this, so feet match the ground through starts,
    *  stops and turns. Starts at cruise (the cast is already walking). */
   curSpeed: number;
+  /** Animation Round 2: damped head-lead yaw (radians) toward the route
+   *  direction, so walkers look into corners ahead of their bodies. */
+  headYaw: number;
   blend: number;
   offset: number; // lateral offset from the route line, metres
   yaw: number;
@@ -582,7 +586,7 @@ export class PeopleManager {
       for (let i = 1; i < route.length; i++) cum.push(cum[i - 1] + Math.hypot(route[i][0] - route[i - 1][0], route[i][1] - route[i - 1][1]));
       const person: Person = {
         body, mode: 'walk', route, cum, total: cum[cum.length - 1], dist: 0, dir: rnd() > .5 ? 1 : -1,
-        speed, curSpeed: speed, blend: 0, offset: (rnd() - .5) * 1.1,
+        speed, curSpeed: speed, headYaw: 0, blend: 0, offset: (rnd() - .5) * 1.1,
         yaw: 0, baseYaw: 0, seed: rnd() * 10, pos: new THREE.Vector3(),
       };
       person.dist = rnd() * person.total;
@@ -601,7 +605,7 @@ export class PeopleManager {
       body.root.position.set(at[0], 0, at[1]);
       body.root.rotation.y = yaw;
       const person: Person = {
-        body, mode: 'idle', route: [], cum: [0], total: 0, dist: 0, dir: 1, speed: 0, curSpeed: 0, blend: 0,
+        body, mode: 'idle', route: [], cum: [0], total: 0, dist: 0, dir: 1, speed: 0, curSpeed: 0, headYaw: 0, blend: 0,
         offset: 0, yaw, baseYaw: yaw, seed: rnd() * 10, pos: new THREE.Vector3(at[0], 0, at[1]),
       };
       m.people.push(person);
@@ -884,8 +888,9 @@ export class PeopleManager {
         person.blend = Math.min(1, person.blend + step * 3);
         this.advance(person, step);
         // The clip rate follows the ACTUAL eased pace, so feet stay planted
-        // through starts, stops and turns.
-        if (visible) person.body.update(step, person.curSpeed);
+        // through starts, stops and turns. Animation Round 2: the head
+        // leads into turns (damped in advance()).
+        if (visible) person.body.update(step, person.curSpeed, person.headYaw);
         root.position.copy(person.pos);
         root.rotation.y = person.yaw;
       }
@@ -915,6 +920,9 @@ export class PeopleManager {
     // U-turns at route ends read as slow-turn-walk instead of a snap-reverse.
     const probe = this.sample(person, person.dist);
     const probeYaw = Math.atan2(-probe.ux * person.dir, -probe.uz * person.dir);
+    // Animation Round 2: head looks toward the route direction ahead of
+    // the (rate-limited) body turn.
+    person.headYaw = THREE.MathUtils.damp(person.headYaw, headYawFor(person.yaw, probeYaw), 6, dt);
     let dy0 = probeYaw - person.yaw;
     while (dy0 > Math.PI) dy0 -= Math.PI * 2;
     while (dy0 < -Math.PI) dy0 += Math.PI * 2;

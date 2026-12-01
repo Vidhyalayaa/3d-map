@@ -11,9 +11,13 @@ export class MeshBuilder {
   seeds: number[] = [];
   bids: number[] = [];
   lats: number[] = [];
+  /** Animation Round 2: per-vertex water flow (aFlow vec2: unit direction
+   *  × speed factor; zero = still water). */
+  flows: number[] = [];
   private seed = 0;
   private bid = -1;
   private lat = 0;
+  private flow: [number, number] = [0, 0];
   private color = new THREE.Color();
 
   setColor(c: THREE.ColorRepresentation) {
@@ -32,6 +36,12 @@ export class MeshBuilder {
     return this;
   }
 
+  /** Animation Round 2: flow vector (direction × speed) written to aFlow. */
+  setFlow(x: number, z: number) {
+    this.flow = [x, z];
+    return this;
+  }
+
   tri(a: THREE.Vector3Like, b: THREE.Vector3Like, c: THREE.Vector3Like) {
     this.triS(a, b, c, this.seed, this.seed, this.seed);
   }
@@ -43,6 +53,15 @@ export class MeshBuilder {
 
   /** Triangle with per-vertex seeds and lateral offsets (aLat: -1..1 across a ribbon). */
   triFull(a: THREE.Vector3Like, b: THREE.Vector3Like, c: THREE.Vector3Like, sa: number, sb: number, sc: number, la: number, lb: number, lc: number) {
+    this.pushTri(a, b, c, sa, sb, sc, la, lb, lc, this.flow, this.flow, this.flow);
+  }
+
+  /** Animation Round 2: triangle with per-vertex flow vectors (aFlow). */
+  triFlow(a: THREE.Vector3Like, b: THREE.Vector3Like, c: THREE.Vector3Like, fa: [number, number], fb: [number, number], fc: [number, number]) {
+    this.pushTri(a, b, c, this.seed, this.seed, this.seed, this.lat, this.lat, this.lat, fa, fb, fc);
+  }
+
+  private pushTri(a: THREE.Vector3Like, b: THREE.Vector3Like, c: THREE.Vector3Like, sa: number, sb: number, sc: number, la: number, lb: number, lc: number, fa: [number, number], fb: [number, number], fc: [number, number]) {
     const ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z;
     const vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
     let nx = uy * vz - uz * vy;
@@ -53,6 +72,7 @@ export class MeshBuilder {
     const pts = [a, b, c];
     const ss = [sa, sb, sc];
     const ls = [la, lb, lc];
+    const fs = [fa, fb, fc];
     for (let i = 0; i < 3; i++) {
       const p = pts[i];
       this.positions.push(p.x, p.y, p.z);
@@ -61,6 +81,7 @@ export class MeshBuilder {
       this.seeds.push(ss[i]);
       this.bids.push(this.bid);
       this.lats.push(ls[i]);
+      this.flows.push(fs[i][0], fs[i][1]);
     }
   }
 
@@ -106,11 +127,17 @@ export class MeshBuilder {
     this.triFull(a, c, d, this.seed, this.seed, this.seed, la, lc, ld);
   }
 
+  /** Animation Round 2: quad with per-vertex flow vectors (aFlow). */
+  quadFlow(a: THREE.Vector3Like, b: THREE.Vector3Like, c: THREE.Vector3Like, d: THREE.Vector3Like, fa: [number, number], fb: [number, number], fc: [number, number], fd: [number, number]) {
+    this.triFlow(a, b, c, fa, fb, fc);
+    this.triFlow(a, c, d, fa, fc, fd);
+  }
+
   get empty() {
     return this.positions.length === 0;
   }
 
-  build(withSeed = false, withBid = false, withLat = false): THREE.BufferGeometry {
+  build(withSeed = false, withBid = false, withLat = false, withFlow = false): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.positions, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.normals, 3));
@@ -118,6 +145,7 @@ export class MeshBuilder {
     if (withSeed) g.setAttribute('aSeed', new THREE.Float32BufferAttribute(this.seeds, 1));
     if (withBid) g.setAttribute('aBid', new THREE.Float32BufferAttribute(this.bids, 1));
     if (withLat) g.setAttribute('aLat', new THREE.Float32BufferAttribute(this.lats, 1));
+    if (withFlow) g.setAttribute('aFlow', new THREE.Float32BufferAttribute(this.flows, 2));
     g.computeBoundingSphere();
     return g;
   }
@@ -134,11 +162,26 @@ export function ribbon(
   pts: XZ[],
   heights: number[],
   width: number,
-  opts: { offset?: number; skirt?: number; seeds?: number[]; lat?: boolean } = {},
+  opts: { offset?: number; skirt?: number; seeds?: number[]; lat?: boolean; flow?: number } = {},
 ) {
   if (pts.length < 2) return;
   const half = width / 2;
   const off = opts.offset ?? 0;
+  // Animation Round 2: per-vertex flow vectors (travel direction along the
+  // polyline × speed factor) for water surfaces — the shader scrolls its
+  // ripple pattern downstream along the data direction.
+  const flows: [number, number][] | null = opts.flow === undefined ? null : pts.map((_, i) => {
+    const prev = pts[Math.max(0, i - 1)];
+    const next = pts[Math.min(pts.length - 1, i + 1)];
+    const cur = pts[i];
+    const d1 = norm2(cur[0] - prev[0], cur[1] - prev[1]);
+    const d2 = norm2(next[0] - cur[0], next[1] - cur[1]);
+    let tx = d1[0] + d2[0], tz = d1[1] + d2[1];
+    if (i === 0) [tx, tz] = d2;
+    else if (i === pts.length - 1) [tx, tz] = d1;
+    const t = norm2(tx, tz);
+    return [t[0] * opts.flow!, t[1] * opts.flow!] as [number, number];
+  });
   // Normalised lateral position for shaders (road-edge dust): -1 at one edge,
   // +1 at the other, 0 on the centreline. Normalised by half-width + |offset|
   // so offset ribbons (drains, parapets) also stay inside ±1.
@@ -158,6 +201,10 @@ export function ribbon(
   }
   for (let i = 0; i < pts.length - 1; i++) {
     // The miter normal points to the right of travel, so left→right→right'→left' faces up.
+    if (flows) {
+      mb.quadFlow(left[i], right[i], right[i + 1], left[i + 1], flows[i], flows[i], flows[i + 1], flows[i + 1]);
+      continue;
+    }
     const sa = opts.seeds?.[i];
     const sb = opts.seeds?.[i + 1];
     if (sa != null && sb != null) {

@@ -81,12 +81,15 @@ describe('VEGETATION ROUND 1 — counts and geometry unchanged (look only)', () 
     // Completeness Round: bridge decks at the demo river crossings
     // (+448 tris in the elevated mesh) plus the re-baselined tree
     // counts above (flyover now elevated, mask/roadside rows skip it).
-    expect(unculledTris(group)).toBe(415075);
+    // Animation Round 2 re-baseline (+8,704): parked/detail vehicles now
+    // use the wheeled vehicleGeometry — buses 26×128 + cars 22×128 +
+    // motorcycles 40×64. Vegetation counts themselves are unchanged.
+    expect(unculledTris(group)).toBe(423779);
     const realism = new Realism({} as THREE.WebGLRenderer);
     realism.apply(group);
-    expect(unculledTris(group)).toBe(660739);
+    expect(unculledTris(group)).toBe(669443);
     realism.restore();
-    expect(unculledTris(group)).toBe(415075);
+    expect(unculledTris(group)).toBe(423779);
   });
 });
 

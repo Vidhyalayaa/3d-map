@@ -128,8 +128,10 @@ export function charactersReady(): boolean {
 
 export interface CharacterBody {
   root: THREE.Group;
-  /** Advance the animation: dt seconds, current ground speed in m/s. */
-  update: (dt: number, speed: number) => void;
+  /** Advance the animation: dt seconds, current ground speed in m/s.
+   *  Animation Round 2: optional head-lead yaw (radians) applied to the
+   *  head bone after the mixer, so walkers look into their turns. */
+  update: (dt: number, speed: number, headYaw?: number) => void;
   /** Dye one clothing part, or pass null to restore its
    * original colour. Only this body's own cloned materials
    * change; the template and other bodies are untouched. */
@@ -162,6 +164,14 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
   const inner = skeletonClone(tpl.scene) as THREE.Group;
   inner.rotation.y = Math.PI;
   inner.scale.setScalar(targetHeight / tpl.height);
+  // Animation Round 2: the head bone (for look-into-the-turn yaw). Bone
+  // names differ per rig family (Mixamo "mixamorig:Head", Quaternius
+  // "Head", Anne triple-prefixed) — match any bone whose name contains
+  // "head" but is not an end-effector. Null-safe: no bone, no head turn.
+  let headBone: THREE.Bone | null = null;
+  inner.traverse((o) => {
+    if (!headBone && (o as THREE.Bone).isBone && /head/i.test(o.name) && !/end/i.test(o.name)) headBone = o as THREE.Bone;
+  });
   // Clone materials per body so clothing tints never leak
   // into the template or the other bodies sharing it.
   const partMaterials: Record<ClothingPart, { material: THREE.MeshStandardMaterial; original: THREE.Color }[]> = { top: [], trousers: [] };
@@ -224,7 +234,7 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
       // untouched, so the body simply starts mid-stride.
       mixer.update(seconds);
     },
-    update(dt: number, speed: number) {
+    update(dt: number, speed: number, headYaw = 0) {
       const moving = speed > 0.12;
       const runW = THREE.MathUtils.clamp((speed - 3.0) / 1.2, 0, 1);
       const targets: [THREE.AnimationAction | null, number][] = [
@@ -240,6 +250,9 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
       if (walk && walk.getEffectiveWeight() > 0.01) walk.timeScale = THREE.MathUtils.clamp(speed / WALK_NOMINAL, 0.35, 2.2);
       if (run && run.getEffectiveWeight() > 0.01) run.timeScale = THREE.MathUtils.clamp(speed / RUN_NOMINAL, 0.6, 2.0);
       mixer.update(dt);
+      // Animation Round 2: additive head yaw after the mixer (the mixer
+      // rewrites the bone every frame, so this never accumulates).
+      if (headBone && headYaw !== 0) headBone.rotateY(headYaw);
     },
     dispose() {
       mixer.stopAllAction();

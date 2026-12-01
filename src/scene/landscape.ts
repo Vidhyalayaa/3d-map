@@ -277,6 +277,9 @@ export function buildLandscape(
     // (see fieldTint); every other kind keeps its exact base colour.
     const g = flatPolygon(rings, 0, a.kind === 'field' ? fieldTint(a.id) : AREA_COLORS[a.kind]);
     if (!g) continue;
+    // Animation Round 2: still-water polygons carry a zero flow vector so
+    // they merge with the flowing waterway ribbons (same attribute set).
+    if (a.kind === 'water') g.setAttribute('aFlow', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
     (a.kind === 'water' ? waters : greens).push(g);
     // Cricket pitch: a worn dirt strip down the middle of a real leisure=pitch polygon.
     if (a.sub === 'pitch' && rings[0].length >= 3) {
@@ -325,9 +328,11 @@ export function buildLandscape(
   const wb = new MeshBuilder().setColor(AREA_COLORS.water);
   for (const w of data.waterways) {
     const pts = w.line.map((p) => proj.project(p));
-    ribbon(wb, pts, pts.map(() => 0), w.width);
+    // Animation Round 2: flow along the data direction (line vertex order),
+    // wider water flowing faster — the shader scrolls ripples downstream.
+    ribbon(wb, pts, pts.map(() => 0), w.width, { flow: Math.min(1.4, Math.max(0.35, w.width / 12)) });
   }
-  if (!wb.empty) waters.push(wb.build());
+  if (!wb.empty) waters.push(wb.build(false, false, false, true));
   // Round 3 moisture banks: a wider dark damp-soil ribbon under the
   // narrow streams/drains (the ditch tree-lines west of Janaki Tol,
   // the far-west stream — MAH-013/014 notes). Ground tone only: the
@@ -359,7 +364,7 @@ export function buildLandscape(
   const waterGeo = merge(waters);
   if (waterGeo) {
     const waterMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.15, metalness: 0.1, depthWrite: false });
-    patchWaterGlint(waterMat);
+    patchWaterGlint(waterMat, true);
     water = new THREE.Mesh(waterGeo, waterMat);
     water.renderOrder = -8;
     water.receiveShadow = true;

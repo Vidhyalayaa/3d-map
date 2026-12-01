@@ -147,18 +147,21 @@ describe('Animation Round 1 — traffic integration (densities pinned)', () => {
   });
 
   it('vehicle geometry is unchanged (limb attribute only, same triangles)', () => {
+    // Animation Round 2 re-pin: real spinning wheels (tags 4/5) were merged
+    // into the same bodies and the walker trousers split into shin + thigh
+    // with a head tag (6) — geometry grew, draw calls did not.
     const tris = (g: THREE.BufferGeometry) => (g.getIndex() ? g.getIndex()!.count : g.getAttribute('position').count) / 3;
     const t = new Traffic(FIXTURE_PATHS, [], [], 2400, 700, 'left');
-    expect(tris(t.bodies.get('moto:0')!.geometry)).toBe(60);
-    expect(tris(t.bodies.get('bicycle:0')!.geometry)).toBe(50);
+    expect(tris(t.bodies.get('moto:0')!.geometry)).toBe(124);
+    expect(tris(t.bodies.get('bicycle:0')!.geometry)).toBe(114);
     const limb = t.bodies.get('bicycle:0')!.geometry.getAttribute('limb') as THREE.BufferAttribute;
     const tags = new Set<number>();
     for (let i = 0; i < limb.count; i++) tags.add(limb.getX(i));
-    expect(tags).toEqual(new Set([0, 1, 2])); // body + two pedal legs
+    expect(tags).toEqual(new Set([0, 1, 2, 4, 5])); // body + two pedal legs + two wheels
     const wLimb = t.walkers.find((m) => m)!.geometry.getAttribute('limb') as THREE.BufferAttribute;
     const wTags = new Set<number>();
     for (let i = 0; i < wLimb.count; i++) wTags.add(wLimb.getX(i));
-    expect(wTags).toEqual(new Set([0, 1, 2, 3])); // body + arms + trousers
+    expect(wTags).toEqual(new Set([0, 1, 2, 3, 6])); // body + arms + trousers + head
     dispose(t);
   });
 });
@@ -172,7 +175,9 @@ describe('Animation Round 1 — ambient helicopter', () => {
     const rotor = g.getAttribute('rotor') as THREE.BufferAttribute;
     const tags = new Set<number>();
     for (let i = 0; i < rotor.count; i++) tags.add(rotor.getX(i));
-    expect(tags).toEqual(new Set([0, 1, 2]));
+    // Animation Round 2 re-pin: tags 3/4 are the translucent blur discs
+    // merged into the same draw call.
+    expect(tags).toEqual(new Set([0, 1, 2, 3, 4]));
     g.computeBoundingBox();
     // Rotor disc spans ~9 m; fuselage + boom fits a light helicopter.
     expect(g.boundingBox!.max.x - g.boundingBox!.min.x).toBeGreaterThan(8.5);
@@ -192,10 +197,16 @@ describe('Animation Round 1 — ambient helicopter', () => {
   });
 
   it('rotor angle advances with time at the rotor rate', () => {
+    // Animation Round 2 re-pin: the rotor now spools up from rest
+    // (10 rad/s²) so the blur discs can fade in with speed. After the
+    // ~3.2 s spool the angle advances at the full rotor rate.
     const f = new HelicopterFlight([0, 0], 300);
     expect(f.rotorAngle).toBe(0);
     for (let i = 0; i < 60; i++) f.update(1 / 60);
-    expect(f.rotorAngle).toBeCloseTo(ROTOR_RAD_PER_S, 4);
+    expect(f.rotorSpeed).toBeCloseTo(10, 4); // 1 s of spool-up
+    expect(f.rotorAngle).toBeCloseTo(5.08, 1); // ∫₀¹ 10t dt ≈ 5 rad (semi-implicit sum)
+    for (let i = 0; i < 60 * 4; i++) f.update(1 / 60);
+    expect(f.rotorSpeed).toBeCloseTo(ROTOR_RAD_PER_S, 6);
     const before = f.rotorAngle;
     f.update(0.5);
     expect(f.rotorAngle - before).toBeCloseTo(ROTOR_RAD_PER_S * 0.5, 6);

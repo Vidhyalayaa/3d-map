@@ -514,25 +514,43 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
  * Stylised water: deepens the colour at grazing angles (fresnel) and adds a cheap
  * animated normal ripple so the sun glints off the surface instead of a flat fill.
  * The realistic view has its own full water shader.
+ *
+ * Animation Round 2 (`flow`): where the geometry carries an `aFlow` vector
+ * (direction × speed from the waterway data), the ripple pattern is sampled
+ * in the flow frame and scrolled downstream — rivers and canals visibly
+ * flow along their data direction; still water (zero flow) keeps the
+ * original counter-scrolling shimmer.
  */
-export function patchWaterGlint(mat: THREE.Material) {
+export function patchWaterGlint(mat: THREE.Material, flow = false) {
   if (mat.userData.waterGlintPatched) return;
   mat.userData.waterGlintPatched = true;
   mat.userData.waterGlint = 1;
+  mat.userData.waterFlow = flow ? 1 : 0;
   const prev = mat.onBeforeCompile.bind(mat);
   const prevKey = mat.customProgramCacheKey();
   mat.onBeforeCompile = (shader, renderer) => {
     prev(shader, renderer);
     shader.uniforms.uTime = visualUniforms.uTime;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${WORLD_POS}`)
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvVpWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      .replace('#include <common>', `#include <common>\n${WORLD_POS}${flow ? '\nattribute vec2 aFlow;\nvarying vec2 vFlow;' : ''}`)
+      .replace('#include <project_vertex>', `#include <project_vertex>\nvVpWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;${flow ? '\nvFlow = aFlow;' : ''}`);
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        `#include <common>\n${WORLD_POS}\nuniform float uTime;\n${NOISE}
+        `#include <common>\n${WORLD_POS}\nuniform float uTime;${flow ? '\nvarying vec2 vFlow;' : ''}\n${NOISE}
         float vpWave(vec2 p) {
           float t = uTime;
+          ${flow ? `
+          float fAmt = length(vFlow);
+          if (fAmt > 0.01) {
+            vec2 fd = vFlow / fAmt;
+            vec2 fp = vec2(dot(p, fd), dot(p, vec2(-fd.y, fd.x)));
+            float flowH = vpNoise(vec2(fp.x * 0.55 - t * 1.1 * fAmt, fp.y * 2.4)) * 0.7
+              + vpNoise(vec2(fp.x * 1.6 - t * 2.2 * fAmt, fp.y * 4.5)) * 0.3;
+            float stillH = vpNoise(p * 0.35 + vec2(t * 0.05, t * 0.03)) * 0.7
+              + vpNoise(p * 1.4 + vec2(-t * 0.18, t * 0.11)) * 0.3;
+            return mix(stillH, flowH, clamp(fAmt, 0.0, 1.0));
+          }` : ''}
           return vpNoise(p * 0.35 + vec2(t * 0.05, t * 0.03)) * 0.7
             + vpNoise(p * 1.4 + vec2(-t * 0.18, t * 0.11)) * 0.3;
         }
@@ -567,7 +585,7 @@ export function patchWaterGlint(mat: THREE.Material) {
         }`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|waterGlint`;
+  mat.customProgramCacheKey = () => `${prevKey}|waterGlint${flow ? 'F' : ''}`;
   mat.needsUpdate = true;
 }
 

@@ -65,6 +65,12 @@ interface Vehicle {
   accel: number;
   /** Pedal phase (radians) for bicycles, advanced by distance travelled. */
   pedal: number;
+  /** Animation Round 2: wheel angle (radians), advanced by distance / radius. */
+  wheel: number;
+  /** Animation Round 2: current suspension bounce offset (m). Recomputed
+   *  only while moving — a stopped vehicle (incl. the instant player-yield
+   *  stop) keeps its last offset, so its position never snaps vertically. */
+  bounceY: number;
 }
 
 interface Walker {
@@ -87,6 +93,10 @@ interface Walker {
   phase: number;
   yaw: number;
   curSpeed: number;
+  /** Animation Round 2: damped head-lead angle (radians) and per-person arm
+   *  swing variety factor (0.75–1.25, from the spawn-index hash). */
+  headYaw: number;
+  armVar: number;
 }
 
 /** Skin tones across the local range; walkers are split across one mesh per tone. */
@@ -131,16 +141,63 @@ function box(w: number, h: number, l: number, y0: number, z = 0, shade = 1): THR
   // Animation Round 1: per-vertex limb tag for the shader-driven limb swing
   // (0 = static body; walker/bicycle parts are re-tagged before merging).
   out.setAttribute('limb', new THREE.BufferAttribute(new Float32Array(out.getAttribute('position').count).fill(0), 1));
+  // Animation Round 2: per-vertex rotation pivot for the limb shader
+  // (y, z) for YZ-plane swings and wheel spin; (x, z) for the head yaw.
+  // Riding in the geometry keeps one shader config valid for every kind
+  // and both the colour and real-mode materials.
+  out.setAttribute('pivot', new THREE.BufferAttribute(new Float32Array(out.getAttribute('position').count * 2), 2));
   return out;
 }
 
 /** Animation Round 1: mark every vertex of a part as belonging to a limb the
  *  vertex shader swings (see applyLimbMotion). Geometry is unchanged — same
- *  triangles, one extra float attribute. */
-function tagLimb(g: THREE.BufferGeometry, tag: number): THREE.BufferGeometry {
+ *  triangles, one extra float attribute. Animation Round 2 adds the
+ *  rotation pivot (py, pz) the part swings/spins around. */
+function tagLimb(g: THREE.BufferGeometry, tag: number, py = 0, pz = 0): THREE.BufferGeometry {
   (g.getAttribute('limb').array as Float32Array).fill(tag);
+  const piv = g.getAttribute('pivot').array as Float32Array;
+  for (let i = 0; i < piv.length; i += 2) { piv[i] = py; piv[i + 1] = pz; }
   return g;
 }
+
+/**
+ * Animation Round 2: a real wheel — short 8-segment cylinder (32 tris) with
+ * its axle along X, tagged for the vertex shader to spin around the axle
+ * pivot by the per-instance `aWheel` angle (advanced by distance / radius,
+ * so the tyre rolls without slipping). Vertex colours alternate segment
+ * shades and lighten the hub so the rotation reads at street distance.
+ * Merged into the vehicle body: zero extra draw calls.
+ */
+function wheel(r: number, w: number, x: number, y: number, z: number, tag: number): THREE.BufferGeometry {
+  const g = new THREE.CylinderGeometry(r, r, w, 8).rotateZ(Math.PI / 2).translate(x, y, z).toNonIndexed();
+  g.deleteAttribute('uv'); // the box builder has no uv — merge needs uniform attribute sets
+  const pos = g.getAttribute('position');
+  const col = new Float32Array(pos.count * 3);
+  const tyre = new THREE.Color(TYRE);
+  const hub = new THREE.Color('#6a6f76');
+  for (let i = 0; i < pos.count; i++) {
+    const dy = pos.getY(i) - y, dz = pos.getZ(i) - z;
+    const rad = Math.hypot(dy, dz);
+    if (rad < r * 0.2) {
+      col.set([hub.r, hub.g, hub.b], i * 3);
+    } else {
+      // Alternate segment shades: a spinning wheel shows moving segments.
+      const sector = Math.floor(((Math.atan2(dz, dy) + Math.PI) / (Math.PI / 4)) % 2);
+      const s = sector === 0 ? 0.8 : 1.25;
+      col.set([tyre.r * s, tyre.g * s, tyre.b * s], i * 3);
+    }
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setAttribute('tint', new THREE.BufferAttribute(new Float32Array(pos.count), 1));
+  g.setAttribute('limb', new THREE.BufferAttribute(new Float32Array(pos.count).fill(tag), 1));
+  const piv = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) { piv[i * 2] = y; piv[i * 2 + 1] = z; }
+  g.setAttribute('pivot', new THREE.BufferAttribute(piv, 2));
+  return g;
+}
+
+/** Wheel radius per kind (m) — wheel angle advances by distance / radius. */
+export const WHEEL_R: Record<VehicleKind, number> = { moto: 0.32, car: 0.33, bus: 0.48, truck: 0.5, bicycle: 0.34, tempu: 0.26 };
 
 
 
@@ -166,18 +223,24 @@ function trousersBox(w: number, h: number, l: number, y0: number, z = 0): THREE.
 /**
  * Pedestrian body (Detail Round 4): trousers (tint=2, varied per person),
  * shirt + arms (tint=1 instance colour), skin-tone head. The bag variant
- * adds a dark backpack box. 50 tris plain / 60 with bag (was 30).
+ * adds a dark backpack box. 60 tris plain / 70 with bag (Animation Round 2:
+ * the trousers are two stacked boxes so the shader can hinge a knee at
+ * y 0.45 — was one 50/60-tri box in Round 1).
  */
 export function walkerGeometry(skin: string, bag: boolean): THREE.BufferGeometry {
   // Limb tags (Animation Round 1): 3 = trousers (the shader splits the swing
-  // by vertex x sign, so the single trousers box reads as two stepping legs),
+  // by vertex x sign, so the trousers read as two stepping legs),
   // 1/2 = left/right arm (swung opposite the same-side leg).
+  // Animation Round 2: pivots ride in the geometry (hip y 0.85, shoulder
+  // y 1.44); tag 6 = head, yawed around the neck by the per-instance
+  // head-yaw so walkers look into their turns.
   const parts = [
-    tagLimb(trousersBox(0.4, 0.85, 0.26, 0.0, 0), 3),
+    tagLimb(trousersBox(0.38, 0.45, 0.24, 0.0, 0), 3, 0.85, 0),
+    tagLimb(trousersBox(0.4, 0.4, 0.26, 0.45, 0), 3, 0.85, 0),
     box(0.46, 0.6, 0.28, 0.85, 0),
-    tagLimb(box(0.09, 0.52, 0.11, 0.92, 0).translate(-0.28, 0, 0), 1),
-    tagLimb(box(0.09, 0.52, 0.11, 0.92, 0).translate(0.28, 0, 0), 2),
-    fixed(0.24, 0.26, 0.24, 1.47, 0, skin),
+    tagLimb(box(0.09, 0.52, 0.11, 0.92, 0).translate(-0.28, 0, 0), 1, 1.44, 0),
+    tagLimb(box(0.09, 0.52, 0.11, 0.92, 0).translate(0.28, 0, 0), 2, 1.44, 0),
+    tagLimb(fixed(0.24, 0.26, 0.24, 1.47, 0, skin), 6, 0, 0),
   ];
   if (bag) parts.push(fixed(0.32, 0.42, 0.15, 0.95, -0.22, '#3a3f47'));
   return mergeGeometries(parts)!;
@@ -265,59 +328,152 @@ export function pitchFor(accel: number): number {
   return THREE.MathUtils.clamp(-accel * 0.018, -0.05, 0.07);
 }
 
+/** Animation Round 2: wheel angle (radians) for a distance travelled — the
+ *  tyre rolls without slipping, so angle = distance / radius. */
+export const wheelPhaseFor = (dist: number, radius: number) => dist / radius;
+
+/** Animation Round 2: cruise-speed factor for an upcoming turn of `ang`
+ *  radians — vehicles ease off for sharp corners and junctions instead of
+ *  carrying full speed into the (already rate-limited) heading change.
+ *  Straight ahead = 1, a right-angle corner ≈ 0.4, a hairpin ≈ 0.35. */
+export function curvatureFactor(ang: number): number {
+  return 1 - 0.65 * THREE.MathUtils.clamp(Math.abs(ang) / (Math.PI / 2), 0, 1);
+}
+
+/** Animation Round 2: suspension bounce (metres) as a deterministic function
+ *  of distance along the path — every vehicle feels the same bumps at the
+ *  same spots; `seed` (slot hash) keeps neighbouring vehicles out of sync.
+ *  Amplitude scales with speed and is gone at a standstill. */
+const BOUNCE_AMP: Record<VehicleKind, number> = { moto: 0.018, car: 0.012, bus: 0.016, truck: 0.016, bicycle: 0.008, tempu: 0.018 };
+export function bounceFor(dist: number, speed: number, kind: VehicleKind, seed: number): number {
+  const s = Math.min(1, speed / 6);
+  if (s <= 0) return 0;
+  return (Math.sin(dist * 2.1 + seed) + 0.6 * Math.sin(dist * 3.7 + seed * 1.7)) * BOUNCE_AMP[kind] * s;
+}
+
+/** Animation Round 2: head-lead angle (radians) for a walker whose body is
+ *  still turning toward the travel direction — the head looks into the turn
+ *  ahead of the body, clamped to a natural ±0.55 rad. */
+export function headYawFor(bodyYaw: number, targetYaw: number): number {
+  return THREE.MathUtils.clamp(angleDelta(bodyYaw, targetYaw) * 0.7, -0.55, 0.55);
+}
+
 export interface LimbMotionConfig {
   /** Swing amplitude (radians) for limb tags 1/2 (arms on walkers, pedal legs on bicycles). */
   amp12: number;
-  /** Pivot (y, z) the tag-1/2 limbs rotate around (shoulder / hip). */
-  pivot12: [number, number];
   /** Swing amplitude for limb tag 3 (walker trousers, split by vertex x sign). 0 disables. */
   amp3: number;
-  /** Pivot height for tag 3. */
-  pivot3y: number;
+  /** Animation Round 2: knee-bend amplitude for tag 3 (radians). The shin
+   *  hinges backward at `kneeY` during swing-through. 0 = rigid leg. */
+  kneeAmp?: number;
+  /** Knee hinge height for tag 3. */
+  kneeY?: number;
+  /** Which `aAnim` component scales tags 1/2 ('x' legs/pedals, 'y' arms);
+   *  undefined = full amplitude always. Gait blending: as a walker slows
+   *  into a turn the stride shortens instead of skating at full swing. */
+  gait12?: 'x' | 'y';
+  /** Scale tag 3 (trousers) by aAnim.x. */
+  gait3?: boolean;
+  /** Tag 6 head yaw from aAnim.z (walkers look into their turns). */
+  head?: boolean;
+  /** Tags 4/5 wheel spin from the per-instance `aWheel` angle. */
+  wheels?: boolean;
 }
 
 /**
  * Animation Round 1: vertex-shader limb swing for instanced bodies. Tagged
- * vertices rotate around a fixed pivot in the body's local frame by an angle
+ * vertices rotate around a pivot in the body's local frame by an angle
  * driven by the per-instance `aPhase` attribute (walk cycle / pedal phase,
  * both advanced by DISTANCE travelled so limbs stay planted). Tags 1 and 2
  * swing in opposite phase; tag 3 swings by the sign of the vertex x (one
- * trousers box reads as two legs). Zero extra draw calls, zero extra
- * triangles — the geometry only gains the `limb` attribute.
+ * trousers box reads as two legs). Zero extra draw calls.
+ *
+ * Animation Round 2: pivots ride in the geometry (`pivot` attribute) so one
+ * config serves every kind and both colour/real materials; tag 3 gains a
+ * knee hinge (shin bends backward during swing-through); per-instance
+ * `aAnim` (leg gait, arm gait, head yaw) blends stride amplitude with speed
+ * and turns the head (tag 6) into direction changes; tags 4/5 spin real
+ * wheel geometry by the per-instance `aWheel` angle.
  */
 export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
   const prev = mat.onBeforeCompile.bind(mat);
   const prevKey = mat.customProgramCacheKey();
+  const useAnim = cfg.gait12 !== undefined || cfg.gait3 === true || cfg.head === true;
+  const gait12 = cfg.gait12 === 'x' ? 'aAnim.x' : cfg.gait12 === 'y' ? 'aAnim.y' : '1.0';
+  const gait3 = cfg.gait3 ? 'aAnim.x' : '1.0';
+  const kneeY = (cfg.kneeY ?? 0.45).toFixed(3);
   mat.onBeforeCompile = (shader, r) => {
     prev(shader, r);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float limb;\nattribute float aPhase;')
+      .replace(
+        '#include <common>',
+        `#include <common>
+        attribute float limb;
+        attribute vec2 pivot;
+        attribute float aPhase;
+        ${useAnim ? 'attribute vec3 aAnim;' : ''}
+        ${cfg.wheels ? 'attribute float aWheel;' : ''}`,
+      )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-        if (limb > 0.5) {
-          float limbAng = 0.0;
-          vec2 limbPiv = vec2(${cfg.pivot12[0].toFixed(3)}, ${cfg.pivot12[1].toFixed(3)});
-          if (limb < 1.5) limbAng = sin(aPhase) * ${cfg.amp12.toFixed(3)};
-          else if (limb < 2.5) limbAng = -sin(aPhase) * ${cfg.amp12.toFixed(3)};
-          else { limbAng = sin(aPhase) * ${cfg.amp3.toFixed(3)} * sign(position.x); limbPiv = vec2(${cfg.pivot3y.toFixed(3)}, 0.0); }
+        if (limb > 0.5 && limb < 2.5) {
+          float limbAng = (limb < 1.5 ? sin(aPhase) : -sin(aPhase)) * ${cfg.amp12.toFixed(3)} * ${gait12};
           float lc = cos(limbAng), ls = sin(limbAng);
-          vec2 lyz = vec2(transformed.y, transformed.z) - limbPiv;
-          transformed.y = limbPiv.x + lyz.x * lc - lyz.y * ls;
-          transformed.z = limbPiv.y + lyz.x * ls + lyz.y * lc;
-        }`,
+          vec2 lyz = vec2(transformed.y, transformed.z) - pivot;
+          transformed.y = pivot.x + lyz.x * lc - lyz.y * ls;
+          transformed.z = pivot.y + lyz.x * ls + lyz.y * lc;
+        } else if (limb > 2.5 && limb < 3.5) {
+          float legPh = aPhase + (position.x < 0.0 ? 3.14159265 : 0.0);
+          vec2 legV = vec2(transformed.y, transformed.z);
+          ${cfg.kneeAmp ? `
+          if (legV.x < ${kneeY}) {
+            float kneeAng = ${cfg.kneeAmp.toFixed(3)} * max(0.0, -cos(legPh)) * ${gait3};
+            float kc = cos(kneeAng), ks = sin(kneeAng);
+            vec2 kv = legV - vec2(${kneeY}, 0.0);
+            legV = vec2(${kneeY}, 0.0) + vec2(kv.x * kc - kv.y * ks, kv.x * ks + kv.y * kc);
+          }` : ''}
+          float hipAng = sin(legPh) * ${cfg.amp3.toFixed(3)} * ${gait3};
+          float hc = cos(hipAng), hs = sin(hipAng);
+          vec2 hv = legV - pivot;
+          legV = pivot + vec2(hv.x * hc - hv.y * hs, hv.x * hs + hv.y * hc);
+          transformed.y = legV.x;
+          transformed.z = legV.y;
+        }
+        ${cfg.wheels ? `
+        if (limb > 3.5 && limb < 5.5) {
+          float wc = cos(aWheel), ws = sin(aWheel);
+          vec2 wv = vec2(transformed.y, transformed.z) - pivot;
+          transformed.y = pivot.x + wv.x * wc - wv.y * ws;
+          transformed.z = pivot.y + wv.x * ws + wv.y * wc;
+        }` : ''}
+        ${cfg.head ? `
+        if (limb > 5.5) {
+          float hyc = cos(aAnim.z), hys = sin(aAnim.z);
+          vec2 hyv = vec2(transformed.x, transformed.z) - pivot;
+          transformed.x = pivot.x + hyv.x * hyc + hyv.y * hys;
+          transformed.z = pivot.y - hyv.x * hys + hyv.y * hyc;
+        }` : ''}`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|limb${cfg.amp12}/${cfg.pivot12[0]}/${cfg.pivot12[1]}/${cfg.amp3}/${cfg.pivot3y}`;
+  mat.customProgramCacheKey = () => `${prevKey}|limb2/${cfg.amp12}/${cfg.amp3}/${cfg.kneeAmp ?? 0}/${cfg.kneeY ?? 0}/${cfg.gait12 ?? '-'}/${cfg.gait3 ? 1 : 0}/${cfg.head ? 1 : 0}/${cfg.wheels ? 1 : 0}`;
   return mat;
 }
 
-/** Walker limb config: arms swing ±0.45 rad around the shoulder (y 1.44),
- *  trousers ±0.38 rad around the hip (y 0.85). Arms use tags 1/2 with the
- *  sign flipped by the tag assignment (left arm opposite the left leg). */
-export const WALKER_LIMBS: LimbMotionConfig = { amp12: 0.45, pivot12: [1.44, 0], amp3: 0.38, pivot3y: 0.85 };
-/** Bicycle limb config: legs pedal ±0.55 rad around the hip (y 0.88, z −0.05). */
-export const BICYCLE_LIMBS: LimbMotionConfig = { amp12: 0.55, pivot12: [0.88, -0.05], amp3: 0, pivot3y: 0 };
+/** Walker limb config: arms swing ±0.45 rad around the shoulder (y 1.44,
+ *  pivot in geometry), trousers ±0.38 rad around the hip (y 0.85) with a
+ *  ±0.85 rad knee hinge at y 0.45 (Animation Round 2). Arms use tags 1/2
+ *  with the sign flipped by the tag assignment (left arm opposite the left
+ *  leg); gait from aAnim (x legs, y arms with per-person variety), head
+ *  (tag 6) yaws from aAnim.z. */
+export const WALKER_LIMBS: LimbMotionConfig = { amp12: 0.45, amp3: 0.38, kneeAmp: 0.85, kneeY: 0.45, gait12: 'y', gait3: true, head: true };
+/** Bicycle limb config: legs pedal ±0.55 rad around the hip (y 0.88, z −0.05,
+ *  pivot in geometry), gait-scaled; wheels spin (tags 4/5). In real mode
+ *  this config is applied to every vehicle mesh — non-bicycle kinds simply
+ *  have no tags 1–3, and their wheels still spin. */
+export const BICYCLE_LIMBS: LimbMotionConfig = { amp12: 0.55, amp3: 0, gait12: 'x', wheels: true };
+/** Non-bicycle vehicles (Animation Round 2): no limb swing, wheels spin. */
+export const VEHICLE_LIMBS: LimbMotionConfig = { amp12: 0, amp3: 0, wheels: true };
 
 const GLASS = '#10141c', TYRE = '#131315', SKIN = '#c99a7a', HELMET = '#e6e6e6';
 
@@ -329,54 +485,80 @@ const GLASS = '#10141c', TYRE = '#131315', SKIN = '#c99a7a', HELMET = '#e6e6e6';
 export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.BufferGeometry {
   switch (kind) {
     case 'moto':
-      // Dark bike with wheels; rider = torso in a coloured shirt, arms reaching forward
+      // Dark bike; rider = torso in a coloured shirt, arms reaching forward
       // to the handlebar, light helmet, legs angled down to the pegs either side.
+      // Animation Round 2: real spinning wheels (tags 4/5) under a raised
+      // engine block instead of the ground-touching slab.
       return mergeGeometries([
-        fixed(0.42, 0.85, 1.8, 0.0, 0, '#2f3238'),
+        fixed(0.4, 0.55, 1.5, 0.35, 0, '#2f3238'),
         box(0.46, 0.62, 0.36, 0.85, -0.12),
         box(0.44, 0.14, 0.55, 1.15, 0.18),
         fixed(0.3, 0.3, 0.32, 1.47, -0.08, HELMET),
         fixed(0.1, 0.55, 0.12, 0, 0, '#2d3138').rotateX(0.7).translate(-0.24, 0.45, 0.1),
         fixed(0.1, 0.55, 0.12, 0, 0, '#2d3138').rotateX(0.7).translate(0.24, 0.45, 0.1),
+        wheel(WHEEL_R.moto, 0.09, 0, WHEEL_R.moto, 0.62, 4),
+        wheel(WHEEL_R.moto, 0.09, 0, WHEEL_R.moto, -0.62, 5),
       ])!;
     case 'bicycle':
       // Frame slab, rider torso + head, legs opposed mid-pedal. Animation
       // Round 1 tags the legs (1/2) so the vertex shader rotates them around
       // the hip pivot with the pedal phase — they actually pedal now.
+      // Animation Round 2 adds spinning wheels (tags 4/5).
       return mergeGeometries([
-        fixed(0.1, 0.8, 1.65, 0.0, 0, '#3a3a3a'),
+        fixed(0.09, 0.5, 1.4, 0.32, 0, '#3a3a3a'),
         box(0.42, 0.62, 0.3, 0.85, -0.15),
         fixed(0.24, 0.26, 0.26, 1.47, -0.1, skin),
-        tagLimb(fixed(0.11, 0.52, 0.13, 0, 0, '#2d3138').rotateX(0.55).translate(-0.1, 0.55, 0.02), 1),
-        tagLimb(fixed(0.11, 0.52, 0.13, 0, 0, '#2d3138').rotateX(-0.55).translate(0.1, 0.55, -0.18), 2),
+        tagLimb(fixed(0.11, 0.52, 0.13, 0, 0, '#2d3138').rotateX(0.55).translate(-0.1, 0.55, 0.02), 1, 0.88, -0.05),
+        tagLimb(fixed(0.11, 0.52, 0.13, 0, 0, '#2d3138').rotateX(-0.55).translate(0.1, 0.55, -0.18), 2, 0.88, -0.05),
+        wheel(WHEEL_R.bicycle, 0.045, 0, WHEEL_R.bicycle, 0.55, 4),
+        wheel(WHEEL_R.bicycle, 0.045, 0, WHEEL_R.bicycle, -0.55, 5),
       ])!;
     case 'car':
-      // Painted body and roof, dark glass cabin, one dark underbody slab for the tyres
-      // (reads the same as two axle boxes at street distance, 12 tris cheaper),
+      // Painted body and roof, dark glass cabin, a narrowed dark underbody
+      // between four real spinning wheels (Animation Round 2, tags 4/5),
       // blank red plates front/rear (Nepal plates are red; no text invented).
       return mergeGeometries([
         box(1.8, 0.62, 4.3, 0.32),
         fixed(1.62, 0.55, 2.25, 0.94, -0.2, GLASS),
         box(1.56, 0.08, 1.9, 1.49, -0.25),
-        fixed(1.9, 0.6, 3.32, 0.0, 0, TYRE),
+        fixed(1.5, 0.45, 3.0, 0.12, 0, TYRE),
         fixed(0.52, 0.13, 0.03, 0.42, 2.16, '#a52a2a'),
         fixed(0.52, 0.13, 0.03, 0.42, -2.16, '#a52a2a'),
+        wheel(WHEEL_R.car, 0.2, -0.8, WHEEL_R.car, 1.35, 4),
+        wheel(WHEEL_R.car, 0.2, 0.8, WHEEL_R.car, 1.35, 4),
+        wheel(WHEEL_R.car, 0.2, -0.8, WHEEL_R.car, -1.35, 5),
+        wheel(WHEEL_R.car, 0.2, 0.8, WHEEL_R.car, -1.35, 5),
       ])!;
     case 'bus':
       // Two-tone like Nepal's local buses: painted lower body, dark window band,
       // pale roof that stays pale whatever the livery colour is, dark underbody
-      // slab, blank pale destination box on the front (no text invented).
+      // between four spinning wheels (Animation Round 2), blank pale
+      // destination box on the front (no text invented).
       return mergeGeometries([
         box(2.5, 1.3, 11, 0.35),
         fixed(2.52, 1.0, 10.4, 1.65, 0.1, GLASS),
         fixed(2.5, 0.4, 11, 2.65, 0, '#e9e7e0'),
-        fixed(2.4, 0.35, 10.2, 0.0, 0, TYRE),
+        fixed(2.0, 0.3, 9.6, 0.25, 0, TYRE),
         fixed(1.1, 0.35, 0.06, 2.05, 5.52, '#e9e7e0'),
+        wheel(WHEEL_R.bus, 0.28, -1.05, WHEEL_R.bus, 3.4, 4),
+        wheel(WHEEL_R.bus, 0.28, 1.05, WHEEL_R.bus, 3.4, 4),
+        wheel(WHEEL_R.bus, 0.28, -1.05, WHEEL_R.bus, -3.4, 5),
+        wheel(WHEEL_R.bus, 0.28, 1.05, WHEEL_R.bus, -3.4, 5),
       ])!;
     case 'truck':
       // Cab + glass, cargo box in the cab colour at shade 0.82 (painted cargo
       // bodies are the local norm; the old fixed pale read as one fleet).
-      return mergeGeometries([box(2.3, 1.2, 2.1, 0.5, 2.65), fixed(2.32, 0.7, 1.9, 1.7, 2.7, GLASS), box(2.4, 2.6, 5.2, 0.55, -1.2, 0.82), fixed(2.5, 0.75, 7.0, 0.0, 0.4, TYRE)])!;
+      // Animation Round 2: four spinning wheels under a raised chassis slab.
+      return mergeGeometries([
+        box(2.3, 1.2, 2.1, 0.5, 2.65),
+        fixed(2.32, 0.7, 1.9, 1.7, 2.7, GLASS),
+        box(2.4, 2.6, 5.2, 0.55, -1.2, 0.82),
+        fixed(2.0, 0.5, 6.6, 0.3, 0.4, TYRE),
+        wheel(WHEEL_R.truck, 0.28, -1.05, WHEEL_R.truck, 2.7, 4),
+        wheel(WHEEL_R.truck, 0.28, 1.05, WHEEL_R.truck, 2.7, 4),
+        wheel(WHEEL_R.truck, 0.28, -1.05, WHEEL_R.truck, -1.9, 5),
+        wheel(WHEEL_R.truck, 0.28, 1.05, WHEEL_R.truck, -1.9, 5),
+      ])!;
     case 'tempu':
       // E-rickshaw: boxy three-wheeler, open sides under a canopy, driver up front (+z),
       // two passengers on the rear bench (tint=2 clothing, skin-tone heads).
@@ -391,8 +573,11 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
         fixed(0.05, 0.85, 0.05, 0.85, 0.8, '#2f3238').translate(0.62, 0, 0),
         fixed(0.05, 0.85, 0.05, 0.85, -1.0, '#2f3238').translate(-0.62, 0, 0),
         fixed(0.05, 0.85, 0.05, 0.85, -1.0, '#2f3238').translate(0.62, 0, 0),
-        fixed(1.36, 0.5, 0.45, 0.0, 0.78, TYRE),
-        fixed(1.36, 0.5, 0.45, 0.0, -0.82, TYRE),
+        // Animation Round 2: three spinning wheels (single front, pair rear)
+        // replace the two static tyre slabs.
+        wheel(WHEEL_R.tempu, 0.1, 0, WHEEL_R.tempu, 0.8, 4),
+        wheel(WHEEL_R.tempu, 0.1, -0.55, WHEEL_R.tempu, -0.8, 5),
+        wheel(WHEEL_R.tempu, 0.1, 0.55, WHEEL_R.tempu, -0.8, 5),
         box(0.42, 0.55, 0.3, 0.85, 0.62),
         fixed(0.24, 0.26, 0.24, 1.42, 0.62, skin),
         trousersBox(0.4, 0.5, 0.26, 0.85, -0.55).translate(-0.32, 0, 0),
@@ -459,6 +644,14 @@ export class Traffic {
    *  pedestrians, pedal phase for bicycles), written in packed order each frame. */
   private bodyPhase = new Map<string, THREE.InstancedBufferAttribute>();
   private walkerPhase: (THREE.InstancedBufferAttribute | null)[] = [];
+  /** Animation Round 2: per-instance gait/head (aAnim vec3) and wheel-angle
+   *  (aWheel) attributes, written in packed order each frame. */
+  private bodyAnim = new Map<string, THREE.InstancedBufferAttribute>();
+  private bodyWheel = new Map<string, THREE.InstancedBufferAttribute>();
+  private walkerAnim: (THREE.InstancedBufferAttribute | null)[] = [];
+  /** Animation Round 2: per-path polyline vertex turn angles (radians at
+   *  each interior vertex, by path distance) for curvature slowdown. */
+  private turns: { d: number; ang: number }[][] = [];
   readonly trains: THREE.InstancedMesh | null = null;
   readonly overlay: THREE.Mesh | null = null;
   private vehicles: Vehicle[] = [];
@@ -475,6 +668,8 @@ export class Traffic {
   private walk = 0.5;
   private r = rng(99);
   private tmp = new THREE.Object3D();
+  /** Scratch colour for per-frame brake-light writes (Animation Round 2). */
+  private tmpColor = new THREE.Color();
   private pos = new THREE.Vector3();
   private dir = new THREE.Vector3();
   private localFocus = new THREE.Vector3();
@@ -574,9 +769,22 @@ export class Traffic {
         const bodyKey = bodyKeyOf(kind, skin);
         const slot = perKey.get(bodyKey) ?? 0;
         perKey.set(bodyKey, slot + 1);
-        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100 });
+        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100, wheel: (((this.vehicles.length + 1) * 2246822519) >>> 10) % 628 / 100, bounceY: 0 });
         this.placeInLane(this.vehicles[this.vehicles.length - 1]);
       }
+    });
+
+    // Animation Round 2: precompute each path's vertex turn angles so
+    // vehicles can ease off for sharp corners (curvatureFactor).
+    this.turns = paths.map((p) => {
+      const out: { d: number; ang: number }[] = [];
+      for (let i = 1; i < p.pts.length - 1; i++) {
+        const ax = p.pts[i][0] - p.pts[i - 1][0], az = p.pts[i][1] - p.pts[i - 1][1];
+        const bx = p.pts[i + 1][0] - p.pts[i][0], bz = p.pts[i + 1][1] - p.pts[i][1];
+        if ((ax === 0 && az === 0) || (bx === 0 && bz === 0)) continue;
+        out.push({ d: p.dist[i], ang: angleDelta(Math.atan2(ax, az), Math.atan2(bx, bz)) });
+      }
+      return out;
     });
 
     for (const kind of VEHICLE_KINDS) {
@@ -586,14 +794,23 @@ export class Traffic {
         const cap = perKey.get(key) ?? 0;
         const geo = vehicleGeometry(kind, WALKER_SKINS[tone]);
         const mat = applyTint(new THREE.MeshLambertMaterial({ vertexColors: true }));
-        // Animation Round 1: bicycle riders pedal (limb shader + per-instance phase).
-        if (kind === 'bicycle') {
-          applyLimbMotion(mat, BICYCLE_LIMBS);
-          const phase = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, cap)), 1);
-          phase.setUsage(THREE.DynamicDrawUsage);
-          geo.setAttribute('aPhase', phase);
-          this.bodyPhase.set(key, phase);
-        }
+        // Animation Round 1: bicycle riders pedal (limb shader + per-instance
+        // phase). Animation Round 2: every kind spins its wheels; attributes
+        // are present on all kinds (zeros where unused) so the real-mode
+        // material (BICYCLE_LIMBS on every vehicle mesh) always finds them.
+        applyLimbMotion(mat, kind === 'bicycle' ? BICYCLE_LIMBS : VEHICLE_LIMBS);
+        const phase = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, cap)), 1);
+        phase.setUsage(THREE.DynamicDrawUsage);
+        geo.setAttribute('aPhase', phase);
+        this.bodyPhase.set(key, phase);
+        const anim = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, cap) * 3), 3);
+        anim.setUsage(THREE.DynamicDrawUsage);
+        geo.setAttribute('aAnim', anim);
+        this.bodyAnim.set(key, anim);
+        const wheelAttr = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, cap)), 1);
+        wheelAttr.setUsage(THREE.DynamicDrawUsage);
+        geo.setAttribute('aWheel', wheelAttr);
+        this.bodyWheel.set(key, wheelAttr);
         const m = new THREE.InstancedMesh(geo, mat, Math.max(1, cap));
         m.count = cap;
         // Shadow maps are rendered on demand, so moving vehicles must not cast shadows.
@@ -735,7 +952,7 @@ export class Traffic {
         // Detail Round 4: backpack carriers (~25%) from the spawn-index
         // hash, not the shared RNG stream — spawn sequence unchanged.
         const bag = (((this.people.length + 1) * 2246822519) >>> 9) % 4 === 0;
-        this.people.push({ path: i, d: r() * p.length, dir: r() < 0.5 ? 1 : -1, lateral, speed: 1.1 + r() * 0.5, threshold: r(), color: new THREE.Color(palette[Math.floor(r() * palette.length)]), skin: r() < 0.5 ? 0 : 1, bag, hScale: 0.92 + r() * 0.16, wScale: 0.9 + r() * 0.22, phase: (((this.people.length + 1) * 2246822519) >>> 10) % 628 / 100, yaw: NaN, curSpeed: -1 });
+        this.people.push({ path: i, d: r() * p.length, dir: r() < 0.5 ? 1 : -1, lateral, speed: 1.1 + r() * 0.5, threshold: r(), color: new THREE.Color(palette[Math.floor(r() * palette.length)]), skin: r() < 0.5 ? 0 : 1, bag, hScale: 0.92 + r() * 0.16, wScale: 0.9 + r() * 0.22, phase: (((this.people.length + 1) * 2246822519) >>> 10) % 628 / 100, yaw: NaN, curSpeed: -1, headYaw: 0, armVar: 0.75 + ((((this.people.length + 1) * 3266489917) >>> 8) % 51) / 100 });
       }
     });
     if (this.people.length) {
@@ -746,13 +963,19 @@ export class Traffic {
       WALKER_SKINS.forEach((skin, si) => {
         for (const bag of [false, true]) {
           const mine = this.people.filter((w) => w.skin === si && w.bag === bag);
-          if (!mine.length) { this.walkers.push(null); this.walkerPhase.push(null); continue; }
+          if (!mine.length) { this.walkers.push(null); this.walkerPhase.push(null); this.walkerAnim.push(null); continue; }
           // Animation Round 1: legs step and arms swing (limb shader + phase).
+          // Animation Round 2: aAnim carries leg gait, arm gait (with
+          // per-person variety) and head-lead yaw.
           const geo = walkerGeometry(skin, bag);
           const phase = new THREE.InstancedBufferAttribute(new Float32Array(mine.length), 1);
           phase.setUsage(THREE.DynamicDrawUsage);
           geo.setAttribute('aPhase', phase);
           this.walkerPhase.push(phase);
+          const anim = new THREE.InstancedBufferAttribute(new Float32Array(mine.length * 3), 3);
+          anim.setUsage(THREE.DynamicDrawUsage);
+          geo.setAttribute('aAnim', anim);
+          this.walkerAnim.push(anim);
           const mesh = new THREE.InstancedMesh(geo, applyLimbMotion(applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), WALKER_LIMBS), mine.length);
           mesh.name = 'pedestrians';
           mesh.castShadow = false;
@@ -1035,12 +1258,16 @@ export class Traffic {
           // from rest through the normal accel limit.
           v.speed = 0;
         } else {
-          v.speed = approachSpeed(v.speed, cruise, ACCEL[v.kind], BRAKE[v.kind], effDt);
+          // Animation Round 2: ease off for sharp corners and junctions
+          // ahead instead of carrying full cruise into the turn.
+          const target = cruise * curvatureFactor(this.upcomingTurn(v, p));
+          v.speed = approachSpeed(v.speed, target, ACCEL[v.kind], BRAKE[v.kind], effDt);
         }
         v.accel = effDt > 0 ? (v.speed - prevSpeed) / effDt : 0;
         const dist = v.speed * effDt;
         if (dist !== 0) { v.d += dist * v.dir; posFresh = false; }
         if (v.kind === 'bicycle') v.pedal += pedalPhaseFor(dist);
+        v.wheel += wheelPhaseFor(dist, WHEEL_R[v.kind]);
       }
       if (v.d > p.length || v.d < 0) {
         this.advance(v);
@@ -1074,13 +1301,22 @@ export class Traffic {
         v.roll = THREE.MathUtils.damp(v.roll, bankFor(yawRate, v.speed, v.kind), 5, effDt);
         v.pitch = THREE.MathUtils.damp(v.pitch, pitchFor(v.accel), 5, effDt);
       }
-      t.position.copy(this.pos).setY(this.pos.y + 0.05 + (v.kind === 'bicycle' ? Math.abs(Math.sin(v.pedal)) * 0.015 : 0));
+      // Animation Round 2: suspension bounce over road unevenness — a
+      // deterministic function of path distance, so the same bumps recur
+      // at the same spots for every vehicle. Frozen while stopped so the
+      // instant player-yield stop never snaps the body vertically.
+      if (v.speed > 0) v.bounceY = bounceFor(v.d, v.speed, v.kind, v.slot * 1.37);
+      t.position.copy(this.pos).setY(this.pos.y + 0.05 + (v.kind === 'bicycle' ? Math.abs(Math.sin(v.pedal)) * 0.015 : 0) + v.bounceY);
       t.rotation.set(v.pitch, v.yaw, v.roll);
       t.scale.setScalar(v.fade);
       t.updateMatrix();
       mesh.setMatrixAt(k, t.matrix);
       const phaseAttr = this.bodyPhase.get(v.bodyKey);
       if (phaseAttr) (phaseAttr.array as Float32Array)[k] = v.pedal;
+      const wheelAttr = this.bodyWheel.get(v.bodyKey);
+      if (wheelAttr) (wheelAttr.array as Float32Array)[k] = v.wheel;
+      const animAttr = this.bodyAnim.get(v.bodyKey);
+      if (animAttr && v.kind === 'bicycle') (animAttr.array as Float32Array)[k * 3] = Math.min(1, v.speed / 4);
       if (writeInstanceColor(mesh, k, v.color)) changed[v.bodyKey] = true;
       if(trafficVisible&&mesh.visible&&v.fade>.6&&(!player||Math.abs(this.obstaclePosition.y-(player.y??0))<3)){
         this.obstacleDirection.copy(this.dir).transformDirection(this.group.matrixWorld);
@@ -1101,6 +1337,11 @@ export class Traffic {
         t.position.set(this.pos.x - fx, this.pos.y + hy, this.pos.z - fz);
         t.updateMatrix();
         this.lights.setMatrixAt(lit * 2 + 1, t.matrix);
+        // Animation Round 2: brake lights brighten under braking (the
+        // yield emergency stop reads instantly, eased braking glows).
+        if (v.accel < -0.8) this.tmpColor.setRGB(6, 0.35, 0.25);
+        else this.tmpColor.setRGB(3, 0.15, 0.1);
+        this.lights.setColorAt(lit * 2 + 1, this.tmpColor);
         lit++;
       }
     }
@@ -1110,10 +1351,15 @@ export class Traffic {
       if (changed[key] && m.instanceColor) m.instanceColor.needsUpdate = true;
       const phaseAttr = this.bodyPhase.get(key);
       if (phaseAttr) phaseAttr.needsUpdate = true;
+      const wheelAttr = this.bodyWheel.get(key);
+      if (wheelAttr) wheelAttr.needsUpdate = true;
+      const animAttr = this.bodyAnim.get(key);
+      if (animAttr) animAttr.needsUpdate = true;
     }
     if (showLights) {
       this.lights.count = lit * 2;
       this.lights.instanceMatrix.needsUpdate = true;
+      if (this.lights.instanceColor) this.lights.instanceColor.needsUpdate = true;
     }
     this.updateWalkers(dt, focus ? this.group.worldToLocal(this.localFocus.copy(focus)) : undefined);
     this.updateTrains(dt);
@@ -1149,6 +1395,10 @@ export class Traffic {
       const k = counts[mi]++;
       const targetYaw = Math.atan2(this.dir.x, this.dir.z);
       w.yaw = Number.isNaN(w.yaw) ? targetYaw : turnToward(w.yaw, targetYaw, 3.2, dt);
+      // Animation Round 2: the head leads the body into turns (damped), and
+      // the gait scales the shader stride so slowing into a turn shortens
+      // steps instead of skating at full swing.
+      w.headYaw = THREE.MathUtils.damp(w.headYaw, headYawFor(w.yaw, targetYaw), 6, dt);
       const gait = Math.min(1, w.curSpeed / 1.2);
       t.position.copy(this.pos);
       t.position.y += Math.abs(Math.sin(w.phase)) * 0.035 * gait;
@@ -1158,6 +1408,14 @@ export class Traffic {
       mesh.setMatrixAt(k, t.matrix);
       const phaseAttr = this.walkerPhase[mi];
       if (phaseAttr) (phaseAttr.array as Float32Array)[k] = w.phase;
+      const animAttr = this.walkerAnim[mi];
+      if (animAttr) {
+        const a = animAttr.array as Float32Array;
+        const legGait = Math.min(1, w.curSpeed / w.speed);
+        a[k * 3] = legGait;
+        a[k * 3 + 1] = legGait * w.armVar;
+        a[k * 3 + 2] = w.headYaw;
+      }
       if (writeInstanceColor(mesh, k, w.color)) dirty[mi] = true;
     }
     this.walkers.forEach((mesh, si) => {
@@ -1167,7 +1425,24 @@ export class Traffic {
       mesh.instanceMatrix.needsUpdate = true;
       const phaseAttr = this.walkerPhase[si];
       if (phaseAttr) phaseAttr.needsUpdate = true;
+      const animAttr = this.walkerAnim[si];
+      if (animAttr) animAttr.needsUpdate = true;
     });
+  }
+
+  /** Animation Round 2: sharpest upcoming turn (radians, absolute) within
+   *  braking lookahead of the vehicle's travel — polyline vertices ahead,
+   *  plus a gentle junction slowdown near path ends. */
+  private upcomingTurn(v: Vehicle, p: RoadPath): number {
+    const look = Math.min(25, Math.max(6, v.speed * 1.4));
+    let worst = 0;
+    for (const t of this.turns[v.path]) {
+      const ahead = (t.d - v.d) * v.dir;
+      if (ahead > 0 && ahead < look) worst = Math.max(worst, Math.abs(t.ang));
+    }
+    const toEnd = v.dir > 0 ? p.length - v.d : v.d;
+    if (toEnd < look) worst = Math.max(worst, 0.35);
+    return worst;
   }
 
   /** At a junction, continue on a connected road, preferring busier (bigger) ones. */

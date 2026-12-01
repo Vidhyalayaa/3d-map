@@ -159,7 +159,7 @@ function createMaterial(d: MaterialDesc, shared: { buildings?: BuildingUniforms 
     } : null,
   );
   if (d.userData.parkStone) patchParkStone(m);
-  if (d.userData.waterGlint) patchWaterGlint(m);
+  if (d.userData.waterGlint) patchWaterGlint(m, !!d.userData.waterFlow);
   if (d.userData.crownSway) patchCrownSway(m, d.userData.crownSwayBase ?? 2.2, d.userData.crownSwaySpan ?? 3.5, d.userData.crownSwayAmp ?? 0.07);
   if (d.userData.foliageTone) patchFoliageTone(m, d.userData.foliageBase ?? 2.2, d.userData.foliageSpan ?? 3.5, d.userData.foliageStrength ?? 1, d.userData.foliageGrad ?? 0.35);
   if (d.userData.barkTone) patchBarkTone(m);

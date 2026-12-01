@@ -33,12 +33,15 @@ function dispose(t: Traffic) {
 
 describe('Detail Round 4 — vehicle geometry budgets', () => {
   it('per-kind triangle counts (Round 4 additions inside the same meshes)', () => {
-    expect(tris(vehicleGeometry('moto'))).toBe(60); // 40 + rider legs
-    expect(tris(vehicleGeometry('car'))).toBe(60); // 40 + blank plates
-    expect(tris(vehicleGeometry('bus'))).toBe(50); // 30 + underbody + destination box
-    expect(tris(vehicleGeometry('truck'))).toBe(40); // cargo recoloured, same geometry
-    expect(tris(vehicleGeometry('bicycle'))).toBe(50); // 30 + pedalling legs
-    expect(tris(vehicleGeometry('tempu'))).toBe(160); // 120 + 2 rear passengers
+    // Animation Round 2 re-pin: every kind gained real spinning wheels
+    // (2 wheels × 32 tris for moto/bicycle, 4 × 32 for the rest) and lost
+    // its raised underbody slab — geometry grew, draw calls did not.
+    expect(tris(vehicleGeometry('moto'))).toBe(124); // 60 + 2 wheels
+    expect(tris(vehicleGeometry('car'))).toBe(188); // 60 + 4 wheels
+    expect(tris(vehicleGeometry('bus'))).toBe(178); // 50 + 4 wheels
+    expect(tris(vehicleGeometry('truck'))).toBe(168); // 40 + 4 wheels
+    expect(tris(vehicleGeometry('bicycle'))).toBe(114); // 50 + 2 wheels
+    expect(tris(vehicleGeometry('tempu'))).toBe(236); // 160 + 4 wheels − underbody
   });
 
   it('parked car geometry is unchanged (30 tris, funded the crowns)', () => {
@@ -73,8 +76,10 @@ describe('Detail Round 4 — vehicle geometry budgets', () => {
 
 describe('Detail Round 4 — pedestrian geometry', () => {
   it('walker is 50 tris plain / 60 with backpack, with arms', () => {
-    expect(tris(walkerGeometry('#b07a52', false))).toBe(50);
-    expect(tris(walkerGeometry('#b07a52', true))).toBe(60);
+    // Animation Round 2 re-pin: the trousers box is now two stacked boxes
+    // (shin + thigh) so the limb shader can bend the knee (+10 tris).
+    expect(tris(walkerGeometry('#b07a52', false))).toBe(60);
+    expect(tris(walkerGeometry('#b07a52', true))).toBe(70);
     const g = walkerGeometry('#b07a52', false);
     g.computeBoundingBox();
     // Arms widen the silhouette past the 0.46 m torso.

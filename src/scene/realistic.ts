@@ -531,13 +531,35 @@ function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
     envMapIntensity: 2.4,
     depthWrite: (orig as THREE.MeshStandardMaterial).depthWrite,
   });
+  // Animation Round 2: flowing water (aFlow attribute from the waterway
+  // data) scrolls its wave pattern downstream; still water keeps the
+  // original shimmer. Only the landscape water carries the flag/geometry.
+  const flow = orig.userData.waterFlow === 1;
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, realUniforms);
     injectVertex(shader);
+    if (flow) {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute vec2 aFlow;\nvarying vec2 vFlow;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvFlow = aFlow;');
+    }
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${NOISE}
+      .replace('#include <common>', `#include <common>\n${NOISE}${flow ? '\nvarying vec2 vFlow;' : ''}
         float waveH(vec2 p) {
           float t = uTime;
+          ${flow ? `
+          float fAmt = length(vFlow);
+          if (fAmt > 0.01) {
+            vec2 fd = vFlow / fAmt;
+            vec2 fp = vec2(dot(p, fd), dot(p, vec2(-fd.y, fd.x)));
+            float flowH = rFbm(vec2(fp.x * 0.09 - t * 0.35 * fAmt, fp.y * 0.3)) * 0.9
+              + rNoise(vec2(fp.x * 0.55 - t * 1.1 * fAmt, fp.y * 1.8)) * 0.25
+              + rNoise(vec2(fp.x * 2.1 - t * 2.4 * fAmt, fp.y * 6.0)) * 0.07;
+            float stillH = rFbm(p * 0.09 + vec2(t * 0.03, t * 0.018)) * 0.9
+              + rNoise(p * 0.55 + vec2(-t * 0.22, t * 0.15)) * 0.25
+              + rNoise(p * 2.1 + vec2(t * 0.5, -t * 0.35)) * 0.07;
+            return mix(stillH, flowH, clamp(fAmt, 0.0, 1.0));
+          }` : ''}
           return rFbm(p * 0.09 + vec2(t * 0.03, t * 0.018)) * 0.9
             + rNoise(p * 0.55 + vec2(-t * 0.22, t * 0.15)) * 0.25
             + rNoise(p * 2.1 + vec2(t * 0.5, -t * 0.35)) * 0.07;
@@ -571,7 +593,7 @@ function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
     prev(shader, r);
     addFade(shader);
   };
-  mat.customProgramCacheKey = () => 'real-water';
+  mat.customProgramCacheKey = () => (flow ? 'real-waterF' : 'real-water');
   return mat;
 }
 
