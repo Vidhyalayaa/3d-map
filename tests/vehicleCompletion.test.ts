@@ -105,10 +105,10 @@ describe('Vehicle Completion — car body variants', () => {
   });
 
   it('variant tri counts pinned; traffic bodies carry all four variants, densities unchanged', () => {
-    expect(tris(carVariantGeometry(0))).toBe(208);
-    expect(tris(carVariantGeometry(1))).toBe(248);
-    expect(tris(carVariantGeometry(2))).toBe(234);
-    expect(tris(carVariantGeometry(3))).toBe(214);
+    expect(tris(carVariantGeometry(0))).toBe(210); // +2 door panel (Completion R3)
+    expect(tris(carVariantGeometry(1))).toBe(250);
+    expect(tris(carVariantGeometry(2))).toBe(236);
+    expect(tris(carVariantGeometry(3))).toBe(216);
     const t = new Traffic(FIXTURE_PATHS, [], [], 2400, 700, 'left');
     for (const k of ['car:0', 'car:1', 'car:2', 'car:3']) expect(t.bodies.has(k), k).toBe(true);
     expect(t.stats.byKind.car).toBe(20);
@@ -249,7 +249,7 @@ describe('Vehicle Completion — real interior geometry', () => {
     expect(moving).toContain('discard');
     const parked = compiled('car', false).fragmentShader;
     expect(parked).not.toContain('vehSee');
-    expect(parked).not.toContain('discard');
+    expect(parked).not.toContain('vehIgn'); // Completion R3: wheel circle-clip adds a discard to all vehicle shaders; parked GLASS stays opaque (no vehSee/vehIgn)
   });
 });
 

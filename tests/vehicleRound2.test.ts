@@ -108,7 +108,7 @@ describe('Vehicle Round 2 — geometry additions inside the same meshes', () => 
     // Vehicle Completion re-pin (see detailRound4 for the breakdown):
     // mirrors + interiors added, bicycle wheels 6-segment, tempu reshaped.
     expect(tris(vehicleGeometry('moto'))).toBe(134);
-    expect(tris(vehicleGeometry('car'))).toBe(208); // sedan variant + mirrors + interior
+    expect(tris(vehicleGeometry('car'))).toBe(210); // sedan variant + door panel (Completion R3)
     expect(tris(vehicleGeometry('bus'))).toBe(220); // + interior benches
     expect(tris(vehicleGeometry('truck'))).toBe(214); // + cab interior
     expect(tris(vehicleGeometry('bicycle'))).toBe(98); // 6-segment wheels

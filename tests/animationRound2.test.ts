@@ -113,19 +113,27 @@ describe('Animation Round 2 — geometry (wheels, knees, head)', () => {
       const pivot = g.getAttribute('pivot') as THREE.BufferAttribute;
       const pos = g.getAttribute('position') as THREE.BufferAttribute;
       const r = WHEEL_R[kind];
-      let maxRad = 0, wheelVerts = 0;
+      const nor = g.getAttribute('normal') as THREE.BufferAttribute;
+      let maxRad = 0, capMaxRad = 0, wheelVerts = 0;
       for (let i = 0; i < limb.count; i++) {
         const tag = limb.getX(i);
         if (tag !== 4 && tag !== 5) continue;
         wheelVerts++;
         const dy = pos.getY(i) - pivot.getX(i);
         const dz = pos.getZ(i) - pivot.getY(i);
-        maxRad = Math.max(maxRad, Math.hypot(dy, dz));
+        // Completion Round 3 re-pin: caps are scaled by 1/cos(π/seg)
+        // for the fragment circle-clip (outline reads round; fragments
+        // beyond r are discarded). The tread BAND (radial normals)
+        // still measures exactly r; cap verts (axial normals) may
+        // reach r/cos(π/6) on 6-seg wheels.
+        if (Math.abs(nor.getX(i)) > 0.5) capMaxRad = Math.max(capMaxRad, Math.hypot(dy, dz));
+        else maxRad = Math.max(maxRad, Math.hypot(dy, dz));
         // Axle height = wheel radius (tyre touches the ground).
         expect(pivot.getX(i)).toBeCloseTo(r, 2);
       }
       expect(wheelVerts).toBeGreaterThan(0);
       expect(maxRad).toBeCloseTo(r, 2);
+      expect(capMaxRad).toBeLessThanOrEqual(r / Math.cos(Math.PI / 6) + 0.005);
       g.dispose();
     }
   });

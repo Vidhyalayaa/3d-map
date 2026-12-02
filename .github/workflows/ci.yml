@@ -19,7 +19,9 @@ jobs:
     runs-on: ubuntu-latest
     # Map Completion Round (2026-12-02): 60 → 120 so the height-tile
     # generation budgets below fit after the build/bench steps.
-    timeout-minutes: 120
+    # Completion Round 3 (2026-12-02): 120 → 180 for the doubled
+    # Kanchanpur tile budget (60 min) + VN (40 min) + build/bench.
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -72,9 +74,13 @@ jobs:
       # progresses even if a run is cut short), budget 12 → 30 min, and
       # --priority orders tiles nearest-first from Mahendranagar town so
       # populated corridors complete before empty farmland.
+      # Completion Round 3 (2026-12-02): budget 30 → 60 min (rate
+      # measured in COMPLETION-R3-QC.md). Generation is resumable via
+      # the cache above; already-generated tiles are skipped, so each
+      # daily run continues where the last stopped.
       - name: Generate Kanchanpur district height tiles
         if: github.event_name != 'pull_request'
-        run: node tools/height-tiles.mjs --bbox 28.5207237,80.0270812,29.1673657,80.5872489 --out heights-z14 --budget-min 30 --concurrency 16 --priority 28.964,80.178
+        run: node tools/height-tiles.mjs --bbox 28.5207237,80.0270812,29.1673657,80.5872489 --out heights-z14 --budget-min 60 --concurrency 16 --priority 28.964,80.178
       - name: Generate height tiles
         if: github.event_name != 'pull_request'
         run: node tools/height-tiles.mjs --out heights-z14 --budget-min 40 --concurrency 16

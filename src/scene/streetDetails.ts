@@ -24,7 +24,7 @@ import { inTemple } from './temple';
 import { sampleAlong, type XZ } from './geometry';
 import { nearestOnRing } from './park';
 import type { RoadPath } from './roads';
-import { applyTint, applyVehicleDetail, parkedCarGeometry } from './traffic';
+import { applyTint, applyVehicleDetail, parkedVariantGeometry } from './traffic';
 
 /** Muted colours for parked cars, as in the traffic palette but duller.
  *  Detail Round 4 appends a few more everyday tones (lookup only). */
@@ -142,7 +142,7 @@ export function parkedLeanFor(x: number, z: number): number {
 }
 
 /** Deterministic 0–1 hash of a world position (Detail Round 4 post-passes:
- *  scooter split + parked-car scale variety consume no RNG draws). */
+ *  scooter split + parked-car variant split consume no RNG draws). */
 export function positionHash(x: number, z: number): number {
   const s = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
   return s - Math.floor(s);
@@ -153,12 +153,19 @@ export function isScooterAt(x: number, z: number): boolean {
   return positionHash(x, z) < 0.4;
 }
 
-/** Parked-car build variety: ~25% taller SUV-like, ~15% lower hatch-like. */
-export function parkedCarScale(x: number, z: number): [number, number, number] {
+/**
+ * Completion Round 3: parked-car body variant at a placement — the
+ * same four real classes as moving traffic (0 sedan, 1 pickup, 2 SUV,
+ * 3 microvan; ~40/20/25/15 mix by position hash). Replaces the old
+ * fake scale variety (parkedCarScale): kerbsides now mix real vehicle
+ * silhouettes instead of one stretched sedan.
+ */
+export function parkedVariantFor(x: number, z: number): number {
   const h = positionHash(x * 1.7 + 31.7, z * 1.3 - 17.3);
-  if (h < 0.25) return [1, 1.16, 0.94];
-  if (h < 0.4) return [0.98, 0.92, 1];
-  return [1, 1, 1];
+  if (h < 0.4) return 0;
+  if (h < 0.6) return 1;
+  if (h < 0.85) return 2;
+  return 3;
 }
 
 /** Vendor pushcart (thela): bed with a goods pile, two wheels and two legs, front +z. */
@@ -801,15 +808,17 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
       bikeColors.splice(i, 1);
     }
   }
-  // 2) Parked cars gain build variety (taller SUV-like / lower hatch-like).
-  {
-    const p = new THREE.Vector3(), qq = new THREE.Quaternion(), ss = new THREE.Vector3();
-    for (const mm of cars) {
-      mm.decompose(p, qq, ss);
-      const [sx, sy, sz] = parkedCarScale(p.x, p.z);
-      if (sx !== 1 || sy !== 1 || sz !== 1) mm.compose(p, qq, ss.set(sx, sy, sz));
-    }
-  }
+  // 2) Completion Round 3: parked cars split into the four real body
+  // variants by position hash (sedan / pickup / SUV / microvan),
+  // replacing the old fake scale variety. Positions and the placement
+  // RNG stream are untouched; order within each variant is preserved.
+  const carVariants: THREE.Matrix4[][] = [[], [], [], []];
+  const carVariantColors: THREE.Color[][] = [[], [], [], []];
+  cars.forEach((mm, i) => {
+    const v = parkedVariantFor(mm.elements[12], mm.elements[14]);
+    carVariants[v].push(mm);
+    carVariantColors[v].push(carColors[i]);
+  });
   // 3) Vehicle Round 1: parked two-wheelers lean on their side stands
   // (roll around the forward axis at the ground point; positions and the
   // placement RNG stream are untouched).
@@ -856,8 +865,12 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
   add('detail-dustbins', binGeometry(), new THREE.MeshLambertMaterial(), bins, binColors);
   // Vehicle Round 1: parked cars get the same fragment detail as moving
   // traffic (glass gradient/interior, seams, lamps, dust) — geometry and
-  // placements unchanged.
-  add('detail-parked-cars', parkedCarGeometry(), applyVehicleDetail(applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), 'car', false), cars, carColors);
+  // placements unchanged. Completion Round 3: four body-variant meshes
+  // (sedan keeps the original name; parked glass stays opaque).
+  const PARKED_CAR_NAMES = ['detail-parked-cars', 'detail-parked-cars-pickup', 'detail-parked-cars-suv', 'detail-parked-cars-van'];
+  for (let v = 0; v < 4; v++) {
+    add(PARKED_CAR_NAMES[v], parkedVariantGeometry(v), applyVehicleDetail(applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), 'car', false, v), carVariants[v], carVariantColors[v]);
+  }
   add('detail-parked-bikes', bikeGeometry(), new THREE.MeshLambertMaterial(), bikes, bikeColors);
   add('detail-parked-scooters', scooterGeometry(), new THREE.MeshLambertMaterial(), scooters, scooterColors);
   add('detail-bus-stops', busStopGeometry(), new THREE.MeshLambertMaterial({ color: '#5f6a72' }), busStops, weatherColors(busStops, 23.9));

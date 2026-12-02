@@ -1138,3 +1138,46 @@ pre-existing R3 two-wheeler filtering artefact (moto easing back
 alongside a tempu) was observed on the test fixture before parking
 is possible — not introduced by this round, parking-involved pairs
 hold the 1.2 m gap (measured min 1.204 m).
+
+## Completion Round 3 (2026-12-02) — "built them all"
+
+Every remaining fixable gap from the post-Vehicle/Map-Completion
+still-lacking list. QC: COMPLETION-R3-QC.md (hidden_files).
+
+- **Parked-car variants**: street-parked cars split into the four real
+  classes (sedan 30 / pickup 70 / SUV 40 / microvan 40 tris) by
+  position hash with per-variant detail shaders; fake scale variety
+  removed. Placements byte-identical.
+- **Rounder wheels**: caps scaled 1/cos(π/seg) + fragment circle-clip
+  (discard beyond r×1.002) — round silhouette, 0 extra tris, band
+  radius and ground contact unchanged.
+- **Wider offline coverage**: 8 neighbour snapshot tiles (3×3, ~5.8
+  km² vs 0.64) from one wide live fetch with centroid-ownership
+  splitting; runtime merge dedupes by id (centre authoritative, 721
+  trees byte-identical, centre file untouched by generation). 11,413
+  offline buildings.
+- **Finer near glass**: interleaved-gradient dither + fully clear pane
+  within ~8 m head-on; far behaviour unchanged.
+- **Graze fix**: lateral keep-out clamp + 4-pass spawn separation —
+  zero plan-view overlaps over 1,800 frames incl. spawn (was 43 cm).
+- **Opening doors**: kerb-side door panel per car variant (tag 7,
+  shader hinge), opens 1.5–6 s into the kerb stop; parked street cars
+  stay closed. Exchange + reverse-in NOT done (forward-only model;
+  static set stays separate — stated plainly).
+- **Peak tiering**: adaptive cull radius (220 m noon → ~160 m peak);
+  peak bench 44/405,925 → 44/330,627 (−18.6%, still ~10% over the
+  noon budget at peak by design choice — pop-in trade-off).
+- **Heights**: 0 of 464 heuristic resolved (no live source carries
+  them; pinned honestly).
+- **Park A**: MAH-006 verified pin now snapshot data; anchor derives,
+  rectangle still gated out (~12.8 m < 15 m gate on current road
+  data) — partial, nothing invented.
+- **CI tiles**: Kanchanpur budget 30 → 60 min, job timeout 180 min;
+  measured 53 s/tile single-stream from the agent VM.
+
+Budget: noon bench 38/291,229 → **38/291,339** (+110 door panels;
+parked variants culled at bench framing, +5,820 unculled). Tests
+**716/716** (705 + 11 new). GLSL 0 errors 4 modes. Honest limits:
+faces, photo-facades, post-2023 heights, surveyed outlines remain
+engine/data limits; peak hour ~10% over budget by choice; Park A
+rectangle + reverse-in/exchange not built (reasons in QC).

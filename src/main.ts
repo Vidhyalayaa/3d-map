@@ -38,6 +38,9 @@ interface SnapshotEntry {
   name: string;
   bbox: BBox;
   created: string;
+  /** Completion Round 3: neighbour snapshot tiles extending offline
+   *  coverage beyond the centre snapshot (merged at load, base wins). */
+  tiles?: { id: string; bbox: BBox }[];
 }
 
 let mapView: MapView | null = null;
@@ -565,6 +568,21 @@ async function build(source: 'osm' | 'demo' | 'snapshot', snapshot?: SnapshotEnt
       const res = await fetch(new URL(`snapshots/${snapshot.id}.json`, APP_ROOT));
       if (!res.ok) throw new Error(`snapshot ${snapshot.id}: HTTP ${res.status}`);
       data = (await res.json()) as CityData;
+      // Completion Round 3: merge neighbour snapshot tiles for wider
+      // offline coverage (centre snapshot stays authoritative; a failed
+      // tile fetch degrades to centre-only). Skipped in game-world
+      // mode, where START_BBOX clips the build and the world streams
+      // live beyond it.
+      if (snapshot.tiles?.length && !document.body.classList.contains('game-world')) {
+        const { mergeSnapshotTiles } = await import('./data/snapshotMerge');
+        const tileData = await Promise.all(snapshot.tiles.map(async (t) => {
+          try {
+            const r = await fetch(new URL(`snapshots/${snapshot.id}-tiles/${t.id}.json`, APP_ROOT));
+            return r.ok ? (await r.json()) as CityData : null;
+          } catch { return null; }
+        }));
+        data = mergeSnapshotTiles(data, tileData.filter((t): t is CityData => t !== null));
+      }
       if(document.body.classList.contains('game-world')) data.bbox={...START_BBOX};
       arenaStage(0.18, 'Arena data ready');
     } else {

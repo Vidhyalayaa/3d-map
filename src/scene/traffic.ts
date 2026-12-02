@@ -98,6 +98,9 @@ interface Vehicle {
   /** Current turn-indicator side: +1 left, -1 right, 0 off. The blink
    *  phase is applied when writing aAnim.z. */
   ind: number;
+  /** Completion Round 3: kerb-side door openness 0..1 (eased); written
+   *  to aAnim.x as a hinge angle for cars. 0 for other kinds. */
+  door: number;
 }
 
 interface Walker {
@@ -237,7 +240,17 @@ function tagLimb(g: THREE.BufferGeometry, tag: number, py = 0, pz = 0): THREE.Bu
 function wheel(r: number, w: number, x: number, y: number, z: number, tag: number, seg = 8): THREE.BufferGeometry {
   const band = new THREE.CylinderGeometry(r, r, w, seg, 1, true).rotateZ(Math.PI / 2);
   const parts: THREE.BufferGeometry[] = [band];
-  const cap = (side: 1 | -1) => new THREE.CircleGeometry(r, seg).rotateY(side * Math.PI / 2).translate(side * w / 2, 0, 0);
+  // Completion Round 3: caps are scaled by 1/cos(π/seg) so their flats
+  // sit ON the true circle; the detail fragment shader then discards
+  // cap fragments beyond r, clipping the polygon outline to a perfect
+  // circle — wheels read round at close zoom for 0 extra triangles
+  // (the band keeps smooth radial normals; its chord flats read as
+  // sidewall bulge behind the clipped cap edge). Caps are pre-rotated
+  // half a segment so a FLAT faces down: the scaled flat lands exactly
+  // at y=0 (no geometric overshoot below the road; for 6/10/14-seg the
+  // merged half-segment rotation below cancels this pre-rotation).
+  const capScale = 1 / Math.cos(Math.PI / seg);
+  const cap = (side: 1 | -1) => new THREE.CircleGeometry(r, seg).rotateY(side * Math.PI / 2).rotateX(Math.PI / seg).scale(1, capScale, capScale).translate(side * w / 2, 0, 0);
   if (x >= 0) parts.push(cap(1));
   if (x <= 0) parts.push(cap(-1));
   const g = mergeGeometries(parts.map((p) => { const n = p.toNonIndexed(); n.deleteAttribute('uv'); return n; }))!;
@@ -315,6 +328,28 @@ function fin(w: number, h: number, hex: string | null): THREE.BufferGeometry {
   g.setAttribute('pivot', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
   g.setAttribute('pivotX', new THREE.BufferAttribute(new Float32Array(n), 1));
   return g;
+}
+
+/**
+ * Completion Round 3: a kerb-side front door panel (2 tris) for cars,
+ * hinged at its front edge (limb tag 7; the vertex shader yaws it open
+ * around the hinge by aAnim.x while the car is kerb-parked). Faces +x
+ * (the kerb side when driving on the left; Nepal is RHD so this is the
+ * passenger door). Sits 12 mm proud of the body side so it never
+ * z-fights when closed; body-coloured (tint 1) so the detail shader
+ * paints it like the panel it covers.
+ */
+function doorPanel(halfW: number, y0: number, y1: number, z0: number, z1: number): THREE.BufferGeometry {
+  const g = new THREE.PlaneGeometry(z1 - z0, y1 - y0).rotateY(Math.PI / 2).translate(halfW + 0.012, (y0 + y1) / 2, (z0 + z1) / 2).toNonIndexed();
+  g.deleteAttribute('uv');
+  const n = g.getAttribute('position').count;
+  const col = new Float32Array(n * 3).fill(0.96);
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setAttribute('tint', new THREE.BufferAttribute(new Float32Array(n).fill(1), 1));
+  g.setAttribute('limb', new THREE.BufferAttribute(new Float32Array(n), 1));
+  g.setAttribute('pivot', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+  g.setAttribute('pivotX', new THREE.BufferAttribute(new Float32Array(n), 1));
+  return tagLimb(g, 7, halfW + 0.012, z1);
 }
 
 /** Wheel radius per kind (m) — wheel angle advances by distance / radius. */
@@ -640,6 +675,10 @@ export interface LimbMotionConfig {
   /** Vehicle Round 1: tag 4 (front wheels) additionally yaws around its
    *  own vertical axis by aAnim.y — real steering, tied to the turn rate. */
   steer?: boolean;
+  /** Completion Round 3: tag 7 (kerb-side door panel) yaws around its
+   *  front-edge hinge (pivot.x, pivot.y) by aAnim.x — doors open while
+   *  a car is kerb-parked. Only car geometries carry tag 7. */
+  door?: boolean;
 }
 
 /**
@@ -660,7 +699,7 @@ export interface LimbMotionConfig {
 export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
   const prev = mat.onBeforeCompile.bind(mat);
   const prevKey = mat.customProgramCacheKey();
-  const useAnim = cfg.gait12 !== undefined || cfg.gait3 === true || cfg.head === true || cfg.steer === true;
+  const useAnim = cfg.gait12 !== undefined || cfg.gait3 === true || cfg.head === true || cfg.steer === true || cfg.door === true;
   const gait12 = cfg.gait12 === 'x' ? 'aAnim.x' : cfg.gait12 === 'y' ? 'aAnim.y' : '1.0';
   const gait3 = cfg.gait3 ? 'aAnim.x' : '1.0';
   const kneeY = (cfg.kneeY ?? 0.45).toFixed(3);
@@ -723,15 +762,25 @@ export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
           transformed.z = pivot.y - sv.x * ss + sv.y * sc;
         }` : ''}
         ${cfg.head ? `
-        if (limb > 5.5) {
+        if (limb > 5.5 && limb < 6.5) {
           float hyc = cos(aAnim.z), hys = sin(aAnim.z);
           vec2 hyv = vec2(transformed.x, transformed.z) - pivot;
           transformed.x = pivot.x + hyv.x * hyc + hyv.y * hys;
           transformed.z = pivot.y - hyv.x * hys + hyv.y * hyc;
+        }` : ''}
+        ${cfg.door ? `
+        if (limb > 6.5 && limb < 7.5) {
+          // Completion Round 3: kerb-side door swings on its front-edge
+          // hinge (pivot.x, pivot.y) by aAnim.x (negative = opens
+          // outward on the +x side, rear edge swinging toward +x).
+          float doc = cos(aAnim.x), dos = sin(aAnim.x);
+          vec2 dov = vec2(transformed.x, transformed.z) - pivot;
+          transformed.x = pivot.x + dov.x * doc + dov.y * dos;
+          transformed.z = pivot.y - dov.x * dos + dov.y * doc;
         }` : ''}`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|limb2/${cfg.amp12}/${cfg.amp3}/${cfg.kneeAmp ?? 0}/${cfg.kneeY ?? 0}/${cfg.gait12 ?? '-'}/${cfg.gait3 ? 1 : 0}/${cfg.head ? 1 : 0}/${cfg.wheels ? 1 : 0}/${cfg.steer ? 1 : 0}`;
+  mat.customProgramCacheKey = () => `${prevKey}|limb2/${cfg.amp12}/${cfg.amp3}/${cfg.kneeAmp ?? 0}/${cfg.kneeY ?? 0}/${cfg.gait12 ?? '-'}/${cfg.gait3 ? 1 : 0}/${cfg.head ? 1 : 0}/${cfg.wheels ? 1 : 0}/${cfg.steer ? 1 : 0}/${cfg.door ? 1 : 0}`;
   return mat;
 }
 
@@ -747,9 +796,9 @@ export const WALKER_LIMBS: LimbMotionConfig = { amp12: 0.45, amp3: 0.38, kneeAmp
  *  this config is applied to every vehicle mesh — non-bicycle kinds simply
  *  have no tags 1–3, and their wheels still spin. Vehicle Round 1 adds
  *  front-wheel steering (aAnim.y) to both vehicle configs. */
-export const BICYCLE_LIMBS: LimbMotionConfig = { amp12: 0.55, amp3: 0, gait12: 'x', wheels: true, steer: true };
+export const BICYCLE_LIMBS: LimbMotionConfig = { amp12: 0.55, amp3: 0, gait12: 'x', wheels: true, steer: true, door: true };
 /** Non-bicycle vehicles (Animation Round 2): no limb swing, wheels spin. */
-export const VEHICLE_LIMBS: LimbMotionConfig = { amp12: 0, amp3: 0, wheels: true, steer: true };
+export const VEHICLE_LIMBS: LimbMotionConfig = { amp12: 0, amp3: 0, wheels: true, steer: true, door: true };
 
 // ---------- Vehicle Round 1: fragment-level vehicle detail ----------
 
@@ -775,6 +824,9 @@ interface VehicleDetailParams {
   exhaustX: number; // |x| of the exhaust outlet on the rear face (0 = none)
   fuelCap: { y: number; z: number } | null; // filler cap on the +x rear quarter
   indicatorZ: number; // side indicator z on the front fender (0 = none)
+  // Completion Round 3: kerb-side front door aperture on the +x face
+  // (darkened while the door panel is open); null = no opening door.
+  door: { z0: number; z1: number; y0: number; y1: number; halfW: number } | null;
 }
 const VEHICLE_DETAIL: Record<VehicleKind, VehicleDetailParams> = {
   car: {
@@ -787,7 +839,7 @@ const VEHICLE_DETAIL: Record<VehicleKind, VehicleDetailParams> = {
     seatZ: [0.35, -0.75], headrestY0: 1.12, headrestY1: 1.36,
     busWindows: false, cargoSeams: false, wheelR: WHEEL_R.car, wheelW: 0.2,
     wheelZ: [1.35, -1.35], hood: { z0: 0.98, z1: 2.08, half: 0.62 }, trunk: { z0: -2.08, z1: -1.38, half: 0.62 },
-    exhaustX: 0.55, fuelCap: { y: 0.74, z: -1.62 }, indicatorZ: 1.0,
+    exhaustX: 0.55, fuelCap: { y: 0.74, z: -1.62 }, indicatorZ: 1.0, door: { z0: 0.02, z1: 0.88, y0: 0.4, y1: 0.92, halfW: 0.9 },
   },
   bus: {
     glassY0: 1.65, glassY1: 2.65, glassZ0: -5.1, glassZ1: 5.3,
@@ -799,7 +851,7 @@ const VEHICLE_DETAIL: Record<VehicleKind, VehicleDetailParams> = {
     seatZ: [], headrestY0: 2.05, headrestY1: 2.35,
     busWindows: true, cargoSeams: false, wheelR: WHEEL_R.bus, wheelW: 0.28,
     wheelZ: [3.4, -3.4], hood: null, trunk: null,
-    exhaustX: 0.85, fuelCap: null, indicatorZ: 4.55,
+    exhaustX: 0.85, fuelCap: null, indicatorZ: 4.55, door: null,
   },
   truck: {
     glassY0: 1.7, glassY1: 2.4, glassZ0: 1.75, glassZ1: 3.65,
@@ -811,7 +863,7 @@ const VEHICLE_DETAIL: Record<VehicleKind, VehicleDetailParams> = {
     seatZ: [2.6], headrestY0: 1.98, headrestY1: 2.22,
     busWindows: false, cargoSeams: true, wheelR: WHEEL_R.truck, wheelW: 0.28,
     wheelZ: [2.7, -1.9], hood: null, trunk: null,
-    exhaustX: 0.8, fuelCap: null, indicatorZ: 3.62,
+    exhaustX: 0.8, fuelCap: null, indicatorZ: 3.62, door: null,
   },
   moto: {
     glassY0: 0, glassY1: 0, glassZ0: 0, glassZ1: 0,
@@ -823,7 +875,7 @@ const VEHICLE_DETAIL: Record<VehicleKind, VehicleDetailParams> = {
     seatZ: [], headrestY0: 0, headrestY1: 0,
     busWindows: false, cargoSeams: false, wheelR: WHEEL_R.moto, wheelW: 0.09,
     wheelZ: [], hood: null, trunk: null,
-    exhaustX: 0, fuelCap: null, indicatorZ: 0,
+    exhaustX: 0, fuelCap: null, indicatorZ: 0, door: null,
   },
   bicycle: {
     glassY0: 0, glassY1: 0, glassZ0: 0, glassZ1: 0,
@@ -835,7 +887,7 @@ const VEHICLE_DETAIL: Record<VehicleKind, VehicleDetailParams> = {
     seatZ: [], headrestY0: 0, headrestY1: 0,
     busWindows: false, cargoSeams: false, wheelR: WHEEL_R.bicycle, wheelW: 0.045,
     wheelZ: [], hood: null, trunk: null,
-    exhaustX: 0, fuelCap: null, indicatorZ: 0,
+    exhaustX: 0, fuelCap: null, indicatorZ: 0, door: null,
   },
   tempu: {
     // Vehicle Completion reshape: raked windshield plate + front cowl.
@@ -848,7 +900,7 @@ const VEHICLE_DETAIL: Record<VehicleKind, VehicleDetailParams> = {
     seatZ: [], headrestY0: 0, headrestY1: 0,
     busWindows: false, cargoSeams: false, wheelR: WHEEL_R.tempu, wheelW: 0.1,
     wheelZ: [-0.8], hood: null, trunk: null,
-    exhaustX: 0.3, fuelCap: null, indicatorZ: 0.95,
+    exhaustX: 0.3, fuelCap: null, indicatorZ: 0.95, door: null,
   },
 };
 
@@ -866,7 +918,7 @@ const CAR_VARIANT_DETAIL: Record<number, VehicleDetailParams> = {
     seatZ: [0.75, -0.15], headrestY0: 1.2, headrestY1: 1.45,
     busWindows: false, cargoSeams: false, wheelR: WHEEL_R.car, wheelW: 0.2,
     wheelZ: [1.5, -1.5], hood: { z0: 1.55, z1: 2.25, half: 0.62 }, trunk: null,
-    exhaustX: 0.55, fuelCap: { y: 1.1, z: -0.8 }, indicatorZ: 1.6,
+    exhaustX: 0.55, fuelCap: { y: 1.1, z: -0.8 }, indicatorZ: 1.6, door: { z0: 0.5, z1: 1.42, y0: 0.4, y1: 0.92, halfW: 0.9 },
   },
   2: { // tall SUV
     glassY0: 1.0, glassY1: 1.72, glassZ0: -1.9, glassZ1: 1.2,
@@ -878,7 +930,7 @@ const CAR_VARIANT_DETAIL: Record<number, VehicleDetailParams> = {
     seatZ: [0.5, -0.7], headrestY0: 1.28, headrestY1: 1.52,
     busWindows: false, cargoSeams: false, wheelR: WHEEL_R.car, wheelW: 0.2,
     wheelZ: [1.4, -1.4], hood: { z0: 1.25, z1: 2.2, half: 0.64 }, trunk: { z0: -2.2, z1: -1.95, half: 0.64 },
-    exhaustX: 0.58, fuelCap: { y: 0.82, z: -1.7 }, indicatorZ: 1.25,
+    exhaustX: 0.58, fuelCap: { y: 0.82, z: -1.7 }, indicatorZ: 1.25, door: { z0: 0.2, z1: 1.12, y0: 0.4, y1: 0.98, halfW: 0.91 },
   },
   3: { // cab-forward microvan
     glassY0: 0.92, glassY1: 1.7, glassZ0: -2.05, glassZ1: 1.55,
@@ -890,7 +942,7 @@ const CAR_VARIANT_DETAIL: Record<number, VehicleDetailParams> = {
     seatZ: [0.85, -0.5], headrestY0: 1.22, headrestY1: 1.46,
     busWindows: false, cargoSeams: false, wheelR: WHEEL_R.car, wheelW: 0.2,
     wheelZ: [1.3, -1.3], hood: null, trunk: { z0: -2.18, z1: -2.02, half: 0.6 },
-    exhaustX: 0.5, fuelCap: { y: 0.76, z: -1.2 }, indicatorZ: 1.55,
+    exhaustX: 0.5, fuelCap: { y: 0.76, z: -1.2 }, indicatorZ: 1.55, door: { z0: 0.6, z1: 1.5, y0: 0.4, y1: 0.9, halfW: 0.85 },
   },
 };
 const detailParamsFor = (kind: VehicleKind, variant: number): VehicleDetailParams =>
@@ -979,7 +1031,8 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
         varying float vVehPaint;
         varying float vVehLimb;
         varying float vVehVar;
-        varying float vVehInd;`,
+        varying float vVehInd;
+        varying float vVehDoor;`,
       )
       .replace(
         '#include <beginnormal_vertex>',
@@ -1012,7 +1065,10 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
         // Vehicle Completion: turn-indicator signal (aAnim.z: sign =
         // side, magnitude = blink on/off). Parked vehicles have no
         // aAnim and stay dark.
-        ${limbs ? 'vVehInd = aAnim.z;' : 'vVehInd = 0.0;'}`,
+        ${limbs ? 'vVehInd = aAnim.z;' : 'vVehInd = 0.0;'}
+        // Completion Round 3: door openness 0..1 (aAnim.x hinge angle
+        // for cars; parked vehicles have no aAnim and stay closed).
+        ${limbs ? 'vVehDoor = clamp(abs(aAnim.x) / 0.7, 0.0, 1.0);' : 'vVehDoor = 0.0;'}`,
       )
       .replace(
         '#include <project_vertex>',
@@ -1032,6 +1088,7 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
         varying float vVehLimb;
         varying float vVehVar;
         varying float vVehInd;
+        varying float vVehDoor;
         uniform float uVehNight;
         vec3 vehGlow = vec3(0.0);
         float vehHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -1135,12 +1192,20 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
             // opaque with the R2 silhouettes (far-LOD fallback). The
             // FAR pane's inner surface is a dark cabin backdrop.
             // Driver/passenger silhouettes stay on the pane (vehKeep).
+            // Completion Round 3: interleaved-gradient ordered dither
+            // (finer than the old per-pixel hash) and, within ~8 m,
+            // the discard fraction rises to 1.0 — at road level the
+            // head-on pane is fully clear, no speckle over the
+            // interior; the fresnel gate still keeps grazing angles
+            // reflective, and far behaviour is unchanged.
             float vehNdv = dot(normalize(vVehViewNormal), vDir);
             if (vehNdv <= 0.0) {
               diffuseColor.rgb = vec3(0.015, 0.016, 0.020);
             } else {
               float vehSee = (1.0 - smoothstep(0.12, 0.50, fres)) * micro;
-              if (vehHash(gl_FragCoord.xy) < vehSee * (1.0 - vehKeep) * 0.94) discard;
+              float vehNear = 1.0 - smoothstep(3.0, 8.0, length(vViewPosition));
+              float vehIgn = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+              if (vehIgn < vehSee * (1.0 - vehKeep) * mix(0.94, 1.0, vehNear)) discard;
             }` : ''}
           }` : ''}
           if (vVehPaint > 0.5) {
@@ -1168,6 +1233,14 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
             // in its own shadow (with GTAO this grounds the vehicle).
             diffuseColor.rgb *= 1.0 - 0.22 * (1.0 - smoothstep(0.28, 0.5, vp.y));
             if (abs(vn.x) > 0.5) {
+              ${P.door ? `
+              // Completion Round 3: open-door aperture — while the
+              // kerb-side door panel (tag 7, proud of this face) is
+              // swung open, the body face behind it reads as the dark
+              // doorway. The panel itself (vp.x beyond the face) keeps
+              // its body colour.
+              float doorRect = step(${f(P.door.z0)}, vp.z) * step(vp.z, ${f(P.door.z1)}) * step(${f(P.door.y0)}, vp.y) * step(vp.y, ${f(P.door.y1)}) * step(0.5, vp.x) * step(vp.x, ${f(P.door.halfW + 0.005)});
+              diffuseColor.rgb *= 1.0 - 0.78 * doorRect * vVehDoor;` : ''}
               ${P.seams.length ? `
               float seam = 0.0;
               ${seamGLSL}
@@ -1295,6 +1368,11 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
             // pattern rotates with the tyre.
             vec2 wc = vec2(vp.y - vVehPivot.y, vp.z - vVehPivot.z);
             float rad = length(wc);
+            // Completion Round 3: circle-clip — cap geometry is scaled
+            // past r (see wheel()); discarding beyond the true radius
+            // leaves a round silhouette at any segment count. Band
+            // fragments never exceed r, so only cap corners clip.
+            if (rad > ${f(P.wheelR * 1.002)}) discard;
             float ang = atan(wc.y, wc.x);
             float onCap = step(${f(P.wheelW * 0.3)}, abs(vp.x - vVehPivot.x));
             float spoke = 1.0 - smoothstep(0.16, 0.28, abs(fract(ang * 0.795775) - 0.5));
@@ -1395,6 +1473,7 @@ export function carVariantGeometry(variant: number): THREE.BufferGeometry {
         seatBack(1.35, 0.52, 0.98, -0.15),
         steeringWheel(-0.38, 1.04, 0.98),
         plate(0.24, 0.08, 1.46, 1.42, MIRRORC, true),
+        doorPanel(0.9, 0.4, 0.92, 0.5, 1.42),
         ...wheels(0.78, 1.5, -1.5),
       ])!;
     case 2: // Tall boxy SUV with roof rails (Scorpio class).
@@ -1417,6 +1496,7 @@ export function carVariantGeometry(variant: number): THREE.BufferGeometry {
         seatBack(1.4, 0.55, 1.0, -0.7),
         steeringWheel(-0.4, 1.08, 0.78),
         plate(0.24, 0.08, 1.58, 1.12, MIRRORC, true),
+        doorPanel(0.91, 0.4, 0.98, 0.2, 1.12),
         ...wheels(0.79, 1.4, -1.4),
       ])!;
     case 3: // Cab-forward microvan (Eeco class).
@@ -1437,6 +1517,7 @@ export function carVariantGeometry(variant: number): THREE.BufferGeometry {
         seatBack(1.3, 0.52, 0.96, -0.5),
         steeringWheel(-0.37, 1.02, 1.08),
         plate(0.24, 0.08, 1.56, 1.48, MIRRORC, true),
+        doorPanel(0.85, 0.4, 0.9, 0.6, 1.5),
         ...wheels(0.74, 1.3, -1.3),
       ])!;
     default: // 0: sedan/hatch (the R1/R2 car) + interior; mirrors are
@@ -1458,6 +1539,7 @@ export function carVariantGeometry(variant: number): THREE.BufferGeometry {
         seatBack(0.5, 0.5, 0.95, 0.25, 0.38),
         steeringWheel(-0.38, 1.0, 0.55),
         plate(0.24, 0.08, 1.36, 0.86, MIRRORC, true),
+        doorPanel(0.9, 0.4, 0.92, 0.02, 0.88),
         ...wheels(0.78, 1.35, -1.35),
       ])!;
   }
@@ -1652,6 +1734,63 @@ export function parkedCarGeometry(): THREE.BufferGeometry {
   ])!;
 }
 
+/**
+ * Completion Round 3: parked-car body variants — the same four real
+ * Nepalese classes as moving traffic (sedan / double-cab pickup / tall
+ * SUV / cab-forward microvan, dimensions matching carVariantGeometry)
+ * in parked form: shaped body + glasshouse + tyre slab, no interior
+ * geometry and no spinning wheels (parked glass stays opaque, doors
+ * stay closed). Hash-selected per placement in streetDetails, so a
+ * kerbside reads as a mixed row of real vehicle classes instead of one
+ * repeated sedan. Variant 0 is the original parkedCarGeometry.
+ */
+export function parkedVariantGeometry(variant: number): THREE.BufferGeometry {
+  if (variant === 1) {
+    // Double-cab pickup: cab + open load bed (side walls + tailgate).
+    return mergeGeometries([
+      box(1.8, 0.62, 4.6, 0.34), // body (cab + bed base)
+      fixed(1.62, 0.66, 1.9, 0.94, 0.55, GLASS), // cab glass
+      box(1.66, 0.06, 1.95, 1.6, 0.55), // cab roof
+      box(0.08, 0.42, 1.9, 0.94, -1.32).translate(0.86, 0, 0), // bed wall +x
+      box(0.08, 0.42, 1.9, 0.94, -1.32).translate(-0.86, 0, 0), // bed wall −x
+      box(1.72, 0.42, 0.08, 0.94, -2.26), // tailgate
+      fixed(1.9, 0.6, 3.5, 0.0, 0, TYRE), // underbody / tyre slab
+    ])!;
+  }
+  if (variant === 2) {
+    // Tall SUV: high body, long glasshouse, roof slab.
+    return mergeGeometries([
+      box(1.82, 0.68, 4.56, 0.36), // body
+      fixed(1.64, 0.72, 3.1, 1.0, -0.35, GLASS), // glasshouse
+      box(1.7, 0.07, 3.2, 1.72, -0.35), // roof
+      fixed(1.92, 0.6, 3.5, 0.0, 0, TYRE), // underbody / tyre slab
+    ])!;
+  }
+  if (variant === 3) {
+    // Cab-forward microvan: tall slab body, full-length glass band.
+    return mergeGeometries([
+      box(1.7, 0.55, 4.4, 0.34), // body
+      fixed(1.56, 0.78, 3.6, 0.92, -0.25, GLASS), // glasshouse
+      box(1.62, 0.06, 3.7, 1.7, -0.25), // roof
+      fixed(1.8, 0.6, 3.4, 0.0, 0, TYRE), // underbody / tyre slab
+    ])!;
+  }
+  return parkedCarGeometry();
+}
+
+/**
+ * Completion Round 3: peak-hour draw-radius tiering. Drawn vehicle
+ * triangles scale with the area inside the cull radius, so at peak
+ * density (17:48 shows ~2× the noon vehicles) the radius shrinks by
+ * sqrt(750/shown) — holding the drawn vehicle count roughly at the
+ * noon level without touching densities or behaviour. Floor 0.55×
+ * (121 m) keeps street-level views populated; noon (≤750 shown)
+ * keeps the full 220 m, so the noon bench is unchanged.
+ */
+export function cullRadiusFor(shownVehicles: number): number {
+  return 220 * THREE.MathUtils.clamp(Math.sqrt(750 / Math.max(1, shownVehicles)), 0.55, 1);
+}
+
 /** Free-flow speed for the kind on a road class, m/s. */
 const speedOf = (kind: VehicleKind, cls: RoadClass) => (kind === 'bicycle' ? 4 : FREE_SPEED[cls] * PACE[kind]);
 
@@ -1710,6 +1849,14 @@ export class Traffic {
   /** Per-vehicle mirror check: 1 = don't ease sideways this frame
    *  (another vehicle is alongside in the target lateral band). */
   private latHold = new Uint8Array(0);
+  /** Completion Round 3: hard lateral keep-out bounds per vehicle —
+   *  the nearest alongside vehicle's body edge on each side. Easing
+   *  latCur is clamped to [latLo, latHi] so a filtering two-wheeler
+   *  easing back can never clip the vehicle beside it (the R3 graze:
+   *  the binary mirror check froze latCur only after it had already
+   *  entered the band by up to ~7 cm). */
+  private latLo = new Float32Array(0);
+  private latHi = new Float32Array(0);
   /** Per-vehicle travel coordinate (dir × d) scratch for group sorting,
    *  and reusable (path, direction) group arrays. */
   private sKey = new Float32Array(0);
@@ -1754,7 +1901,7 @@ export class Traffic {
   /** Animation Round 3: additive debug views for behaviour tests
    *  (precedent: PeopleManager.debugPositions). Read-only snapshots. */
   debugVehicles() {
-    return this.vehicles.map((v) => ({ path: v.path, d: v.d, dir: v.dir, speed: v.speed, lateral: v.latCur, kind: v.kind, fade: v.fade, steer: v.steer, park: v.parkState, ind: v.ind, variant: v.variant }));
+    return this.vehicles.map((v) => ({ path: v.path, d: v.d, dir: v.dir, speed: v.speed, lateral: v.latCur, kind: v.kind, fade: v.fade, steer: v.steer, park: v.parkState, ind: v.ind, variant: v.variant, door: v.door }));
   }
   debugWalkers() {
     return this.people.map((w) => ({ path: w.path, d: w.d, dir: w.dir, lateral: w.lateral + w.latOff, cross: w.cross, speed: w.curSpeed, mate: w.mate }));
@@ -1853,7 +2000,7 @@ export class Traffic {
         const bodyKey = bodyKeyOf(kind, skin, variant);
         const slot = perKey.get(bodyKey) ?? 0;
         perKey.set(bodyKey, slot + 1);
-        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100, wheel: (((this.vehicles.length + 1) * 2246822519) >>> 10) % 628 / 100, bounceY: 0, latCur: 0, filterOff: 0, steer: 0, variant, parkState: 0, parkT: 0, parkStopD: 0, nextParkAt: 25 + (((this.vehicles.length + 1) * 3266489917) >>> 9) % 140, parkCapable: kind === 'car' && (((this.vehicles.length + 1) * 2246822519) >>> 10) % 4 === 0, ind: 0 });
+        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100, wheel: (((this.vehicles.length + 1) * 2246822519) >>> 10) % 628 / 100, bounceY: 0, latCur: 0, filterOff: 0, steer: 0, variant, parkState: 0, parkT: 0, parkStopD: 0, nextParkAt: 25 + (((this.vehicles.length + 1) * 3266489917) >>> 9) % 140, parkCapable: kind === 'car' && (((this.vehicles.length + 1) * 2246822519) >>> 10) % 4 === 0, ind: 0, door: 0 });
         this.placeInLane(this.vehicles[this.vehicles.length - 1]);
         this.vehicles[this.vehicles.length - 1].latCur = this.vehicles[this.vehicles.length - 1].lateral;
       }
@@ -1875,7 +2022,10 @@ export class Traffic {
       }
       for (const arr of byLane.values()) {
         arr.sort((a, b) => a.dir * a.d - b.dir * b.d);
-        for (let pass = 0; pass < 2; pass++) {
+        // Completion Round 3: more passes, and when the follower is
+        // clamped at the path start the leader moves forward instead —
+        // dense spawns at a path end used to keep a residual overlap.
+        for (let pass = 0; pass < 4; pass++) {
           for (let i = 0; i < arr.length; i++) {
             const fol = arr[i];
             for (let j = i + 1; j < arr.length; j++) {
@@ -1884,8 +2034,15 @@ export class Traffic {
               if (gap > MIN_FOLLOW_GAP + 2) break;
               if (!lanesOverlap(fol.lateral, WIDTH[fol.kind], lead.lateral, WIDTH[lead.kind])) continue;
               if (gap < MIN_FOLLOW_GAP) {
-                fol.d -= fol.dir * (MIN_FOLLOW_GAP - gap);
-                fol.d = Math.min(Math.max(fol.d, 0), paths[fol.path].length);
+                const need = MIN_FOLLOW_GAP - gap;
+                const back = fol.d - fol.dir * need;
+                const clamped = Math.min(Math.max(back, 0), paths[fol.path].length);
+                fol.d = clamped;
+                const moved = Math.abs(back - clamped);
+                if (moved > 0) {
+                  lead.d += lead.dir * moved;
+                  lead.d = Math.min(Math.max(lead.d, 0), paths[lead.path].length);
+                }
               }
               break;
             }
@@ -2305,6 +2462,10 @@ export class Traffic {
   private dealt = false;
   /** Extra share of the hour's traffic actually shown (adaptive quality, 1 = full). */
   private densityScale = 1;
+  /** Completion Round 3: adaptive draw radius (m) around the focus —
+   *  shrinks at peak density so drawn vehicle triangles stay bounded
+   *  (see cullRadiusFor). Noon density keeps the full 220 m. */
+  private cullR = 220;
   observedSource = '';
 
   /**
@@ -2322,6 +2483,7 @@ export class Traffic {
     }
     this.stats.vehicles = visible;
     this.stats.byKind = byKind;
+    this.cullR = cullRadiusFor(visible);
   }
 
   /** Replaces the model with observed speeds on some roads; the hour profile still drives the rest. */
@@ -2363,6 +2525,7 @@ export class Traffic {
     }
     this.stats.vehicles = visible;
     this.stats.byKind = byKind;
+    this.cullR = cullRadiusFor(visible);
     this.stats.people = this.people.filter((w) => w.threshold < this.walk * (1 - this.night * 0.6)).length;
     if (!this.overlay) return;
     const col = this.overlay.geometry.attributes.color as THREE.BufferAttribute;
@@ -2415,8 +2578,10 @@ export class Traffic {
       this.leaderOf = new Int32Array(this.vehicles.length).fill(-1);
       this.gapOf = new Float32Array(this.vehicles.length);
       this.latHold = new Uint8Array(this.vehicles.length);
+      this.latLo = new Float32Array(this.vehicles.length).fill(-Infinity);
+      this.latHi = new Float32Array(this.vehicles.length).fill(Infinity);
       this.sKey = new Float32Array(this.vehicles.length);
-    } else { this.leaderOf.fill(-1); this.latHold.fill(0); }
+    } else { this.leaderOf.fill(-1); this.latHold.fill(0); this.latLo.fill(-Infinity); this.latHi.fill(Infinity); }
     this.endClaims.clear();
     this.crossingAt.clear();
     for (const w of this.people) if (w.cross === 2 && w.crossKey) this.crossingAt.add(w.crossKey);
@@ -2477,6 +2642,35 @@ export class Traffic {
               if (ds > halfLens + 1.5) break;
               if (lanesOverlap(latT, WIDTH[v.kind], u.latCur, WIDTH[u.kind]) && Math.abs(latT - u.latCur) < Math.abs(v.latCur - u.latCur)) { this.latHold[arr[j]] = 1; break; }
             }
+          }
+          // Completion Round 3: lateral keep-out bounds from every
+          // alongside vehicle (longitudinal overlap ±0.5 m). The bound
+          // is the neighbour's near body edge (+2 cm clearance); the
+          // integration step clamps latCur inside [latLo, latHi] so
+          // bodies can never intersect laterally while alongside —
+          // the hard guarantee behind the mirror check.
+          {
+            let lo = -Infinity, hi = Infinity;
+            const scan = (u: Vehicle) => {
+              const hw = (WIDTH[v.kind] + WIDTH[u.kind]) / 2 + 0.02;
+              // Equal centres (spawn residue) impose no bound: any
+              // lateral move exits the band; the longitudinal clamp
+              // and spawn separation own that case.
+              if (u.latCur > v.latCur) hi = Math.min(hi, u.latCur - hw);
+              else if (u.latCur < v.latCur) lo = Math.max(lo, u.latCur + hw);
+            };
+            for (let k = j + 1; k < arr.length; k++) {
+              const u = this.vehicles[arr[k]];
+              if (sKey[arr[k]] - s > (LENGTH[v.kind] + LENGTH[u.kind]) / 2 + 0.5) break;
+              scan(u);
+            }
+            for (let k = j - 1; k >= 0; k--) {
+              const u = this.vehicles[arr[k]];
+              if (s - sKey[arr[k]] > (LENGTH[v.kind] + LENGTH[u.kind]) / 2 + 0.5) break;
+              scan(u);
+            }
+            this.latLo[arr[j]] = lo;
+            this.latHi[arr[j]] = hi;
           }
         }
       }
@@ -2627,7 +2821,12 @@ export class Traffic {
           // Vehicle Completion: pulling over / parked cars ease to the
           // kerb lateral (the mirror check above still guards the move).
           const latTarget = (v.parkState === 1 || v.parkState === 2) ? p.road.width / 2 - 1.05 : v.lateral + v.filterOff;
-          v.latCur = approachSpeed(v.latCur, latTarget, 1.4, 1.4, effDt);
+          const easedLat = approachSpeed(v.latCur, latTarget, 1.4, 1.4, effDt);
+          // Completion Round 3: hard lateral clamp — never ease into
+          // an alongside vehicle's body band (the R3 filtering graze).
+          // Movement away from a band (already inside it) stays free.
+          if (easedLat > v.latCur) v.latCur = Math.min(easedLat, Math.max(this.latHi[i], v.latCur));
+          else if (easedLat < v.latCur) v.latCur = Math.max(easedLat, Math.min(this.latLo[i], v.latCur));
         }
         if (dist !== 0) { v.d += dist * v.dir; posFresh = false; }
         if (v.kind === 'bicycle') v.pedal += pedalPhaseFor(dist);
@@ -2649,8 +2848,12 @@ export class Traffic {
       this.obstaclePosition.copy(this.pos).applyMatrix4(this.group.matrixWorld);
       if (focus) {
         const distSq = this.obstaclePosition.distanceToSquared(focus);
-        v.far = distSq > 160 * 160;
-        if (distSq > 220 * 220) continue;
+        // Completion Round 3: the draw radius (and the far half-rate
+        // threshold with it) shrinks at peak density — densities and
+        // behaviour are untouched, only how far vehicles are drawn.
+        const farR = 160 * (this.cullR / 220);
+        v.far = distSq > farR * farR;
+        if (distSq > this.cullR * this.cullR) continue;
       } else v.far = false;
       if (v.dir < 0) this.dir.negate();
       // Inside a covered tunnel: not visible from above.
@@ -2709,10 +2912,26 @@ export class Traffic {
         }
         v.ind = ind;
       }
+      // Completion Round 3: kerb-side door opens briefly during the
+      // kerb stop (a passenger getting out), then closes before the
+      // car rejoins. Timing is hash-derived from the park duration —
+      // no RNG draws. Parked street cars (static set) have no door
+      // geometry and stay closed.
+      {
+        let doorTarget = 0;
+        if (v.kind === 'car' && v.parkState === 2) {
+          const parkedFor = 18 + ((v.slot * 37) % 25) - v.parkT;
+          if (parkedFor > 1.5 && parkedFor < 6) doorTarget = 1;
+        }
+        v.door = approachSpeed(v.door, doorTarget, 2.2, 2.2, dt);
+      }
       const animAttr = this.bodyAnim.get(v.bodyKey);
       if (animAttr) {
         const arr = animAttr.array as Float32Array;
         if (v.kind === 'bicycle') arr[k * 3] = Math.min(1, v.speed / 4);
+        // Completion Round 3: door hinge angle (aAnim.x, cars only;
+        // negative opens the +x door outward — see applyLimbMotion).
+        else if (v.kind === 'car') arr[k * 3] = -v.door * 0.7;
         // Vehicle Round 1: steering angle for the front wheels (aAnim.y).
         arr[k * 3 + 1] = v.steer;
         // Vehicle Completion: indicator (aAnim.z) — side × blink phase
@@ -2896,7 +3115,10 @@ export class Traffic {
         }
       }
       pointAt(p, w.d, w.lateral + w.latOff, this.pos, this.dir);
-      if (focus && this.pos.distanceToSquared(focus) > 140 * 140) continue;
+      // Completion Round 3: walker draw radius scales with the vehicle
+      // cull radius (140 m at noon density, ~102 m at peak).
+      const walkR = 140 * (this.cullR / 220);
+      if (focus && this.pos.distanceToSquared(focus) > walkR * walkR) continue;
       const mi = w.skin * 2 + (w.bag ? 1 : 0);
       const mesh = this.walkers[mi];
       if (!mesh) continue;

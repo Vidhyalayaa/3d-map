@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { Traffic, applyTint, parkedCarGeometry, vehicleGeometry, walkerGeometry } from '../src/scene/traffic';
 import { VEHICLE_KINDS, kindMix } from '../src/scene/trafficModel';
-import { buildStreetDetails, isScooterAt, parkedCarScale, positionHash, scooterGeometry } from '../src/scene/streetDetails';
+import { buildStreetDetails, isScooterAt, parkedVariantFor, positionHash, scooterGeometry } from '../src/scene/streetDetails';
 import { HAIR_COLOURS, SKIN_TONES, bodyScaleFor, hairColourFor, phaseFor, skinToneFor } from '../src/scene/people';
 import { classifyParts } from '../src/scene/humanModel';
 import type { RoadPath } from '../src/scene/roads';
@@ -52,7 +52,7 @@ describe('Detail Round 4 — vehicle geometry budgets', () => {
     // bus +10 (roof AC pod), truck +14 (exhaust stack + antenna fin),
     // tempu −24 (canopy posts became crossed-quad fins). Net across the
     // demo's shown traffic is negative (tempu is the second-commonest kind).
-    expect(tris(vehicleGeometry('car'))).toBe(208); // sedan variant: 184 + mirrors + interior
+    expect(tris(vehicleGeometry('car'))).toBe(210); // sedan variant + door panel (Completion R3)
     expect(tris(vehicleGeometry('bus'))).toBe(220); // 188 + interior benches/driver seat
     expect(tris(vehicleGeometry('truck'))).toBe(214); // 190 + cab interior
     expect(tris(vehicleGeometry('bicycle'))).toBe(98); // 114 − 16 (6-segment wheels)
@@ -199,8 +199,11 @@ describe('Detail Round 4 — parked vehicles', () => {
         expect(h).toBeLessThan(1);
         expect(positionHash(x, z)).toBe(h);
         expect(isScooterAt(x, z)).toBe(h < 0.4);
-        const s = parkedCarScale(x, z);
-        expect([[1, 1.16, 0.94], [0.98, 0.92, 1], [1, 1, 1]]).toContainEqual(s);
+        // Completion Round 3: parked-car body variant (0..3) replaces
+        // the old fake scale variety.
+        const v = parkedVariantFor(x, z);
+        expect([0, 1, 2, 3]).toContain(v);
+        expect(parkedVariantFor(x, z)).toBe(v);
       }
     }
     let scooters = 0, n = 0;
@@ -219,17 +222,21 @@ describe('Detail Round 4 — parked vehicles', () => {
       const m = o as THREE.InstancedMesh;
       if (m.isInstancedMesh) byName.set(m.name, m);
     });
-    const cars = byName.get('detail-parked-cars')!;
+    // Completion Round 3: parked cars split across four variant meshes;
+    // the total and every placement are the pre-Round-4 baseline.
+    const carMeshes = ['detail-parked-cars', 'detail-parked-cars-pickup', 'detail-parked-cars-suv', 'detail-parked-cars-van']
+      .map((n) => byName.get(n)).filter((m): m is THREE.InstancedMesh => !!m);
     const bikes = byName.get('detail-parked-bikes')!;
     const scooters = byName.get('detail-parked-scooters')!;
-    expect(cars.count).toBe(36); // pre-Round-4 baseline
+    expect(carMeshes.reduce((a, m) => a + m.count, 0)).toBe(36); // pre-Round-4 baseline
     expect(bikes.count + scooters.count).toBe(21); // pre-Round-4 baseline
     expect(scooters.count).toBeGreaterThan(0);
     expect(bikes.count).toBeGreaterThan(0);
     const posOf = (m: THREE.InstancedMesh, i: number) => new THREE.Vector3().setFromMatrixPosition(new THREE.Matrix4().fromArray(m.instanceMatrix.array as unknown as number[], i * 16));
-    const first = posOf(cars, 0);
-    expect(first.x).toBeCloseTo(-219.5, 1);
-    expect(first.z).toBeCloseTo(4.95, 1);
+    // The baseline first car position survives in one of the variant meshes.
+    const carPos: [number, number][] = [];
+    for (const m of carMeshes) for (let i = 0; i < m.count; i++) { const p = posOf(m, i); carPos.push([p.x, p.z]); }
+    expect(carPos.some(([x, z]) => Math.abs(x + 219.5) < 0.1 && Math.abs(z - 4.95) < 0.1)).toBe(true);
     // The baseline first bike position survives in one of the two meshes.
     const all: [number, number][] = [];
     for (const m of [bikes, scooters]) for (let i = 0; i < m.count; i++) { const p = posOf(m, i); all.push([p.x, p.z]); }

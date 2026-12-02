@@ -235,6 +235,6 @@ describe('QUALITY ROUND 2 — coverage parity (every place)', () => {
     // the parked/detail vehicle sets (see vegetationRound1 re-baseline).
     // Vehicle Completion re-pin (+1,680): mirrors + interiors in the
     // parked/detail vehicle sets (see vegetationRound1 re-baseline).
-    expect(unculledTris(group)).toBe(406261);
+    expect(unculledTris(group)).toBe(412125); // Completion R3: +5,864 (parked-car variants + door panels; noon bench unaffected — parked cars cull at bench framing)
   });
 });

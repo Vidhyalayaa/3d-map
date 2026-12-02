@@ -207,7 +207,10 @@ describe('Vehicle Round 1 — traffic mix and behaviour', () => {
     dispose(t);
   });
 
-  it('driving, stopped-in-traffic and parked vehicles all present', () => {
+  // Completion Round 3: explicit timeout — 1800 traffic updates take
+  // ~3 s alone and flake past the 5 s default under parallel test load
+  // (assertions unchanged).
+  it('driving, stopped-in-traffic and parked vehicles all present', { timeout: 30000 }, () => {
     const t = new Traffic(FIXTURE_PATHS, [], [], 2400, 700, 'left');
     // Sample over 30 s of traffic: queues form and dissolve at the
     // fixture junctions, so stopped vehicles are transient.

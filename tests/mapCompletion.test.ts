@@ -99,16 +99,17 @@ describe('MAP COMPLETION — Central Park fix', () => {
     expect(snap.areas.filter((a) => a.kind === 'water')).toHaveLength(0);
   });
 
-  it('the real triangular park derives from data; Park A honestly has no anchor', () => {
+  it('the real triangular park derives from data; Park A anchored by verified POI (Completion R3)', () => {
     const proj = new LocalProjection(snap.bbox);
     const anchors = mahendraParkAnchors(snap, proj);
     expect(anchors.manualPark).toBe(false);
     expect(anchors.triangularRing).not.toBeNull();
-    // Mahendra Statue Park: no POI and no park polygon in OSM-derived data
-    // for this bbox (checked OFM + Overture base, 2026-12-02) — the anchor
-    // stays null rather than inventing one. MAH-006 builds Park A wherever
-    // the anchor exists (demo today).
-    expect(anchors.statuePark).toBeNull();
+    // Completion Round 3: the MAH-006-verified Mahendra Statue Park pin
+    // is now carried as snapshot data (verified/mah006-statue-park), so
+    // the anchor exists. The bounding-road rectangle still derives to
+    // ~12.8 m wide (west lane ~4 m from the pin) — below the 15 m
+    // sanity gate — so no rectangle builds and nothing is invented.
+    expect(anchors.statuePark).not.toBeNull();
     const zone = mahendraParksZone(snap, proj, anchors);
     expect(zone!.triangularLayout).toBe(true);
     expect(zone!.statue).toBeNull();
