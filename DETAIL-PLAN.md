@@ -952,3 +952,61 @@ pattern breakup beyond per-instance fade needs fragment work in the
 limb materials — deferred, recorded. Update-path JS untouched
 (applyTint change is shader-string only); bench buildMs within noise
 (4,098 vs 4,188 baseline, SwiftShader artefact band).
+
+## VEHICLE ROUND 1 — QC note (appended at build completion, 2026-12-02)
+
+User directive (2026-12-02, master prompt): ultra-realistic vehicles —
+detailed bodies, real glass + interiors, proper wheels, front-wheel
+steering, natural driving/stopped/parked mix, Nepalese kinds, blank
+plates. Status: **QUALITY INSPECTION complete; FULLY COMPLETED not
+claimed** (engine limits below). Full QC at
+`~/workspace/goals/vidhyalayaa-3d-map-development/hidden_files/VEHICLE-R1-QC.md`.
+
+Shader-first with targeted geometry, tri budget freed by optimizing
+wheels (side wheels keep only the outer cap: 24 tris vs 32; plates are
+2-tri quads vs 10-tri boxes). Bench 35 calls / 294,425 tris (baseline
+291,199; +1.0k–3.2k rendered across runs, VM variance; budget
+≤40/300k). Tests 654/654 (15 new in `tests/vehicleRound1.test.ts`;
+re-pins in detailRound4/animationRound1/vegetationRound1, documented,
+no assertion weakened). GLSL 0 shader errors in color/mono/real/pixel.
+Update cost 0.64–0.74 ms/frame fixture (R3 ~1.0) — no regression.
+Files changed (mtime diff): `traffic.ts`, `realistic.ts`,
+`streetDetails.ts`, `poiDetails.ts` + 4 test files. Snapshot, MAH
+zones, people, densities, hand pumps untouched.
+
+- **Body geometry:** bumpers (car/bus/truck/tempu), mirrors
+  (car/bus/truck), moto headlight lens, bus destination board seated
+  on glass, truck rear underrun bar. Per-kind dimensions audited in
+  real ranges (car 4.40×1.98×1.57, bus 11.10×2.72×3.05, truck
+  7.63×2.55×3.15, moto 1.88, bicycle 1.78, tempu 2.49×1.42×1.95);
+  all kinds minY = 0.
+- **Detail shader (`applyVehicleDetail`, after applyTint, all modes
+  incl. parked):** glass sky-gradient + frame edges + tint variety +
+  interior silhouettes (dashboard/seat backs/headrests; bus pillars
+  every 1.15 m), paint lower-dust + scratches, door seams/handles/
+  sills, truck cargo joints every 1.3 m, headlight/grille/taillight
+  lenses, 5-spoke rims + hub + sidewall + tread grooves (rotate with
+  the wheel).
+- **Steering:** front wheels yaw in the limb shader by `aAnim.y`;
+  `steerFor` = clamp(atan(WHEELBASE·yawRate/max(speed,0.6)), ±0.55),
+  damped, held when stopped. Car wheels moved ±0.8→±0.78 (cap was
+  coplanar with the body face, z-fighting — caught in close-up
+  inspection, fixed, re-shot clean).
+- **Behaviour:** buses/trucks slow on narrow data roads
+  (`narrowFactor` 0.55/0.75/0.9) and take turns slower
+  (`turnSpeedFactor` = curvature²). Player-yield instant stop
+  contract untouched. Ride height 0.05→0.04.
+- **Parked:** two-wheelers grounded (wheel-line boxes; previously
+  floated 0.145–0.18 m) + stand lean ±0.09–0.16 rad (hash post-pass,
+  positions/RNG untouched); 8 poiDetails parked materials + street
+  parked cars gain the detail shader.
+
+Honest limits: shared instanced models per kind — no per-photograph
+vehicle reconstruction; side wheels keep only the outer cap (inner cap
+dropped for budget, invisible from outside); parked two-wheelers get
+wheel-line boxes, not full wheels; glass interiors are silhouettes
+behind opaque glass; no wheel-arch cutouts (pre-existing body shape);
+variation parametric (hash/noise), never surveyed fact; plates stay
+blank red quads (no invented registration numbers). Close-up
+inspection: headless render harness per kind (front ¾ / rear ¾ / side
+/ wheel) — all six kinds inspected, harness deleted after.

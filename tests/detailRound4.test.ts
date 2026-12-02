@@ -36,12 +36,17 @@ describe('Detail Round 4 — vehicle geometry budgets', () => {
     // Animation Round 2 re-pin: every kind gained real spinning wheels
     // (2 wheels × 32 tris for moto/bicycle, 4 × 32 for the rest) and lost
     // its raised underbody slab — geometry grew, draw calls did not.
-    expect(tris(vehicleGeometry('moto'))).toBe(124); // 60 + 2 wheels
-    expect(tris(vehicleGeometry('car'))).toBe(188); // 60 + 4 wheels
-    expect(tris(vehicleGeometry('bus'))).toBe(178); // 50 + 4 wheels
-    expect(tris(vehicleGeometry('truck'))).toBe(168); // 40 + 4 wheels
-    expect(tris(vehicleGeometry('bicycle'))).toBe(114); // 50 + 2 wheels
-    expect(tris(vehicleGeometry('tempu'))).toBe(236); // 160 + 4 wheels − underbody
+    // Vehicle Round 1 re-pin: side wheels keep only the outer cap
+    // (24 tris; centre-line wheels keep both caps at 32), plates and the
+    // bus destination board became 2-tri quads, and the savings fund
+    // bumpers + mirrors (car/bus/truck), a tempu front bumper and a moto
+    // headlight lens — net −8..+8 tris per kind, draw calls unchanged.
+    expect(tris(vehicleGeometry('moto'))).toBe(126); // 60 + headlight quad + 2 centre wheels
+    expect(tris(vehicleGeometry('car'))).toBe(180); // 80 boxes + 2 plate quads + 4 side wheels
+    expect(tris(vehicleGeometry('bus'))).toBe(178); // 80 boxes + destination quad + 4 side wheels
+    expect(tris(vehicleGeometry('truck'))).toBe(176); // 80 boxes + 4 side wheels
+    expect(tris(vehicleGeometry('bicycle'))).toBe(114); // 50 + 2 centre wheels
+    expect(tris(vehicleGeometry('tempu'))).toBe(230); // 150 boxes + front centre wheel + 2 rear side wheels
   });
 
   it('parked car geometry is unchanged (30 tris, funded the crowns)', () => {
@@ -168,8 +173,10 @@ describe('Detail Round 4 — traffic fixture (densities and spawns unchanged)', 
 });
 
 describe('Detail Round 4 — parked vehicles', () => {
-  it('scooter geometry is 60 tris', () => {
-    expect(tris(scooterGeometry())).toBe(60);
+  it('scooter geometry is 72 tris', () => {
+    // Vehicle Round 1 re-pin: +12 for the grounding wheel-line box (the
+    // step-through body floated ~0.18 m above the road).
+    expect(tris(scooterGeometry())).toBe(72);
   });
 
   it('position hash helpers are deterministic and in range', () => {

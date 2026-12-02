@@ -24,7 +24,7 @@ import { inTemple } from './temple';
 import { sampleAlong, type XZ } from './geometry';
 import { nearestOnRing } from './park';
 import type { RoadPath } from './roads';
-import { applyTint, parkedCarGeometry } from './traffic';
+import { applyTint, applyVehicleDetail, parkedCarGeometry } from './traffic';
 
 /** Muted colours for parked cars, as in the traffic palette but duller.
  *  Detail Round 4 appends a few more everyday tones (lookup only). */
@@ -103,9 +103,12 @@ export function binGeometry(): THREE.BufferGeometry {
  *  and rust-browns, assigned per bin by position hash (no RNG draws). */
 export const BIN_COLORS = ['#4a5560', '#55604a', '#5d5348', '#46525e', '#6b5a4a', '#3f4a3f'] as const;
 
-/** Parked motorbike without a rider: dark body block, seat and handlebar nub. */
+/** Parked motorbike without a rider: dark body block, seat and handlebar nub.
+ *  Vehicle Round 1: a dark wheel-line box grounds it — the body block alone
+ *  floated ~0.15 m above the road. 48 tris. */
 function bikeGeometry(): THREE.BufferGeometry {
   return mergeGeometries([
+    new THREE.BoxGeometry(0.07, 0.34, 1.45).translate(0, 0.17, 0),
     new THREE.BoxGeometry(0.4, 0.55, 1.7).translate(0, 0.42, 0),
     new THREE.BoxGeometry(0.34, 0.12, 0.7).translate(0, 0.78, -0.3),
     new THREE.BoxGeometry(0.5, 0.08, 0.1).translate(0, 0.95, 0.72),
@@ -113,15 +116,25 @@ function bikeGeometry(): THREE.BufferGeometry {
 }
 
 /** Parked scooter (Detail Round 4): step-through silhouette — rear body and
- *  seat, flat floorboard, sloped front shield, handlebar. 60 tris. */
+ *  seat, flat floorboard, sloped front shield, handlebar. Vehicle Round 1
+ *  adds the grounding wheel-line box (was floating ~0.18 m). 72 tris. */
 export function scooterGeometry(): THREE.BufferGeometry {
   return mergeGeometries([
+    new THREE.BoxGeometry(0.07, 0.3, 1.3).translate(0, 0.15, -0.05),
     new THREE.BoxGeometry(0.36, 0.5, 1.1).translate(0, 0.45, -0.25),
     new THREE.BoxGeometry(0.34, 0.1, 0.6).translate(0, 0.78, -0.35),
     new THREE.BoxGeometry(0.3, 0.08, 0.5).translate(0, 0.22, 0.25),
     new THREE.BoxGeometry(0.34, 0.65, 0.12).rotateX(-0.25).translate(0, 0.62, 0.62),
     new THREE.BoxGeometry(0.44, 0.07, 0.09).translate(0, 1.0, 0.55),
   ])!;
+}
+
+/** Vehicle Round 1: side-stand lean (radians, signed) for a parked
+ *  two-wheeler at a world position — deterministic position hash, no RNG
+ *  draws. Magnitude 0.09–0.16 rad (~5–9°), side hash-chosen. */
+export function parkedLeanFor(x: number, z: number): number {
+  const side = positionHash(x * 2.3 + 5.1, z * 1.9 - 3.7) < 0.5 ? -1 : 1;
+  return side * (0.09 + 0.07 * positionHash(x * 0.7 - 11.3, z * 1.1 + 7.9));
 }
 
 /** Deterministic 0–1 hash of a world position (Detail Round 4 post-passes:
@@ -793,6 +806,22 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
       if (sx !== 1 || sy !== 1 || sz !== 1) mm.compose(p, qq, ss.set(sx, sy, sz));
     }
   }
+  // 3) Vehicle Round 1: parked two-wheelers lean on their side stands
+  // (roll around the forward axis at the ground point; positions and the
+  // placement RNG stream are untouched).
+  {
+    const p = new THREE.Vector3(), qq = new THREE.Quaternion(), ss = new THREE.Vector3();
+    const leanQ = new THREE.Quaternion();
+    const zAxis = new THREE.Vector3(0, 0, 1);
+    for (const list of [bikes, scooters]) {
+      for (const mm of list) {
+        mm.decompose(p, qq, ss);
+        leanQ.setFromAxisAngle(zAxis, parkedLeanFor(p.x, p.z));
+        qq.multiply(leanQ);
+        mm.compose(p, qq, ss);
+      }
+    }
+  }
 
   const add = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[], colors?: THREE.Color[]) => {
     if (!list.length) return;
@@ -821,7 +850,10 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
   // (and every established position) are untouched.
   const binColors = bins.map((mm) => new THREE.Color(BIN_COLORS[Math.floor(positionHash(mm.elements[12] * 1.3 + 7.7, mm.elements[14] * 0.9 - 3.1) * BIN_COLORS.length) % BIN_COLORS.length]));
   add('detail-dustbins', binGeometry(), new THREE.MeshLambertMaterial(), bins, binColors);
-  add('detail-parked-cars', parkedCarGeometry(), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), cars, carColors);
+  // Vehicle Round 1: parked cars get the same fragment detail as moving
+  // traffic (glass gradient/interior, seams, lamps, dust) — geometry and
+  // placements unchanged.
+  add('detail-parked-cars', parkedCarGeometry(), applyVehicleDetail(applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), 'car', false), cars, carColors);
   add('detail-parked-bikes', bikeGeometry(), new THREE.MeshLambertMaterial(), bikes, bikeColors);
   add('detail-parked-scooters', scooterGeometry(), new THREE.MeshLambertMaterial(), scooters, scooterColors);
   add('detail-bus-stops', busStopGeometry(), new THREE.MeshLambertMaterial({ color: '#5f6a72' }), busStops, weatherColors(busStops, 23.9));

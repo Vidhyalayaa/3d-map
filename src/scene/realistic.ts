@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BAZAAR_RADIUS } from './bazaar';
-import { applyLimbMotion, applyTint, BICYCLE_LIMBS, WALKER_LIMBS } from './traffic';
+import { applyLimbMotion, applyTint, applyVehicleDetail, BICYCLE_LIMBS, WALKER_LIMBS } from './traffic';
+import type { VehicleKind } from './trafficModel';
 import { lin3, patchCrownSway } from './visualPatches';
 
 /**
@@ -1197,11 +1198,17 @@ export class Realism {
         case 'trunks':
           return surfaceMaterial(m, 'bark');
         case 'vehicles':
-        case 'pedestrians':
+        case 'pedestrians': {
           // Keep painted / fixed parts apart (tint attribute, #28).
           // Animation Round 1: keep the limb swing in real mode too (only
           // bicycle legs / pedestrian limbs are tagged; other kinds no-op).
-          return applyLimbMotion(applyTint(surfaceMaterial(m, mesh.name === 'vehicles' ? 'paint' : 'plain')), mesh.name === 'vehicles' ? BICYCLE_LIMBS : WALKER_LIMBS);
+          // Vehicle Round 1: vehicles also get the fragment detail shader
+          // (glass/interiors/seams/lamps/rims); the kind rides in userData
+          // (set by the Traffic constructor) since every body mesh shares
+          // the name 'vehicles'.
+          const base = applyLimbMotion(applyTint(surfaceMaterial(m, mesh.name === 'vehicles' ? 'paint' : 'plain')), mesh.name === 'vehicles' ? BICYCLE_LIMBS : WALKER_LIMBS);
+          return mesh.name === 'vehicles' ? applyVehicleDetail(base, (mesh.userData.vehicleKind as VehicleKind) ?? 'car', true) : base;
+        }
         case 'trains':
           return surfaceMaterial(m, 'paint');
         case 'lamps':

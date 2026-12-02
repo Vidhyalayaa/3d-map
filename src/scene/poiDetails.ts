@@ -15,7 +15,7 @@ import { residentialBlockLayout, type ResidentialBlockZone } from './residential
 import { westernFrontageLayout, type WesternFrontageZone } from './westernFrontage';
 import { pointInRing } from '../geo/projection';
 import type { XZ } from './geometry';
-import { applyTint, vehicleGeometry } from './traffic';
+import { applyTint, applyVehicleDetail, vehicleGeometry } from './traffic';
 
 const MAX_FUEL = 40;
 const MAX_EV = 80;
@@ -2408,7 +2408,7 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   add('detail-school-yards', schoolYardGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), schools);
   add('detail-bus-shelters', busShelterGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), shelters);
   add('detail-bus-kiosks', kioskGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), kiosks);
-  add('detail-parked-buses', vehicleGeometry('bus'), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), buses, busColors);
+  add('detail-parked-buses', vehicleGeometry('bus'), applyVehicleDetail(applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), 'bus', false), buses, busColors);
   add('detail-market-sheds', marketShedGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), sheds);
   add('detail-hospital-gates', toranaGateGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), gates);
   add('detail-hospital-gardens', circularGardenGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), gardens);
@@ -2424,7 +2424,7 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   add('detail-bus-waiting-benches', waitingBenchesGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), stWaiting);
   add('detail-bus-waiting-roof', waitingRoofGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.55 }), stWaiting);
   add('detail-bus-apron', apronSlabGeometry(stApronW || 60, stApronD || 30), new THREE.MeshLambertMaterial({ vertexColors: true }), stApron);
-  add('detail-station-motorcycles', vehicleGeometry('moto'), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), stMotos, stMotoColors);
+  add('detail-station-motorcycles', vehicleGeometry('moto'), applyVehicleDetail(applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), 'moto', false), stMotos, stMotoColors);
   if (stWallGeos.length) {
     const wallMesh = new THREE.Mesh(mergeGeometries(stWallGeos)!, new THREE.MeshLambertMaterial({ vertexColors: true }));
     wallMesh.castShadow = true;
@@ -2446,8 +2446,8 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   addMerged('detail-municipal-compound', muCompoundGeos, new THREE.MeshLambertMaterial({ vertexColors: true }));
   addMerged('detail-municipal-blocks', muBlockGeos, new THREE.MeshLambertMaterial({ vertexColors: true }));
   addMerged('detail-city-hall', muCityHallGeos, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
-  add('detail-municipal-cars', vehicleGeometry('car'), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), muCars, muCarColors);
-  add('detail-municipal-motorcycles', vehicleGeometry('moto'), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), muMotos, muMotoColors);
+  add('detail-municipal-cars', vehicleGeometry('car'), applyVehicleDetail(applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), 'car', false), muCars, muCarColors);
+  add('detail-municipal-motorcycles', vehicleGeometry('moto'), applyVehicleDetail(applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), 'moto', false), muMotos, muMotoColors);
   add('detail-multipurpose-hall', multipurposeGeometry(muMultiLen || 22, muMultiDep || 12), new THREE.MeshLambertMaterial({ vertexColors: true }), muMulti);
   // MAH-005 District Admin meshes (empty lists add nothing). The
   // atrium roof is translucent like the bus waiting roof.
@@ -2456,8 +2456,8 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   addMerged('detail-district-admin-atrium', daAtriumGeos, new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.55 }));
   addMerged('detail-cdo-quarter', daCdoGeos, new THREE.MeshLambertMaterial({ vertexColors: true }));
   addMerged('detail-traffic-office', daTrafficGeos, new THREE.MeshLambertMaterial({ vertexColors: true }));
-  add('detail-district-admin-cars', vehicleGeometry('car'), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), daCars, daCarColors);
-  add('detail-district-admin-motorcycles', vehicleGeometry('moto'), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), daMotos, daMotoColors);
+  add('detail-district-admin-cars', vehicleGeometry('car'), applyVehicleDetail(applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), 'car', false), daCars, daCarColors);
+  add('detail-district-admin-motorcycles', vehicleGeometry('moto'), applyVehicleDetail(applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), 'moto', false), daMotos, daMotoColors);
   // MAH-006 park meshes (empty lists add nothing). The golden
   // bust gets polished metal like park.ts's memorial bust.
   // mergeGeometries refuses to mix indexed and non-indexed
@@ -2471,10 +2471,10 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   addMerged('detail-madann-chowk', nonIndexed(mcGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
   // MAH-008 Eye Hospital meshes (empty lists add nothing).
   addMerged('detail-eye-hospital', nonIndexed(ehGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
-  add('detail-eye-hospital-motorcycles', vehicleGeometry('moto'), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), ehMotos, ehMotoColors);
+  add('detail-eye-hospital-motorcycles', vehicleGeometry('moto'), applyVehicleDetail(applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), 'moto', false), ehMotos, ehMotoColors);
   // MAH-009 Mahendra Highway meshes (empty lists add nothing).
   addMerged('detail-mahendra-highway', nonIndexed(hwGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
-  add('detail-highway-tempus', vehicleGeometry('tempu'), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), hwTempus, hwTempuColors);
+  add('detail-highway-tempus', vehicleGeometry('tempu'), applyVehicleDetail(applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), 'tempu', false), hwTempus, hwTempuColors);
   // MAH-010 Airport Road mesh (empty list adds nothing).
   addMerged('detail-airport-road', nonIndexed(arGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
   // MAH-011 Hospital Road + Eye Marg mesh (empty list adds nothing).

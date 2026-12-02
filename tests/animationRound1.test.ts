@@ -150,9 +150,11 @@ describe('Animation Round 1 — traffic integration (densities pinned)', () => {
     // Animation Round 2 re-pin: real spinning wheels (tags 4/5) were merged
     // into the same bodies and the walker trousers split into shin + thigh
     // with a head tag (6) — geometry grew, draw calls did not.
+    // Vehicle Round 1 re-pin: moto +2 (headlight lens quad); bicycle
+    // unchanged (centre-line wheels keep both caps).
     const tris = (g: THREE.BufferGeometry) => (g.getIndex() ? g.getIndex()!.count : g.getAttribute('position').count) / 3;
     const t = new Traffic(FIXTURE_PATHS, [], [], 2400, 700, 'left');
-    expect(tris(t.bodies.get('moto:0')!.geometry)).toBe(124);
+    expect(tris(t.bodies.get('moto:0')!.geometry)).toBe(126);
     expect(tris(t.bodies.get('bicycle:0')!.geometry)).toBe(114);
     const limb = t.bodies.get('bicycle:0')!.geometry.getAttribute('limb') as THREE.BufferAttribute;
     const tags = new Set<number>();

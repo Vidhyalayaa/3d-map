@@ -78,6 +78,9 @@ interface Vehicle {
   /** Animation Round 3: two-wheeler filtering offset toward the kerb while
    *  passing a slower leader on a wide road (0 = in lane). */
   filterOff: number;
+  /** Vehicle Round 1: front-wheel steering angle (radians), damped toward
+   *  steerFor(yawRate, speed); held at a standstill. Written to aAnim.y. */
+  steer: number;
 }
 
 interface Walker {
@@ -179,6 +182,9 @@ function box(w: number, h: number, l: number, y0: number, z = 0, shade = 1): THR
   // Riding in the geometry keeps one shader config valid for every kind
   // and both the colour and real-mode materials.
   out.setAttribute('pivot', new THREE.BufferAttribute(new Float32Array(out.getAttribute('position').count * 2), 2));
+  // Vehicle Round 1: wheel-centre x for the front-wheel steering yaw
+  // (0 on body parts; wheel() fills its centre x).
+  out.setAttribute('pivotX', new THREE.BufferAttribute(new Float32Array(out.getAttribute('position').count), 1));
   return out;
 }
 
@@ -194,16 +200,28 @@ function tagLimb(g: THREE.BufferGeometry, tag: number, py = 0, pz = 0): THREE.Bu
 }
 
 /**
- * Animation Round 2: a real wheel — short 8-segment cylinder (32 tris) with
- * its axle along X, tagged for the vertex shader to spin around the axle
- * pivot by the per-instance `aWheel` angle (advanced by distance / radius,
- * so the tyre rolls without slipping). Vertex colours alternate segment
- * shades and lighten the hub so the rotation reads at street distance.
- * Merged into the vehicle body: zero extra draw calls.
+ * Animation Round 2: a real wheel — short 8-segment cylinder with its axle
+ * along X, tagged for the vertex shader to spin around the axle pivot by
+ * the per-instance `aWheel` angle (advanced by distance / radius, so the
+ * tyre rolls without slipping). Vertex colours alternate segment shades
+ * and lighten the hub so the rotation reads at street distance. Merged
+ * into the vehicle body: zero extra draw calls.
+ *
+ * Vehicle Round 1: built as tread band + cap(s) instead of a closed
+ * cylinder. Side wheels (|x| > 0) keep only the OUTER cap (24 tris): the
+ * inner cap faces the dark underbody and is never seen, and the 8 tris
+ * saved per side wheel fund the mirrors/bumpers this round adds.
+ * Centre-line wheels (moto/bicycle/tempu front) keep both caps (32 tris)
+ * — both faces are visible. The fragment detail shader draws the rim,
+ * spokes, sidewall ring and tread grooves on top of these base colours.
  */
 function wheel(r: number, w: number, x: number, y: number, z: number, tag: number): THREE.BufferGeometry {
-  const g = new THREE.CylinderGeometry(r, r, w, 8).rotateZ(Math.PI / 2).translate(x, y, z).toNonIndexed();
-  g.deleteAttribute('uv'); // the box builder has no uv — merge needs uniform attribute sets
+  const band = new THREE.CylinderGeometry(r, r, w, 8, 1, true).rotateZ(Math.PI / 2);
+  const parts: THREE.BufferGeometry[] = [band];
+  const cap = (side: 1 | -1) => new THREE.CircleGeometry(r, 8).rotateY(side * Math.PI / 2).translate(side * w / 2, 0, 0);
+  if (x >= 0) parts.push(cap(1));
+  if (x <= 0) parts.push(cap(-1));
+  const g = mergeGeometries(parts.map((p) => { const n = p.toNonIndexed(); n.deleteAttribute('uv'); return n; }))!.translate(x, y, z);
   const pos = g.getAttribute('position');
   const col = new Float32Array(pos.count * 3);
   const tyre = new THREE.Color(TYRE);
@@ -226,6 +244,29 @@ function wheel(r: number, w: number, x: number, y: number, z: number, tag: numbe
   const piv = new Float32Array(pos.count * 2);
   for (let i = 0; i < pos.count; i++) { piv[i * 2] = y; piv[i * 2 + 1] = z; }
   g.setAttribute('pivot', new THREE.BufferAttribute(piv, 2));
+  // Vehicle Round 1: wheel-centre x so the shader can yaw front wheels
+  // around their own vertical axis (steering).
+  g.setAttribute('pivotX', new THREE.BufferAttribute(new Float32Array(pos.count).fill(x), 1));
+  return g;
+}
+
+/**
+ * Vehicle Round 1: a flat plate quad (2 tris instead of a 10-tri box) with
+ * the same attribute set as box(), facing +z (or −z when `rear`). Used for
+ * blank number plates and the bus destination board — no text invented.
+ */
+function plate(w: number, h: number, y0: number, z: number, hex: string, rear = false): THREE.BufferGeometry {
+  const g = new THREE.PlaneGeometry(w, h).rotateY(rear ? Math.PI : 0).translate(0, y0 + h / 2, z).toNonIndexed();
+  g.deleteAttribute('uv');
+  const c = new THREE.Color(hex);
+  const n = g.getAttribute('position').count;
+  const col = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setAttribute('tint', new THREE.BufferAttribute(new Float32Array(n), 1));
+  g.setAttribute('limb', new THREE.BufferAttribute(new Float32Array(n), 1));
+  g.setAttribute('pivot', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+  g.setAttribute('pivotX', new THREE.BufferAttribute(new Float32Array(n), 1));
   return g;
 }
 
@@ -392,6 +433,47 @@ export function curvatureFactor(ang: number): number {
   return 1 - 0.65 * THREE.MathUtils.clamp(Math.abs(ang) / (Math.PI / 2), 0, 1);
 }
 
+/** Vehicle Round 1: wheelbase (m) per kind — front/rear axle distance in
+ *  the models, for the steering geometry below. */
+export const WHEELBASE: Record<VehicleKind, number> = { moto: 1.24, car: 2.7, bus: 6.8, truck: 4.6, bicycle: 1.1, tempu: 1.6 };
+
+/**
+ * Vehicle Round 1: front-wheel steering angle (radians) for a yaw rate —
+ * the bicycle-model relation steer = atan(wheelbase · yawRate / speed).
+ * Sign matches the codebase yaw convention: a positive yaw rate (nose
+ * turning toward +X, a left turn) gives a positive steer (wheels yaw
+ * toward +X). Clamped to a believable ±0.55 rad lock. Speed is floored
+ * so a crawling turn still steers instead of dividing by ~0; callers hold
+ * the last angle at a standstill (parked wheels stay turned, like real
+ * ones).
+ */
+export function steerFor(yawRate: number, speed: number, kind: VehicleKind): number {
+  return THREE.MathUtils.clamp(Math.atan((WHEELBASE[kind] * yawRate) / Math.max(speed, 0.6)), -0.55, 0.55);
+}
+
+/**
+ * Vehicle Round 1: cruise-speed factor on narrow data roads for large
+ * vehicles — a bus or truck on a 5 m lane cannot carry full cruise; it
+ * threads through slowly. Other kinds are unaffected (they fit).
+ */
+export function narrowFactor(kind: VehicleKind, roadWidth: number): number {
+  if (kind !== 'bus' && kind !== 'truck') return 1;
+  if (roadWidth < 5) return 0.55;
+  if (roadWidth < 6.5) return 0.75;
+  if (roadWidth < 8) return 0.9;
+  return 1;
+}
+
+/**
+ * Vehicle Round 1: turn slowdown — large vehicles take wider, slower
+ * turns (the curvature factor squared), everything else keeps the
+ * Animation Round 2 curve.
+ */
+export function turnSpeedFactor(kind: VehicleKind, ang: number): number {
+  const cf = curvatureFactor(ang);
+  return kind === 'bus' || kind === 'truck' ? cf * cf : cf;
+}
+
 /** Animation Round 2: suspension bounce (metres) as a deterministic function
  *  of distance along the path — every vehicle feels the same bumps at the
  *  same spots; `seed` (slot hash) keeps neighbouring vehicles out of sync.
@@ -463,6 +545,9 @@ export interface LimbMotionConfig {
   head?: boolean;
   /** Tags 4/5 wheel spin from the per-instance `aWheel` angle. */
   wheels?: boolean;
+  /** Vehicle Round 1: tag 4 (front wheels) additionally yaws around its
+   *  own vertical axis by aAnim.y — real steering, tied to the turn rate. */
+  steer?: boolean;
 }
 
 /**
@@ -483,7 +568,7 @@ export interface LimbMotionConfig {
 export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
   const prev = mat.onBeforeCompile.bind(mat);
   const prevKey = mat.customProgramCacheKey();
-  const useAnim = cfg.gait12 !== undefined || cfg.gait3 === true || cfg.head === true;
+  const useAnim = cfg.gait12 !== undefined || cfg.gait3 === true || cfg.head === true || cfg.steer === true;
   const gait12 = cfg.gait12 === 'x' ? 'aAnim.x' : cfg.gait12 === 'y' ? 'aAnim.y' : '1.0';
   const gait3 = cfg.gait3 ? 'aAnim.x' : '1.0';
   const kneeY = (cfg.kneeY ?? 0.45).toFixed(3);
@@ -496,6 +581,7 @@ export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
         attribute float limb;
         attribute vec2 pivot;
         attribute float aPhase;
+        ${cfg.steer ? 'attribute float pivotX;' : ''}
         ${useAnim ? 'attribute vec3 aAnim;' : ''}
         ${cfg.wheels ? 'attribute float aWheel;' : ''}`,
       )
@@ -532,6 +618,18 @@ export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
           transformed.y = pivot.x + wv.x * wc - wv.y * ws;
           transformed.z = pivot.y + wv.x * ws + wv.y * wc;
         }` : ''}
+        ${cfg.steer ? `
+        if (limb > 3.5 && limb < 4.5) {
+          // Vehicle Round 1: front wheels steer — yaw around the wheel's
+          // own vertical axis (pivotX, pivot.y) by aAnim.y, applied after
+          // the spin so the tyre rolls in the steered direction. Positive
+          // aAnim.y turns the wheel toward +X (a left turn, matching a
+          // positive yaw rate in this codebase).
+          float sc = cos(aAnim.y), ss = sin(aAnim.y);
+          vec2 sv = vec2(transformed.x, transformed.z) - vec2(pivotX, pivot.y);
+          transformed.x = pivotX + sv.x * sc + sv.y * ss;
+          transformed.z = pivot.y - sv.x * ss + sv.y * sc;
+        }` : ''}
         ${cfg.head ? `
         if (limb > 5.5) {
           float hyc = cos(aAnim.z), hys = sin(aAnim.z);
@@ -541,7 +639,7 @@ export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
         }` : ''}`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|limb2/${cfg.amp12}/${cfg.amp3}/${cfg.kneeAmp ?? 0}/${cfg.kneeY ?? 0}/${cfg.gait12 ?? '-'}/${cfg.gait3 ? 1 : 0}/${cfg.head ? 1 : 0}/${cfg.wheels ? 1 : 0}`;
+  mat.customProgramCacheKey = () => `${prevKey}|limb2/${cfg.amp12}/${cfg.amp3}/${cfg.kneeAmp ?? 0}/${cfg.kneeY ?? 0}/${cfg.gait12 ?? '-'}/${cfg.gait3 ? 1 : 0}/${cfg.head ? 1 : 0}/${cfg.wheels ? 1 : 0}/${cfg.steer ? 1 : 0}`;
   return mat;
 }
 
@@ -555,10 +653,272 @@ export const WALKER_LIMBS: LimbMotionConfig = { amp12: 0.45, amp3: 0.38, kneeAmp
 /** Bicycle limb config: legs pedal ±0.55 rad around the hip (y 0.88, z −0.05,
  *  pivot in geometry), gait-scaled; wheels spin (tags 4/5). In real mode
  *  this config is applied to every vehicle mesh — non-bicycle kinds simply
- *  have no tags 1–3, and their wheels still spin. */
-export const BICYCLE_LIMBS: LimbMotionConfig = { amp12: 0.55, amp3: 0, gait12: 'x', wheels: true };
+ *  have no tags 1–3, and their wheels still spin. Vehicle Round 1 adds
+ *  front-wheel steering (aAnim.y) to both vehicle configs. */
+export const BICYCLE_LIMBS: LimbMotionConfig = { amp12: 0.55, amp3: 0, gait12: 'x', wheels: true, steer: true };
 /** Non-bicycle vehicles (Animation Round 2): no limb swing, wheels spin. */
-export const VEHICLE_LIMBS: LimbMotionConfig = { amp12: 0, amp3: 0, wheels: true };
+export const VEHICLE_LIMBS: LimbMotionConfig = { amp12: 0, amp3: 0, wheels: true, steer: true };
+
+// ---------- Vehicle Round 1: fragment-level vehicle detail ----------
+
+/** Per-kind shader constants for applyVehicleDetail, measured from the
+ *  vehicleGeometry models (glass box, body faces, wheel size). Door seam
+ *  and headrest z positions follow each kind's real layout (car doors
+ *  between the wheel arches, bus front door ahead of the front wheel,
+ *  truck cab door + cargo panel joints). */
+interface VehicleDetailParams {
+  glassY0: number; glassY1: number; glassZ0: number; glassZ1: number;
+  frontZ: number; rearZ: number;
+  lampY0: number; lampY1: number; lampX0: number; lampX1: number;
+  grilleHalf: number; grilleY0: number; grilleY1: number;
+  tailY0: number; tailY1: number; tailX0: number; tailX1: number;
+  seams: number[]; sillY: number; handleZ: number[]; handleY: number;
+  seatZ: number[]; headrestY0: number; headrestY1: number;
+  busWindows: boolean; cargoSeams: boolean;
+  wheelR: number; wheelW: number;
+}
+const VEHICLE_DETAIL: Record<VehicleKind, VehicleDetailParams> = {
+  car: {
+    glassY0: 0.94, glassY1: 1.49, glassZ0: -1.325, glassZ1: 0.925,
+    frontZ: 2.15, rearZ: -2.15,
+    lampY0: 0.58, lampY1: 0.8, lampX0: 0.52, lampX1: 0.86,
+    grilleHalf: 0.48, grilleY0: 0.52, grilleY1: 0.78,
+    tailY0: 0.62, tailY1: 0.8, tailX0: 0.55, tailX1: 0.87,
+    seams: [0.88, 0.02, -0.98], sillY: 0.94, handleZ: [0.16, -0.84], handleY: 0.8,
+    seatZ: [0.35, -0.75], headrestY0: 1.12, headrestY1: 1.36,
+    busWindows: false, cargoSeams: false, wheelR: WHEEL_R.car, wheelW: 0.2,
+  },
+  bus: {
+    glassY0: 1.65, glassY1: 2.65, glassZ0: -5.1, glassZ1: 5.3,
+    frontZ: 5.5, rearZ: -5.5,
+    lampY0: 0.72, lampY1: 1.0, lampX0: 0.8, lampX1: 1.18,
+    grilleHalf: 0.7, grilleY0: 0.65, grilleY1: 1.15,
+    tailY0: 0.8, tailY1: 1.1, tailX0: 0.85, tailX1: 1.2,
+    seams: [4.7, 3.9], sillY: 1.65, handleZ: [], handleY: 0,
+    seatZ: [], headrestY0: 2.05, headrestY1: 2.35,
+    busWindows: true, cargoSeams: false, wheelR: WHEEL_R.bus, wheelW: 0.28,
+  },
+  truck: {
+    glassY0: 1.7, glassY1: 2.4, glassZ0: 1.75, glassZ1: 3.65,
+    frontZ: 3.7, rearZ: -3.8,
+    lampY0: 0.78, lampY1: 1.05, lampX0: 0.68, lampX1: 1.08,
+    grilleHalf: 0.62, grilleY0: 0.7, grilleY1: 1.1,
+    tailY0: 0.6, tailY1: 0.85, tailX0: 0.8, tailX1: 1.15,
+    seams: [3.55, 1.85], sillY: 1.7, handleZ: [2.0], handleY: 1.55,
+    seatZ: [2.6], headrestY0: 1.98, headrestY1: 2.22,
+    busWindows: false, cargoSeams: true, wheelR: WHEEL_R.truck, wheelW: 0.28,
+  },
+  moto: {
+    glassY0: 0, glassY1: 0, glassZ0: 0, glassZ1: 0,
+    frontZ: 0.75, rearZ: -0.75,
+    lampY0: 0, lampY1: 0, lampX0: 0, lampX1: 0,
+    grilleHalf: 0, grilleY0: 0, grilleY1: 0,
+    tailY0: 0, tailY1: 0, tailX0: 0, tailX1: 0,
+    seams: [], sillY: 0, handleZ: [], handleY: 0,
+    seatZ: [], headrestY0: 0, headrestY1: 0,
+    busWindows: false, cargoSeams: false, wheelR: WHEEL_R.moto, wheelW: 0.09,
+  },
+  bicycle: {
+    glassY0: 0, glassY1: 0, glassZ0: 0, glassZ1: 0,
+    frontZ: 0.7, rearZ: -0.7,
+    lampY0: 0, lampY1: 0, lampX0: 0, lampX1: 0,
+    grilleHalf: 0, grilleY0: 0, grilleY1: 0,
+    tailY0: 0, tailY1: 0, tailX0: 0, tailX1: 0,
+    seams: [], sillY: 0, handleZ: [], handleY: 0,
+    seatZ: [], headrestY0: 0, headrestY1: 0,
+    busWindows: false, cargoSeams: false, wheelR: WHEEL_R.bicycle, wheelW: 0.045,
+  },
+  tempu: {
+    glassY0: 1.05, glassY1: 1.55, glassZ0: 0.89, glassZ1: 0.95,
+    frontZ: 1.32, rearZ: -1.15,
+    lampY0: 0.55, lampY1: 0.78, lampX0: 0.32, lampX1: 0.58,
+    grilleHalf: 0, grilleY0: 0, grilleY1: 0,
+    tailY0: 0.55, tailY1: 0.75, tailX0: 0.35, tailX1: 0.6,
+    seams: [], sillY: 0, handleZ: [], handleY: 0,
+    seatZ: [], headrestY0: 0, headrestY1: 0,
+    busWindows: false, cargoSeams: false, wheelR: WHEEL_R.tempu, wheelW: 0.1,
+  },
+};
+
+/**
+ * Vehicle Round 1: fragment-shader vehicle detail at zero triangle cost —
+ * glass with sky gradient, frames and interior silhouettes (seat backs,
+ * headrests, dashboard band; bus window pillars + seat rows); painted
+ * bodies with door seams, handles, sill lines, cargo panel joints, lower
+ * dust and scratch wear; headlight/grille/taillight lenses drawn on the
+ * body faces; wheels with 5-spoke rims, hubs, sidewall rings and tread
+ * grooves (the pattern rides the post-spin position, so spokes rotate
+ * with the wheel). Per-kind constants are baked into the shader string.
+ *
+ * Must be applied AFTER applyTint (uses its `tint` attribute declaration
+ * and the vertex `color` gate). `limbs` says whether applyLimbMotion is
+ * also on the material (moving traffic) — when false (parked vehicles)
+ * this patch declares the limb/pivot/pivotX attributes itself; the
+ * geometry always carries them.
+ */
+export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs: boolean) {
+  const prev = mat.onBeforeCompile.bind(mat);
+  const prevKey = mat.customProgramCacheKey();
+  const P = VEHICLE_DETAIL[kind];
+  const f = (n: number) => n.toFixed(3);
+  const hasGlass = P.glassY1 > P.glassY0;
+  const hasLamps = P.lampX1 > P.lampX0;
+  const seamGLSL = P.seams.map((s) => `seam = max(seam, 1.0 - smoothstep(0.0, 0.014, abs(vp.z - ${f(s)})));`).join('\n      ');
+  const handleGLSL = P.handleZ.map((hz) => `hnd = max(hnd, (1.0 - smoothstep(0.05, 0.075, abs(vp.z - ${f(hz)}))) * (1.0 - smoothstep(0.012, 0.022, abs(vp.y - ${f(P.handleY)}))));`).join('\n      ');
+  const seatGLSL = P.seatZ.map((sz) => `hr = max(hr, (1.0 - smoothstep(0.10, 0.17, abs(vp.z - ${f(sz)}))) * smoothstep(${f(P.headrestY0 - 0.04)}, ${f(P.headrestY0 + 0.04)}, vp.y) * (1.0 - smoothstep(${f(P.headrestY1 - 0.05)}, ${f(P.headrestY1 + 0.05)}, vp.y)));`).join('\n      ');
+  mat.onBeforeCompile = (shader, r) => {
+    prev(shader, r);
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        ${limbs ? '' : 'attribute float limb;\n        attribute vec2 pivot;\n        attribute float pivotX;'}
+        varying vec3 vVehPos;
+        varying vec3 vVehNor;
+        varying vec3 vVehPivot;
+        varying float vVehGlass;
+        varying float vVehPaint;
+        varying float vVehLimb;
+        varying float vVehVar;`,
+      )
+      .replace(
+        '#include <beginnormal_vertex>',
+        `#include <beginnormal_vertex>
+        vVehNor = objectNormal;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vVehLimb = limb;
+        vVehPivot = vec3(pivotX, pivot.x, pivot.y);
+        vVehPaint = (tint > 0.5 && tint < 1.5) ? 1.0 : 0.0;
+        #ifdef USE_COLOR
+          vVehGlass = (tint < 0.5 && color.b > color.r * 1.6 && color.r < 0.03) ? 1.0 : 0.0;
+        #else
+          vVehGlass = 0.0;
+        #endif
+        #ifdef USE_INSTANCING
+          vVehVar = fract(sin(float(gl_InstanceID) * 78.233) * 12543.21);
+        #else
+          vVehVar = 0.5;
+        #endif`,
+      )
+      .replace(
+        '#include <project_vertex>',
+        `vVehPos = transformed;
+        #include <project_vertex>`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vVehPos;
+        varying vec3 vVehNor;
+        varying vec3 vVehPivot;
+        varying float vVehGlass;
+        varying float vVehPaint;
+        varying float vVehLimb;
+        varying float vVehVar;
+        float vehHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float vehNoise(vec2 p) {
+          vec2 i = floor(p), q = fract(p);
+          q = q * q * (3.0 - 2.0 * q);
+          return mix(mix(vehHash(i), vehHash(i + vec2(1.0, 0.0)), q.x), mix(vehHash(i + vec2(0.0, 1.0)), vehHash(i + vec2(1.0, 1.0)), q.x), q.y);
+        }`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        {
+          vec3 vp = vVehPos;
+          vec3 vn = normalize(vVehNor);
+          float micro = 1.0 - smoothstep(25.0, 60.0, length(vViewPosition));
+          ${hasGlass ? `
+          if (vVehGlass > 0.5) {
+            // Glass: sky reflection at the top, interior shadow at the
+            // bottom, dark frame at the box edges, per-instance tint
+            // variety (smoky <-> green-blue, continuing Detail Round 6).
+            float gy = clamp((vp.y - ${f(P.glassY0)}) / ${f(P.glassY1 - P.glassY0)}, 0.0, 1.0);
+            vec3 gcol = mix(vec3(0.010, 0.014, 0.022), vec3(0.085, 0.11, 0.15), gy);
+            gcol *= mix(vec3(0.92, 1.0, 1.08), vec3(1.06, 1.0, 0.88), vVehVar);
+            float edgeD = min(min(vp.y - ${f(P.glassY0)}, ${f(P.glassY1)} - vp.y), min(vp.z - ${f(P.glassZ0)}, ${f(P.glassZ1)} - vp.z));
+            gcol *= 0.5 + 0.5 * smoothstep(0.0, 0.07, edgeD);
+            // Interior silhouettes: dashboard band on the windshield,
+            // seat backs + headrests behind the side glass.
+            if (vn.z > 0.5) gcol *= 1.0 - 0.45 * (1.0 - smoothstep(0.0, 0.22, vp.y - ${f(P.glassY0)}));
+            if (abs(vn.x) > 0.5) {
+              gcol *= 1.0 - 0.30 * (1.0 - smoothstep(0.0, 0.35, vp.y - ${f(P.glassY0)}));
+              ${P.seatZ.length ? `float hr = 0.0;\n              ${seatGLSL}\n              gcol *= 1.0 - 0.5 * hr;` : ''}
+              ${P.busWindows ? `
+              float pd = abs(fract((vp.z - ${f(P.glassZ0)}) / 1.15 + 0.5) - 0.5) * 1.15;
+              gcol *= 1.0 - 0.55 * (1.0 - smoothstep(0.0, 0.035, pd));
+              float hb = smoothstep(${f(P.headrestY0 - 0.03)}, ${f(P.headrestY0 + 0.07)}, vp.y) * (1.0 - smoothstep(${f(P.headrestY1 - 0.05)}, ${f(P.headrestY1 + 0.07)}, vp.y)) * (0.5 + 0.5 * sin((vp.z - ${f(P.glassZ0)}) * 5.464));
+              gcol *= 1.0 - 0.35 * hb;` : ''}
+            }
+            diffuseColor.rgb = mix(diffuseColor.rgb, gcol, 0.94);
+          }` : ''}
+          if (vVehPaint > 0.5) {
+            // Road dust low on the body + faint scratch/wear noise.
+            float dust = (1.0 - smoothstep(0.02, 0.55, vp.y)) * (0.7 + 0.3 * vehNoise(vp.xz * 2.5 + vp.yy * 1.7));
+            diffuseColor.rgb *= 1.0 - 0.20 * dust;
+            diffuseColor.rgb *= 1.0 - 0.045 * micro * vehNoise(vp.xy * 34.0 + vp.zz * 21.0);
+            if (abs(vn.x) > 0.5) {
+              ${P.seams.length ? `
+              float seam = 0.0;
+              ${seamGLSL}
+              float sill = (1.0 - smoothstep(0.0, 0.012, abs(vp.y - ${f(P.sillY)}))) * step(${f(Math.min(...P.seams))}, vp.z) * step(vp.z, ${f(Math.max(...P.seams))});
+              diffuseColor.rgb *= 1.0 - 0.38 * max(seam, sill);` : ''}
+              ${P.handleZ.length ? `
+              float hnd = 0.0;
+              ${handleGLSL}
+              diffuseColor.rgb *= 1.0 - 0.5 * hnd;` : ''}
+              ${P.cargoSeams ? `
+              float cd = abs(fract((vp.z + 3.8) / 1.3 + 0.5) - 0.5) * 1.3;
+              float cs = (1.0 - smoothstep(0.0, 0.02, cd)) * step(vp.z, 1.4) * step(0.55, vp.y);
+              diffuseColor.rgb *= 1.0 - 0.3 * cs;` : ''}
+            }
+            ${hasLamps ? `
+            if (vn.z > 0.5 && vp.z > ${f(P.frontZ - 0.06)}) {
+              float lamp = step(${f(P.lampX0)}, abs(vp.x)) * step(abs(vp.x), ${f(P.lampX1)}) * step(${f(P.lampY0)}, vp.y) * step(vp.y, ${f(P.lampY1)});
+              float refl = lamp * (1.0 - smoothstep(0.0, 0.09, length(vec2(abs(vp.x) - ${f((P.lampX0 + P.lampX1) / 2)}, vp.y - ${f((P.lampY0 + P.lampY1) / 2)}))));
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.55, 0.58, 0.6), lamp * 0.9);
+              diffuseColor.rgb += refl * vec3(0.25);
+              float ind = step(${f(P.lampX1)}, abs(vp.x)) * step(abs(vp.x), ${f(P.lampX1 + 0.07)}) * step(${f(P.lampY0)}, vp.y) * step(vp.y, ${f(P.lampY1)});
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.45, 0.22, 0.04), ind * 0.9);
+              ${P.grilleHalf > 0 ? `
+              float grille = step(abs(vp.x), ${f(P.grilleHalf)}) * step(${f(P.grilleY0)}, vp.y) * step(vp.y, ${f(P.grilleY1)});
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03) * (0.75 + 0.25 * sin(vp.x * 90.0)), grille * 0.92);` : ''}
+            }
+            if (vn.z < -0.5 && vp.z < ${f(P.rearZ + 0.06)}) {
+              float tail = step(${f(P.tailX0)}, abs(vp.x)) * step(abs(vp.x), ${f(P.tailX1)}) * step(${f(P.tailY0)}, vp.y) * step(vp.y, ${f(P.tailY1)});
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.35, 0.03, 0.03), tail * 0.92);
+            }` : ''}
+          }
+          if (vVehLimb > 3.5 && vVehLimb < 5.5) {
+            // Wheels: 5-spoke rim + hub on the caps, sidewall ring,
+            // tread grooves on the band. vVehPos is post-spin, so the
+            // pattern rotates with the tyre.
+            vec2 wc = vec2(vp.y - vVehPivot.y, vp.z - vVehPivot.z);
+            float rad = length(wc);
+            float ang = atan(wc.y, wc.x);
+            float onCap = step(${f(P.wheelW * 0.3)}, abs(vp.x - vVehPivot.x));
+            float spoke = 1.0 - smoothstep(0.16, 0.28, abs(fract(ang * 0.795775) - 0.5));
+            float rimZone = smoothstep(${f(P.wheelR * 0.18)}, ${f(P.wheelR * 0.24)}, rad) * (1.0 - smoothstep(${f(P.wheelR * 0.58)}, ${f(P.wheelR * 0.64)}, rad));
+            float rimRing = 1.0 - smoothstep(0.0, 0.035, abs(rad - ${f(P.wheelR * 0.62)}));
+            float hub = 1.0 - smoothstep(${f(P.wheelR * 0.14)}, ${f(P.wheelR * 0.2)}, rad);
+            float rimMask = onCap * max(max(rimZone * spoke, rimRing), hub);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.31, 0.33), rimMask * 0.92);
+            float ring = (1.0 - smoothstep(0.0, 0.018, abs(rad - ${f(P.wheelR * 0.8)}))) * onCap;
+            diffuseColor.rgb *= 1.0 + 0.22 * ring;
+            float tread = (1.0 - onCap) * smoothstep(0.38, 0.5, abs(fract(ang * 3.8197) - 0.5));
+            diffuseColor.rgb *= 1.0 - 0.30 * tread * micro;
+          }
+        }`,
+      );
+  };
+  mat.customProgramCacheKey = () => `${prevKey}|vehdetail/${kind}/${limbs ? 1 : 0}`;
+  return mat;
+}
 
 const GLASS = '#10141c', TYRE = '#131315', SKIN = '#c99a7a', HELMET = '#e6e6e6';
 
@@ -566,7 +926,13 @@ const GLASS = '#10141c', TYRE = '#131315', SKIN = '#c99a7a', HELMET = '#e6e6e6';
  *  Detail Round 4 additions (same meshes, no new draw calls): rider legs on
  *  moto/bicycle, blank red plates on cars (no readable text invented), bus
  *  underbody + blank destination box, truck cargo takes the cab colour
- *  (shade 0.82) instead of one fixed pale, tempu rear passengers. */
+ *  (shade 0.82) instead of one fixed pale, tempu rear passengers.
+ *  Vehicle Round 1 additions (same meshes, funded by the wheel-cap trim
+ *  and plate quads): bumpers and side mirrors on car/bus/truck, a front
+ *  bumper on the tempu, a headlight lens on the moto; plates and the bus
+ *  destination board are 2-tri quads. Door seams, handles, grilles, lamp
+ *  lenses, glass gradients/interiors and rim detail are drawn by the
+ *  applyVehicleDetail fragment shader (0 tris). */
 export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.BufferGeometry {
   switch (kind) {
     case 'moto':
@@ -574,6 +940,7 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
       // to the handlebar, light helmet, legs angled down to the pegs either side.
       // Animation Round 2: real spinning wheels (tags 4/5) under a raised
       // engine block instead of the ground-touching slab.
+      // Vehicle Round 1: pale headlight lens on the front of the body slab.
       return mergeGeometries([
         fixed(0.4, 0.55, 1.5, 0.35, 0, '#2f3238'),
         box(0.46, 0.62, 0.36, 0.85, -0.12),
@@ -581,6 +948,7 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
         fixed(0.3, 0.3, 0.32, 1.47, -0.08, HELMET),
         fixed(0.1, 0.55, 0.12, 0, 0, '#2d3138').rotateX(0.7).translate(-0.24, 0.45, 0.1),
         fixed(0.1, 0.55, 0.12, 0, 0, '#2d3138').rotateX(0.7).translate(0.24, 0.45, 0.1),
+        plate(0.16, 0.14, 0.78, 0.76, '#d8d4c0'),
         wheel(WHEEL_R.moto, 0.09, 0, WHEEL_R.moto, 0.62, 4),
         wheel(WHEEL_R.moto, 0.09, 0, WHEEL_R.moto, -0.62, 5),
       ])!;
@@ -602,29 +970,45 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
       // Painted body and roof, dark glass cabin, a narrowed dark underbody
       // between four real spinning wheels (Animation Round 2, tags 4/5),
       // blank red plates front/rear (Nepal plates are red; no text invented).
+      // Vehicle Round 1: dark bumpers front/rear, side mirrors at the
+      // A-pillars; plates are quads mounted on the bumpers.
       return mergeGeometries([
         box(1.8, 0.62, 4.3, 0.32),
         fixed(1.62, 0.55, 2.25, 0.94, -0.2, GLASS),
         box(1.56, 0.08, 1.9, 1.49, -0.25),
         fixed(1.5, 0.45, 3.0, 0.12, 0, TYRE),
-        fixed(0.52, 0.13, 0.03, 0.42, 2.16, '#a52a2a'),
-        fixed(0.52, 0.13, 0.03, 0.42, -2.16, '#a52a2a'),
-        wheel(WHEEL_R.car, 0.2, -0.8, WHEEL_R.car, 1.35, 4),
-        wheel(WHEEL_R.car, 0.2, 0.8, WHEEL_R.car, 1.35, 4),
-        wheel(WHEEL_R.car, 0.2, -0.8, WHEEL_R.car, -1.35, 5),
-        wheel(WHEEL_R.car, 0.2, 0.8, WHEEL_R.car, -1.35, 5),
+        fixed(1.84, 0.22, 0.18, 0.28, 2.1, '#26282c'),
+        fixed(1.84, 0.22, 0.18, 0.28, -2.1, '#26282c'),
+        fixed(0.06, 0.12, 0.16, 1.02, 0.82, '#26282c').translate(-0.96, 0, 0),
+        fixed(0.06, 0.12, 0.16, 1.02, 0.82, '#26282c').translate(0.96, 0, 0),
+        plate(0.52, 0.13, 0.33, 2.2, '#a52a2a'),
+        plate(0.52, 0.13, 0.33, -2.2, '#a52a2a', true),
+        // Wheels at ±0.78: the outer cap (x ±0.88) sits 2 cm inside the
+        // body face (±0.9) like a real arch inset — at ±0.8 the cap was
+        // coplanar with the body side and z-fought (Vehicle Round 1 QC).
+        wheel(WHEEL_R.car, 0.2, -0.78, WHEEL_R.car, 1.35, 4),
+        wheel(WHEEL_R.car, 0.2, 0.78, WHEEL_R.car, 1.35, 4),
+        wheel(WHEEL_R.car, 0.2, -0.78, WHEEL_R.car, -1.35, 5),
+        wheel(WHEEL_R.car, 0.2, 0.78, WHEEL_R.car, -1.35, 5),
       ])!;
     case 'bus':
       // Two-tone like Nepal's local buses: painted lower body, dark window band,
       // pale roof that stays pale whatever the livery colour is, dark underbody
       // between four spinning wheels (Animation Round 2), blank pale
-      // destination box on the front (no text invented).
+      // destination board on the front (no text invented).
+      // Vehicle Round 1: bumpers, tall side mirrors at the front corners;
+      // the destination board is a quad seated on the glass (it previously
+      // floated ~0.2 m ahead of the front face).
       return mergeGeometries([
         box(2.5, 1.3, 11, 0.35),
         fixed(2.52, 1.0, 10.4, 1.65, 0.1, GLASS),
         fixed(2.5, 0.4, 11, 2.65, 0, '#e9e7e0'),
         fixed(2.0, 0.3, 9.6, 0.25, 0, TYRE),
-        fixed(1.1, 0.35, 0.06, 2.05, 5.52, '#e9e7e0'),
+        fixed(2.54, 0.3, 0.2, 0.3, 5.45, '#26282c'),
+        fixed(2.54, 0.3, 0.2, 0.3, -5.45, '#26282c'),
+        fixed(0.08, 0.32, 0.12, 2.15, 5.35, '#26282c').translate(-1.32, 0, 0),
+        fixed(0.08, 0.32, 0.12, 2.15, 5.35, '#26282c').translate(1.32, 0, 0),
+        plate(1.1, 0.35, 2.05, 5.32, '#e9e7e0'),
         wheel(WHEEL_R.bus, 0.28, -1.05, WHEEL_R.bus, 3.4, 4),
         wheel(WHEEL_R.bus, 0.28, 1.05, WHEEL_R.bus, 3.4, 4),
         wheel(WHEEL_R.bus, 0.28, -1.05, WHEEL_R.bus, -3.4, 5),
@@ -634,11 +1018,16 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
       // Cab + glass, cargo box in the cab colour at shade 0.82 (painted cargo
       // bodies are the local norm; the old fixed pale read as one fleet).
       // Animation Round 2: four spinning wheels under a raised chassis slab.
+      // Vehicle Round 1: front bumper, rear underrun bar, cab mirrors.
       return mergeGeometries([
         box(2.3, 1.2, 2.1, 0.5, 2.65),
         fixed(2.32, 0.7, 1.9, 1.7, 2.7, GLASS),
         box(2.4, 2.6, 5.2, 0.55, -1.2, 0.82),
         fixed(2.0, 0.5, 6.6, 0.3, 0.4, TYRE),
+        fixed(2.34, 0.28, 0.18, 0.35, 3.68, '#26282c'),
+        fixed(2.44, 0.24, 0.16, 0.4, -3.78, '#26282c'),
+        fixed(0.07, 0.3, 0.12, 1.85, 3.5, '#26282c').translate(-1.24, 0, 0),
+        fixed(0.07, 0.3, 0.12, 1.85, 3.5, '#26282c').translate(1.24, 0, 0),
         wheel(WHEEL_R.truck, 0.28, -1.05, WHEEL_R.truck, 2.7, 4),
         wheel(WHEEL_R.truck, 0.28, 1.05, WHEEL_R.truck, 2.7, 4),
         wheel(WHEEL_R.truck, 0.28, -1.05, WHEEL_R.truck, -1.9, 5),
@@ -652,6 +1041,8 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
       return mergeGeometries([
         box(1.3, 0.5, 2.2, 0.35, -0.05),
         box(0.78, 0.38, 0.4, 0.5, 1.12),
+        // Vehicle Round 1: small front bumper under the nose box.
+        fixed(1.34, 0.18, 0.12, 0.28, 1.28, '#26282c'),
         fixed(1.1, 0.5, 0.06, 1.05, 0.92, GLASS),
         box(1.42, 0.09, 1.95, 1.86, -0.12, 0.8),
         fixed(0.05, 0.85, 0.05, 0.85, 0.8, '#2f3238').translate(-0.62, 0, 0),
@@ -797,7 +1188,7 @@ export class Traffic {
   /** Animation Round 3: additive debug views for behaviour tests
    *  (precedent: PeopleManager.debugPositions). Read-only snapshots. */
   debugVehicles() {
-    return this.vehicles.map((v) => ({ path: v.path, d: v.d, dir: v.dir, speed: v.speed, lateral: v.latCur, kind: v.kind, fade: v.fade }));
+    return this.vehicles.map((v) => ({ path: v.path, d: v.d, dir: v.dir, speed: v.speed, lateral: v.latCur, kind: v.kind, fade: v.fade, steer: v.steer }));
   }
   debugWalkers() {
     return this.people.map((w) => ({ path: w.path, d: w.d, dir: w.dir, lateral: w.lateral + w.latOff, cross: w.cross, speed: w.curSpeed, mate: w.mate }));
@@ -893,7 +1284,7 @@ export class Traffic {
         const bodyKey = bodyKeyOf(kind, skin);
         const slot = perKey.get(bodyKey) ?? 0;
         perKey.set(bodyKey, slot + 1);
-        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100, wheel: (((this.vehicles.length + 1) * 2246822519) >>> 10) % 628 / 100, bounceY: 0, latCur: 0, filterOff: 0 });
+        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100, wheel: (((this.vehicles.length + 1) * 2246822519) >>> 10) % 628 / 100, bounceY: 0, latCur: 0, filterOff: 0, steer: 0 });
         this.placeInLane(this.vehicles[this.vehicles.length - 1]);
         this.vehicles[this.vehicles.length - 1].latCur = this.vehicles[this.vehicles.length - 1].lateral;
       }
@@ -957,6 +1348,8 @@ export class Traffic {
         // are present on all kinds (zeros where unused) so the real-mode
         // material (BICYCLE_LIMBS on every vehicle mesh) always finds them.
         applyLimbMotion(mat, kind === 'bicycle' ? BICYCLE_LIMBS : VEHICLE_LIMBS);
+        // Vehicle Round 1: fragment-level body/glass/wheel detail.
+        applyVehicleDetail(mat, kind, true);
         const phase = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, cap)), 1);
         phase.setUsage(THREE.DynamicDrawUsage);
         geo.setAttribute('aPhase', phase);
@@ -974,6 +1367,9 @@ export class Traffic {
         // Shadow maps are rendered on demand, so moving vehicles must not cast shadows.
         m.castShadow = false;
         m.name = 'vehicles';
+        // Vehicle Round 1: real mode rebuilds materials by mesh name; the
+        // kind rides here so its detail shader uses the right constants.
+        m.userData.vehicleKind = kind;
         m.frustumCulled = false;
         this.bodies.set(key, m);
         this.writtenCount[key] = 0;
@@ -1532,7 +1928,9 @@ export class Traffic {
         } else {
           // Animation Round 2: ease off for sharp corners and junctions
           // ahead instead of carrying full cruise into the turn.
-          let target = cruise * curvatureFactor(this.upcomingTurn(v, p));
+          // Vehicle Round 1: buses/trucks slow harder for turns (wider
+          // arcs) and thread narrow data roads at reduced speed.
+          let target = cruise * turnSpeedFactor(v.kind, this.upcomingTurn(v, p)) * narrowFactor(v.kind, p.road.width);
           // Animation Round 3: follow the leader with a safe gap, and
           // yield at real junctions — to closer traffic, and to a
           // pedestrian on the crossing ahead.
@@ -1620,13 +2018,20 @@ export class Traffic {
         const yawRate = effDt > 0 ? angleDelta(prevYaw, v.yaw) / effDt : 0;
         v.roll = THREE.MathUtils.damp(v.roll, bankFor(yawRate, v.speed, v.kind), 5, effDt);
         v.pitch = THREE.MathUtils.damp(v.pitch, pitchFor(v.accel), 5, effDt);
+        // Vehicle Round 1: front wheels steer with the turn (bicycle-model
+        // angle, damped). Held while stopped — parked/stopped wheels keep
+        // their angle instead of snapping straight.
+        if (v.speed > 0.5) v.steer = THREE.MathUtils.damp(v.steer, steerFor(yawRate, v.speed, v.kind), 8, effDt);
       }
       // Animation Round 2: suspension bounce over road unevenness — a
       // deterministic function of path distance, so the same bumps recur
       // at the same spots for every vehicle. Frozen while stopped so the
       // instant player-yield stop never snaps the body vertically.
       if (v.speed > 0) v.bounceY = bounceFor(v.d, v.speed, v.kind, v.slot * 1.37);
-      t.position.copy(this.pos).setY(this.pos.y + 0.05 + (v.kind === 'bicycle' ? Math.abs(Math.sin(v.pedal)) * 0.015 : 0) + v.bounceY);
+      // Vehicle Round 1: ride height 0.05 → 0.04 — tyres sit closer to the
+      // road surface (worst-case bounce still keeps the contact patch at
+      // or above the surface point: 0.04 − 1.6·0.018 ≈ 0.011 m).
+      t.position.copy(this.pos).setY(this.pos.y + 0.04 + (v.kind === 'bicycle' ? Math.abs(Math.sin(v.pedal)) * 0.015 : 0) + v.bounceY);
       t.rotation.set(v.pitch, v.yaw, v.roll);
       t.scale.setScalar(v.fade);
       t.updateMatrix();
@@ -1636,7 +2041,12 @@ export class Traffic {
       const wheelAttr = this.bodyWheel.get(v.bodyKey);
       if (wheelAttr) (wheelAttr.array as Float32Array)[k] = v.wheel;
       const animAttr = this.bodyAnim.get(v.bodyKey);
-      if (animAttr && v.kind === 'bicycle') (animAttr.array as Float32Array)[k * 3] = Math.min(1, v.speed / 4);
+      if (animAttr) {
+        const arr = animAttr.array as Float32Array;
+        if (v.kind === 'bicycle') arr[k * 3] = Math.min(1, v.speed / 4);
+        // Vehicle Round 1: steering angle for the front wheels (aAnim.y).
+        arr[k * 3 + 1] = v.steer;
+      }
       if (writeInstanceColor(mesh, k, v.color)) changed[v.bodyKey] = true;
       if(trafficVisible&&mesh.visible&&v.fade>.6&&(!player||Math.abs(this.obstaclePosition.y-(player.y??0))<3)){
         this.obstacleDirection.copy(this.dir).transformDirection(this.group.matrixWorld);
