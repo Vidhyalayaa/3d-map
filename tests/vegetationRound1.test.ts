@@ -84,12 +84,15 @@ describe('VEGETATION ROUND 1 — counts and geometry unchanged (look only)', () 
     // Animation Round 2 re-baseline (+8,704): parked/detail vehicles now
     // use the wheeled vehicleGeometry — buses 26×128 + cars 22×128 +
     // motorcycles 40×64. Vegetation counts themselves are unchanged.
-    expect(unculledTris(group)).toBe(423779);
+    // Animation Round 3 re-baseline (+368): waterway ribbons densified
+    // near data road crossings so the baked bridge-pier foam localises
+    // (demo river: +184 ribbon segments × 2 tris). Vegetation unchanged.
+    expect(unculledTris(group)).toBe(424147);
     const realism = new Realism({} as THREE.WebGLRenderer);
     realism.apply(group);
-    expect(unculledTris(group)).toBe(669443);
+    expect(unculledTris(group)).toBe(669811);
     realism.restore();
-    expect(unculledTris(group)).toBe(423779);
+    expect(unculledTris(group)).toBe(424147);
   });
 });
 

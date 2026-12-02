@@ -541,6 +541,12 @@ export class CityScene {
     this.traffic = new Traffic(built.paths, built.railPaths, attractors, MOBILE ? 1100 : 2400, MOBILE ? 300 : 700, ACTIVE_REGION.drivingSide, bzCentre, marketLanesZone(data, proj, bzCentre), busStationZone(data, proj, busParkCentre(data, proj)), municipalZone(data, proj, municipalAnchors(data, proj)), districtAdminZone(data, proj, districtAdminAnchors(data, proj)), mahendraParksZone(data, proj, mahendraParkAnchors(data, proj)), madannChowkZone(data, proj, madannChowkAnchors(data, proj)), eyeHospitalZone(data, proj, eyeHospitalAnchors(data, proj)), highwayZone(data, proj, highwayAnchors(data, proj)), airportRoadZone(data, proj, airportRoadAnchors(data, proj)), hospitalRoadZone(data, proj, hospitalRoadAnchors(data, proj)), universityRoadZone(data, proj, universityRoadAnchors(data, proj)), residentialBlockZone(data, proj, residentialBlockAnchors(data, proj)), westernFrontageZone(data, proj, westernFrontageAnchors(data, proj)));
     this.mainThreadSlices.traffic = performance.now() - tTraffic;
     this.scene.add(this.traffic.group);
+    // Animation Round 3: cast walkers wait instead of stepping into a
+    // moving vehicle's space (world coords via the traffic index).
+    if (this.people) {
+      const traffic = this.traffic;
+      this.people.trafficBlocks = (x, z, r) => traffic.blocksCircle(x, z, r);
+    }
 
     // Animation Round 1: one ambient helicopter on a wide circuit over the
     // town (centred on the bazaar when known), sized from the world bounds

@@ -105,6 +105,10 @@ interface Person {
   headYaw: number;
   blend: number;
   offset: number; // lateral offset from the route line, metres
+  /** Animation Round 3: eased sidestep added to `offset` while passing
+   *  another person, so cast members step around each other instead of
+   *  walking through. */
+  avoidOff: number;
   yaw: number;
   baseYaw: number;
   seed: number;
@@ -251,6 +255,14 @@ export class PeopleManager {
   /** Colliders binned by 40 m cell so blocked() tests a handful, not every building. */
   private colliderGrid = new Map<string, Collider[]>();
   private group = new THREE.Group();
+  private scratch = new THREE.Vector3();
+  /**
+   * Animation Round 3: optional traffic check (world coords) — a walker
+   * whose next step would enter a moving vehicle's space waits instead
+   * of stepping into it. Wired by CityScene to Traffic.blocksCircle;
+   * null (default) keeps the old behaviour exactly.
+   */
+  trafficBlocks: ((x: number, z: number, r: number) => boolean) | null = null;
 
   private addCollider(ring: XZ[], height: number): void {
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
@@ -586,7 +598,7 @@ export class PeopleManager {
       for (let i = 1; i < route.length; i++) cum.push(cum[i - 1] + Math.hypot(route[i][0] - route[i - 1][0], route[i][1] - route[i - 1][1]));
       const person: Person = {
         body, mode: 'walk', route, cum, total: cum[cum.length - 1], dist: 0, dir: rnd() > .5 ? 1 : -1,
-        speed, curSpeed: speed, headYaw: 0, blend: 0, offset: (rnd() - .5) * 1.1,
+        speed, curSpeed: speed, headYaw: 0, blend: 0, offset: (rnd() - .5) * 1.1, avoidOff: 0,
         yaw: 0, baseYaw: 0, seed: rnd() * 10, pos: new THREE.Vector3(),
       };
       person.dist = rnd() * person.total;
@@ -605,7 +617,7 @@ export class PeopleManager {
       body.root.position.set(at[0], 0, at[1]);
       body.root.rotation.y = yaw;
       const person: Person = {
-        body, mode: 'idle', route: [], cum: [0], total: 0, dist: 0, dir: 1, speed: 0, curSpeed: 0, headYaw: 0, blend: 0,
+        body, mode: 'idle', route: [], cum: [0], total: 0, dist: 0, dir: 1, speed: 0, curSpeed: 0, headYaw: 0, blend: 0, avoidOff: 0,
         offset: 0, yaw, baseYaw: yaw, seed: rnd() * 10, pos: new THREE.Vector3(at[0], 0, at[1]),
       };
       m.people.push(person);
@@ -907,9 +919,10 @@ export class PeopleManager {
     const f = THREE.MathUtils.clamp((dist - cum[i]) / segLen, 0, 1);
     const ux = (route[i + 1][0] - route[i][0]) / segLen;
     const uz = (route[i + 1][1] - route[i][1]) / segLen;
+    const off = person.offset + person.avoidOff;
     return {
-      x: route[i][0] + ux * segLen * f - uz * person.offset,
-      z: route[i][1] + uz * segLen * f + ux * person.offset,
+      x: route[i][0] + ux * segLen * f - uz * off,
+      z: route[i][1] + uz * segLen * f + ux * off,
       ux, uz,
     };
   }
@@ -927,17 +940,42 @@ export class PeopleManager {
     while (dy0 > Math.PI) dy0 -= Math.PI * 2;
     while (dy0 < -Math.PI) dy0 += Math.PI * 2;
     const turnFactor = Math.max(0.25, 1 - (Math.abs(dy0) / Math.PI) * 1.1);
-    const target = person.speed * turnFactor;
+    let target = person.speed * turnFactor;
+    // Animation Round 3: step around other people instead of through
+    // them — slow down behind someone close ahead and sidestep (to the
+    // right when head-on, so both parties pass cleanly).
+    const tx = probe.ux * person.dir, tz = probe.uz * person.dir;
+    let avoidTarget = 0;
+    for (const other of this.people) {
+      if (other === person) continue;
+      const rx = other.pos.x - person.pos.x, rz = other.pos.z - person.pos.z;
+      const ahead = rx * tx + rz * tz;
+      if (ahead <= 0.1 || ahead > 1.3) continue;
+      const latComp = rx * -probe.uz + rz * probe.ux;
+      if (Math.abs(latComp) >= 0.6) continue;
+      target *= Math.max(0.15, ahead / 1.3);
+      avoidTarget = Math.abs(latComp) > 0.1 ? -Math.sign(latComp) * 0.5 : -person.dir * 0.5;
+    }
+    const avoidStep = 1.2 * dt;
+    person.avoidOff += Math.max(-avoidStep, Math.min(avoidStep, avoidTarget - person.avoidOff));
     const limit = (target > person.curSpeed ? 1.1 : 1.8) * dt;
     person.curSpeed += Math.max(-limit, Math.min(limit, target - person.curSpeed));
     let next = person.dist + person.dir * person.curSpeed * dt;
     if (next >= person.total) { next = person.total; person.dir = -1; }
     else if (next <= 0) { next = 0; person.dir = 1; }
     const cand = this.sample(person, next);
+    // Animation Round 3: don't step into a moving vehicle's space — wait.
+    if (this.trafficBlocks) {
+      this.scratch.set(cand.x, 0, cand.z).applyMatrix4(this.group.matrixWorld);
+      if (this.trafficBlocks(this.scratch.x, this.scratch.z, 0.45)) {
+        person.curSpeed = Math.max(0, person.curSpeed - 1.8 * dt);
+        return;
+      }
+    }
     if (this.blocked(cand.x, cand.z)) {
       // Blocked: try the route line without the lateral
       // offset; if that is blocked too, turn around.
-      const noOffset = { ...person, offset: 0 };
+      const noOffset = { ...person, offset: 0, avoidOff: 0 };
       const line = this.sample(noOffset as Person, next);
       if (!this.blocked(line.x, line.z)) {
         person.pos.set(line.x, 0, line.z);

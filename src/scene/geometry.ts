@@ -14,10 +14,14 @@ export class MeshBuilder {
   /** Animation Round 2: per-vertex water flow (aFlow vec2: unit direction
    *  × speed factor; zero = still water). */
   flows: number[] = [];
+  /** Animation Round 3: per-vertex water foam factor (aFoam: 0 = calm,
+   *  1 = full foam at bridge piers/abutments, baked from data crossings). */
+  foams: number[] = [];
   private seed = 0;
   private bid = -1;
   private lat = 0;
   private flow: [number, number] = [0, 0];
+  private foam = 0;
   private color = new THREE.Color();
 
   setColor(c: THREE.ColorRepresentation) {
@@ -42,6 +46,12 @@ export class MeshBuilder {
     return this;
   }
 
+  /** Animation Round 3: foam factor (0..1) written to aFoam. */
+  setFoam(f: number) {
+    this.foam = f;
+    return this;
+  }
+
   tri(a: THREE.Vector3Like, b: THREE.Vector3Like, c: THREE.Vector3Like) {
     this.triS(a, b, c, this.seed, this.seed, this.seed);
   }
@@ -53,15 +63,23 @@ export class MeshBuilder {
 
   /** Triangle with per-vertex seeds and lateral offsets (aLat: -1..1 across a ribbon). */
   triFull(a: THREE.Vector3Like, b: THREE.Vector3Like, c: THREE.Vector3Like, sa: number, sb: number, sc: number, la: number, lb: number, lc: number) {
-    this.pushTri(a, b, c, sa, sb, sc, la, lb, lc, this.flow, this.flow, this.flow);
+    this.pushTri(a, b, c, sa, sb, sc, la, lb, lc, this.flow, this.flow, this.flow, this.foam, this.foam, this.foam);
   }
 
   /** Animation Round 2: triangle with per-vertex flow vectors (aFlow). */
   triFlow(a: THREE.Vector3Like, b: THREE.Vector3Like, c: THREE.Vector3Like, fa: [number, number], fb: [number, number], fc: [number, number]) {
-    this.pushTri(a, b, c, this.seed, this.seed, this.seed, this.lat, this.lat, this.lat, fa, fb, fc);
+    this.pushTri(a, b, c, this.seed, this.seed, this.seed, this.lat, this.lat, this.lat, fa, fb, fc, this.foam, this.foam, this.foam);
   }
 
-  private pushTri(a: THREE.Vector3Like, b: THREE.Vector3Like, c: THREE.Vector3Like, sa: number, sb: number, sc: number, la: number, lb: number, lc: number, fa: [number, number], fb: [number, number], fc: [number, number]) {
+  /** Animation Round 3: water triangle — per-vertex flow (aFlow), lateral
+   *  position across the channel (aLat: -1 bank … 0 centre … +1 bank) and
+   *  foam factor (aFoam) so the shader can vary speed across the channel,
+   *  foam the banks, and churn around bridge piers. */
+  triWater(a: THREE.Vector3Like, b: THREE.Vector3Like, c: THREE.Vector3Like, fa: [number, number], fb: [number, number], fc: [number, number], la: number, lb: number, lc: number, foa: number, fob: number, foc: number) {
+    this.pushTri(a, b, c, this.seed, this.seed, this.seed, la, lb, lc, fa, fb, fc, foa, fob, foc);
+  }
+
+  private pushTri(a: THREE.Vector3Like, b: THREE.Vector3Like, c: THREE.Vector3Like, sa: number, sb: number, sc: number, la: number, lb: number, lc: number, fa: [number, number], fb: [number, number], fc: [number, number], foa: number, fob: number, foc: number) {
     const ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z;
     const vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
     let nx = uy * vz - uz * vy;
@@ -73,6 +91,7 @@ export class MeshBuilder {
     const ss = [sa, sb, sc];
     const ls = [la, lb, lc];
     const fs = [fa, fb, fc];
+    const fos = [foa, fob, foc];
     for (let i = 0; i < 3; i++) {
       const p = pts[i];
       this.positions.push(p.x, p.y, p.z);
@@ -82,6 +101,7 @@ export class MeshBuilder {
       this.bids.push(this.bid);
       this.lats.push(ls[i]);
       this.flows.push(fs[i][0], fs[i][1]);
+      this.foams.push(fos[i]);
     }
   }
 
@@ -133,11 +153,17 @@ export class MeshBuilder {
     this.triFlow(a, c, d, fa, fc, fd);
   }
 
+  /** Animation Round 3: water quad — per-vertex flow, lateral and foam. */
+  quadWater(a: THREE.Vector3Like, b: THREE.Vector3Like, c: THREE.Vector3Like, d: THREE.Vector3Like, fa: [number, number], fb: [number, number], fc: [number, number], fd: [number, number], la: number, lb: number, lc: number, ld: number, foa: number, fob: number, foc: number, fod: number) {
+    this.triWater(a, b, c, fa, fb, fc, la, lb, lc, foa, fob, foc);
+    this.triWater(a, c, d, fa, fc, fd, la, lc, ld, foa, foc, fod);
+  }
+
   get empty() {
     return this.positions.length === 0;
   }
 
-  build(withSeed = false, withBid = false, withLat = false, withFlow = false): THREE.BufferGeometry {
+  build(withSeed = false, withBid = false, withLat = false, withFlow = false, withFoam = false): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.positions, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.normals, 3));
@@ -146,6 +172,7 @@ export class MeshBuilder {
     if (withBid) g.setAttribute('aBid', new THREE.Float32BufferAttribute(this.bids, 1));
     if (withLat) g.setAttribute('aLat', new THREE.Float32BufferAttribute(this.lats, 1));
     if (withFlow) g.setAttribute('aFlow', new THREE.Float32BufferAttribute(this.flows, 2));
+    if (withFoam) g.setAttribute('aFoam', new THREE.Float32BufferAttribute(this.foams, 1));
     g.computeBoundingSphere();
     return g;
   }
@@ -162,15 +189,19 @@ export function ribbon(
   pts: XZ[],
   heights: number[],
   width: number,
-  opts: { offset?: number; skirt?: number; seeds?: number[]; lat?: boolean; flow?: number } = {},
+  opts: { offset?: number; skirt?: number; seeds?: number[]; lat?: boolean; flow?: number; flowVecs?: [number, number][]; foam?: number[] } = {},
 ) {
   if (pts.length < 2) return;
   const half = width / 2;
   const off = opts.offset ?? 0;
   // Animation Round 2: per-vertex flow vectors (travel direction along the
   // polyline × speed factor) for water surfaces — the shader scrolls its
-  // ripple pattern downstream along the data direction.
-  const flows: [number, number][] | null = opts.flow === undefined ? null : pts.map((_, i) => {
+  // ripple pattern downstream along the data direction. Animation Round 3:
+  // callers may pass precomputed `flowVecs` (confluence-blended at stream
+  // junctions) and per-point `foam` (bridge-pier churn baked from data
+  // crossings); the ribbon also writes its lateral position (aLat) so the
+  // shader can run the current faster mid-channel and foam the banks.
+  const flows: [number, number][] | null = opts.flow === undefined && !opts.flowVecs ? null : opts.flowVecs ?? pts.map((_, i) => {
     const prev = pts[Math.max(0, i - 1)];
     const next = pts[Math.min(pts.length - 1, i + 1)];
     const cur = pts[i];
@@ -202,7 +233,9 @@ export function ribbon(
   for (let i = 0; i < pts.length - 1; i++) {
     // The miter normal points to the right of travel, so left→right→right'→left' faces up.
     if (flows) {
-      mb.quadFlow(left[i], right[i], right[i + 1], left[i + 1], flows[i], flows[i], flows[i + 1], flows[i + 1]);
+      const foa = opts.foam?.[i] ?? 0;
+      const fob = opts.foam?.[i + 1] ?? 0;
+      mb.quadWater(left[i], right[i], right[i + 1], left[i + 1], flows[i], flows[i], flows[i + 1], flows[i + 1], latL, latR, latR, latL, foa, foa, fob, fob);
       continue;
     }
     const sa = opts.seeds?.[i];
@@ -238,6 +271,31 @@ export function ribbon(
       mb.quad(lb(left[i]), lb(left[i + 1]), lb(right[i + 1]), lb(right[i]));
     }
   }
+}
+
+/**
+ * Animation Round 3: cross-channel current profile — real rivers run
+ * fastest mid-channel and slowest against the banks (boundary friction).
+ * `lat` is the normalised lateral position (-1 bank … 0 centre … +1 bank);
+ * the profile is parabolic: 1.0 at the centre, 0.45 at the banks. The water
+ * shaders use the identical formula (pinned by test against the GLSL).
+ */
+export function flowProfileFor(lat: number): number {
+  const l = Math.max(-1, Math.min(1, lat));
+  return 1 - 0.55 * l * l;
+}
+
+/**
+ * Animation Round 3: foam churn baked at a bridge crossing (pier/abutment
+ * where a data road crosses data water). Foam is strongest at the crossing
+ * and trails downstream (the wake), fading quickly upstream. `along` is the
+ * signed distance from the crossing measured along the waterway in the flow
+ * direction (negative = upstream of the crossing).
+ */
+export function foamForCrossing(along: number): number {
+  const reach = along >= 0 ? 26 : 7;
+  const t = 1 - Math.abs(along) / reach;
+  return t <= 0 ? 0 : Math.pow(t, 1.5) * 0.9;
 }
 
 /** Unit normal pointing to the right of travel direction, plus miter scale (clamped). */

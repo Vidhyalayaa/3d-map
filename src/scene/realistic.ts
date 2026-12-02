@@ -534,17 +534,20 @@ function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
   // Animation Round 2: flowing water (aFlow attribute from the waterway
   // data) scrolls its wave pattern downstream; still water keeps the
   // original shimmer. Only the landscape water carries the flag/geometry.
+  // Animation Round 3: cross-channel speed profile (aLat), eddy breakup,
+  // bank/pier foam (aFoam baked at data bridge crossings) and drifting
+  // depth-tint bands — the same treatment as the stylised water.
   const flow = orig.userData.waterFlow === 1;
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, realUniforms);
     injectVertex(shader);
     if (flow) {
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute vec2 aFlow;\nvarying vec2 vFlow;')
-        .replace('#include <project_vertex>', '#include <project_vertex>\nvFlow = aFlow;');
+        .replace('#include <common>', '#include <common>\nattribute vec2 aFlow;\nvarying vec2 vFlow;\nattribute float aLat;\nvarying float vLat;\nattribute float aFoam;\nvarying float vFoam;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvFlow = aFlow;\nvLat = aLat;\nvFoam = aFoam;');
     }
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${NOISE}${flow ? '\nvarying vec2 vFlow;' : ''}
+      .replace('#include <common>', `#include <common>\n${NOISE}${flow ? '\nvarying vec2 vFlow;\nvarying float vLat;\nvarying float vFoam;' : ''}
         float waveH(vec2 p) {
           float t = uTime;
           ${flow ? `
@@ -552,9 +555,18 @@ function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
           if (fAmt > 0.01) {
             vec2 fd = vFlow / fAmt;
             vec2 fp = vec2(dot(p, fd), dot(p, vec2(-fd.y, fd.x)));
-            float flowH = rFbm(vec2(fp.x * 0.09 - t * 0.35 * fAmt, fp.y * 0.3)) * 0.9
-              + rNoise(vec2(fp.x * 0.55 - t * 1.1 * fAmt, fp.y * 1.8)) * 0.25
-              + rNoise(vec2(fp.x * 2.1 - t * 2.4 * fAmt, fp.y * 6.0)) * 0.07;
+            // Cross-channel profile (geometry.ts flowProfileFor): fastest
+            // mid-channel, slowest at the banks.
+            float prof = 1.0 - 0.55 * vLat * vLat;
+            // Slow eddies break up the scroll into patchy current.
+            float eddy = 0.7 + 0.6 * rNoise(vec2(fp.x * 0.05 - t * 0.2 * fAmt, fp.y * 0.3));
+            float flowH = rFbm(vec2(fp.x * 0.09 - t * 0.35 * fAmt * prof, fp.y * 0.3)) * 0.9
+              + rNoise(vec2(fp.x * 0.55 - t * 1.1 * fAmt * prof, fp.y * 1.8)) * 0.25
+              + rNoise(vec2(fp.x * 2.1 - t * 2.4 * fAmt * prof, fp.y * 6.0)) * 0.07;
+            flowH *= eddy;
+            // Churn at banks and bridge piers.
+            float churn = smoothstep(0.68, 0.97, abs(vLat)) + vFoam;
+            flowH += churn * rNoise(vec2(fp.x * 1.8 - t * 2.8 * fAmt * prof, fp.y * 7.0)) * 0.3;
             float stillH = rFbm(p * 0.09 + vec2(t * 0.03, t * 0.018)) * 0.9
               + rNoise(p * 0.55 + vec2(-t * 0.22, t * 0.15)) * 0.25
               + rNoise(p * 2.1 + vec2(t * 0.5, -t * 0.35)) * 0.07;
@@ -571,6 +583,23 @@ function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
           vec2 p = vWPos.xz;
           float silt = rFbm(p * 0.01 + 5.0);
           diffuseColor.rgb = mix(vec3(0.03, 0.16, 0.26), vec3(0.07, 0.2, 0.2), silt);
+          ${flow ? `
+          // Animation Round 3: drifting depth-tint bands + foam streaks
+          // along banks and around bridge piers (distance-faded).
+          float fAmtC = length(vFlow);
+          if (fAmtC > 0.01) {
+            vec2 fdC = vFlow / fAmtC;
+            vec2 fpC = vec2(dot(p, fdC), dot(p, vec2(-fdC.y, fdC.x)));
+            float profC = 1.0 - 0.55 * vLat * vLat;
+            float lvl = rNoise(vec2(fpC.x * 0.04 - uTime * 0.15 * fAmtC, fpC.y * 0.14));
+            diffuseColor.rgb *= 0.88 + 0.24 * lvl;
+            float foamFade = clamp(1.0 - length(vViewPosition) / 700.0, 0.0, 1.0);
+            float foamN = rNoise(vec2(fpC.x * 1.2 - uTime * 2.2 * fAmtC * profC, fpC.y * 6.0)) * 0.6
+              + rNoise(vec2(fpC.x * 3.0 - uTime * 3.8 * fAmtC * profC, fpC.y * 12.0)) * 0.4;
+            float bankF = smoothstep(0.68, 0.97, abs(vLat));
+            float foam = clamp(bankF * smoothstep(0.42, 0.72, foamN) * 0.8 + vFoam * smoothstep(0.3, 0.65, foamN), 0.0, 1.0) * foamFade;
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.85, 0.9, 0.9), foam * 0.8);
+          }` : ''}
         }`,
       )
       .replace(

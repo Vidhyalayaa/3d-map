@@ -2,12 +2,12 @@ import * as THREE from 'three';
 import { hashString, pick, rng } from '../data/rand';
 import type { AreaFeature, CityData } from '../data/types';
 import { bboxSizeMeters, pointInRing, type LocalProjection } from '../geo/projection';
-import { flatPolygon, merge, MeshBuilder, ribbon, sampleAlong, type XZ } from './geometry';
+import { flatPolygon, foamForCrossing, merge, MeshBuilder, ribbon, sampleAlong, type XZ } from './geometry';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildGroundDetails } from './groundDetails';
 import { buildLandmarkDetails } from './landmarkDetails';
 import { minAreaRect } from './roofs';
-import type { RoadPath } from './roads';
+import { segmentCrossing, type RoadPath } from './roads';
 import type { SpatialGrid } from './spatial';
 import { patchBarkTone, patchCrownSway, patchFoliageTone, patchGroundTone, patchWaterGlint } from './visualPatches';
 import { bazaarCentre, BAZAAR_RADIUS } from './bazaar';
@@ -118,6 +118,144 @@ export function lampGeometry(doubleArm: boolean): THREE.BufferGeometry {
   const parts = [new THREE.CylinderGeometry(0.08, 0.1, 6, 5, 1, true).translate(0, 3, 0), arm(1)];
   if (doubleArm) parts.push(arm(-1));
   return mergeGeometries(parts)!;
+}
+
+/**
+ * Animation Round 3 — road×water crossing points per waterway, as signed
+ * along-line distances (flow direction = line vertex order). Every data
+ * road that crosses data water (tagged bridges, untagged crossings and
+ * culverts alike; tunnels excluded) churns the water at its piers and
+ * abutments — the foam factor is baked per ribbon vertex from these.
+ * Pure geometry over projected points; nothing is invented (a crossing
+ * exists only where a data road actually crosses data water).
+ */
+export function waterCrossingAlongs(roads: RoadPath[], waters: { pts: XZ[]; cum: number[] }[]): number[][] {
+  const out: number[][] = waters.map(() => []);
+  const CELL = 40;
+  const MAX_CROSSINGS = 400;
+  let total = 0;
+  const buckets = new Map<string, { wi: number; i: number; a: XZ; b: XZ }[]>();
+  waters.forEach((w, wi) => {
+    for (let i = 0; i + 1 < w.pts.length; i++) {
+      const a = w.pts[i], b = w.pts[i + 1];
+      const seg = { wi, i, a, b };
+      const minX = Math.min(a[0], b[0]), maxX = Math.max(a[0], b[0]);
+      const minZ = Math.min(a[1], b[1]), maxZ = Math.max(a[1], b[1]);
+      for (let cx = Math.floor(minX / CELL); cx <= Math.floor(maxX / CELL); cx++)
+        for (let cz = Math.floor(minZ / CELL); cz <= Math.floor(maxZ / CELL); cz++) {
+          const k = `${cx},${cz}`;
+          const arr = buckets.get(k) ?? [];
+          arr.push(seg);
+          buckets.set(k, arr);
+        }
+    }
+  });
+  for (const p of roads) {
+    if (total >= MAX_CROSSINGS) break;
+    if (p.road.tunnel) continue;
+    for (let i = 0; i + 1 < p.pts.length && total < MAX_CROSSINGS; i++) {
+      const a = p.pts[i], b = p.pts[i + 1];
+      const seen = new Set<object>();
+      const minX = Math.min(a[0], b[0]), maxX = Math.max(a[0], b[0]);
+      const minZ = Math.min(a[1], b[1]), maxZ = Math.max(a[1], b[1]);
+      for (let cx = Math.floor(minX / CELL); cx <= Math.floor(maxX / CELL); cx++)
+        for (let cz = Math.floor(minZ / CELL); cz <= Math.floor(maxZ / CELL); cz++)
+          for (const ws of buckets.get(`${cx},${cz}`) ?? []) {
+            if (seen.has(ws) || total >= MAX_CROSSINGS) continue;
+            seen.add(ws);
+            const hit = segmentCrossing(a, b, ws.a, ws.b);
+            if (!hit) continue;
+            const w = waters[ws.wi];
+            const segLen = w.cum[ws.i + 1] - w.cum[ws.i] || 1;
+            const t = Math.hypot(hit[0] - ws.a[0], hit[1] - ws.a[1]) / segLen;
+            out[ws.wi].push(w.cum[ws.i] + Math.min(1, t) * segLen);
+            total++;
+          }
+    }
+  }
+  return out;
+}
+
+/**
+ * Animation Round 3: densify a waterway polyline near bridge crossings
+ * (≤4 m spacing within 30 m of a crossing) so the baked foam factor
+ * localises at the piers instead of smearing over a whole long segment.
+ * Bounded: at most ~500 inserted points per waterway.
+ */
+export function densifyNearCrossings(pts: XZ[], cum: number[], crossings: number[]): { pts: XZ[]; cum: number[] } {
+  if (!crossings.length || pts.length < 2) return { pts, cum };
+  const out: XZ[] = [pts[0]];
+  const outCum: number[] = [0];
+  let inserted = 0;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i], b = pts[i + 1];
+    const segLen = cum[i + 1] - cum[i];
+    const near = crossings.some((c) => c > cum[i] - 30 && c < cum[i + 1] + 30);
+    const pieces = near && inserted < 500 ? Math.max(1, Math.ceil(segLen / 4)) : 1;
+    for (let k = 1; k <= pieces; k++) {
+      const t = k / pieces;
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+      outCum.push(cum[i] + segLen * t);
+      if (k < pieces) inserted++;
+    }
+  }
+  return { pts: out, cum: outCum };
+}
+
+/**
+ * Animation Round 3: per-point flow vectors for a waterway (tangent ×
+ * width speed factor, the same construction `ribbon` uses), with
+ * confluence blending: where this waterway's end meets another waterway
+ * (within 3 m), its flow vectors over the last ~12 m bend toward the
+ * receiving waterway's direction, so tributary and main stream read as
+ * one current instead of two ribbons crossing at a hard seam.
+ */
+export function waterwayFlowVecs(pts: XZ[], cum: number[], speed: number, others: { pts: XZ[]; cum: number[] }[]): [number, number][] {
+  const n = pts.length;
+  const tangentAt = (line: XZ[], i: number): [number, number] => {
+    const a = line[Math.max(0, i - 1)], b = line[Math.min(line.length - 1, i + 1)];
+    const dx = b[0] - a[0], dz = b[1] - a[1];
+    const l = Math.hypot(dx, dz) || 1;
+    return [dx / l, dz / l];
+  };
+  const vecs: [number, number][] = pts.map((_, i) => {
+    const t = tangentAt(pts, i);
+    return [t[0] * speed, t[1] * speed];
+  });
+  // Nearest point + tangent of another waterway to a given point.
+  const nearestOther = (px: number, pz: number): { d: number; tx: number; tz: number } | null => {
+    let best: { d: number; tx: number; tz: number } | null = null;
+    for (const o of others) {
+      for (let i = 0; i + 1 < o.pts.length; i++) {
+        const a = o.pts[i], b = o.pts[i + 1];
+        const abx = b[0] - a[0], abz = b[1] - a[1];
+        const len2 = abx * abx + abz * abz || 1;
+        const t = Math.max(0, Math.min(1, ((px - a[0]) * abx + (pz - a[1]) * abz) / len2));
+        const d = Math.hypot(px - (a[0] + abx * t), pz - (a[1] + abz * t));
+        if (!best || d < best.d) {
+          const l = Math.sqrt(len2);
+          best = { d, tx: abx / l, tz: abz / l };
+        }
+      }
+    }
+    return best;
+  };
+  const total = cum[n - 1] || 1;
+  for (const end of [0, n - 1]) {
+    const near = nearestOther(pts[end][0], pts[end][1]);
+    if (!near || near.d > 3) continue;
+    for (let i = 0; i < n; i++) {
+      const fromEnd = end === 0 ? cum[i] : total - cum[i];
+      if (fromEnd > 12) continue;
+      const wgt = 1 - fromEnd / 12;
+      const vx = vecs[i][0] / speed, vz = vecs[i][1] / speed;
+      let bx = vx + (near.tx - vx) * wgt * 0.8;
+      let bz = vz + (near.tz - vz) * wgt * 0.8;
+      const l = Math.hypot(bx, bz) || 1;
+      vecs[i] = [(bx / l) * speed, (bz / l) * speed];
+    }
+  }
+  return vecs;
 }
 
 export function buildLandscape(
@@ -279,7 +417,13 @@ export function buildLandscape(
     if (!g) continue;
     // Animation Round 2: still-water polygons carry a zero flow vector so
     // they merge with the flowing waterway ribbons (same attribute set).
-    if (a.kind === 'water') g.setAttribute('aFlow', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
+    // Animation Round 3 adds zero lateral/foam for the same reason.
+    if (a.kind === 'water') {
+      const n = g.attributes.position.count;
+      g.setAttribute('aFlow', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+      g.setAttribute('aLat', new THREE.BufferAttribute(new Float32Array(n), 1));
+      g.setAttribute('aFoam', new THREE.BufferAttribute(new Float32Array(n), 1));
+    }
     (a.kind === 'water' ? waters : greens).push(g);
     // Cricket pitch: a worn dirt strip down the middle of a real leisure=pitch polygon.
     if (a.sub === 'pitch' && rings[0].length >= 3) {
@@ -326,13 +470,27 @@ export function buildLandscape(
   if (!sb.empty) greens.push(sb.build());
   if (!bunds.empty) greens.push(bunds.build());
   const wb = new MeshBuilder().setColor(AREA_COLORS.water);
-  for (const w of data.waterways) {
+  // Animation Round 3: project every waterway once, find where data roads
+  // cross them (bridge piers/abutments churn the water), then bake foam
+  // and confluence-blended flow into the ribbons. Flow still follows the
+  // data direction (line vertex order — usually downstream, not verified
+  // per waterway; recorded limit), wider water flowing faster.
+  const waterLines = data.waterways.map((w) => {
     const pts = w.line.map((p) => proj.project(p));
-    // Animation Round 2: flow along the data direction (line vertex order),
-    // wider water flowing faster — the shader scrolls ripples downstream.
-    ribbon(wb, pts, pts.map(() => 0), w.width, { flow: Math.min(1.4, Math.max(0.35, w.width / 12)) });
-  }
-  if (!wb.empty) waters.push(wb.build(false, false, false, true));
+    const cum = [0];
+    for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+    return { pts, cum, width: w.width };
+  });
+  const crossings = waterCrossingAlongs(roads, waterLines);
+  waterLines.forEach((wl, wi) => {
+    const { pts, cum } = densifyNearCrossings(wl.pts, wl.cum, crossings[wi]);
+    const speed = Math.min(1.4, Math.max(0.35, wl.width / 12));
+    const others = waterLines.filter((_, j) => j !== wi);
+    const flowVecs = waterwayFlowVecs(pts, cum, speed, others);
+    const foam = cum.map((s) => crossings[wi].reduce((m, c) => Math.max(m, foamForCrossing(s - c)), 0));
+    ribbon(wb, pts, pts.map(() => 0), wl.width, { flow: speed, flowVecs, foam });
+  });
+  if (!wb.empty) waters.push(wb.build(false, false, true, true, true));
   // Round 3 moisture banks: a wider dark damp-soil ribbon under the
   // narrow streams/drains (the ditch tree-lines west of Janaki Tol,
   // the far-west stream — MAH-013/014 notes). Ground tone only: the

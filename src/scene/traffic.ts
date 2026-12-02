@@ -71,6 +71,13 @@ interface Vehicle {
    *  only while moving — a stopped vehicle (incl. the instant player-yield
    *  stop) keeps its last offset, so its position never snaps vertically. */
   bounceY: number;
+  /** Animation Round 3: current lateral offset, eased toward the lane
+   *  target (+ filtering offset) so junction entries and lane changes
+   *  glide sideways instead of snapping. */
+  latCur: number;
+  /** Animation Round 3: two-wheeler filtering offset toward the kerb while
+   *  passing a slower leader on a wide road (0 = in lane). */
+  filterOff: number;
 }
 
 interface Walker {
@@ -97,6 +104,32 @@ interface Walker {
    *  swing variety factor (0.75–1.25, from the spawn-index hash). */
   headYaw: number;
   armVar: number;
+  /** Animation Round 3: avoidance sidestep offset (m, eased), added to the
+   *  sidewalk lateral so walkers step around each other instead of passing
+   *  through. Clamped so the walker stays on the footpath. */
+  latOff: number;
+  /** Animation Round 3: crossing state — 0 walking, 1 waiting at the kerb,
+   *  2 crossing the road to the opposite footpath. */
+  cross: 0 | 1 | 2;
+  /** Time left in the kerb-wait state, total time waited, and the junction
+   *  key while waiting/crossing (vehicles yield to it). */
+  crossT: number;
+  waitTotal: number;
+  crossKey: string;
+  /** Lateral at crossing start/end (opposite footpaths), completed
+   *  crossings (hash input for choices), and the crossing progress. */
+  crossFrom: number;
+  crossTo: number;
+  crossings: number;
+  /** Animation Round 3: idle-pause timer (s) and metres walked since the
+   *  last pause; pause count feeds the deterministic pause hashes. */
+  pauseT: number;
+  sincePause: number;
+  pauseCount: number;
+  /** Animation Round 3: paired companion (index into people, -1 = solo)
+   *  and which side of them this walker walks on. */
+  mate: number;
+  mateSide: 1 | -1;
 }
 
 /** Skin tones across the local range; walkers are split across one mesh per tone. */
@@ -356,6 +389,39 @@ export function bounceFor(dist: number, speed: number, kind: VehicleKind, seed: 
  *  ahead of the body, clamped to a natural ±0.55 rad. */
 export function headYawFor(bodyYaw: number, targetYaw: number): number {
   return THREE.MathUtils.clamp(angleDelta(bodyYaw, targetYaw) * 0.7, -0.55, 0.55);
+}
+
+// ---------- Animation Round 3: believable traffic behaviour ----------
+
+/** Minimum bumper-to-bumper gap (m) the positional clamp enforces between
+ *  a follower and its leader — vehicles queue, they never overlap. */
+export const MIN_FOLLOW_GAP = 1.2;
+
+/** Desired following gap (bumper to bumper, m) at a speed: a standstill
+ *  gap plus a time headway, the standard car-following shape. */
+export function desiredGapFor(speed: number): number {
+  return 2.2 + Math.max(0, speed) * 0.9;
+}
+
+/**
+ * Speed cap for a follower `gap` metres behind a leader doing
+ * `leaderSpeed`: unconstrained (Infinity) at or beyond the desired gap,
+ * scaling down proportionally as the gap closes, so queues compress
+ * smoothly and pull away with the normal accel limits. The hard
+ * no-overlap guarantee comes from the positional clamp in update();
+ * this cap is what makes the approach look driven rather than clamped.
+ */
+export function followCapSpeed(leaderSpeed: number, gap: number, desiredGap: number): number {
+  if (desiredGap <= 0) return leaderSpeed;
+  const r = gap / desiredGap;
+  if (r >= 1) return Infinity;
+  return leaderSpeed * Math.max(0, r);
+}
+
+/** Whether two vehicles share a lane closely enough to follow each other
+ *  (lateral overlap of their bodies plus a small margin). */
+export function lanesOverlap(latA: number, widthA: number, latB: number, widthB: number): boolean {
+  return Math.abs(latA - latB) < (widthA + widthB) / 2 + 0.3;
 }
 
 export interface LimbMotionConfig {
@@ -632,6 +698,8 @@ function writeInstanceColor(mesh: THREE.InstancedMesh, slot: number, c: THREE.Co
 
 const SIDEWALK_ROADS = new Set<RoadClass>(['primary', 'secondary', 'tertiary', 'residential']);
 
+
+
 export class Traffic {
   readonly group = new THREE.Group();
   /** Instanced body meshes keyed by kind + skin tone (see bodyKeyOf). */
@@ -657,6 +725,29 @@ export class Traffic {
   private vehicles: Vehicle[] = [];
   private people: Walker[] = [];
   private ends = new Map<string, { path: number; atStart: boolean }[]>();
+  /** Animation Round 3: junction connections among walkable paths (the
+   *  vehicle `ends` map covers drivable paths only), so walkers can
+   *  continue onto a connected footpath after crossing at a junction. */
+  private walkEnds = new Map<string, { path: number; atStart: boolean }[]>();
+  /** Animation Round 3: per-frame behaviour scratch (allocated once,
+   *  reused): leader index + bumper gap per vehicle, junction claims,
+   *  and junctions where a walker is currently crossing. */
+  private leaderOf = new Int32Array(0);
+  private gapOf = new Float32Array(0);
+  /** Per-vehicle mirror check: 1 = don't ease sideways this frame
+   *  (another vehicle is alongside in the target lateral band). */
+  private latHold = new Uint8Array(0);
+  /** Per-vehicle travel coordinate (dir × d) scratch for group sorting,
+   *  and reusable (path, direction) group arrays. */
+  private sKey = new Float32Array(0);
+  private groupScratch = new Map<number, number[]>();
+  /** Animation Round 3: cached junction keys per path end ([start, end])
+   *  and whether each end connects to another drivable path — avoids
+   *  rebuilding key strings in the per-frame yield checks. */
+  private pathEndKey: [string, string][] = [];
+  private junctionOther: [boolean, boolean][] = [];
+  private endClaims = new Map<string, { dist: number; path: number; idx: number }>();
+  private crossingAt = new Set<string>();
   private trainState: { path: number; d: number; dir: 1 | -1; speed: number; cur: number }[] = [];
   private overlayRanges: { path: number; start: number; count: number }[] = [];
   /** Per path: share of its peak load shown now, and speed ratio. */
@@ -684,6 +775,14 @@ export class Traffic {
   private obstacles=new MovingObstacleIndex();
 
   blocksCircle(x:number,z:number,radius:number):boolean {return this.obstacles.blocksCircle(x,z,radius);}
+  /** Animation Round 3: additive debug views for behaviour tests
+   *  (precedent: PeopleManager.debugPositions). Read-only snapshots. */
+  debugVehicles() {
+    return this.vehicles.map((v) => ({ path: v.path, d: v.d, dir: v.dir, speed: v.speed, lateral: v.latCur, kind: v.kind, fade: v.fade }));
+  }
+  debugWalkers() {
+    return this.people.map((w) => ({ path: w.path, d: w.d, dir: w.dir, lateral: w.lateral + w.latOff, cross: w.cross, speed: w.curSpeed, mate: w.mate }));
+  }
   stats = { vehicles: 0, segments: 0, flow: 1, people: 0, byKind: {} as Record<VehicleKind, number>, observed: 0 };
 
   /**
@@ -709,6 +808,12 @@ export class Traffic {
         l.push({ path: i, atStart });
       }
     }
+    // Animation Round 3: cache junction keys + connectivity per path end.
+    this.pathEndKey = paths.map((p) => [endKey(p.pts[0]), endKey(p.pts[p.pts.length - 1])]);
+    this.junctionOther = paths.map((_, i) => {
+      const has = (k: string) => (this.ends.get(k) ?? []).some((c) => c.path !== i);
+      return [has(this.pathEndKey[i][0]), has(this.pathEndKey[i][1])] as [boolean, boolean];
+    });
     // Busier near attractors and where a street meets a major road.
     const major = new Set<string>();
     for (const { p } of drivable) if (['motorway', 'primary', 'secondary'].includes(p.road.cls)) for (const pt of [p.pts[0], p.pts[p.pts.length - 1]]) major.add(endKey(pt));
@@ -769,13 +874,47 @@ export class Traffic {
         const bodyKey = bodyKeyOf(kind, skin);
         const slot = perKey.get(bodyKey) ?? 0;
         perKey.set(bodyKey, slot + 1);
-        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100, wheel: (((this.vehicles.length + 1) * 2246822519) >>> 10) % 628 / 100, bounceY: 0 });
+        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100, wheel: (((this.vehicles.length + 1) * 2246822519) >>> 10) % 628 / 100, bounceY: 0, latCur: 0, filterOff: 0 });
         this.placeInLane(this.vehicles[this.vehicles.length - 1]);
+        this.vehicles[this.vehicles.length - 1].latCur = this.vehicles[this.vehicles.length - 1].lateral;
       }
     });
 
     // Animation Round 2: precompute each path's vertex turn angles so
     // vehicles can ease off for sharp corners (curvatureFactor).
+    // Animation Round 3: spawn separation — random spawn distances can
+    // overlap two vehicles in the same lane; push followers back to a
+    // standstill gap so traffic never starts inside itself. Deterministic,
+    // no RNG draws (counts and spawn stream unchanged).
+    {
+      const byLane = new Map<string, Vehicle[]>();
+      for (const v of this.vehicles) {
+        const k = `${v.path}:${v.dir}`;
+        const arr = byLane.get(k) ?? [];
+        arr.push(v);
+        byLane.set(k, arr);
+      }
+      for (const arr of byLane.values()) {
+        arr.sort((a, b) => a.dir * a.d - b.dir * b.d);
+        for (let pass = 0; pass < 2; pass++) {
+          for (let i = 0; i < arr.length; i++) {
+            const fol = arr[i];
+            for (let j = i + 1; j < arr.length; j++) {
+              const lead = arr[j];
+              const gap = lead.dir * lead.d - fol.dir * fol.d - (LENGTH[lead.kind] + LENGTH[fol.kind]) / 2;
+              if (gap > MIN_FOLLOW_GAP + 2) break;
+              if (!lanesOverlap(fol.lateral, WIDTH[fol.kind], lead.lateral, WIDTH[lead.kind])) continue;
+              if (gap < MIN_FOLLOW_GAP) {
+                fol.d -= fol.dir * (MIN_FOLLOW_GAP - gap);
+                fol.d = Math.min(Math.max(fol.d, 0), paths[fol.path].length);
+              }
+              break;
+            }
+          }
+        }
+      }
+    }
+
     this.turns = paths.map((p) => {
       const out: { d: number; ang: number }[] = [];
       for (let i = 1; i < p.pts.length - 1; i++) {
@@ -952,9 +1091,36 @@ export class Traffic {
         // Detail Round 4: backpack carriers (~25%) from the spawn-index
         // hash, not the shared RNG stream — spawn sequence unchanged.
         const bag = (((this.people.length + 1) * 2246822519) >>> 9) % 4 === 0;
-        this.people.push({ path: i, d: r() * p.length, dir: r() < 0.5 ? 1 : -1, lateral, speed: 1.1 + r() * 0.5, threshold: r(), color: new THREE.Color(palette[Math.floor(r() * palette.length)]), skin: r() < 0.5 ? 0 : 1, bag, hScale: 0.92 + r() * 0.16, wScale: 0.9 + r() * 0.22, phase: (((this.people.length + 1) * 2246822519) >>> 10) % 628 / 100, yaw: NaN, curSpeed: -1, headYaw: 0, armVar: 0.75 + ((((this.people.length + 1) * 3266489917) >>> 8) % 51) / 100 });
+        this.people.push({ path: i, d: r() * p.length, dir: r() < 0.5 ? 1 : -1, lateral, speed: 1.1 + r() * 0.5, threshold: r(), color: new THREE.Color(palette[Math.floor(r() * palette.length)]), skin: r() < 0.5 ? 0 : 1, bag, hScale: 0.92 + r() * 0.16, wScale: 0.9 + r() * 0.22, phase: (((this.people.length + 1) * 2246822519) >>> 10) % 628 / 100, yaw: NaN, curSpeed: -1, headYaw: 0, armVar: 0.75 + ((((this.people.length + 1) * 3266489917) >>> 8) % 51) / 100, latOff: 0, cross: 0, crossT: 0, waitTotal: 0, crossKey: '', crossFrom: 0, crossTo: 0, crossings: 0, pauseT: 0, sincePause: 0, pauseCount: 0, mate: -1, mateSide: 1 });
       }
     });
+    // Animation Round 3: junction connections among walkable paths, and
+    // walking pairs — every ~5th walker (spawn-index hash, no RNG draws)
+    // walks with the next walker on the same path/direction at matched
+    // pace, the way people actually walk in twos.
+    for (const { p, i } of walkable) {
+      const a = p.pts[0], b = p.pts[p.pts.length - 1];
+      const ka = endKey(a), kb = endKey(b);
+      const la = this.walkEnds.get(ka) ?? [];
+      la.push({ path: i, atStart: true });
+      this.walkEnds.set(ka, la);
+      const lb = this.walkEnds.get(kb) ?? [];
+      lb.push({ path: i, atStart: false });
+      this.walkEnds.set(kb, lb);
+    }
+    for (let i = 0; i + 1 < this.people.length; i++) {
+      const a = this.people[i];
+      if (a.mate >= 0) continue;
+      if ((((i + 1) * 2654435761) >>> 9) % 4 !== 0) continue;
+      for (let j = i + 1; j <= Math.min(i + 3, this.people.length - 1); j++) {
+        const b = this.people[j];
+        if (b.mate >= 0 || a.path !== b.path || a.dir !== b.dir) continue;
+        if (Math.abs(a.d - b.d) > 30) continue;
+        b.mate = i;
+        b.mateSide = (((i + 1) * 2246822519) >>> 10) % 2 === 0 ? 1 : -1;
+        break;
+      }
+    }
     if (this.people.length) {
       // One mesh per skin tone so heads vary across the crowd; shirts take the
       // instance colour, trousers are its dark derivative (tint=2, Round 4).
@@ -1222,6 +1388,90 @@ export class Traffic {
     const changed = this.colorChanged;
     for (const k of Object.keys(written)) { written[k] = 0; changed[k] = false; }
     let lit = 0;
+    // Animation Round 3: behaviour pass — car-following groups, junction
+    // claims and pedestrian crossings, rebuilt each frame from current
+    // positions before anything integrates. Grouping by (path, direction)
+    // keeps this O(n log n) at district densities (no all-pairs checks).
+    if (this.leaderOf.length !== this.vehicles.length) {
+      this.leaderOf = new Int32Array(this.vehicles.length).fill(-1);
+      this.gapOf = new Float32Array(this.vehicles.length);
+      this.latHold = new Uint8Array(this.vehicles.length);
+      this.sKey = new Float32Array(this.vehicles.length);
+    } else { this.leaderOf.fill(-1); this.latHold.fill(0); }
+    this.endClaims.clear();
+    this.crossingAt.clear();
+    for (const w of this.people) if (w.cross === 2 && w.crossKey) this.crossingAt.add(w.crossKey);
+    {
+      const groups = this.groupScratch;
+      for (const arr of groups.values()) arr.length = 0;
+      for (let i = 0; i < this.vehicles.length; i++) {
+        const v = this.vehicles[i];
+        if (!this.peak[v.path]) continue;
+        // Far vehicles integrate at half rate (see `slow` below); their
+        // behaviour is computed on the same frames they integrate.
+        if (v.far && ((this.frame + i) & 1) === 1) continue;
+        this.sKey[i] = v.dir * v.d;
+        const key = v.path * 2 + (v.dir > 0 ? 1 : 0);
+        const arr = groups.get(key) ?? [];
+        arr.push(i);
+        groups.set(key, arr);
+      }
+      const sKey = this.sKey;
+      for (const arr of groups.values()) {
+        if (arr.length < 2) continue;
+        arr.sort((a, b) => sKey[a] - sKey[b] || a - b);
+        for (let j = 0; j < arr.length; j++) {
+          const v = this.vehicles[arr[j]];
+          const s = sKey[arr[j]];
+          const latT = v.lateral + v.filterOff;
+          const needHold = latT !== v.latCur;
+          // Following only matters within the desired gap (+ margin for
+          // one frame of travel); beyond it the cap is unconstrained.
+          const scanMax = desiredGapFor(v.speed < 0 ? 10 : v.speed) + 8;
+          let leaderFound = false;
+          // Forward scan: leader (first overlapping vehicle in range)
+          // plus the mirror check ahead (don't ease sideways into a
+          // vehicle travelling alongside).
+          for (let k = j + 1; k < arr.length; k++) {
+            const u = this.vehicles[arr[k]];
+            const ds = sKey[arr[k]] - s;
+            const halfLens = (LENGTH[v.kind] + LENGTH[u.kind]) / 2;
+            const gap = ds - halfLens;
+            if (gap > scanMax) break;
+            if (needHold && !this.latHold[arr[j]] && ds <= halfLens + 1.5 && lanesOverlap(latT, WIDTH[v.kind], u.latCur, WIDTH[u.kind]) && Math.abs(latT - u.latCur) < Math.abs(v.latCur - u.latCur)) this.latHold[arr[j]] = 1;
+            // Don't queue behind an invisible vehicle.
+            if (!leaderFound && u.fade >= 0.3 && lanesOverlap(v.latCur, WIDTH[v.kind], u.latCur, WIDTH[u.kind])) {
+              this.leaderOf[arr[j]] = arr[k];
+              this.gapOf[arr[j]] = gap;
+              leaderFound = true;
+            }
+            if (leaderFound && (!needHold || this.latHold[arr[j]] || ds > halfLens + 1.5)) break;
+          }
+          // Mirror check behind.
+          if (needHold && !this.latHold[arr[j]]) {
+            for (let k = j - 1; k >= 0; k--) {
+              const u = this.vehicles[arr[k]];
+              const ds = s - sKey[arr[k]];
+              const halfLens = (LENGTH[v.kind] + LENGTH[u.kind]) / 2;
+              if (ds > halfLens + 1.5) break;
+              if (lanesOverlap(latT, WIDTH[v.kind], u.latCur, WIDTH[u.kind]) && Math.abs(latT - u.latCur) < Math.abs(v.latCur - u.latCur)) { this.latHold[arr[j]] = 1; break; }
+            }
+          }
+        }
+      }
+      // Junction claims: the closest visible vehicle to each path end.
+      for (let i = 0; i < this.vehicles.length; i++) {
+        const v = this.vehicles[i];
+        if (!this.peak[v.path] || v.fade < 0.3) continue;
+        if (v.far && ((this.frame + i) & 1) === 1) continue;
+        const p = this.paths[v.path];
+        const toEnd = v.dir > 0 ? p.length - v.d : v.d;
+        if (toEnd > 20) continue;
+        const key = this.pathEndKey[v.path][v.dir > 0 ? 1 : 0];
+        const cur = this.endClaims.get(key);
+        if (!cur || toEnd < cur.dist) this.endClaims.set(key, { dist: toEnd, path: v.path, idx: i });
+      }
+    }
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i];
       if (!this.peak[v.path]) continue;
@@ -1241,7 +1491,7 @@ export class Traffic {
       let yieldToPlayer=false;
       let posFresh=false;
       if(!slow&&player&&trafficVisible&&v.fade>.6&&this.bodies.get(v.bodyKey)!.visible){
-        pointAt(p,v.d,vehiclePathOffset(v.lateral,v.dir,this.drivingSide),this.pos,this.dir);
+        pointAt(p,v.d,vehiclePathOffset(v.latCur,v.dir,this.drivingSide),this.pos,this.dir);
         posFresh=true;
         this.obstaclePosition.copy(this.pos).applyMatrix4(this.group.matrixWorld);
         this.obstacleDirection.copy(this.dir).multiplyScalar(v.dir).transformDirection(this.group.matrixWorld);
@@ -1251,6 +1501,9 @@ export class Traffic {
       }
       if (!slow) {
         const prevSpeed = v.speed;
+        const li = this.leaderOf[i];
+        const leader = li >= 0 ? this.vehicles[li] : null;
+        const leaderSpeed = leader ? (leader.speed < 0 ? cruise : leader.speed) : 0;
         if (yieldToPlayer) {
           // Safety contract (trafficCollisions.test): a yielding vehicle
           // stops NOW, before its front reaches the player — this one case
@@ -1260,23 +1513,71 @@ export class Traffic {
         } else {
           // Animation Round 2: ease off for sharp corners and junctions
           // ahead instead of carrying full cruise into the turn.
-          const target = cruise * curvatureFactor(this.upcomingTurn(v, p));
+          let target = cruise * curvatureFactor(this.upcomingTurn(v, p));
+          // Animation Round 3: follow the leader with a safe gap, and
+          // yield at real junctions — to closer traffic, and to a
+          // pedestrian on the crossing ahead.
+          if (leader) target = Math.min(target, followCapSpeed(leaderSpeed, this.gapOf[i], desiredGapFor(v.speed)));
+          const toEnd = v.dir > 0 ? p.length - v.d : v.d;
+          if (toEnd < Math.max(9, v.speed * 1.3) && this.junctionOther[v.path][v.dir > 0 ? 1 : 0]) {
+            const key = this.pathEndKey[v.path][v.dir > 0 ? 1 : 0];
+            if (this.crossingAt.has(key)) {
+              // Pedestrian crossing at this junction: roll to a stop
+              // ~3 m short of it and wait.
+              target = Math.min(target, Math.max(0, (toEnd - 3) * 0.7));
+            } else {
+              const claim = this.endClaims.get(key);
+              if (claim && claim.path !== v.path && claim.idx !== i && claim.dist < toEnd + 1.5) {
+                // Another vehicle reaches the junction first: creep.
+                target = Math.min(target, 1.2);
+              }
+            }
+          }
           v.speed = approachSpeed(v.speed, target, ACCEL[v.kind], BRAKE[v.kind], effDt);
         }
         v.accel = effDt > 0 ? (v.speed - prevSpeed) / effDt : 0;
-        const dist = v.speed * effDt;
+        let dist = v.speed * effDt;
+        // Animation Round 3: hard no-overlap clamp behind the leader —
+        // queues compress to MIN_FOLLOW_GAP and never pass through each
+        // other, whatever the eased speeds did.
+        if (leader && dist > 0) {
+          const maxDist = this.gapOf[i] - MIN_FOLLOW_GAP;
+          if (dist > maxDist) {
+            dist = Math.max(0, maxDist);
+            if (leaderSpeed >= 0 && v.speed > leaderSpeed) v.speed = leaderSpeed;
+          }
+        }
+        // Animation Round 3: two-wheelers filter toward the kerb past a
+        // slower leader on wide roads; every vehicle eases its lateral
+        // position to the lane target (lane discipline through junctions
+        // instead of sideways snaps).
+        let filterTarget = 0;
+        if ((v.kind === 'moto' || v.kind === 'bicycle') && leader && v.speed > 0.5) {
+          if (p.road.width >= 5 && leaderSpeed < cruise * 0.85 && this.gapOf[i] < desiredGapFor(v.speed) * 1.3) {
+            filterTarget = Math.max(0, Math.min(1.1, p.road.width / 2 - 0.45 - v.lateral));
+          }
+        }
+        if (!this.latHold[i]) {
+          v.filterOff = approachSpeed(v.filterOff, filterTarget, 1.0, 1.0, effDt);
+          v.latCur = approachSpeed(v.latCur, v.lateral + v.filterOff, 1.4, 1.4, effDt);
+        }
         if (dist !== 0) { v.d += dist * v.dir; posFresh = false; }
         if (v.kind === 'bicycle') v.pedal += pedalPhaseFor(dist);
         v.wheel += wheelPhaseFor(dist, WHEEL_R[v.kind]);
       }
       if (v.d > p.length || v.d < 0) {
-        this.advance(v);
+        // Animation Round 3: advance() may refuse an occupied entry —
+        // wait at the junction (creep speed) and retry next frame.
+        if (!this.advance(v)) {
+          v.d = Math.min(Math.max(v.d, 0), p.length);
+          if (v.speed > 0.6) v.speed = 0.6;
+        }
         p = this.paths[v.path];
         posFresh=false;
       }
       v.fade = v.shown ? Math.min(1, v.fade + dt * 2) : Math.max(0, v.fade - dt * 2);
       if (v.fade <= 0) continue;
-      if (!posFresh) pointAt(p, v.d, vehiclePathOffset(v.lateral, v.dir, this.drivingSide), this.pos, this.dir);
+      if (!posFresh) pointAt(p, v.d, vehiclePathOffset(v.latCur, v.dir, this.drivingSide), this.pos, this.dir);
       this.obstaclePosition.copy(this.pos).applyMatrix4(this.group.matrixWorld);
       if (focus) {
         const distSq = this.obstaclePosition.distanceToSquared(focus);
@@ -1371,34 +1672,137 @@ export class Traffic {
     const active = this.walk * (1 - this.night * 0.6);
     const counts = this.walkers.map(() => 0);
     const dirty = this.walkers.map(() => false);
+    // Animation Round 3: neighbours grouped per path (sorted by d) so
+    // avoidance stays O(n log n) at district densities.
+    const byPath = new Map<number, Walker[]>();
     for (const w of this.people) {
+      if (w.threshold >= active) continue;
+      const arr = byPath.get(w.path) ?? [];
+      arr.push(w);
+      byPath.set(w.path, arr);
+    }
+    for (const arr of byPath.values()) arr.sort((a, b) => a.d - b.d);
+    for (let wi = 0; wi < this.people.length; wi++) {
+      const w = this.people[wi];
       if (w.threshold >= active) continue;
       const p = this.paths[w.path];
       // Animation Round 1: eased pace, distance-tied walk phase (feet plant
       // instead of skating), and a slow-down into the turn at path ends.
       if (w.curSpeed < 0) w.curSpeed = w.speed;
-      w.curSpeed = approachSpeed(w.curSpeed, w.speed, 1.4, 2.2, dt);
-      const step = w.curSpeed * dt;
-      w.d += step * w.dir;
-      w.phase += walkPhaseFor(step);
-      if (w.d > p.length || w.d < 0) {
-        w.dir = w.dir > 0 ? -1 : 1;
-        w.d = Math.min(Math.max(w.d, 0), p.length);
-        w.curSpeed *= 0.25;
+      // Animation Round 3: believable street behaviour — kerb waits and
+      // junction crossings, mutual avoidance, pairs at matched pace, and
+      // brief idle pauses. All choices are spawn-index hashes (no RNG
+      // draws), so the simulation stays deterministic.
+      let target = w.speed;
+      if (w.cross === 1) {
+        // Waiting at the kerb: stand, look both ways (head scan below),
+        // step out when no vehicle is bearing down on the junction — or
+        // after a patient timeout (vehicles yield to crossings too).
+        target = 0;
+        w.crossT -= dt;
+        w.waitTotal += dt;
+        if (w.crossT <= 0) {
+          if (!this.trafficApproaching(w.path, w.dir, 16) || w.waitTotal > 5) w.cross = 2;
+          else w.crossT = 0.4;
+        }
+      } else if (w.cross === 2) {
+        // Crossing: walk laterally to the opposite footpath.
+        const remain = w.crossTo - (w.lateral + w.latOff);
+        const move = Math.sign(remain) * Math.min(Math.abs(remain), 1.25 * dt);
+        w.latOff += move;
+        w.phase += walkPhaseFor(Math.abs(move));
+        target = 1.25;
+        if (Math.abs(remain) <= 0.02) this.finishCrossing(w);
+      } else {
+        // Brief idle pauses (generic standing — no invented activities).
+        if (w.pauseT > 0) {
+          target = 0;
+          w.pauseT -= dt;
+        } else {
+          const interval = 45 + ((((wi + 1) * 2654435761 + w.pauseCount * 40503) >>> 9) % 50);
+          if (w.sincePause > interval) {
+            w.pauseT = 2 + ((((wi + 1) * 2246822519 + w.pauseCount * 668265263) >>> 10) % 36) / 10;
+            w.sincePause = 0;
+            w.pauseCount++;
+          }
+        }
+        // Pairs walk at matched pace.
+        const mate = w.mate >= 0 ? this.people[w.mate] : null;
+        const mateNear = mate && mate.path === w.path && mate.dir === w.dir && mate.cross === 0;
+        if (mateNear) target = Math.min(target, Math.max(0, mate.curSpeed));
+        // Mutual avoidance: sidestep around anyone within 2.5 m ahead
+        // whose line overlaps ours (step right when head-on), and don't
+        // walk into someone slower directly ahead.
+        let latTarget = 0;
+        const effLat = w.lateral + w.latOff;
+        for (const o of byPath.get(w.path) ?? []) {
+          if (o === w || o.cross !== 0) continue;
+          const ahead = (o.d - w.d) * w.dir;
+          if (ahead <= 0 || ahead > 2.5) continue;
+          const dLat = (o.lateral + o.latOff) - effLat;
+          if (Math.abs(dLat) >= 0.85) continue;
+          latTarget = Math.abs(dLat) > 0.12 ? -Math.sign(dLat) * 0.55 : -w.dir * 0.55;
+          if (o.dir === w.dir && ahead < 1.0 && Math.abs(dLat) < 0.6) target = Math.min(target, Math.max(0.2, o.curSpeed));
+        }
+        // Side-by-side with the companion when nothing needs avoiding.
+        if (mateNear && latTarget === 0) latTarget = (mate.lateral + mate.latOff + w.mateSide * 0.75) - w.lateral;
+        w.latOff = approachSpeed(w.latOff, latTarget, 1.6, 1.6, dt);
+        // Stay on the footpath: never sidestep into the carriageway.
+        if (p.road.cls !== 'path') {
+          const minLat = p.road.width / 2 + 0.25;
+          const side = Math.sign(w.lateral) || 1;
+          const eff = w.lateral + w.latOff;
+          if (Math.sign(eff) !== side || Math.abs(eff) < minLat) w.latOff = side * minLat - w.lateral;
+        }
       }
-      pointAt(p, w.d, w.lateral, this.pos, this.dir);
+      w.curSpeed = approachSpeed(w.curSpeed, target, 1.4, 2.2, dt);
+      if (w.cross !== 2) {
+        const step = w.curSpeed * dt;
+        w.d += step * w.dir;
+        w.phase += walkPhaseFor(step);
+        if (w.cross === 0) w.sincePause += step;
+      }
+      if (w.cross === 0 && (w.d > p.length || w.d < 0)) {
+        w.d = Math.min(Math.max(w.d, 0), p.length);
+        if (p.road.cls === 'path') {
+          // Footpath end: continue onto a connected walkable path, else turn back.
+          if (!this.continueOnPath(w)) {
+            w.dir = w.dir > 0 ? -1 : 1;
+            w.curSpeed *= 0.25;
+          }
+        } else {
+          // Road junction: pause at the kerb, then cross to the other side.
+          w.cross = 1;
+          w.crossT = 0.6 + ((((wi + 1) * 3266489917 + w.crossings * 668265263) >>> 10) % 10) / 11;
+          w.waitTotal = 0;
+          w.crossFrom = w.lateral + w.latOff;
+          w.crossTo = -w.crossFrom;
+          w.crossKey = this.pathEndKey[w.path][w.dir > 0 ? 1 : 0];
+          w.curSpeed *= 0.25;
+        }
+      }
+      pointAt(p, w.d, w.lateral + w.latOff, this.pos, this.dir);
       if (focus && this.pos.distanceToSquared(focus) > 140 * 140) continue;
-      if (w.dir < 0) this.dir.negate();
       const mi = w.skin * 2 + (w.bag ? 1 : 0);
       const mesh = this.walkers[mi];
       if (!mesh) continue;
       const k = counts[mi]++;
-      const targetYaw = Math.atan2(this.dir.x, this.dir.z);
+      let targetYaw: number;
+      if (w.cross === 2) {
+        // Face across the road (lateral axis of the path direction).
+        const sgn = Math.sign(w.crossTo - w.crossFrom) || 1;
+        targetYaw = Math.atan2(-this.dir.z * sgn, this.dir.x * sgn);
+      } else {
+        if (w.dir < 0) this.dir.negate();
+        targetYaw = Math.atan2(this.dir.x, this.dir.z);
+      }
       w.yaw = Number.isNaN(w.yaw) ? targetYaw : turnToward(w.yaw, targetYaw, 3.2, dt);
       // Animation Round 2: the head leads the body into turns (damped), and
       // the gait scales the shader stride so slowing into a turn shortens
-      // steps instead of skating at full swing.
-      w.headYaw = THREE.MathUtils.damp(w.headYaw, headYawFor(w.yaw, targetYaw), 6, dt);
+      // steps instead of skating at full swing. Animation Round 3: at the
+      // kerb the head scans both ways instead.
+      const headTarget = w.cross === 1 ? (w.crossT > 0.35 ? 0.55 : -0.55) : headYawFor(w.yaw, targetYaw);
+      w.headYaw = THREE.MathUtils.damp(w.headYaw, headTarget, 6, dt);
       const gait = Math.min(1, w.curSpeed / 1.2);
       t.position.copy(this.pos);
       t.position.y += Math.abs(Math.sin(w.phase)) * 0.035 * gait;
@@ -1430,6 +1834,79 @@ export class Traffic {
     });
   }
 
+  /** Animation Round 3: is a visible vehicle bearing down on the path end
+   *  a waiting walker is about to cross at (or just entering it)? */
+  private trafficApproaching(path: number, dir: 1 | -1, dist: number): boolean {
+    const p = this.paths[path];
+    for (const v of this.vehicles) {
+      if (v.path !== path || v.fade < 0.3 || v.speed <= 0.4) continue;
+      const toEnd = dir > 0 ? p.length - v.d : v.d;
+      if (v.dir === dir ? toEnd < dist : toEnd < 6) return true;
+    }
+    return false;
+  }
+
+  /** Animation Round 3: put a walker onto a connected walkable path at a
+   *  junction, keeping them on the same physical side (lateral derived
+   *  from their actual position, clamped to that path's footpath band). */
+  private enterPath(w: Walker, c: { path: number; atStart: boolean }, jx: number, jz: number, px: number, pz: number) {
+    const np = this.paths[c.path];
+    const nxt = c.atStart ? np.pts[1] : np.pts[np.pts.length - 2];
+    let ux = nxt[0] - jx, uz = nxt[1] - jz;
+    const ul = Math.hypot(ux, uz) || 1;
+    ux /= ul; uz /= ul;
+    let lat = (px - jx) * -uz + (pz - jz) * ux;
+    const isPath = np.road.cls === 'path';
+    const minLat = isPath ? 0 : np.road.width / 2 + 0.5;
+    const maxLat = isPath ? 0.6 : np.road.width / 2 + 2;
+    if (Math.abs(lat) < minLat) lat = (lat < 0 ? -1 : 1) * (minLat + 0.2);
+    w.path = c.path;
+    w.dir = c.atStart ? 1 : -1;
+    w.d = c.atStart ? 0.01 : np.length - 0.01;
+    w.lateral = THREE.MathUtils.clamp(lat, -maxLat, maxLat);
+    w.latOff = 0;
+  }
+
+  /** Animation Round 3: a crossing finished — continue onto a connected
+   *  walkable path (~2/3 of the time, hash-chosen) or walk back along the
+   *  same road on the opposite footpath. */
+  private finishCrossing(w: Walker) {
+    w.cross = 0;
+    w.crossings++;
+    w.latOff = 0;
+    const p = this.paths[w.path];
+    const endPt = w.dir > 0 ? p.pts[p.pts.length - 1] : p.pts[0];
+    pointAt(p, w.d, w.crossTo, this.pos, this.dir);
+    const px = this.pos.x, pz = this.pos.z;
+    const conns = (this.walkEnds.get(endKey(endPt)) ?? []).filter((c) => c.path !== w.path);
+    const goOn = conns.length > 0 && ((((w.crossings * 2654435761) + w.path * 40503) >>> 9) % 3) !== 0;
+    if (goOn) {
+      const c = conns[(((w.crossings * 2246822519) + w.path * 668265263) >>> 10) % conns.length];
+      this.enterPath(w, c, endPt[0], endPt[1], px, pz);
+    } else {
+      w.lateral = w.crossTo;
+      w.dir = w.dir > 0 ? -1 : 1;
+      w.d = Math.min(Math.max(w.d, 0.01), p.length - 0.01);
+    }
+    w.curSpeed = Math.min(w.curSpeed, 0.6);
+  }
+
+  /** Animation Round 3: at a footpath end, continue onto a connected
+   *  walkable path if one exists (hash-chosen); false = turn back. */
+  private continueOnPath(w: Walker): boolean {
+    const p = this.paths[w.path];
+    const endPt = w.dir > 0 ? p.pts[p.pts.length - 1] : p.pts[0];
+    const conns = (this.walkEnds.get(endKey(endPt)) ?? []).filter((c) => c.path !== w.path);
+    if (!conns.length) return false;
+    pointAt(p, w.d, w.lateral + w.latOff, this.pos, this.dir);
+    const px = this.pos.x, pz = this.pos.z;
+    const c = conns[(((w.crossings * 2246822519) + w.path * 668265263 + w.pauseCount * 40503) >>> 10) % conns.length];
+    w.crossings++;
+    this.enterPath(w, c, endPt[0], endPt[1], px, pz);
+    w.curSpeed *= 0.6;
+    return true;
+  }
+
   /** Animation Round 2: sharpest upcoming turn (radians, absolute) within
    *  braking lookahead of the vehicle's travel — polyline vertices ahead,
    *  plus a gentle junction slowdown near path ends. */
@@ -1446,7 +1923,23 @@ export class Traffic {
   }
 
   /** At a junction, continue on a connected road, preferring busier (bigger) ones. */
-  private advance(v: Vehicle) {
+  /** Animation Round 3: is the entry point of a path (at distance `d`,
+   *  travelling `dir`) occupied by a visible same-direction vehicle too
+   *  close ahead? Vehicles wait at the junction instead of entering on
+   *  top of each other. */
+  private entryBlocked(pathIdx: number, dir: 1 | -1, d: number, kind: VehicleKind, self: Vehicle): boolean {
+    for (const u of this.vehicles) {
+      if (u === self || u.path !== pathIdx || u.dir !== dir || u.fade < 0.3) continue;
+      const gap = (u.d - d) * dir - (LENGTH[kind] + LENGTH[u.kind]) / 2;
+      if (gap < MIN_FOLLOW_GAP) return true;
+    }
+    return false;
+  }
+
+  /** Move a vehicle onto its next path at a junction. Returns false when
+   *  the entry is occupied — the caller keeps the vehicle waiting at the
+   *  end of its current path and retries next frame (junction queueing). */
+  private advance(v: Vehicle): boolean {
     const p = this.paths[v.path];
     const end = v.d > p.length ? p.pts[p.pts.length - 1] : p.pts[0];
     const options = (this.ends.get(endKey(end)) ?? []).filter((o) => {
@@ -1462,16 +1955,22 @@ export class Traffic {
       while (j < options.length - 1 && x > weights[j]) x -= weights[j++];
       const o = options[j];
       const np = this.paths[o.path];
+      const ndir = o.atStart ? 1 : -1;
+      const nd = o.atStart ? 0.01 : np.length - 0.01;
+      if (this.entryBlocked(o.path, ndir as 1 | -1, nd, v.kind, v)) return false;
       v.path = o.path;
-      v.dir = o.atStart ? 1 : -1;
-      v.d = o.atStart ? 0.01 : np.length - 0.01;
+      v.dir = ndir as 1 | -1;
+      v.d = nd;
       v.shown = v.threshold < this.ratio[v.path] * this.densityScale;
       this.placeInLane(v);
     } else if (!p.road.oneway) {
       // Dead end: U-turn. Animation Round 1: slow right down for it — the
       // rate-limited heading then swings the body around instead of snapping.
-      v.dir = v.dir > 0 ? -1 : 1;
-      v.d = Math.min(Math.max(v.d, 0.01), p.length - 0.01);
+      const ndir = (v.dir > 0 ? -1 : 1) as 1 | -1;
+      const nd = Math.min(Math.max(v.d, 0.01), p.length - 0.01);
+      if (this.entryBlocked(v.path, ndir, nd, v.kind, v)) return false;
+      v.dir = ndir;
+      v.d = nd;
       if (v.speed > 0) v.speed *= 0.25;
     } else {
       // One-way dead end (usually the edge of the model): leave, and come back in at the start.
@@ -1479,6 +1978,7 @@ export class Traffic {
       v.fade = 0;
       v.shown = v.threshold < this.ratio[v.path] * this.densityScale;
     }
+    return true;
   }
 
   private updateTrains(dt: number) {

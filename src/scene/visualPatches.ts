@@ -520,6 +520,14 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
  * in the flow frame and scrolled downstream — rivers and canals visibly
  * flow along their data direction; still water (zero flow) keeps the
  * original counter-scrolling shimmer.
+ *
+ * Animation Round 3: the flow variant also reads `aLat` (lateral position
+ * across the channel) and `aFoam` (baked bridge-pier churn). The current
+ * runs faster mid-channel than at the banks (parabolic profile, the same
+ * formula as geometry.ts `flowProfileFor`), slow eddies break up the
+ * scroll so it never reads as a uniform conveyor, foam streaks form along
+ * the banks and around piers, and slow depth-tint bands drift downstream
+ * for a gentle level-variation feel. All shader-side: no new geometry.
  */
 export function patchWaterGlint(mat: THREE.Material, flow = false) {
   if (mat.userData.waterGlintPatched) return;
@@ -532,12 +540,12 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
     prev(shader, renderer);
     shader.uniforms.uTime = visualUniforms.uTime;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${WORLD_POS}${flow ? '\nattribute vec2 aFlow;\nvarying vec2 vFlow;' : ''}`)
-      .replace('#include <project_vertex>', `#include <project_vertex>\nvVpWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;${flow ? '\nvFlow = aFlow;' : ''}`);
+      .replace('#include <common>', `#include <common>\n${WORLD_POS}${flow ? '\nattribute vec2 aFlow;\nvarying vec2 vFlow;\nattribute float aLat;\nvarying float vLat;\nattribute float aFoam;\nvarying float vFoam;' : ''}`)
+      .replace('#include <project_vertex>', `#include <project_vertex>\nvVpWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;${flow ? '\nvFlow = aFlow;\nvLat = aLat;\nvFoam = aFoam;' : ''}`);
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        `#include <common>\n${WORLD_POS}\nuniform float uTime;${flow ? '\nvarying vec2 vFlow;' : ''}\n${NOISE}
+        `#include <common>\n${WORLD_POS}\nuniform float uTime;${flow ? '\nvarying vec2 vFlow;\nvarying float vLat;\nvarying float vFoam;' : ''}\n${NOISE}
         float vpWave(vec2 p) {
           float t = uTime;
           ${flow ? `
@@ -545,8 +553,18 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
           if (fAmt > 0.01) {
             vec2 fd = vFlow / fAmt;
             vec2 fp = vec2(dot(p, fd), dot(p, vec2(-fd.y, fd.x)));
-            float flowH = vpNoise(vec2(fp.x * 0.55 - t * 1.1 * fAmt, fp.y * 2.4)) * 0.7
-              + vpNoise(vec2(fp.x * 1.6 - t * 2.2 * fAmt, fp.y * 4.5)) * 0.3;
+            // Cross-channel profile (geometry.ts flowProfileFor): the
+            // current runs fastest mid-channel, slowest at the banks.
+            float prof = 1.0 - 0.55 * vLat * vLat;
+            // Slow eddies: patchy current strength so the scroll never
+            // reads as a uniform conveyor belt.
+            float eddy = 0.7 + 0.6 * vpNoise(vec2(fp.x * 0.06 - t * 0.25 * fAmt, fp.y * 0.35));
+            float flowH = vpNoise(vec2(fp.x * 0.55 - t * 1.1 * fAmt * prof, fp.y * 2.4)) * 0.7
+              + vpNoise(vec2(fp.x * 1.6 - t * 2.2 * fAmt * prof, fp.y * 4.5)) * 0.3;
+            flowH *= eddy;
+            // Churn where the water is disturbed: banks and bridge piers.
+            float churn = smoothstep(0.68, 0.97, abs(vLat)) + vFoam;
+            flowH += churn * vpNoise(vec2(fp.x * 2.2 - t * 3.4 * fAmt * prof, fp.y * 9.0)) * 0.35;
             float stillH = vpNoise(p * 0.35 + vec2(t * 0.05, t * 0.03)) * 0.7
               + vpNoise(p * 1.4 + vec2(-t * 0.18, t * 0.11)) * 0.3;
             return mix(stillH, flowH, clamp(fAmt, 0.0, 1.0));
@@ -574,6 +592,25 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
           vec3 vDir = normalize(vVpWPos - cameraPosition);
           float fres = pow(1.0 - abs(vDir.y), 3.0);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.45, 0.58, 0.68), fres * 0.45);
+          ${flow ? `
+          // Animation Round 3: foam streaks along the banks and around
+          // bridge piers, plus slow depth-tint bands drifting downstream
+          // (a gentle level-variation feel, no geometry change). Foam is
+          // distance-faded so distant rivers stay calm.
+          float fAmtC = length(vFlow);
+          if (fAmtC > 0.01) {
+            vec2 fdC = vFlow / fAmtC;
+            vec2 fpC = vec2(dot(vVpWPos.xz, fdC), dot(vVpWPos.xz, vec2(-fdC.y, fdC.x)));
+            float profC = 1.0 - 0.55 * vLat * vLat;
+            float lvl = vpNoise(vec2(fpC.x * 0.045 - uTime * 0.18 * fAmtC, fpC.y * 0.16));
+            diffuseColor.rgb *= 0.9 + 0.2 * lvl;
+            float foamFade = clamp(1.0 - length(vViewPosition) / 600.0, 0.0, 1.0);
+            float foamN = vpNoise(vec2(fpC.x * 1.4 - uTime * 2.6 * fAmtC * profC, fpC.y * 7.0)) * 0.6
+              + vpNoise(vec2(fpC.x * 3.5 - uTime * 4.5 * fAmtC * profC, fpC.y * 14.0)) * 0.4;
+            float bankF = smoothstep(0.68, 0.97, abs(vLat));
+            float foam = clamp(bankF * smoothstep(0.42, 0.72, foamN) * 0.8 + vFoam * smoothstep(0.3, 0.65, foamN), 0.0, 1.0) * foamFade;
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.97, 0.98), foam * 0.85);
+          }` : ''}
         }`,
       )
       .replace(
