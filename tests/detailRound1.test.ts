@@ -131,9 +131,9 @@ describe('DETAIL ROUND 1 — balcony pots + rooftop density trims', () => {
       const geo = m.geometry;
       return (geo.index ? geo.index.count : geo.getAttribute('position').count) / 3;
     };
-    expect(tris('detail-black-tanks')).toBe(24); // 6-segment cylinder (was 32)
-    expect(tris('detail-tanks')).toBe(24);
-    expect(tris('detail-dishes')).toBe(30); // 6×3 sphere cap (was 56)
+    expect(tris('detail-black-tanks')).toBe(20); // 5-segment cylinder (QR2 trim, was 24)
+    expect(tris('detail-tanks')).toBe(20); // 5-segment cylinder (QR2 trim, was 24)
+    expect(tris('detail-dishes')).toBe(15); // 5×2 sphere cap (QR2 trim, was 30)
   });
 });
 

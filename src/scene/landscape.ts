@@ -1139,7 +1139,10 @@ export function buildLandscape(
       group.add(dbl);
       if (!lamps) lamps = dbl;
     }
-    const bulb = new THREE.SphereGeometry(0.35, 5, 3);
+    // QUALITY ROUND 2 trim: 20-tri sphere → 8-tri octahedron. Bulbs are
+    // small bright orbs; the silhouette difference is invisible at map
+    // distances and frees ~8.3k tris on the demo fixture.
+    const bulb = new THREE.OctahedronGeometry(0.35, 0);
     lampBulbs = new THREE.InstancedMesh(bulb, new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 2.8, 1.4), toneMapped: false }), bulbMats.length);
     bulbMats.forEach((mm, i) => lampBulbs!.setMatrixAt(i, mm));
     lampBulbs.name = 'lampBulbs';

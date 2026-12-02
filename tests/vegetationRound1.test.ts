@@ -91,12 +91,16 @@ describe('VEGETATION ROUND 1 — counts and geometry unchanged (look only)', () 
     // only — side wheels drop the hidden inner cap (−8/wheel) and plates
     // become quads, funding bumpers/mirrors; parked bikes/scooters gain a
     // grounding wheel-line box (+12 each). Vegetation counts unchanged.
-    expect(unculledTris(group)).toBe(426691);
+    // Quality Round 2 re-baseline (−22,458): low-value geometry trimmed —
+    // lamp bulbs 20→8 tris, rocks 20→8, bins 36→25, dishes 30→15, tanks
+    // 24→20, parked scooters 72→60, parked bikes 48→36. Vegetation counts
+    // and crown budgets unchanged.
+    expect(unculledTris(group)).toBe(404233);
     const realism = new Realism({} as THREE.WebGLRenderer);
     realism.apply(group);
-    expect(unculledTris(group)).toBe(672355);
+    expect(unculledTris(group)).toBe(649897);
     realism.restore();
-    expect(unculledTris(group)).toBe(426691);
+    expect(unculledTris(group)).toBe(404233);
   });
 });
 

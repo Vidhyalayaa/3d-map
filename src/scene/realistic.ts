@@ -35,9 +35,17 @@ float rNoise(vec2 p) {
   vec2 u = f * f * (3.0 - 2.0 * f);
   return mix(mix(rHash(i), rHash(i + vec2(1.0, 0.0)), u.x), mix(rHash(i + vec2(0.0, 1.0)), rHash(i + vec2(1.0, 1.0)), u.x), u.y);
 }
+// QUALITY ROUND 2: band-limited FBM — octaves fade to their mean (0.5) as
+// their screen period approaches a pixel, so distant surfaces stay clean
+// instead of aliasing into speckle/mud. Close up every octave is full.
 float rFbm(vec2 p) {
-  float a = 0.5, s = 0.0;
-  for (int i = 0; i < 4; i++) { s += a * rNoise(p); p = p * 2.03 + 17.1; a *= 0.5; }
+  float fw = max(fwidth(p.x), fwidth(p.y));
+  float a = 0.5, s = 0.0, f = 1.0;
+  for (int i = 0; i < 4; i++) {
+    float w = clamp(1.0 - fw * f * 1.6, 0.0, 1.0);
+    s += a * mix(0.5, rNoise(p), w);
+    p = p * 2.03 + 17.1; a *= 0.5; f *= 2.03;
+  }
   return s;
 }
 // Bump mapping from a procedural height (screen-space derivatives, no tangents needed).
@@ -282,7 +290,7 @@ const SURFACES = {
     vec2 p = vWPos.xz;
     vec3 surfBase = diffuseColor.rgb;
     float n = rFbm(p * 0.25);
-    float grain = rNoise(p * 7.0);
+    float grain = mix(0.5, rNoise(p * 7.0), rAA(p.x * 7.0));
     diffuseColor.rgb *= 0.74 + 0.32 * n + 0.1 * grain;
     // Patched repairs and oil stains along the lanes.
     float patchF = rFbm(p * 0.045 + 3.0);
@@ -439,7 +447,7 @@ const SURFACES = {
     // Vegetation Round 1: elongated vertical fissures + fine grain,
     // ground grime near the soil line.
     float fiss = rNoise(vec2((vWPos.x + vWPos.z) * 9.0, vWPos.y * 1.1));
-    float grain = rNoise(vec2((vWPos.x - vWPos.z) * 14.0, vWPos.y * 7.0));
+    float grain = mix(0.5, rNoise(vec2((vWPos.x - vWPos.z) * 14.0, vWPos.y * 7.0)), rAA((vWPos.x - vWPos.z) * 14.0));
     diffuseColor.rgb *= 0.62 + 0.45 * fiss + 0.18 * grain;
     diffuseColor.rgb *= mix(0.72, 1.0, smoothstep(0.0, 0.7, vWPos.y));
     rRough = 0.95;
@@ -729,13 +737,20 @@ export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMateri
         `#include <color_fragment>
         // Geometric normal from derivatives (prototype instances are scaled non-uniformly, #22).
         vec3 bN = normalize(cross(dFdx(vWPos), dFdy(vWPos)));
+        // QUALITY ROUND 2: stable interpolated normal for tangents (see
+        // buildings.ts — derivative normals jitter at world scale and
+        // speckle every world-space pattern). bN remains for branch tests.
+        vec3 sN = normalize(vWNormal);
         float code = floor(vSeed + 0.001);
         float src = mod(code, 4.0);
         float matCode = mod(floor(code / 4.0 + 0.001), 4.0);
         // DETAIL ROUND 1: archetype code (0 generic, 1 tube, 2 shophouse, 3 villa,
         // 4 apartment, 5 office, 6 civic, 7 industrial, 8 temple, 9 church).
         float archCode = floor(code / 16.0 + 0.001);
-        float rnd = fract(vSeed);
+        // QUALITY ROUND 2: snap the seed fraction to a 1/32 grid before
+        // hashing (see buildings.ts — interpolated vSeed error otherwise
+        // decorrelates every rHash per pixel).
+        float rnd = fract(floor(fract(vSeed) * 32.0 + 0.5) / 32.0);
         rRough = 0.9; rMetal = 0.0; rH = 0.0;
         winMask = 0.0; winLit = 0.0; winColor = vec3(0.0); winBright = 0.3 + 0.7 * rHash(vWPos.xz * 0.37 + floor(vWPos.y / 3.3));
         vec3 base = diffuseColor.rgb;
@@ -744,7 +759,7 @@ export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMateri
         }
         if (abs(bN.y) < 0.3) {
           // ---- Walls ----
-          vec2 t = normalize(vec2(-bN.z, bN.x));
+          vec2 t = normalize(vec2(-sN.z, sN.x));
           float u = dot(vWPos.xz, t);
           float y = vWPos.y;
           // DETAIL ROUND 1: per-building window grid (same variation as the
@@ -765,7 +780,7 @@ export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMateri
           float doorCell = (ground && !shopFront) ? step(0.3, rHash(vec2(cell.x * 5.0, rnd * 19.0))) : 0.0;
           // Plaster: large blotches, fine grain, rain streaks under every slab, splash zone.
           float blot = rFbm(vec2(u, y) * 0.3 + rnd * 50.0);
-          float grain = rNoise(vec2(u, y) * 11.0);
+          float grain = mix(0.5, rNoise(vec2(u, y) * 11.0), rAA(u * 11.0));
           base *= 0.84 + 0.24 * blot;
           float streak = smoothstep(0.55, 0.92, rNoise(vec2(u * 1.3, cell.y + rnd * 7.0))) * (1.0 - f.y);
           base *= 1.0 - 0.2 * streak;
@@ -779,12 +794,15 @@ export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMateri
           base *= 1.0 + 0.06 * plinthLip;
           rH += plinthLip * 0.02;
           if (matCode > 1.5 && matCode < 2.5) {
-            // Exposed brick with mortar joints.
+            // Exposed brick with mortar joints. QUALITY ROUND 2: fade the
+            // per-brick hash to its mean with the same AA factor as the
+            // mortar, so courses don't alias into dots at mid-distance.
             vec2 bp = vec2(u / 0.25, y / 0.075);
             bp.x += mod(floor(bp.y), 2.0) * 0.5;
             vec2 bf = fract(bp);
-            float mortar = mix(0.85, smoothstep(0.0, 0.08, min(min(bf.x, 1.0 - bf.x), min(bf.y, 1.0 - bf.y) * 3.0)), rAA(bp.y));
-            base = mix(vec3(0.55, 0.53, 0.5), mix(vec3(0.42, 0.14, 0.07), vec3(0.55, 0.22, 0.12), rHash(floor(bp))), mortar);
+            float bAA2 = rAA(bp.y) * rAA(bp.x);
+            float mortar = mix(0.85, smoothstep(0.0, 0.08, min(min(bf.x, 1.0 - bf.x), min(bf.y, 1.0 - bf.y) * 3.0)), bAA2);
+            base = mix(vec3(0.55, 0.53, 0.5), mix(vec3(0.42, 0.14, 0.07), vec3(0.55, 0.22, 0.12), mix(0.5, rHash(floor(bp)), bAA2)), mortar);
             rH += mortar * 0.03;
           } else if (matCode > 2.5) {
             // Metal cladding panels with vertical seams.
@@ -952,7 +970,7 @@ export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMateri
           rH = rNoise(p * 6.0) * 0.03;
         } else {
           // ---- Pitched roofs ----
-          vec2 d = normalize(bN.xz);
+          vec2 d = normalize(sN.xz);
           vec2 across = vec2(-d.y, d.x);
           float a = dot(vWPos.xz, across);
           float s = dot(vWPos.xz, d);
@@ -1206,7 +1224,7 @@ export class Realism {
           // (glass/interiors/seams/lamps/rims); the kind rides in userData
           // (set by the Traffic constructor) since every body mesh shares
           // the name 'vehicles'.
-          const base = applyLimbMotion(applyTint(surfaceMaterial(m, mesh.name === 'vehicles' ? 'paint' : 'plain')), mesh.name === 'vehicles' ? BICYCLE_LIMBS : WALKER_LIMBS);
+          const base = applyLimbMotion(applyTint(surfaceMaterial(m, mesh.name === 'vehicles' ? 'paint' : 'plain'), mesh.name !== 'vehicles'), mesh.name === 'vehicles' ? BICYCLE_LIMBS : WALKER_LIMBS);
           return mesh.name === 'vehicles' ? applyVehicleDetail(base, (mesh.userData.vehicleKind as VehicleKind) ?? 'car', true) : base;
         }
         case 'trains':

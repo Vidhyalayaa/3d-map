@@ -57,6 +57,35 @@ export interface BuildStats {
 /** Phones and small tablets get lighter defaults (#23). */
 export const MOBILE = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 
+/**
+ * Render-quality setting (Quality Round 2). Controls the pixel-ratio policy:
+ * - auto:  dynamic scaling may drop to 1.0 (the old behaviour).
+ * - high:  dynamic scaling stops at 1.5, recovers sooner (default).
+ * - ultra: pinned at full device resolution (capped at 2×), never scales down.
+ */
+export type QualityMode = 'auto' | 'high' | 'ultra';
+
+/** Lowest pixel ratio dynamic scaling may reach for a quality mode. */
+export function qualityFloor(quality: QualityMode, maxPixelRatio: number): number {
+  if (quality === 'ultra') return maxPixelRatio;
+  if (quality === 'high') return Math.min(1.5, maxPixelRatio);
+  return 1;
+}
+
+/**
+ * One dynamic-resolution step (pure, unit-tested): given the current pixel
+ * ratio and measured FPS, return the next ratio. Drops fast when struggling,
+ * recovers gently; 'ultra' never drops.
+ */
+export function adaptPixelRatio(current: number, fps: number, quality: QualityMode, maxPixelRatio: number): number {
+  const floor = qualityFloor(quality, maxPixelRatio);
+  if (quality === 'ultra') return maxPixelRatio;
+  if (fps < 25 && current > floor) return Math.max(floor, current - 0.35);
+  if (fps < 40 && current > floor) return Math.max(floor, current - 0.15);
+  if (fps > 50 && current < maxPixelRatio) return Math.min(maxPixelRatio, current + 0.15);
+  return current;
+}
+
 const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 
 /** Smallest street dressing: hidden beyond ~200 m even when the rest of the detail shows. */
@@ -308,9 +337,13 @@ export class CityScene {
   }
   private raf = 0;
   private pixelMode = false;
-  // Phones: lower resolution cap; their screens are dense enough (#23).
-  private maxPixelRatio = Math.min(window.devicePixelRatio, MOBILE ? 1.5 : 2);
+  // QUALITY ROUND 2 (render quality): render at full device resolution up to
+  // 2× on every device. The old mobile cap (1.5) plus a dynamic floor of 1.0
+  // made HiDPI phones render at ~40% of native resolution — the "blurry"
+  // complaint. The quality setting controls how far dynamic scaling may drop.
+  private maxPixelRatio = Math.min(window.devicePixelRatio || 1, 2);
   private pixelRatio = this.maxPixelRatio;
+  private quality: QualityMode = 'high';
   private fpsWindow = { start: performance.now(), frames: 0 };
   /** Skip rendering (used by the benchmark to measure pure build cost). */
   paused = false;
@@ -329,7 +362,9 @@ export class CityScene {
 
   constructor(private readonly container: HTMLElement, private readonly labelLayer: HTMLElement) {
     // No canvas MSAA: the scene always renders through the EffectComposer's offscreen
-    // target (no samples), so the default framebuffer only ever shows the final quad.
+    // target, so the default framebuffer only ever shows the final quad. The composer
+    // target itself is multisampled (4× MSAA, Quality Round 2) — edges and fine
+    // facade detail stay clean instead of dissolving into aliasing noise.
     // No preserveDrawingBuffer either: screenshot() renders synchronously before reading.
     this.renderer = new THREE.WebGLRenderer({ antialias: false });
     this.renderer.setPixelRatio(this.maxPixelRatio);
@@ -365,7 +400,13 @@ export class CityScene {
     this.scene.add(this.sun, this.sun.target, this.hemi, this.city, this.pin.group);
     this.scene.fog = new THREE.Fog('#9fd3f2', 2000, 6000);
 
-    this.composer = new EffectComposer(this.renderer);
+    // QUALITY ROUND 2: multisampled composer target (4× MSAA). Without it every
+    // geometry edge and every fine shader pattern (window grills, mullions,
+    // brick joints) aliased into dot noise — the user's "blurry/dithered"
+    // screenshots. HalfFloat matches the composer's default target type.
+    const drawSize = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    const msaaTarget = new THREE.WebGLRenderTarget(drawSize.x, drawSize.y, { type: THREE.HalfFloatType, samples: 4 });
+    this.composer = new EffectComposer(this.renderer, msaaTarget);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.gtao = new GTAOPass(this.scene, this.camera, 512, 512);
     this.gtao.updateGtaoMaterial({ radius: 6, distanceExponent: 1.5, thickness: 4, scale: 1.2, samples: 12 });
@@ -1017,6 +1058,33 @@ export class CityScene {
     this.resize();
   }
 
+  /** Render-quality setting (Quality Round 2): pixel-ratio policy, see QualityMode. */
+  setQuality(quality: QualityMode) {
+    this.quality = quality;
+    // Jump straight to the mode's resting ratio: ultra/high start at full
+    // resolution and only adapt down if the device struggles.
+    this.pixelRatio = this.maxPixelRatio;
+    this.resize();
+  }
+
+  getQuality(): QualityMode {
+    return this.quality;
+  }
+
+  /** Current render state for QA/bench reporting (Quality Round 2). */
+  renderQualityInfo() {
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    return {
+      quality: this.quality,
+      pixelRatio: this.renderer.getPixelRatio(),
+      maxPixelRatio: this.maxPixelRatio,
+      devicePixelRatio: window.devicePixelRatio || 1,
+      drawingBuffer: [size.x, size.y] as [number, number],
+      msaaSamples: this.composer.renderTarget1.samples,
+      maxAnisotropy: this.renderer.capabilities.getMaxAnisotropy(),
+    };
+  }
+
   /**
    * The camera as a MapLibre camera (centre, zoom, pitch, bearing) for the same field of view and
    * viewport height, so the globe can take over seamlessly (#29). `pose` defaults to the current one.
@@ -1219,12 +1287,18 @@ export class CityScene {
     realUniforms.uWet.value += (this.wet - realUniforms.uWet.value) * Math.min(1, dt * 0.5);
     if (this.realism.sky.visible) this.realism.sky.position.copy(this.camera.position);
     if (this.skyDome.visible) this.skyDome.position.copy(this.camera.position);
-    // Two detail tiers: everything within 700 m (or any non-map mode), and the smallest
-    // dressing only within 200 m of the focus. In walk/ride modes the camera sits at the
+    // Two detail tiers: everything within 850 m (or any non-map mode), and the smallest
+    // dressing only within 600 m of the focus. In walk/ride modes the camera sits at the
     // player, so ground-level detail stays; flying high hides the tiny items again.
+    // QUALITY ROUND 2: raised from 700/200 m. A first attempt at 2500 m put
+    // all ~70 detail meshes on screen at the bench framing (880 m) and blew
+    // the 40-call/300k-tri budget (105 calls / 658k tris measured), so the
+    // tier stops at 850 m: detail props are 1–3 px beyond that, and the
+    // aerial sharpness win comes from MSAA + full pixel ratio + shader
+    // band-limiting + pushed-out fog, which cost no calls or tris.
     const focusDist = this.camera.position.distanceTo(this.exploration.position ?? this.controls.target);
-    const detailNear = this.exploration.mode !== 'map' || focusDist < 700;
-    const detailNearSmall = focusDist < 200;
+    const detailNear = this.exploration.mode !== 'map' || focusDist < 850;
+    const detailNearSmall = focusDist < 600;
     const detailKey = `${detailNear}/${detailNearSmall}`;
     const applyDetails = (list: THREE.Object3D[]): boolean => {
       if (!list.length || this.detailApplied.get(list) === detailKey) return false;
@@ -1250,8 +1324,11 @@ export class CityScene {
       }
       if (this.scene.fog instanceof THREE.Fog) {
         const extent = Math.max(this.size.width, this.size.depth);
-        this.scene.fog.near = nearMode ? Math.max(flying?550:320, this.camera.position.y * 1.1) : extent * 1.6;
-        this.scene.fog.far = nearMode ? Math.max(flying?1100:750, this.camera.position.y * 1.5) : extent * 5;
+        // QUALITY ROUND 2: map-mode fog pushed out (was extent×1.6 → ×5) so
+        // aerial views stay crisp instead of washing into haze; it still
+        // hides the far world edge.
+        this.scene.fog.near = nearMode ? Math.max(flying?550:320, this.camera.position.y * 1.1) : extent * 2.5;
+        this.scene.fog.far = nearMode ? Math.max(flying?1100:750, this.camera.position.y * 1.5) : extent * 8;
       }
       if (previous !== this.graphicsStats.visible) this.shadowPending = true;
     }
@@ -1318,14 +1395,13 @@ export class CityScene {
       }
     }
     if (this.pixelMode || !this.data) return;
-    if (this.fps < 25 && this.pixelRatio > 1) {
-      this.pixelRatio = Math.max(1, this.pixelRatio - 0.35);
-      this.resize();
-    } else if (this.fps < 40 && this.pixelRatio > 1) {
-      this.pixelRatio = Math.max(1, this.pixelRatio - 0.15);
-      this.resize();
-    } else if (this.fps > 58 && this.pixelRatio < this.maxPixelRatio) {
-      this.pixelRatio = Math.min(this.maxPixelRatio, this.pixelRatio + 0.15);
+    // QUALITY ROUND 2: the floor/recovery policy lives in adaptPixelRatio so
+    // the quality setting (auto/high/ultra) is unit-testable. The old inline
+    // version sank to 1.0 and only recovered above 58 fps, leaving HiDPI
+    // screens permanently soft.
+    const next = adaptPixelRatio(this.pixelRatio, this.fps, this.quality, this.maxPixelRatio);
+    if (next !== this.pixelRatio) {
+      this.pixelRatio = next;
       this.resize();
     }
   }

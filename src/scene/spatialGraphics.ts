@@ -179,7 +179,10 @@ export class SpatialGraphics {
     }
     for (const c of this.chunks) {
       if (c.mesh.visible !== c.managedVisible) c.enabled = c.mesh.visible;
-      const radius = c.detail ? 80 : Math.max(viewDistance, Math.abs(camera.position.y) * 1.5);
+      // QUALITY ROUND 2: detail radius 80 → 220 m. At 80 m, benches/poles/
+      // parked vehicles popped out mid-street in walk mode; 220 m keeps the
+      // visible street dressed while still culling the far town.
+      const radius = c.detail ? 220 : Math.max(viewDistance, Math.abs(camera.position.y) * 1.5);
       // Box distance keeps broad ground/water primitives visible when they extend near the player.
       // Sliced cells render only in near mode (their far twin covers far mode);
       // unsliced originals render in both modes, as before.

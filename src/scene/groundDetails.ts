@@ -876,7 +876,9 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
   add('detail-grass-patches', patchBox, new THREE.MeshLambertMaterial({ depthWrite: false }), patches, patchColors, -8);
   const flowerBox = new THREE.BoxGeometry(0.14, 0.2, 0.14);
   add('detail-flowers', flowerBox, new THREE.MeshLambertMaterial(), flowers, flowerColors);
-  const rock = new THREE.IcosahedronGeometry(0.35, 0);
+  // QUALITY ROUND 2 trim: 20-tri icosahedron → 8-tri octahedron (small
+  // flat-shaded ground clutter; frees ~5.9k tris on the demo fixture).
+  const rock = new THREE.OctahedronGeometry(0.35, 0);
   add('detail-rocks', rock, new THREE.MeshLambertMaterial({ flatShading: true }), rocks, rockColors);
   add('detail-hand-pumps', pumpGeometry(), new THREE.MeshLambertMaterial(), pumps, pumpColors);
   add('detail-gates', gateGeometry(), new THREE.MeshLambertMaterial(), gates, gateColors);

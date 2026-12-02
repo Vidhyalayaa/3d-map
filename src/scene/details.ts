@@ -520,10 +520,11 @@ export class DetailCollector {
     // Horizontal stainless tank (bồn nước inox) on a small stand.
     // DETAIL ROUND 1: 6 radial segments instead of 8 (32→24 tris; at tank size
     // the silhouette is unchanged) — funds the house-frontage geometry.
-    const tank = new THREE.CylinderGeometry(0.55, 0.55, 1.7, 6).rotateZ(Math.PI / 2);
+    // QUALITY ROUND 2 trim: 6 → 5 radial segments (24 → 20 tris).
+    const tank = new THREE.CylinderGeometry(0.55, 0.55, 1.7, 5).rotateZ(Math.PI / 2);
     add('detail-tanks', tank, new THREE.MeshStandardMaterial({ color: '#dfe3e8', metalness: 0.6, roughness: 0.3 }), this.tanks);
     // Black plastic water tank (Sintex-style): short wide cylinder, base at y=0.
-    const blackTank = new THREE.CylinderGeometry(0.55, 0.58, 1.05, 6).translate(0, 0.525, 0);
+    const blackTank = new THREE.CylinderGeometry(0.55, 0.58, 1.05, 5).translate(0, 0.525, 0);
     add('detail-black-tanks', blackTank, new THREE.MeshLambertMaterial({ color: '#1d1f24' }), this.blackTanks);
     // Solar water heater: tilted collector panel with a horizontal tank along its top edge.
     const heater = mergeGeometries([
@@ -548,7 +549,9 @@ export class DetailCollector {
     add('detail-solar-panels', box.clone(), new THREE.MeshStandardMaterial({ color: '#16283f', metalness: 0.4, roughness: 0.35 }), this.panels);
     // Satellite dish: shallow spherical cap opening upwards, tilted by the instance matrix.
     // DETAIL ROUND 1: 6×3 segments instead of 8×4 (56→30 tris).
-    const dish = new THREE.SphereGeometry(0.45, 6, 3, 0, Math.PI * 2, 0, 1.0).rotateX(Math.PI * 0.85);
+    // QUALITY ROUND 2 trim: 5×2 segments (30→15 tris; a 0.9 m dish reads
+    // the same from any normal viewing distance).
+    const dish = new THREE.SphereGeometry(0.45, 5, 2, 0, Math.PI * 2, 0, 1.0).rotateX(Math.PI * 0.85);
     add('detail-dishes', dish, new THREE.MeshLambertMaterial({ color: '#e5e7eb', side: THREE.DoubleSide }), this.dishes);
     add('detail-clotheslines', clotheslineGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), this.clotheslines, this.clotheslineColors);
     return g;

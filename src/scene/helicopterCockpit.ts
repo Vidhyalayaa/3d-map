@@ -36,7 +36,7 @@ export function createHelicopterCockpit(): THREE.Group {
     const ctx=canvas.getContext('2d');if(!ctx)return;
     ctx.clearRect(0,0,512,96);ctx.fillStyle=color;ctx.font='500 64px monospace';ctx.textAlign='center';ctx.textBaseline='middle';
     const measured=ctx.measureText(value).width;ctx.translate(256,48);ctx.scale(440/Math.max(1,measured),1);ctx.fillText(value,0,0);
-    const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;texture.minFilter=THREE.LinearMipmapLinearFilter;texture.anisotropy=4;textures.push(texture);
+    const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;texture.minFilter=THREE.LinearMipmapLinearFilter;texture.anisotropy=8;textures.push(texture);
     mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({map:texture,transparent:true,depthWrite:false,fog:false,toneMapped:false}),x,y,z,parent);
   }
 

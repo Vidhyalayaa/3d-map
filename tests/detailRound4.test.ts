@@ -173,10 +173,10 @@ describe('Detail Round 4 — traffic fixture (densities and spawns unchanged)', 
 });
 
 describe('Detail Round 4 — parked vehicles', () => {
-  it('scooter geometry is 72 tris', () => {
+  it('scooter geometry is 60 tris (QR2 trim, was 72)', () => {
     // Vehicle Round 1 re-pin: +12 for the grounding wheel-line box (the
     // step-through body floated ~0.18 m above the road).
-    expect(tris(scooterGeometry())).toBe(72);
+    expect(tris(scooterGeometry())).toBe(60);
   });
 
   it('position hash helpers are deterministic and in range', () => {

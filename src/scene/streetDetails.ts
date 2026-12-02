@@ -91,11 +91,14 @@ function benchGeometry(): THREE.BufferGeometry {
 
 /** Dustbin: tapered cylinder with a slightly wider rim. Detail Round 5
  *  trim: 7 → 6 radial segments and an open rim band (the closed body cap
- *  sits inside it), 56 → 36 tris, same silhouette. */
+ *  sits inside it), 56 → 36 tris, same silhouette. QUALITY ROUND 2 trim:
+ *  6 → 5 segments and the invisible bottom cap dropped (open body + top
+ *  disc), 36 → 25 tris, same silhouette. */
 export function binGeometry(): THREE.BufferGeometry {
   return mergeGeometries([
-    new THREE.CylinderGeometry(0.3, 0.24, 0.65, 6).translate(0, 0.325, 0),
-    new THREE.CylinderGeometry(0.33, 0.33, 0.07, 6, 1, true).translate(0, 0.66, 0),
+    new THREE.CylinderGeometry(0.3, 0.24, 0.65, 5, 1, true).translate(0, 0.325, 0),
+    new THREE.CircleGeometry(0.3, 5).rotateX(-Math.PI / 2).translate(0, 0.65, 0),
+    new THREE.CylinderGeometry(0.33, 0.33, 0.07, 5, 1, true).translate(0, 0.66, 0),
   ])!;
 }
 
@@ -103,27 +106,28 @@ export function binGeometry(): THREE.BufferGeometry {
  *  and rust-browns, assigned per bin by position hash (no RNG draws). */
 export const BIN_COLORS = ['#4a5560', '#55604a', '#5d5348', '#46525e', '#6b5a4a', '#3f4a3f'] as const;
 
-/** Parked motorbike without a rider: dark body block, seat and handlebar nub.
+/** Parked motorbike without a rider: dark body block and seat.
  *  Vehicle Round 1: a dark wheel-line box grounds it — the body block alone
- *  floated ~0.15 m above the road. 48 tris. */
+ *  floated ~0.15 m above the road. QUALITY ROUND 2 trim: the 8 cm handlebar
+ *  nub dropped (sub-pixel beyond a few metres), 48 → 36 tris. */
 function bikeGeometry(): THREE.BufferGeometry {
   return mergeGeometries([
     new THREE.BoxGeometry(0.07, 0.34, 1.45).translate(0, 0.17, 0),
     new THREE.BoxGeometry(0.4, 0.55, 1.7).translate(0, 0.42, 0),
     new THREE.BoxGeometry(0.34, 0.12, 0.7).translate(0, 0.78, -0.3),
-    new THREE.BoxGeometry(0.5, 0.08, 0.1).translate(0, 0.95, 0.72),
   ])!;
 }
 
 /** Parked scooter (Detail Round 4): step-through silhouette — rear body and
- *  seat, flat floorboard, sloped front shield, handlebar. Vehicle Round 1
- *  adds the grounding wheel-line box (was floating ~0.18 m). 72 tris. */
+ *  seat, sloped front shield, handlebar. Vehicle Round 1 adds the grounding
+ *  wheel-line box (was floating ~0.18 m). QUALITY ROUND 2 trim: the thin
+ *  floorboard slab dropped (hidden between body and shield at map range),
+ *  72 → 60 tris. */
 export function scooterGeometry(): THREE.BufferGeometry {
   return mergeGeometries([
     new THREE.BoxGeometry(0.07, 0.3, 1.3).translate(0, 0.15, -0.05),
     new THREE.BoxGeometry(0.36, 0.5, 1.1).translate(0, 0.45, -0.25),
     new THREE.BoxGeometry(0.34, 0.1, 0.6).translate(0, 0.78, -0.35),
-    new THREE.BoxGeometry(0.3, 0.08, 0.5).translate(0, 0.22, 0.25),
     new THREE.BoxGeometry(0.34, 0.65, 0.12).rotateX(-0.25).translate(0, 0.62, 0.62),
     new THREE.BoxGeometry(0.44, 0.07, 0.09).translate(0, 1.0, 0.55),
   ])!;

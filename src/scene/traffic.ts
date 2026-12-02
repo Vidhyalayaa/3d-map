@@ -328,15 +328,15 @@ export function walkerGeometry(skin: string, bag: boolean): THREE.BufferGeometry
  * so clothing varies per person without a second colour channel. Tint 0/1
  * behaviour is byte-identical to before (clamp + same mix).
  */
-export function applyTint(mat: THREE.Material) {
+export function applyTint(mat: THREE.Material, cloth = false) {
   const prev = mat.onBeforeCompile.bind(mat);
   mat.onBeforeCompile = (shader, r) => {
     prev(shader, r);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float tint;')
+      .replace('#include <common>', `#include <common>\nattribute float tint;${cloth ? '\nvarying vec3 vClothPos;\nvarying float vClothTint;\nvarying float vClothHash;' : ''}`)
       .replace(
         '#include <color_vertex>',
-        `vColor = vec4(1.0);
+        `${cloth ? 'vClothPos = position;\nvClothTint = tint;\n#ifdef USE_INSTANCING\nvClothHash = fract(sin(float(gl_InstanceID) * 39.7) * 24634.6);\n#else\nvClothHash = 0.3;\n#endif\n' : ''}vColor = vec4(1.0);
         #ifdef USE_COLOR
           vColor.rgb *= color.rgb;
           // DETAIL ROUND 6: glass tint variety — glass-coloured vertices
@@ -368,8 +368,30 @@ export function applyTint(mat: THREE.Material) {
           vColor.rgb *= tintCol;
         #endif`,
       );
+    if (cloth) {
+      // QUALITY ROUND 2: clothing pattern breakup (deferred in Detail R6).
+      // A per-instance hash subset of shirts (tint=1) gets woven stripes or
+      // checks in local space; the pattern fades to plain cloth when its
+      // period goes sub-pixel, so distant crowds never sparkle.
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vClothPos;\nvarying float vClothTint;\nvarying float vClothHash;')
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+          if (vClothTint > 0.5 && vClothTint < 1.5) {
+            float patOn = step(0.45, vClothHash);
+            float patKind = step(0.72, vClothHash);
+            float stripes = step(0.5, fract(vClothPos.y * 5.0));
+            float checks = mod(floor(vClothPos.x * 7.0) + floor(vClothPos.y * 7.0), 2.0);
+            float pat = mix(stripes, checks, patKind);
+            float patFw = max(fwidth(vClothPos.x), fwidth(vClothPos.y)) * 7.0;
+            float patFade = clamp(1.0 - patFw * 1.2, 0.0, 1.0);
+            diffuseColor.rgb *= 1.0 - patOn * patFade * 0.16 * pat;
+          }`,
+        );
+    }
   };
-  mat.customProgramCacheKey = () => 'tinted-' + mat.type;
+  mat.customProgramCacheKey = () => 'tinted-' + mat.type + (cloth ? '-cloth' : '');
   return mat;
 }
 
@@ -861,7 +883,7 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
             // Road dust low on the body + faint scratch/wear noise.
             float dust = (1.0 - smoothstep(0.02, 0.55, vp.y)) * (0.7 + 0.3 * vehNoise(vp.xz * 2.5 + vp.yy * 1.7));
             diffuseColor.rgb *= 1.0 - 0.20 * dust;
-            diffuseColor.rgb *= 1.0 - 0.045 * micro * vehNoise(vp.xy * 34.0 + vp.zz * 21.0);
+            diffuseColor.rgb *= 1.0 - 0.045 * micro * mix(0.5, vehNoise(vp.xy * 34.0 + vp.zz * 21.0), clamp(1.0 - max(fwidth(vp.x), fwidth(vp.y)) * 34.0 * 1.2, 0.0, 1.0));
             if (abs(vn.x) > 0.5) {
               ${P.seams.length ? `
               float seam = 0.0;
@@ -892,6 +914,15 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
             if (vn.z < -0.5 && vp.z < ${f(P.rearZ + 0.06)}) {
               float tail = step(${f(P.tailX0)}, abs(vp.x)) * step(abs(vp.x), ${f(P.tailX1)}) * step(${f(P.tailY0)}, vp.y) * step(vp.y, ${f(P.tailY1)});
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.35, 0.03, 0.03), tail * 0.92);
+              // QUALITY ROUND 2: rear panel seams (centre door seam +
+              // horizontal panel break above the lamps) and low mud spray
+              // behind the rear wheels — the rear face was the plainest
+              // side of every vehicle.
+              float rSeamV = 1.0 - smoothstep(0.0, 0.014, abs(vp.x));
+              float rSeamH = 1.0 - smoothstep(0.0, 0.014, abs(vp.y - ${f(P.tailY1 + 0.28)}));
+              diffuseColor.rgb *= 1.0 - 0.30 * max(rSeamV, rSeamH);
+              float mud = (1.0 - smoothstep(0.0, 0.5, vp.y)) * (0.6 + 0.4 * vehNoise(vp.xy * 3.0));
+              diffuseColor.rgb *= 1.0 - 0.18 * mud;
             }` : ''}
           }
           if (vVehLimb > 3.5 && vVehLimb < 5.5) {
@@ -1557,7 +1588,7 @@ export class Traffic {
           anim.setUsage(THREE.DynamicDrawUsage);
           geo.setAttribute('aAnim', anim);
           this.walkerAnim.push(anim);
-          const mesh = new THREE.InstancedMesh(geo, applyLimbMotion(applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), WALKER_LIMBS), mine.length);
+          const mesh = new THREE.InstancedMesh(geo, applyLimbMotion(applyTint(new THREE.MeshLambertMaterial({ vertexColors: true }), true), WALKER_LIMBS), mine.length);
           mesh.name = 'pedestrians';
           mesh.castShadow = false;
           mesh.frustumCulled = false;

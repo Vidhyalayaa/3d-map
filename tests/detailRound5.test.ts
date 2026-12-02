@@ -237,8 +237,8 @@ describe('DETAIL ROUND 5 — street lamps', () => {
 });
 
 describe('DETAIL ROUND 5 — dustbins', () => {
-  it('bin geometry is 36 tris (was 56)', () => {
-    expect(tris(binGeometry())).toBe(36);
+  it('bin geometry is 25 tris (QR2 trim, was 36)', () => {
+    expect(tris(binGeometry())).toBe(25);
   });
 
   it('bins keep their placements, gain varied weathering colours, deterministic', () => {

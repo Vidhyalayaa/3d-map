@@ -23,7 +23,18 @@ const NOISE = /* glsl */ `
 float vpHash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float vpNoise(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
   return mix(mix(vpHash(i), vpHash(i + vec2(1, 0)), u.x), mix(vpHash(i + vec2(0, 1)), vpHash(i + vec2(1, 1)), u.x), u.y); }
-float vpFbm(vec2 p) { return 0.55 * vpNoise(p) + 0.3 * vpNoise(p * 2.2 + 7.0) + 0.15 * vpNoise(p * 4.6 + 3.0); }
+// QUALITY ROUND 2: band-limited FBM — higher octaves fade to their mean
+// (0.5) as their screen period approaches a pixel, so ground/road detail
+// stays clean from the air instead of aliasing into mud.
+float vpFbm(vec2 p) {
+  float fw = max(fwidth(p.x), fwidth(p.y));
+  float w2 = clamp(1.0 - fw * 2.2 * 1.6, 0.0, 1.0);
+  float w3 = clamp(1.0 - fw * 4.6 * 1.6, 0.0, 1.0);
+  return 0.55 * vpNoise(p) + 0.3 * mix(0.5, vpNoise(p * 2.2 + 7.0), w2) + 0.15 * mix(0.5, vpNoise(p * 4.6 + 3.0), w3);
+}
+// Fade factor for per-cell hash speckle (gravel, litter, weeds): 1 while
+// cells are resolved on screen, 0 once they go sub-pixel (fade to mean).
+float vpCellAA(vec2 cellCoord) { return clamp(1.0 - max(fwidth(cellCoord.x), fwidth(cellCoord.y)) * 1.4, 0.0, 1.0); }
 `;
 
 const WORLD_POS = /* glsl */ `
@@ -263,7 +274,7 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
             vec2 pc = gp / 0.45;
             vec2 pf = fract(pc);
             float joint = smoothstep(0.0, 0.07, min(min(pf.x, 1.0 - pf.x), min(pf.y, 1.0 - pf.y)));
-            float paverTone = 0.9 + 0.18 * vpHash(floor(pc));
+            float paverTone = 0.9 + 0.18 * mix(0.5, vpHash(floor(pc)), vpCellAA(pc));
             diffuseColor.rgb *= mix(1.0, mix(0.74, paverTone, joint), plazaMask);
             float polish = smoothstep(0.55, 0.85, vpFbm(gp * 0.06 + 23.0));
             diffuseColor.rgb *= 1.0 - 0.07 * polish * plazaMask;
@@ -279,7 +290,7 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
           // test), so fields never enter the forest-floor branch.
           float vegFade = clamp(1.0 - length(vViewPosition) / 220.0, 0.0, 1.0);
           float vegClump = vpNoise(gp * 1.4 + 71.0);
-          float vegBlade = vpNoise(gp * 9.0);
+          float vegBlade = mix(0.5, vpNoise(gp * 9.0), vpCellAA(gp * 9.0));
           diffuseColor.rgb *= 1.0 + (vegClump - 0.5) * 0.16 * greenish;
           diffuseColor.rgb *= 1.0 + (vegBlade - 0.5) * 0.14 * greenish * vegFade;
           float vegWorn = smoothstep(0.60, 0.88, vpFbm(gp * 0.11 + 97.0));
@@ -287,7 +298,7 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
           float scrubMask = 1.0 - smoothstep(0.015, 0.05, distance(baseCol, ${FOREST_GREEN}));
           if (scrubMask > 0.001) {
             diffuseColor.rgb *= mix(1.0, 0.82 + 0.3 * vpFbm(gp * 0.3 + 13.0), scrubMask);
-            float vegLitter = step(0.86, vpHash(floor(gp * 6.0) + 37.0));
+            float vegLitter = mix(0.14, step(0.86, vpHash(floor(gp * 6.0) + 37.0)), vpCellAA(gp * 6.0));
             diffuseColor.rgb *= 1.0 - vegLitter * 0.12 * scrubMask * vegFade;
           }
           // DETAIL ROUND 6: worn desire-path streaks across green ground
@@ -296,7 +307,7 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
           // and a mid-scale clump octave so green reads patchy at
           // mid-distance too. Tonal only, no new uniforms.
           diffuseColor.rgb *= 1.0 + (vpNoise(gp * 0.35 + 113.0) - 0.5) * 0.10 * greenish;
-          float litterG = step(0.88, vpHash(floor(gp * 6.0) + 109.0)) * dampM;
+          float litterG = mix(0.12, step(0.88, vpHash(floor(gp * 6.0) + 109.0)), vpCellAA(gp * 6.0)) * dampM;
           diffuseColor.rgb *= 1.0 - litterG * 0.10 * greenish * vegFade;
           vec2 pd1 = vec2(dot(gp, vec2(0.83, 0.55)), dot(gp, vec2(-0.55, 0.83)));
           vec2 pd2 = vec2(dot(gp, vec2(0.55, -0.83)), dot(gp, vec2(0.83, 0.55)));
@@ -313,11 +324,11 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
             diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.78, 0.74, 0.70), damp * bzMask * 0.55);
             float dust = smoothstep(0.55, 0.85, vpFbm(gp * 0.06 + 47.0));
             diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.10, 1.05, 0.94), dust * bzMask * 0.4);
-            float gravel = step(0.82, vpHash(floor(gp * 14.0)));
+            float gravel = mix(0.18, step(0.82, vpHash(floor(gp * 14.0))), vpCellAA(gp * 14.0));
             diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.16 * bzMask * bzFade;
-            float gravel2 = step(0.9, vpHash(floor(gp * 5.0) + 13.0));
+            float gravel2 = mix(0.10, step(0.9, vpHash(floor(gp * 5.0) + 13.0)), vpCellAA(gp * 5.0));
             diffuseColor.rgb *= 1.0 - gravel2 * 0.10 * bzMask * bzFade;
-            float weed = step(0.93, vpHash(floor(gp * 7.0) + 29.0)) * smoothstep(0.4, 0.7, vpFbm(gp * 0.08 + 53.0));
+            float weed = mix(0.07, step(0.93, vpHash(floor(gp * 7.0) + 29.0)), vpCellAA(gp * 7.0)) * smoothstep(0.4, 0.7, vpFbm(gp * 0.08 + 53.0));
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.42, 0.20), weed * bzMask * bzFade * 0.5);
           }` : ''}
           ${busParkCentre ? `
@@ -336,12 +347,12 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
             float polishX = smoothstep(0.55, 0.8, vpNoise(vec2(gp.x * 0.05, gp.y * 1.1) + 71.0));
             float polishY = smoothstep(0.55, 0.8, vpNoise(vec2(gp.x * 1.1, gp.y * 0.05) + 73.0));
             diffuseColor.rgb *= 1.0 - 0.10 * max(polishX, polishY) * bpMask;
-            float gravel = step(0.78, vpHash(floor(gp * 16.0) + 79.0));
+            float gravel = mix(0.22, step(0.78, vpHash(floor(gp * 16.0) + 79.0)), vpCellAA(gp * 16.0));
             diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.20 * bpMask * bpFade;
-            float gravel2 = step(0.88, vpHash(floor(gp * 6.0) + 83.0));
+            float gravel2 = mix(0.12, step(0.88, vpHash(floor(gp * 6.0) + 83.0)), vpCellAA(gp * 6.0));
             diffuseColor.rgb *= 1.0 - gravel2 * 0.12 * bpMask * bpFade;
             // Weeds creep back where the apron meets the band edge.
-            float edgeWeed = step(0.92, vpHash(floor(gp * 7.0) + 89.0)) * smoothstep(0.55, 0.95, bpDist / uBusParkRadius);
+            float edgeWeed = mix(0.08, step(0.92, vpHash(floor(gp * 7.0) + 89.0)), vpCellAA(gp * 7.0)) * smoothstep(0.55, 0.95, bpDist / uBusParkRadius);
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.42, 0.20), edgeWeed * bpMask * bpFade * 0.5);
           }` : ''}
           ${hospitalCentre ? `
@@ -355,9 +366,9 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
             diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.09, 1.05, 0.94), dust * hsMask * 0.45);
             float damp = smoothstep(0.55, 0.85, vpFbm(gp * 0.04 + 109.0));
             diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.80, 0.77, 0.73), damp * hsMask * 0.5);
-            float gravel = step(0.8, vpHash(floor(gp * 15.0) + 113.0));
+            float gravel = mix(0.20, step(0.8, vpHash(floor(gp * 15.0) + 113.0)), vpCellAA(gp * 15.0));
             diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.16 * hsMask * hsFade;
-            float gravel2 = step(0.9, vpHash(floor(gp * 5.0) + 127.0));
+            float gravel2 = mix(0.10, step(0.9, vpHash(floor(gp * 5.0) + 127.0)), vpCellAA(gp * 5.0));
             diffuseColor.rgb *= 1.0 - gravel2 * 0.09 * hsMask * hsFade;
             float edgeWeed = step(0.93, vpHash(floor(gp * 7.0) + 131.0)) * smoothstep(0.6, 0.95, hsDist / uHospitalRadius);
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.42, 0.20), edgeWeed * hsMask * hsFade * 0.5);
@@ -418,7 +429,7 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
             diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.16 * mlMask * mlFade;
             float gravel2 = step(0.9, vpHash(floor(gp * 5.0) + 239.0));
             diffuseColor.rgb *= 1.0 - gravel2 * 0.10 * mlMask * mlFade;
-            float weed = step(0.93, vpHash(floor(gp * 7.0) + 241.0)) * smoothstep(0.4, 0.7, vpFbm(gp * 0.08 + 251.0));
+            float weed = mix(0.07, step(0.93, vpHash(floor(gp * 7.0) + 241.0)), vpCellAA(gp * 7.0)) * smoothstep(0.4, 0.7, vpFbm(gp * 0.08 + 251.0));
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.42, 0.20), weed * mlMask * mlFade * 0.5);
           }` : ''}
           ${busStationZone ? `
@@ -483,7 +494,7 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
             diffuseColor.rgb *= 1.0 - 0.08 * max(polishX, polishY) * muMask * (1.0 - muCityMask);
             float worn = smoothstep(0.55, 0.85, vpFbm(gp * 0.045 + 419.0));
             diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.14, 1.04, 0.76), worn * muCityMask * 0.5);
-            float edgeWeed = step(0.93, vpHash(floor(gp * 7.0) + 421.0)) * smoothstep(0.6, 0.95, vpFbm(gp * 0.08 + 431.0));
+            float edgeWeed = mix(0.07, step(0.93, vpHash(floor(gp * 7.0) + 421.0)), vpCellAA(gp * 7.0)) * smoothstep(0.6, 0.95, vpFbm(gp * 0.08 + 431.0));
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.42, 0.20), edgeWeed * muMask * muFade * 0.5);
           }` : ''}
           ${districtAdminZone ? `
@@ -786,7 +797,9 @@ export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, st
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.80, 0.93, 0.77), (1.0 - smoothstep(0.05, 0.38, folH)) * 0.42 * ${f(strength)});
           float folFade = clamp(1.0 - length(vViewPosition) / 350.0, 0.0, 1.0);
           float folClump = folNoise(vFolWorld.xz * 1.35 + vFolWorld.y * 0.9 + folH * 23.0);
-          float folLeaf = folNoise(vFolWorld.xz * 4.2 + vFolWorld.y * 2.6 + folH * 41.0);
+          // QUALITY ROUND 2: leaf-cluster noise fades to its mean when its
+          // period goes sub-pixel (no sparkle from the air).
+          float folLeaf = mix(0.5, folNoise(vFolWorld.xz * 4.2 + vFolWorld.y * 2.6 + folH * 41.0), clamp(1.0 - max(fwidth(vFolWorld.x), fwidth(vFolWorld.z)) * 4.2 * 1.4, 0.0, 1.0));
           diffuseColor.rgb *= 1.0 + (folClump - 0.5) * 0.36 * ${f(strength)};
           diffuseColor.rgb *= 1.0 + (folLeaf - 0.5) * 0.24 * folFade * ${f(strength)};
           float folUpW = smoothstep(-0.7, 0.9, vFolUp);
@@ -843,8 +856,11 @@ export function patchBarkTone(mat: THREE.Material) {
           float barkH = barkHash2(vBarkInst * 0.291 + 3.17);
           diffuseColor.rgb *= 0.86 + 0.26 * barkH;
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.06, 0.98, 0.88), barkH * 0.35);
-          float barkFiss = barkNoise(vec2(dot(vBarkLocal.xz, vec2(0.8, 0.6)) * 9.0, vBarkLocal.y * 0.55) + barkH * 17.0);
-          float barkGrain = barkNoise(vec2(dot(vBarkLocal.xz, vec2(-0.6, 0.8)) * 16.0, vBarkLocal.y * 2.2) + barkH * 29.0);
+          // QUALITY ROUND 2: fissure/grain noise fades to its mean when
+          // sub-pixel (trunks stay clean from the air, detailed up close).
+          float barkFw = max(fwidth(vBarkLocal.x), fwidth(vBarkLocal.z));
+          float barkFiss = mix(0.5, barkNoise(vec2(dot(vBarkLocal.xz, vec2(0.8, 0.6)) * 9.0, vBarkLocal.y * 0.55) + barkH * 17.0), clamp(1.0 - barkFw * 9.0 * 1.4, 0.0, 1.0));
+          float barkGrain = mix(0.5, barkNoise(vec2(dot(vBarkLocal.xz, vec2(-0.6, 0.8)) * 16.0, vBarkLocal.y * 2.2) + barkH * 29.0), clamp(1.0 - barkFw * 16.0 * 1.4, 0.0, 1.0));
           diffuseColor.rgb *= 0.78 + 0.34 * barkFiss + 0.14 * barkGrain;
           diffuseColor.rgb *= mix(0.74, 1.0, smoothstep(0.0, 0.65, vBarkLocal.y));
         }`,

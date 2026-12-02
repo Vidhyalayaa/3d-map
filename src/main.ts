@@ -10,6 +10,7 @@ import { bboxAreaKm2, pointInRing, LocalProjection } from './geo/projection';
 import type { CityScene } from './scene/CityScene';
 import { CHARACTER_MODELS, type CharacterModel } from './scene/characterModels';
 import type { ColorMode } from './scene/colorMode';
+import type { QualityMode } from './scene/CityScene';
 import { cardinalDirection } from './scene/navigation';
 import { compassLabel } from './scene/compass';
 import { reverseGeocode, searchPlaces, type Place } from './services/geocode';
@@ -574,12 +575,16 @@ async function build(source: 'osm' | 'demo' | 'snapshot', snapshot?: SnapshotEnt
     if (!city) {
       const { CityScene } = await import('./scene/CityScene');
       city = new CityScene($('canvas'), $('labels'));
+      // QA hook (Quality Round 2): lets headless checks drive the camera and
+      // read render state, like __bench does for the benchmark.
+      (window as unknown as { __city: unknown }).__city = city;
       applyPlayerPrefs();
     }
     setLayout(layout);
     city.onFrame = updateHud;
     city.onPick = showBuildingInfo;
     city.setColorMode(colorMode);
+    city.setQuality(quality);
     const bench = BENCH ? startBench(city) : null;
     const stats = await city.build(data, source === 'snapshot' ? arenaProgress : progress);
     if (source === 'snapshot') {
@@ -1355,6 +1360,40 @@ $('btn-mono').addEventListener('click', () => {
   applyColorMode();
 });
 applyColorMode();
+
+// Render quality (Quality Round 2): High (default) keeps full resolution and
+// only adapts down to 1.5× when struggling; Ultra never scales down; Auto is
+// the old free-scaling behaviour. Remembered per browser, ?quality= overrides.
+const QUALITY_KEY = 'tinymap:quality';
+const QUALITIES: QualityMode[] = ['high', 'ultra', 'auto'];
+const QUALITY_LABEL: Record<QualityMode, string> = { high: 'High', ultra: 'Ultra', auto: 'Auto' };
+function initialQuality(): QualityMode {
+  const q = /[?&]quality=(auto|high|ultra)\b/.exec(location.search)?.[1];
+  if (q) return q as QualityMode;
+  try {
+    const v = localStorage.getItem(QUALITY_KEY) as QualityMode | null;
+    return v && QUALITIES.includes(v) ? v : 'high';
+  } catch {
+    return 'high';
+  }
+}
+let quality = initialQuality();
+function applyQuality() {
+  city?.setQuality(quality);
+  const btn = $('btn-quality');
+  btn.classList.toggle('on', quality !== 'high');
+  btn.innerHTML = icon('sparkles') + `<span>${QUALITY_LABEL[quality]}</span>`;
+}
+$('btn-quality').addEventListener('click', () => {
+  quality = QUALITIES[(QUALITIES.indexOf(quality) + 1) % QUALITIES.length];
+  try {
+    localStorage.setItem(QUALITY_KEY, quality);
+  } catch {
+    /* ignore */
+  }
+  applyQuality();
+});
+applyQuality();
 
 let pixelOn = false;
 $('btn-pixel').addEventListener('click', () => {
