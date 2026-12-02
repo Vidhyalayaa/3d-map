@@ -9,6 +9,7 @@ import { CITY_HALL_RADIUS, MULTIPURPOSE_RADIUS, type MunicipalZone } from './mun
 import type { DistrictAdminZone } from './districtAdmin';
 import { TEMPLE_RADIUS } from './temple';
 import { visualUniforms } from './colorMode';
+import { createGroundAOUniforms, GROUND_AO_DECLS, groundAOSampleGLSL } from './groundAO';
 import type { XZ } from './geometry';
 
 /**
@@ -187,10 +188,17 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
     mat.userData.daMinZ = districtAdminZone.minZ;
     mat.userData.daMaxZ = districtAdminZone.maxZ;
   }
+  // REALISM ROUND 3: per-material contact-AO uniforms (groundAO.ts).
+  // Strength starts at 0; CityScene supplies the footprint distance
+  // field after each build. The object is recreated on deserialize
+  // (serialize carries only the numeric groundTone flag).
+  const aoUniforms = createGroundAOUniforms();
+  mat.userData.groundAOUniforms = aoUniforms;
   const prev = mat.onBeforeCompile.bind(mat);
   const prevKey = mat.customProgramCacheKey();
   mat.onBeforeCompile = (shader, renderer) => {
     prev(shader, renderer);
+    Object.assign(shader.uniforms, aoUniforms);
     if (bazaarCentre) {
       shader.uniforms.uBazaarCentre = { value: new THREE.Vector2(bazaarCentre[0], bazaarCentre[1]) };
       shader.uniforms.uBazaarRadius = { value: BAZAAR_RADIUS };
@@ -233,7 +241,7 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
       .replace('#include <common>', `#include <common>\n${WORLD_POS}${bazaarCentre ? '\nvarying vec2 vBzLocal;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;' : ''}${lanes ? '\nvarying vec2 vMlLocal;' : ''}${busStationZone ? '\nvarying vec2 vBsLocal;' : ''}${municipalZone ? '\nvarying vec2 vMuLocal;' : ''}${districtAdminZone ? '\nvarying vec2 vDaLocal;' : ''}`)
       .replace('#include <project_vertex>', `#include <project_vertex>\nvVpWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;${bazaarCentre ? '\nvBzLocal = transformed.xz;' : ''}${busParkCentre ? '\nvBpLocal = transformed.xz;' : ''}${hospitalCentre ? '\nvHsLocal = transformed.xz;' : ''}${templeCentre ? '\nvTmLocal = transformed.xz;' : ''}${campusCentre ? '\nvCmLocal = transformed.xz;' : ''}${lanes ? '\nvMlLocal = transformed.xz;' : ''}${busStationZone ? '\nvBsLocal = transformed.xz;' : ''}${municipalZone ? '\nvMuLocal = transformed.xz;' : ''}${districtAdminZone ? '\nvDaLocal = transformed.xz;' : ''}`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${WORLD_POS}\n${NOISE}${bazaarCentre ? '\nvarying vec2 vBzLocal;\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;\nuniform vec2 uBusParkCentre;\nuniform float uBusParkRadius;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;\nuniform vec2 uHospitalCentre;\nuniform float uHospitalRadius;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;\nuniform vec2 uTempleCentre;\nuniform float uTempleRadius;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;\nuniform vec2 uCampusCentre;\nuniform float uCampusRadius;' : ''}${lanes ? '\nvarying vec2 vMlLocal;\nuniform vec2 uLanesMin;\nuniform vec2 uLanesMax;' : ''}${busStationZone ? '\nvarying vec2 vBsLocal;\nuniform vec2 uBsMin;\nuniform vec2 uBsMax;' : ''}${municipalZone ? '\nvarying vec2 vMuLocal;\nuniform vec2 uMuMin;\nuniform vec2 uMuMax;\nuniform vec3 uMuCity;\nuniform vec3 uMuMulti;' : ''}${districtAdminZone ? '\nvarying vec2 vDaLocal;\nuniform vec2 uDaMin;\nuniform vec2 uDaMax;' : ''}`)
+      .replace('#include <common>', `#include <common>\n${WORLD_POS}\n${NOISE}\n${GROUND_AO_DECLS}${bazaarCentre ? '\nvarying vec2 vBzLocal;\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;\nuniform vec2 uBusParkCentre;\nuniform float uBusParkRadius;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;\nuniform vec2 uHospitalCentre;\nuniform float uHospitalRadius;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;\nuniform vec2 uTempleCentre;\nuniform float uTempleRadius;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;\nuniform vec2 uCampusCentre;\nuniform float uCampusRadius;' : ''}${lanes ? '\nvarying vec2 vMlLocal;\nuniform vec2 uLanesMin;\nuniform vec2 uLanesMax;' : ''}${busStationZone ? '\nvarying vec2 vBsLocal;\nuniform vec2 uBsMin;\nuniform vec2 uBsMax;' : ''}${municipalZone ? '\nvarying vec2 vMuLocal;\nuniform vec2 uMuMin;\nuniform vec2 uMuMax;\nuniform vec3 uMuCity;\nuniform vec3 uMuMulti;' : ''}${districtAdminZone ? '\nvarying vec2 vDaLocal;\nuniform vec2 uDaMin;\nuniform vec2 uDaMax;' : ''}`)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -526,6 +534,7 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
             float edgeWeed = step(0.93, vpHash(floor(gp * 7.0) + 577.0)) * smoothstep(0.6, 0.95, vpFbm(gp * 0.08 + 587.0));
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.42, 0.20), edgeWeed * daMask * daFade * 0.5);
           }` : ''}
+          ${groundAOSampleGLSL('gp')}
         }`,
       );
   };
@@ -615,6 +624,13 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
           vec3 vDir = normalize(vVpWPos - cameraPosition);
           float fres = pow(1.0 - abs(vDir.y), 3.0);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.45, 0.58, 0.68), fres * 0.45);
+          // REALISM ROUND 3: sun sparkle — small bright glints where the
+          // ripple facets catch the light, strongest at grazing angles,
+          // band-limited so distant water stays calm.
+          float sparkleN = vpNoise(vVpWPos.xz * 6.0 + vec2(uTime * 0.7, -uTime * 0.5));
+          float sparkleFade = clamp(1.0 - length(vViewPosition) / 500.0, 0.0, 1.0) * clamp(1.0 - max(fwidth(vVpWPos.x), fwidth(vVpWPos.z)) * 6.0 * 1.4, 0.0, 1.0);
+          float sparkle = smoothstep(0.78, 0.95, sparkleN) * (0.25 + 0.75 * fres) * sparkleFade;
+          diffuseColor.rgb += vec3(0.55, 0.62, 0.68) * sparkle * 0.35;
           ${flow ? `
           // Animation Round 3: foam streaks along the banks and around
           // bridge piers, plus slow depth-tint bands drifting downstream
@@ -802,6 +818,12 @@ export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, st
           float folLeaf = mix(0.5, folNoise(vFolWorld.xz * 4.2 + vFolWorld.y * 2.6 + folH * 41.0), clamp(1.0 - max(fwidth(vFolWorld.x), fwidth(vFolWorld.z)) * 4.2 * 1.4, 0.0, 1.0));
           diffuseColor.rgb *= 1.0 + (folClump - 0.5) * 0.36 * ${f(strength)};
           diffuseColor.rgb *= 1.0 + (folLeaf - 0.5) * 0.24 * folFade * ${f(strength)};
+          // REALISM ROUND 3: dry condition — a per-instance hash subset
+          // of trees carries straw-brown dry patches (Terai dry season),
+          // patchy at clump scale, never a whole-tree colour swap.
+          float folDryH = folHash2(vFolInst * 0.317 + 19.73);
+          float folDry = smoothstep(0.80, 0.93, folDryH) * smoothstep(0.45, 0.8, folNoise(vFolWorld.xz * 1.1 + vFolWorld.y * 0.8 + folDryH * 31.0));
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.22, 1.02, 0.55), folDry * 0.55 * ${f(strength)});
           float folUpW = smoothstep(-0.7, 0.9, vFolUp);
           diffuseColor.rgb *= mix(vec3(0.87, 0.93, 1.02), vec3(1.09, 1.05, 0.90), folUpW);
           float folHgt = clamp((vFolLocal.y - ${f(base)}) / ${f(span)}, 0.0, 1.0);

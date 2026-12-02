@@ -1181,3 +1181,39 @@ parked variants culled at bench framing, +5,820 unculled). Tests
 faces, photo-facades, post-2023 heights, surveyed outlines remain
 engine/data limits; peak hour ~10% over budget by choice; Park A
 rectangle + reverse-in/exchange not built (reasons in QC).
+
+## Realism Round 3 (2026-12-02) — "20 percent more realistic everything"
+
+Shader/material/lighting-first, +0 tris / +0 calls. QC:
+REALISM-R3-QC.md (hidden_files).
+
+- **Ground contact AO** (new `src/scene/groundAO.ts`): real building
+  footprints rasterized to a 1024² distance field (chamfer transform,
+  3.5 m falloff), sampled by stylised ground/road patches and realistic
+  ground surfaces (strengths 0.42/0.30). Applied in `build()` and per
+  streamed chunk; uniforms re-created on deserialize (test-pinned).
+- **Night stars** on the stylised sky dome (night × (1−sun), above
+  horizon). Real-mode Sky unchanged.
+- **Dry crowns**: ~13% hash subset of trees, straw-brown clump patches,
+  both modes.
+- **Water sun sparkle**: noise-threshold glints, fresnel-weighted,
+  distance/fwidth faded.
+- **People**: trouser woven check (tint=2) in the clothing shader;
+  `patchClothWeave()` UV weave on mapped cast clothing (top/trousers).
+- **Vehicles**: windscreen sun strip on a hash subset (audit found
+  R1/R2/QR2 already saturated the rest).
+- **Buildings**: ~8% hash-subset open windows (dark interior, no sheen,
+  never lit at night, never on glass-wall facades), both shaders.
+- **Props**: weathering colours extended to speed-breakers, milestones,
+  direction signs, lamp posts (bulbs untouched), dusty solar-panel subset.
+
+Budget: bench (plain harness) 43/304,129 → **43/304,009** (+0 calls,
+−120 tris = traffic variance; zero geometry added). Noon-settled
+recorded baseline 38/291,339 unchanged by design. Tests **732/732**
+(716 + 16 new; two "no uniforms" pins re-pinned to assert exactly the
+3 AO uniforms — documented, not weakened). GLSL 0 errors in
+color/mono/real/pixel. All hash variation is parametric character of
+existing things — nothing invented; hand pumps, helicopter, densities,
+MAH zones, snapshot (721 trees byte-identical) untouched. Honest
+limits: real-mode sky starless; AO texel ~0.8 m at demo scale (coarser
+on district tiles); faces/photo-facades remain engine limits.

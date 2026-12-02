@@ -157,7 +157,10 @@ describe('VEGETATION ROUND 1 — stylised foliage/bark patches', () => {
     expect(s.fragmentShader).toContain('vegWorn');
     expect(s.fragmentShader).toContain('scrubMask');
     expect(s.fragmentShader).toContain('dampM'); // Round 3 moisture still there
-    expect(Object.keys(s.uniforms)).toHaveLength(0);
+    // REALISM ROUND 3 re-pin: only the three contact-AO uniforms
+    // (groundAO.ts, serialize-safe — recreated on deserialize) may
+    // ride along; no other uniforms.
+    expect(Object.keys(s.uniforms).sort()).toEqual(['uGroundAO', 'uGroundAOBounds', 'uGroundAOStrength']);
   });
 
   it('serialize round-trip re-applies foliage and bark patches', () => {

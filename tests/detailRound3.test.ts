@@ -348,6 +348,11 @@ describe('DETAIL ROUND 3 — ground moisture shader', () => {
     };
     mat.onBeforeCompile(shader as never, undefined as never);
     expect(shader.fragmentShader).toContain('dampM');
-    expect(Object.keys(shader.uniforms)).toHaveLength(0);
+    // REALISM ROUND 3 re-pin: the ground patch now also carries the
+    // three contact-AO uniforms (groundAO.ts). They stay serialize-safe
+    // — recreated by patchGroundTone on deserialize, values supplied by
+    // CityScene afterwards (round-trip pinned in realismRound3.test.ts).
+    // No OTHER uniforms may appear.
+    expect(Object.keys(shader.uniforms).sort()).toEqual(['uGroundAO', 'uGroundAOBounds', 'uGroundAOStrength']);
   });
 });

@@ -13,6 +13,7 @@ import type { DistrictAdminZone } from './districtAdmin';
 import { TEMPLE_RADIUS } from './temple';
 import { MeshBuilder, ribbon, sampleAlong, type XZ } from './geometry';
 import { lin3 } from './visualPatches';
+import { createGroundAOUniforms, GROUND_AO_DECLS, groundAOSampleGLSL } from './groundAO';
 
 export interface RoadPath {
   road: Road;
@@ -231,7 +232,12 @@ export function patchRoadWear(mat: THREE.Material, bazaarCentre: XZ | null = nul
     mat.userData.daMinZ = districtAdminZone.minZ;
     mat.userData.daMaxZ = districtAdminZone.maxZ;
   }
+  // REALISM ROUND 3: per-material contact-AO uniforms (groundAO.ts) —
+  // carriageways darken where they run along a building wall.
+  const aoUniforms = createGroundAOUniforms();
+  mat.userData.groundAOUniforms = aoUniforms;
   mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, aoUniforms);
     if (bazaarCentre) {
       shader.uniforms.uBazaarCentre = { value: new THREE.Vector2(bazaarCentre[0], bazaarCentre[1]) };
       shader.uniforms.uBazaarRadius = { value: BAZAAR_RADIUS };
@@ -278,7 +284,8 @@ export function patchRoadWear(mat: THREE.Material, bazaarCentre: XZ | null = nul
         '#include <common>',
         `#include <common>
         varying vec3 vRoadWPos;
-        varying float vRoadLat;${bazaarCentre ? '\nvarying vec2 vBzLocal;\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;\nuniform vec2 uBusParkCentre;\nuniform float uBusParkRadius;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;\nuniform vec2 uHospitalCentre;\nuniform float uHospitalRadius;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;\nuniform vec2 uTempleCentre;\nuniform float uTempleRadius;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;\nuniform vec2 uCampusCentre;\nuniform float uCampusRadius;' : ''}${lanes ? '\nvarying vec2 vMlLocal;\nuniform vec2 uLanesMin;\nuniform vec2 uLanesMax;' : ''}${busStationZone ? '\nvarying vec2 vBsLocal;\nuniform vec2 uBsMin;\nuniform vec2 uBsMax;' : ''}${municipalZone ? '\nvarying vec2 vMuLocal;\nuniform vec2 uMuMin;\nuniform vec2 uMuMax;\nuniform vec3 uMuCity;\nuniform vec3 uMuMulti;' : ''}${districtAdminZone ? '\nvarying vec2 vDaLocal;\nuniform vec2 uDaMin;\nuniform vec2 uDaMax;' : ''}
+        varying float vRoadLat;
+        ${GROUND_AO_DECLS}${bazaarCentre ? '\nvarying vec2 vBzLocal;\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;\nuniform vec2 uBusParkCentre;\nuniform float uBusParkRadius;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;\nuniform vec2 uHospitalCentre;\nuniform float uHospitalRadius;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;\nuniform vec2 uTempleCentre;\nuniform float uTempleRadius;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;\nuniform vec2 uCampusCentre;\nuniform float uCampusRadius;' : ''}${lanes ? '\nvarying vec2 vMlLocal;\nuniform vec2 uLanesMin;\nuniform vec2 uLanesMax;' : ''}${busStationZone ? '\nvarying vec2 vBsLocal;\nuniform vec2 uBsMin;\nuniform vec2 uBsMax;' : ''}${municipalZone ? '\nvarying vec2 vMuLocal;\nuniform vec2 uMuMin;\nuniform vec2 uMuMax;\nuniform vec3 uMuCity;\nuniform vec3 uMuMulti;' : ''}${districtAdminZone ? '\nvarying vec2 vDaLocal;\nuniform vec2 uDaMin;\nuniform vec2 uDaMax;' : ''}
         float roadHash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
         float roadNoise(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
           return mix(mix(roadHash(i), roadHash(i + vec2(1, 0)), u.x), mix(roadHash(i + vec2(0, 1)), roadHash(i + vec2(1, 1)), u.x), u.y); }
@@ -595,6 +602,7 @@ export function patchRoadWear(mat: THREE.Material, bazaarCentre: XZ | null = nul
             float drainMask = 1.0 - smoothstep(0.04, 0.09, distance(baseCol, ${lin3(DRAIN)}));
             diffuseColor.rgb *= 1.0 - 0.25 * drainMask * daMask;
           }` : ''}
+          ${groundAOSampleGLSL('rp')}
         }`,
       );
   };

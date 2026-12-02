@@ -1126,15 +1126,24 @@ export function buildLandscape(
       }
     });
     const lampMat = new THREE.MeshLambertMaterial({ color: '#55585f' });
+    // REALISM ROUND 3: per-post weathering colours (position hash, no
+    // RNG draws — placements untouched), same pattern as the street
+    // furniture post-passes. Bulbs stay uncoloured (emissive orbs).
+    const lampColor = (mm: THREE.Matrix4, salt: number) => {
+      const s = Math.sin(mm.elements[12] * 12.9898 + mm.elements[14] * 78.233 + salt) * 43758.5453;
+      const h = s - Math.floor(s);
+      const v = 0.8 + 0.32 * h;
+      return new THREE.Color().setRGB(v * 1.02, v, v * 0.95);
+    };
     if (singles.length) {
       lamps = new THREE.InstancedMesh(lampGeometry(false), lampMat, singles.length);
-      singles.forEach((mm, i) => lamps!.setMatrixAt(i, mm));
+      singles.forEach((mm, i) => { lamps!.setMatrixAt(i, mm); lamps!.setColorAt(i, lampColor(mm, 3.7)); });
       lamps.name = 'lamps';
       group.add(lamps);
     }
     if (doubles.length) {
       const dbl = new THREE.InstancedMesh(lampGeometry(true), lampMat, doubles.length);
-      doubles.forEach((mm, i) => dbl.setMatrixAt(i, mm));
+      doubles.forEach((mm, i) => { dbl.setMatrixAt(i, mm); dbl.setColorAt(i, lampColor(mm, 9.1)); });
       dbl.name = 'lamps-double';
       group.add(dbl);
       if (!lamps) lamps = dbl;
@@ -1158,6 +1167,11 @@ export function buildLandscape(
       panelSpots.forEach(([x, y, z, ox, oz], i) => {
         const qq = new THREE.Quaternion().setFromAxisAngle(up, Math.atan2(ox, oz)).multiply(tilt);
         panels.setMatrixAt(i, m.compose(new THREE.Vector3(x, y + 6.25, z), qq, one));
+        // REALISM ROUND 3: per-panel tint — most stay deep blue, a
+        // hash subset reads dust-filmed (paler, greyer).
+        const s = Math.sin(x * 39.7 + z * 17.3) * 24634.6;
+        const h = s - Math.floor(s);
+        panels.setColorAt(i, h > 0.7 ? new THREE.Color(1.5, 1.55, 1.6) : new THREE.Color(0.9 + 0.2 * h, 0.95 + 0.15 * h, 1.05));
       });
       panels.name = 'detail-solar-lamps';
       panels.castShadow = true;

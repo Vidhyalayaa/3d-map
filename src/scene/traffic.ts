@@ -492,6 +492,13 @@ export function applyTint(mat: THREE.Material, cloth = false) {
             float patFw = max(fwidth(vClothPos.x), fwidth(vClothPos.y)) * 7.0;
             float patFade = clamp(1.0 - patFw * 1.2, 0.0, 1.0);
             diffuseColor.rgb *= 1.0 - patOn * patFade * 0.16 * pat;
+          }
+          // REALISM ROUND 3: trousers (tint=2) get a finer, subtler
+          // woven check so legs are not flat colour blocks either.
+          if (vClothTint > 1.5) {
+            float weave = mod(floor(vClothPos.x * 14.0) + floor(vClothPos.y * 14.0), 2.0);
+            float wFw = max(fwidth(vClothPos.x), fwidth(vClothPos.y)) * 14.0;
+            diffuseColor.rgb *= 1.0 - clamp(1.0 - wFw * 1.2, 0.0, 1.0) * 0.10 * weave;
           }`,
         );
     }
@@ -1144,6 +1151,11 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
               // Rearview mirror at the top centre of the windscreen.
               float mir = step(abs(vp.x), 0.11) * step(${f(P.glassY1 - 0.16)}, vp.y) * step(vp.y, ${f(P.glassY1 - 0.05)});
               shade *= 1.0 - 0.55 * mir * micro;
+              // REALISM ROUND 3: tinted sun strip across the top of the
+              // windscreen on a per-vehicle hash subset (common local
+              // fitment; parametric, no markings).
+              float sunStrip = step(0.45, vVehVar) * smoothstep(0.80, 0.86, gy);
+              shade *= 1.0 - 0.35 * sunStrip;
               ${driverX !== 0 && limbs ? `
               // Driver (moving traffic only — parked vehicles stay empty):
               // steering-wheel ring + head/shoulders silhouette.

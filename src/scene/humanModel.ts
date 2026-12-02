@@ -36,6 +36,38 @@ export interface ClothingTint {
   trousers?: string | null;
 }
 
+/**
+ * REALISM ROUND 3: fine woven-cloth breakup for the rigged cast's
+ * clothing materials (the instanced pedestrians got stripes/checks in
+ * Quality Round 2; the GLTF cast kept flat texture colour). A subtle
+ * UV-space weave multiplies the diffuse after the map, faded out when
+ * sub-pixel so distant figures never sparkle. Only applied to cloned
+ * clothing materials that carry a map (vMapUv exists); skin/hair are
+ * never touched. UV scale varies per model, so the effect is kept
+ * very subtle (±7%) — cloth feel at close range, invisible from afar.
+ */
+export function patchClothWeave(mat: THREE.MeshStandardMaterial): void {
+  if (!mat.map || mat.userData.clothWeave) return;
+  mat.userData.clothWeave = true;
+  const prev = mat.onBeforeCompile.bind(mat);
+  mat.onBeforeCompile = (shader, r) => {
+    prev(shader, r);
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <color_fragment>',
+      `#include <color_fragment>
+      #ifdef USE_MAP
+      {
+        vec2 wv = vMapUv * 140.0;
+        float weave = mod(floor(wv.x) + floor(wv.y), 2.0);
+        float wFw = max(fwidth(wv.x), fwidth(wv.y));
+        diffuseColor.rgb *= 1.0 - clamp(1.0 - wFw * 1.2, 0.0, 1.0) * 0.07 * weave;
+      }
+      #endif`,
+    );
+  };
+  mat.customProgramCacheKey = () => 'cast-cloth-weave';
+}
+
 interface Template {
   scene: THREE.Group;
   clips: Map<string, THREE.AnimationClip>;
@@ -186,6 +218,8 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
     const cloneMaterial = (mat: THREE.Material) => {
       const cloned = mat.clone() as THREE.MeshStandardMaterial;
       const part = tpl.partByMaterial.get(mat.name);
+      // REALISM ROUND 3: woven-cloth breakup on clothing clones only.
+      if (part) patchClothWeave(cloned);
       if (part) partMaterials[part].push({ material: cloned, original: cloned.color.clone() });
       if (tpl.skinMaterials.has(mat.name)) skinEntries.push({ material: cloned, original: cloned.color.clone() });
       if (tpl.hairMaterials.has(mat.name)) hairEntries.push({ material: cloned, original: cloned.color.clone() });

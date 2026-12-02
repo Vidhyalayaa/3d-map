@@ -878,10 +878,13 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
   add('detail-vendor-tarps', tarpGeometry(), new THREE.MeshLambertMaterial(), tarps, tarpColors);
   add('detail-vendor-umbrellas', umbrellaGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), umbrellas, umbrellaColors);
   add('detail-cafe-seating', cafeSeatingGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), cafeSeating, cafeColors);
-  add('detail-speed-breakers', breakerGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), breakers);
+  // REALISM ROUND 3: the last unweathered prop types join the
+  // per-instance weathering post-pass (speed breakers, milestones,
+  // direction signs — position hash, placements untouched).
+  add('detail-speed-breakers', breakerGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), breakers, weatherColors(breakers, 41.7));
   add('detail-billboards', billboardGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), billboards, billboardColors);
-  add('detail-milestones', milestoneGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), milestones);
-  add('detail-direction-signs', directionSignGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), dirSigns);
+  add('detail-milestones', milestoneGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), milestones, weatherColors(milestones, 53.9));
+  add('detail-direction-signs', directionSignGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), dirSigns, weatherColors(dirSigns, 67.3));
   add('detail-manholes', manholeGeometry(), new THREE.MeshLambertMaterial({ color: '#2e2e30' }), manholes, weatherColors(manholes, 37.1, true));
   add('detail-kerb-stones', new THREE.IcosahedronGeometry(0.14, 0).translate(0, 0.08, 0), new THREE.MeshLambertMaterial({ flatShading: true }), kerbStones, kerbStoneColors);
   return group;

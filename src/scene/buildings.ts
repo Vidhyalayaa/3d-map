@@ -557,7 +557,11 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
           }
           float r = h21(cell + rndB * 97.0);
           float floorDark = step(0.82, h21(vec2(cell.y, rndB * 31.0)));
-          winLit = step(r, uLit) * (1.0 - floorDark);
+          // REALISM ROUND 3: open windows — a hash subset of panes read
+          // as swung open: dark flat interior, no sky sheen, never lit
+          // at night (mirrors the real-mode shader).
+          float openWin = step(0.92, h21(cell * 2.9 + rndB * 61.0)) * (glassWall ? 0.0 : 1.0);
+          winLit = step(r, uLit) * (1.0 - floorDark) * (1.0 - openWin);
           winBright = 0.3 + 0.7 * h21(cell * 1.7 + 3.1);
           winColor = mix(vec3(1.0, 0.72, 0.42), vec3(0.9, 0.93, 1.0), step(0.8, h21(cell.yx + rndB)));
           vec3 glass = mix(vec3(0.42, 0.52, 0.62), vec3(0.08, 0.1, 0.16), uNight);
@@ -569,11 +573,13 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
           // Cheap sky sheen: panes brighten at grazing view angles, like real glass.
           vec3 vDirB = normalize(vWPos - cameraPosition);
           float fresB = pow(1.0 - abs(dot(vDirB, sN)), 3.0);
-          glass += vec3(0.30, 0.40, 0.50) * fresB * 0.4 * (1.0 - uNight);
+          glass += vec3(0.30, 0.40, 0.50) * fresB * 0.4 * (1.0 - uNight) * (1.0 - openWin);
           // DETAIL ROUND 6: glass gradient — panes mirror more sky at the
           // top and read darker at the bottom (interior shadow), so a
           // window is never one flat rectangle of colour.
           glass *= 0.82 + 0.36 * clamp((f.y - wy0) / max(wy1 - wy0, 0.01), 0.0, 1.0);
+          // REALISM ROUND 3: open panes lose the glass read entirely.
+          glass = mix(glass, vec3(0.05, 0.05, 0.06), openWin * 0.85);
           if (glassWall) {
             // Curtain wall: bluish, a little brighter towards the top (sky reflection).
             glass = mix(vec3(0.30, 0.45, 0.62) + 0.12 * clamp(vWPos.y / 120.0, 0.0, 1.0), vec3(0.06, 0.08, 0.14), uNight);

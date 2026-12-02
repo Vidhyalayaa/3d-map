@@ -25,6 +25,7 @@ import type { RailPath, RoadPath } from './roads';
 import { Realism, realUniforms } from './realistic';
 import { deserializeObjects } from './serialize';
 import { createLampPools, litShare } from './nightLights';
+import { buildGroundAOField, groundAOTexture, type GroundAOUniforms } from './groundAO';
 import { lighting, sunState, type SunState } from './sun';
 import { Traffic } from './traffic';
 import { bazaarCentre } from './bazaar';
@@ -205,6 +206,8 @@ export class CityScene {
   private details: THREE.Object3D[] = [];
   private buildingUniforms: { uNight: { value: number }; uSourceView: { value: number }; uSelected: { value: number }; uLit: { value: number } } | null = null;
   private lampPools: THREE.Group | null = null;
+  /** REALISM ROUND 3: contact-AO textures by build key ('base' or chunk id), disposed with their builds. */
+  private groundAOTextures = new Map<string, THREE.Texture>();
   /** Ground light pools for Central Park's own lamps (parkDetails), driven with the street pools. */
   private parkLampPools: THREE.Group[] = [];
   /** Share of peak traffic shown; stepped down/up with FPS like the pixel ratio. */
@@ -451,15 +454,23 @@ export class CityScene {
         uSunDir: { value: new THREE.Vector3(0, 1, 0) },
         uSunTint: { value: new THREE.Color('#fff3d6') },
         uSunAmt: { value: 0 },
+        uNight: { value: 0 },
       },
       vertexShader: 'varying vec3 vDir; void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: `uniform vec3 uZenith, uHorizon, uGround, uSunDir, uSunTint; uniform float uSunAmt; varying vec3 vDir;
+      fragmentShader: `uniform vec3 uZenith, uHorizon, uGround, uSunDir, uSunTint; uniform float uSunAmt; uniform float uNight; varying vec3 vDir;
+        float starHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
         void main() {
           vec3 d = normalize(vDir);
           vec3 c = d.y > 0.0 ? mix(uHorizon, uZenith, pow(d.y, 0.55)) : mix(uHorizon, uGround, pow(-d.y, 0.5));
           // Sun disc + halo + broad glow so the sky has a light source, not just a gradient.
           float s = max(dot(d, uSunDir), 0.0);
           c += uSunTint * (pow(s, 600.0) * 1.6 + pow(s, 90.0) * 0.45 + pow(s, 6.0) * 0.14) * uSunAmt;
+          // REALISM ROUND 3: stars fade in with night — generic sky
+          // sparkle (no constellations or positions claimed).
+          vec3 sp = d * 160.0;
+          float sh = starHash(floor(sp));
+          float star = smoothstep(0.45, 0.0, length(fract(sp) - 0.5)) * step(0.992, sh) * (0.5 + 0.5 * fract(sh * 57.0));
+          c += vec3(0.9, 0.95, 1.0) * star * uNight * smoothstep(0.02, 0.25, d.y) * (1.0 - uSunAmt) * 0.8;
           gl_FragColor = vec4(c, 1.0);
         }`,
     });
@@ -547,6 +558,9 @@ export class CityScene {
     if (this.lampPools) built.group.add(this.lampPools);
     onProgress('build', .9, 'Preparing nearby graphics');
     this.spatialGraphics = await prepareSpatialGraphics(built.group, nextFrame, (f) => onProgress('build', .9 + .07 * f, 'Preparing nearby graphics'));
+    // REALISM ROUND 3: ground/road contact darkening from the real
+    // building footprints (groundAO.ts).
+    this.applyGroundAO(built.group, data, proj, 'base');
     this.buildingPickMeshes = this.spatialGraphics.meshes.filter(o => o.name === 'buildings' || o.name.startsWith('buildings-'));
     this.buildingsMesh = (this.buildingPickMeshes[0] as THREE.Mesh | undefined) ?? null;
     this.details = [];
@@ -680,6 +694,41 @@ export class CityScene {
   }
 
   /** Builds one neighborhood without replacing the scene, player, or camera. */
+  /**
+   * REALISM ROUND 3: supply the footprint contact-AO field (groundAO.ts)
+   * to every ground/road material in a built group. The field is built
+   * in the group's local frame; `origin`/`scale` map its bounds into
+   * world space for streamed chunks (identity for the base build).
+   * Materials share the uniform objects with their real-mode swaps, so
+   * both modes pick the field up from this one call.
+   */
+  private applyGroundAO(group: THREE.Group, data: CityData, proj: LocalProjection, key: string, originX = 0, originZ = 0, scaleX = 1, scaleZ = 1) {
+    const size = bboxSizeMeters(data.bbox);
+    const field = buildGroundAOField(data.buildings, proj, size.width, size.depth);
+    if (!field) return;
+    const tex = groundAOTexture(field);
+    this.groundAOTextures.get(key)?.dispose();
+    this.groundAOTextures.set(key, tex);
+    const bounds = new THREE.Vector4(
+      originX - (size.width / 2) * scaleX,
+      originZ - (size.depth / 2) * scaleZ,
+      1 / (size.width * scaleX),
+      1 / (size.depth * scaleZ),
+    );
+    group.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of mats) {
+        const aoU = m.userData.groundAOUniforms as GroundAOUniforms | undefined;
+        if (!aoU) continue;
+        aoU.uGroundAO.value = tex;
+        aoU.uGroundAOBounds.value.copy(bounds);
+        aoU.uGroundAOStrength.value = m.userData.groundTone ? 0.42 : 0.3;
+      }
+    });
+  }
+
   async addWorldChunk(id: string, data: CityData): Promise<void> {
     if (!this.proj) throw new Error('Spawn scene is not ready');
     if (this.worldChunks.has(id) || this.worldJobs.has(id)) return;
@@ -727,6 +776,9 @@ export class CityScene {
       if (bulbs) bulbs.visible = this.night > .35;
       graphics = await prepareSpatialGraphics(group, nextFrame);
       if (!current()) return;
+      // REALISM ROUND 3: contact AO for this chunk (bounds mapped into
+      // the spawn frame with the same origin/scale as the group).
+      this.applyGroundAO(group, data, parkProj, id, origin.x, origin.z, scaleX, scaleZ);
       const uniforms = new Set<BuildingUniforms>();
       graphics.meshes.forEach(mesh => {
         const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
@@ -782,6 +834,8 @@ export class CityScene {
     // Realism retains original materials; restore before disposing so it cannot retain evicted meshes.
     const realistic = this.colorMode === 'real';
     if (realistic) this.realism.restore();
+    this.groundAOTextures.get(id)?.dispose();
+    this.groundAOTextures.delete(id);
     chunk.graphics.dispose();
     this.city.remove(chunk.group);
     this.parkCollisions.remove(chunk.group);this.syncParkColliders();
@@ -804,6 +858,8 @@ export class CityScene {
 
   clear() {
     this.parkGateWatch=[];this.parkCollisions.clear();this.exploration.setExtraColliders([]);
+    for (const t of this.groundAOTextures.values()) t.dispose();
+    this.groundAOTextures.clear();
     this.worldGeneration++;
     this.worldJobs.clear();
     for (const c of this.worldChunks.values()) c.graphics.dispose();
@@ -919,6 +975,8 @@ export class CityScene {
     // Sun glow follows the real sun; fades out as it sets and through the night.
     (u.uSunDir.value as THREE.Vector3).copy(this.sunDir);
     u.uSunAmt.value = Math.max(0, Math.min(1, (this.sunDir.y + 0.03) * 3.5)) * (1 - this.night * 0.85);
+    // REALISM ROUND 3: stars follow the night factor.
+    u.uNight.value = this.night;
     if (this.light) (u.uSunTint.value as THREE.Color).copy(monoSky(this.light.sunColor, colorModeUniforms.uMono.value));
   }
 
