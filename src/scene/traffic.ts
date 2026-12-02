@@ -81,6 +81,23 @@ interface Vehicle {
   /** Vehicle Round 1: front-wheel steering angle (radians), damped toward
    *  steerFor(yawRate, speed); held at a standstill. Written to aAnim.y. */
   steer: number;
+  /** Vehicle Completion: car body variant (0 sedan, 1 pickup, 2 SUV,
+   *  3 microvan; 0 for other kinds), from the spawn-index hash. */
+  variant: number;
+  /** Vehicle Completion: kerb-parking cycle state — 0 cruising,
+   *  1 pulling over, 2 parked at the kerb, 3 rejoining traffic. */
+  parkState: 0 | 1 | 2 | 3;
+  /** Time in the current park state (s); in state 2, time left parked. */
+  parkT: number;
+  /** Path distance to stop at while pulling over. */
+  parkStopD: number;
+  /** Traffic clock time at which this vehicle next considers parking. */
+  nextParkAt: number;
+  /** Whether this vehicle ever kerb-parks (hash subset of cars). */
+  parkCapable: boolean;
+  /** Current turn-indicator side: +1 left, -1 right, 0 off. The blink
+   *  phase is applied when writing aAnim.z. */
+  ind: number;
 }
 
 interface Walker {
@@ -140,7 +157,9 @@ const WALKER_SKINS = ['#b07a52', '#8a5a3b'];
 
 /** Kinds whose rider/driver head is bare skin (moto riders wear helmets): split per skin tone. */
 const SKIN_KINDS = new Set<VehicleKind>(['bicycle', 'tempu']);
-const bodyKeyOf = (kind: VehicleKind, skin: number) => (SKIN_KINDS.has(kind) ? `${kind}:${skin}` : `${kind}:0`);
+/** Instanced-mesh key: skin tone for SKIN_KINDS, body variant for cars
+ *  (Vehicle Completion), 0 otherwise. */
+const bodyKeyOf = (kind: VehicleKind, skin: number, variant = 0) => (SKIN_KINDS.has(kind) ? `${kind}:${skin}` : `${kind}:${variant}`);
 
 /** Length (m) of each kind, for headlights and spacing. */
 const LENGTH: Record<VehicleKind, number> = { moto: 1.9, car: 4.3, bus: 11, truck: 7.5, bicycle: 1.7, tempu: 2.5 };
@@ -215,13 +234,18 @@ function tagLimb(g: THREE.BufferGeometry, tag: number, py = 0, pz = 0): THREE.Bu
  * — both faces are visible. The fragment detail shader draws the rim,
  * spokes, sidewall ring and tread grooves on top of these base colours.
  */
-function wheel(r: number, w: number, x: number, y: number, z: number, tag: number): THREE.BufferGeometry {
-  const band = new THREE.CylinderGeometry(r, r, w, 8, 1, true).rotateZ(Math.PI / 2);
+function wheel(r: number, w: number, x: number, y: number, z: number, tag: number, seg = 8): THREE.BufferGeometry {
+  const band = new THREE.CylinderGeometry(r, r, w, seg, 1, true).rotateZ(Math.PI / 2);
   const parts: THREE.BufferGeometry[] = [band];
-  const cap = (side: 1 | -1) => new THREE.CircleGeometry(r, 8).rotateY(side * Math.PI / 2).translate(side * w / 2, 0, 0);
+  const cap = (side: 1 | -1) => new THREE.CircleGeometry(r, seg).rotateY(side * Math.PI / 2).translate(side * w / 2, 0, 0);
   if (x >= 0) parts.push(cap(1));
   if (x <= 0) parts.push(cap(-1));
-  const g = mergeGeometries(parts.map((p) => { const n = p.toNonIndexed(); n.deleteAttribute('uv'); return n; }))!.translate(x, y, z);
+  const g = mergeGeometries(parts.map((p) => { const n = p.toNonIndexed(); n.deleteAttribute('uv'); return n; }))!;
+  // Vehicle Completion: with 6 (or 10, 14…) segments no vertex lands at
+  // the bottom of the tyre — rotate half a segment so one does, keeping
+  // the contact patch on the ground (y=0) at every segment count.
+  if ((seg / 2) % 2 === 1) g.rotateX(-Math.PI / seg);
+  g.translate(x, y, z);
   const pos = g.getAttribute('position');
   const col = new Float32Array(pos.count * 3);
   const tyre = new THREE.Color(TYRE);
@@ -295,6 +319,29 @@ function fin(w: number, h: number, hex: string | null): THREE.BufferGeometry {
 
 /** Wheel radius per kind (m) — wheel angle advances by distance / radius. */
 export const WHEEL_R: Record<VehicleKind, number> = { moto: 0.32, car: 0.33, bus: 0.48, truck: 0.5, bicycle: 0.34, tempu: 0.26 };
+
+/**
+ * Vehicle Completion: real interior geometry (seats, dashboard, steering
+ * wheel, rearview mirror) merged into the vehicle bodies. It shows
+ * through the glass at close range via the detail shader's see-through
+ * pane (applyVehicleDetail); at distance the R2 silhouettes remain the
+ * fallback. Colours are warm-neutral darks (tint=0) chosen so the glass
+ * detector (blue-dominant, r<0.03 in linear space) never mistakes them
+ * for glass: '#2e2a26' has b<r, unlike the blue glass '#10141c'.
+ */
+const SEAT = '#2e2a26', DASHC = '#26221e', STEERW = '#1e1c1a', MIRRORC = '#201d1a';
+/** A seat back (10 tris) centred on x, base at y0. */
+function seatBack(w: number, h: number, y0: number, z: number, x = 0): THREE.BufferGeometry {
+  return fixed(w, h, 0.12, y0, z, SEAT).translate(x, 0, 0);
+}
+/** A dashboard slab (10 tris) across the cabin front. */
+function dashBox(w: number, y0: number, z: number): THREE.BufferGeometry {
+  return fixed(w, 0.18, 0.35, y0, z, DASHC);
+}
+/** A steering wheel as tilted crossed quads (4 tris) at the RHD driver seat. */
+function steeringWheel(x: number, y: number, z: number): THREE.BufferGeometry {
+  return fin(0.36, 0.36, STEERW).rotateX(-0.5).translate(x, y, z);
+}
 
 
 
@@ -791,18 +838,67 @@ const VEHICLE_DETAIL: Record<VehicleKind, VehicleDetailParams> = {
     exhaustX: 0, fuelCap: null, indicatorZ: 0,
   },
   tempu: {
-    glassY0: 1.05, glassY1: 1.55, glassZ0: 0.89, glassZ1: 0.95,
-    frontZ: 1.32, rearZ: -1.15,
-    lampY0: 0.55, lampY1: 0.78, lampX0: 0.32, lampX1: 0.58,
+    // Vehicle Completion reshape: raked windshield plate + front cowl.
+    glassY0: 1.02, glassY1: 1.57, glassZ0: 0.9, glassZ1: 1.02,
+    frontZ: 1.28, rearZ: -1.2,
+    lampY0: 0.52, lampY1: 0.78, lampX0: 0.18, lampX1: 0.38,
     grilleHalf: 0, grilleY0: 0, grilleY1: 0,
-    tailY0: 0.55, tailY1: 0.75, tailX0: 0.35, tailX1: 0.6,
+    tailY0: 0.5, tailY1: 0.72, tailX0: 0.4, tailX1: 0.62,
     seams: [], sillY: 0, handleZ: [], handleY: 0,
     seatZ: [], headrestY0: 0, headrestY1: 0,
     busWindows: false, cargoSeams: false, wheelR: WHEEL_R.tempu, wheelW: 0.1,
     wheelZ: [-0.8], hood: null, trunk: null,
-    exhaustX: 0.3, fuelCap: null, indicatorZ: 0,
+    exhaustX: 0.3, fuelCap: null, indicatorZ: 0.95,
   },
 };
+
+/** Vehicle Completion: detail-shader constants for the three added car
+ *  body variants, measured from carVariantGeometry (glass box, body
+ *  faces, wheel positions). Variant 0 (sedan) uses VEHICLE_DETAIL.car. */
+const CAR_VARIANT_DETAIL: Record<number, VehicleDetailParams> = {
+  1: { // double-cab pickup
+    glassY0: 0.94, glassY1: 1.6, glassZ0: -0.4, glassZ1: 1.5,
+    frontZ: 2.3, rearZ: -2.3,
+    lampY0: 0.62, lampY1: 0.85, lampX0: 0.52, lampX1: 0.86,
+    grilleHalf: 0.48, grilleY0: 0.55, grilleY1: 0.82,
+    tailY0: 0.65, tailY1: 0.85, tailX0: 0.55, tailX1: 0.87,
+    seams: [1.42, 0.5, -0.35], sillY: 0.94, handleZ: [0.6, -0.2], handleY: 0.82,
+    seatZ: [0.75, -0.15], headrestY0: 1.2, headrestY1: 1.45,
+    busWindows: false, cargoSeams: false, wheelR: WHEEL_R.car, wheelW: 0.2,
+    wheelZ: [1.5, -1.5], hood: { z0: 1.55, z1: 2.25, half: 0.62 }, trunk: null,
+    exhaustX: 0.55, fuelCap: { y: 1.1, z: -0.8 }, indicatorZ: 1.6,
+  },
+  2: { // tall SUV
+    glassY0: 1.0, glassY1: 1.72, glassZ0: -1.9, glassZ1: 1.2,
+    frontZ: 2.28, rearZ: -2.28,
+    lampY0: 0.62, lampY1: 0.86, lampX0: 0.54, lampX1: 0.88,
+    grilleHalf: 0.5, grilleY0: 0.55, grilleY1: 0.82,
+    tailY0: 0.7, tailY1: 0.95, tailX0: 0.58, tailX1: 0.9,
+    seams: [1.12, 0.2, -0.85, -1.9], sillY: 1.0, handleZ: [0.32, -0.72], handleY: 0.86,
+    seatZ: [0.5, -0.7], headrestY0: 1.28, headrestY1: 1.52,
+    busWindows: false, cargoSeams: false, wheelR: WHEEL_R.car, wheelW: 0.2,
+    wheelZ: [1.4, -1.4], hood: { z0: 1.25, z1: 2.2, half: 0.64 }, trunk: { z0: -2.2, z1: -1.95, half: 0.64 },
+    exhaustX: 0.58, fuelCap: { y: 0.82, z: -1.7 }, indicatorZ: 1.25,
+  },
+  3: { // cab-forward microvan
+    glassY0: 0.92, glassY1: 1.7, glassZ0: -2.05, glassZ1: 1.55,
+    frontZ: 2.2, rearZ: -2.2,
+    lampY0: 0.55, lampY1: 0.78, lampX0: 0.48, lampX1: 0.8,
+    grilleHalf: 0.42, grilleY0: 0.5, grilleY1: 0.72,
+    tailY0: 0.65, tailY1: 0.9, tailX0: 0.5, tailX1: 0.82,
+    seams: [1.5, 0.6, -0.4], sillY: 0.92, handleZ: [0.75], handleY: 0.8,
+    seatZ: [0.85, -0.5], headrestY0: 1.22, headrestY1: 1.46,
+    busWindows: false, cargoSeams: false, wheelR: WHEEL_R.car, wheelW: 0.2,
+    wheelZ: [1.3, -1.3], hood: null, trunk: { z0: -2.18, z1: -2.02, half: 0.6 },
+    exhaustX: 0.5, fuelCap: { y: 0.76, z: -1.2 }, indicatorZ: 1.55,
+  },
+};
+const detailParamsFor = (kind: VehicleKind, variant: number): VehicleDetailParams =>
+  kind === 'car' && variant > 0 ? CAR_VARIANT_DETAIL[variant] : VEHICLE_DETAIL[kind];
+
+/** Shared night factor for vehicle lens glow (Traffic.setNight drives it;
+ *  real-mode materials rebuilt outside Traffic read the same object). */
+export const VEH_NIGHT = { value: 0 };
 
 /**
  * Vehicle Round 1: fragment-shader vehicle detail at zero triangle cost —
@@ -830,18 +926,35 @@ const VEHICLE_DETAIL: Record<VehicleKind, VehicleDetailParams> = {
  * also on the material (moving traffic) — when false (parked vehicles)
  * this patch declares the limb/pivot/pivotX attributes itself; the
  * geometry always carries them.
+ *
+ * Vehicle Completion additions: per-variant constants for the four car
+ * bodies; blinking turn indicators (front/side/rear, plus moto plate
+ * strips) driven by aAnim.z; night lens brightening + emissive glow
+ * (uVehNight); and the close-range see-through pane — at close range
+ * the near glass goes screen-door transparent head-on so the real
+ * interior geometry (seats, dashboard, steering wheel) reads, with the
+ * R2 silhouettes kept as the far-LOD fallback and the driver/passenger
+ * silhouettes kept on the pane. Materials become DoubleSide so the far
+ * pane's inner surface can act as the dark cabin backdrop.
  */
-export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs: boolean) {
+export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs: boolean, variant = 0) {
   const prev = mat.onBeforeCompile.bind(mat);
   const prevKey = mat.customProgramCacheKey();
-  const P = VEHICLE_DETAIL[kind];
+  const P = detailParamsFor(kind, variant);
   const f = (n: number) => n.toFixed(3);
   const hasGlass = P.glassY1 > P.glassY0;
   const hasLamps = P.lampX1 > P.lampX0;
   // Vehicle Round 2: Nepal is right-hand drive — the driver sits on the
   // vehicle's right, which is -x when forward is +z. 0 = no driver drawn
-  // (two-wheelers/tempu carry real rider geometry instead).
-  const driverX = kind === 'bus' ? -0.7 : kind === 'truck' ? -0.55 : kind === 'car' ? -0.38 : 0;
+  // (two-wheelers/tempu carry real rider geometry instead). Vehicle
+  // Completion: the silhouette aligns with each variant's real
+  // steering-wheel geometry.
+  const driverX = kind === 'bus' ? -0.7 : kind === 'truck' ? -0.55 : kind === 'car' ? (variant === 2 ? -0.4 : variant === 3 ? -0.37 : -0.38) : 0;
+  // Vehicle Completion: DoubleSide so the glass see-through (near pane
+  // discarded head-on at close range) can show the real interior
+  // geometry and the far pane's dark inner surface. Closed body boxes
+  // are unaffected (inner faces stay depth-hidden).
+  mat.side = THREE.DoubleSide;
   const seamGLSL = P.seams.map((s) => `seam = max(seam, 1.0 - smoothstep(0.0, 0.014, abs(vp.z - ${f(s)})));`).join('\n      ');
   const handleGLSL = P.handleZ.map((hz) => `hnd = max(hnd, (1.0 - smoothstep(0.05, 0.075, abs(vp.z - ${f(hz)}))) * (1.0 - smoothstep(0.012, 0.022, abs(vp.y - ${f(P.handleY)}))));`).join('\n      ');
   const seatGLSL = P.seatZ.map((sz) => `hr = max(hr, (1.0 - smoothstep(0.10, 0.17, abs(vp.z - ${f(sz)}))) * smoothstep(${f(P.headrestY0 - 0.04)}, ${f(P.headrestY0 + 0.04)}, vp.y) * (1.0 - smoothstep(${f(P.headrestY1 - 0.05)}, ${f(P.headrestY1 + 0.05)}, vp.y)));`).join('\n      ');
@@ -852,6 +965,7 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
   const archGLSL = P.wheelZ.map((wz) => `archD = min(archD, length(vec2(vp.y - ${f(P.wheelR)}, vp.z - ${f(wz)})));`).join('\n              ');
   mat.onBeforeCompile = (shader, r) => {
     prev(shader, r);
+    shader.uniforms.uVehNight = VEH_NIGHT;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -864,7 +978,8 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
         varying float vVehGlass;
         varying float vVehPaint;
         varying float vVehLimb;
-        varying float vVehVar;`,
+        varying float vVehVar;
+        varying float vVehInd;`,
       )
       .replace(
         '#include <beginnormal_vertex>',
@@ -893,7 +1008,11 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
           vVehVar = fract(sin(float(gl_InstanceID) * 78.233) * 12543.21);
         #else
           vVehVar = 0.5;
-        #endif`,
+        #endif
+        // Vehicle Completion: turn-indicator signal (aAnim.z: sign =
+        // side, magnitude = blink on/off). Parked vehicles have no
+        // aAnim and stay dark.
+        ${limbs ? 'vVehInd = aAnim.z;' : 'vVehInd = 0.0;'}`,
       )
       .replace(
         '#include <project_vertex>',
@@ -912,6 +1031,9 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
         varying float vVehPaint;
         varying float vVehLimb;
         varying float vVehVar;
+        varying float vVehInd;
+        uniform float uVehNight;
+        vec3 vehGlow = vec3(0.0);
         float vehHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float vehNoise(vec2 p) {
           vec2 i = floor(p), q = fract(p);
@@ -931,6 +1053,9 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
           // on glass), head-on angles show the surface/interior.
           vec3 vDir = normalize(vViewPosition);
           float fres = pow(1.0 - abs(dot(normalize(vVehViewNormal), vDir)), 3.0);
+          // Vehicle Completion: indicator blink state for this fragment's
+          // side (+x = vehicle left; vVehInd > 0 = left turn signalling).
+          float indOn = (vp.x * sign(vVehInd) > 0.0) ? abs(vVehInd) : 0.0;
           ${hasGlass ? `
           if (vVehGlass > 0.5) {
             // Glass (Round 2): dark interior with silhouettes, mixed
@@ -941,6 +1066,10 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
             vec3 interior = mix(vec3(0.028, 0.030, 0.036), vec3(0.055, 0.062, 0.075), gy);
             interior *= mix(vec3(0.92, 1.0, 1.08), vec3(1.06, 1.0, 0.88), vVehVar);
             float shade = 1.0;
+            // Vehicle Completion: silhouette mask that stays painted on
+            // the pane even when it goes see-through (driver/passengers
+            // are shapes on the glass; seats/dash are real geometry).
+            float vehKeep = 0.0;
             // Interior silhouettes: dashboard band on the windshield,
             // seat backs + headrests behind the side glass.
             if (vn.z > 0.5) {
@@ -965,7 +1094,8 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
               float swheel = 1.0 - smoothstep(0.012, 0.032, abs(swD - 0.165));
               float dHead = 1.0 - smoothstep(0.07, 0.11, length(vec2(vp.x - ${f(driverX)}, vp.y - ${f(P.glassY0 + 0.44)})));
               float dSh = step(abs(vp.x - ${f(driverX)}), 0.19) * step(${f(P.glassY0 + 0.06)}, vp.y) * step(vp.y, ${f(P.glassY0 + 0.36)});
-              shade *= 1.0 - (0.6 * swheel + 0.62 * max(dHead, dSh)) * micro;` : ''}
+              shade *= 1.0 - (0.6 * swheel + 0.62 * max(dHead, dSh)) * micro;
+              vehKeep = max(vehKeep, max(swheel, max(dHead, dSh)));` : ''}
             }
             if (vn.z < -0.5) {
               // Rear glass: two headrest bumps seen from behind.
@@ -977,7 +1107,8 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
               ${P.seatZ.length ? `float hr = 0.0;\n              ${seatGLSL}\n              shade *= 1.0 - 0.5 * hr;` : ''}
               ${driverX !== 0 && limbs && P.seatZ.length ? `
               float dHeadS = 1.0 - smoothstep(0.06, 0.10, length(vec2(vp.z - ${f(P.seatZ[0])}, vp.y - ${f(P.headrestY1 + 0.10)})));
-              shade *= 1.0 - 0.45 * dHeadS * micro;` : ''}
+              shade *= 1.0 - 0.45 * dHeadS * micro;
+              vehKeep = max(vehKeep, dHeadS);` : ''}
               ${P.busWindows ? `
               float pd = abs(fract((vp.z - ${f(P.glassZ0)}) / 1.15 + 0.5) - 0.5) * 1.15;
               shade *= 1.0 - 0.55 * (1.0 - smoothstep(0.0, 0.035, pd));
@@ -987,13 +1118,30 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
               float seatI = floor((vp.z - ${f(P.glassZ0)}) / 0.55);
               float occ = step(0.4, vehHash(vec2(seatI, 3.7)));
               float pHead = (1.0 - smoothstep(0.06, 0.11, length(vec2(fract((vp.z - ${f(P.glassZ0)}) / 0.55) * 0.55 - 0.275, vp.y - ${f(P.headrestY1 + 0.13)})))) * occ;
-              shade *= 1.0 - 0.4 * pHead * micro;` : ''}
+              shade *= 1.0 - 0.4 * pHead * micro;
+              vehKeep = max(vehKeep, pHead);` : ''}
             }
             vec3 env = mix(vec3(0.045, 0.042, 0.040), vec3(0.30, 0.38, 0.48), gy);
             vec3 gcol = mix(interior * shade, env, 0.22 + 0.70 * fres);
             float edgeD = min(min(vp.y - ${f(P.glassY0)}, ${f(P.glassY1)} - vp.y), min(vp.z - ${f(P.glassZ0)}, ${f(P.glassZ1)} - vp.z));
             gcol *= 0.5 + 0.5 * smoothstep(0.0, 0.07, edgeD);
             diffuseColor.rgb = mix(diffuseColor.rgb, gcol, 0.94);
+            ${limbs ? `
+            // Vehicle Completion: real interior geometry behind the
+            // glass. At close range the NEAR pane goes see-through
+            // head-on (screen-door by fresnel) so the modelled seats,
+            // dashboard and steering wheel read; grazing angles keep
+            // the reflective pane; far away (micro→0) the pane stays
+            // opaque with the R2 silhouettes (far-LOD fallback). The
+            // FAR pane's inner surface is a dark cabin backdrop.
+            // Driver/passenger silhouettes stay on the pane (vehKeep).
+            float vehNdv = dot(normalize(vVehViewNormal), vDir);
+            if (vehNdv <= 0.0) {
+              diffuseColor.rgb = vec3(0.015, 0.016, 0.020);
+            } else {
+              float vehSee = (1.0 - smoothstep(0.12, 0.50, fres)) * micro;
+              if (vehHash(gl_FragCoord.xy) < vehSee * (1.0 - vehKeep) * 0.94) discard;
+            }` : ''}
           }` : ''}
           if (vVehPaint > 0.5) {
             // Road dust low on the body + faint scratch/wear noise.
@@ -1053,9 +1201,10 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
               float fc = (1.0 - smoothstep(0.006, 0.016, abs(fcD - 0.07))) * step(0.5, vp.x);
               diffuseColor.rgb *= 1.0 - 0.4 * fc * micro;` : ''}
               ${P.indicatorZ ? `
-              // Side indicator on the front fender.
+              // Side indicator on the front fender (blinks while turning).
               float sInd = step(abs(vp.z - ${f(P.indicatorZ)}), 0.05) * step(abs(vp.y - ${f(P.sillY > 0 ? P.sillY - 0.22 : 0.72)}), 0.028);
-              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.5, 0.26, 0.05), sInd * 0.85 * micro);` : ''}
+              diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.5, 0.26, 0.05), vec3(1.15, 0.52, 0.06), indOn), sInd * 0.85 * micro);
+              vehGlow += sInd * indOn * vec3(1.0, 0.45, 0.05) * (0.35 + uVehNight * 0.9) * micro;` : ''}
             }
             ${P.hood || P.trunk ? `
             if (vn.y > 0.5) {
@@ -1074,10 +1223,13 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
             if (vn.z > 0.5 && vp.z > ${f(P.frontZ - 0.06)}) {
               float lamp = step(${f(P.lampX0)}, abs(vp.x)) * step(abs(vp.x), ${f(P.lampX1)}) * step(${f(P.lampY0)}, vp.y) * step(vp.y, ${f(P.lampY1)});
               float refl = lamp * (1.0 - smoothstep(0.0, 0.09, length(vec2(abs(vp.x) - ${f((P.lampX0 + P.lampX1) / 2)}, vp.y - ${f((P.lampY0 + P.lampY1) / 2)}))));
-              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.55, 0.58, 0.6), lamp * 0.9);
-              diffuseColor.rgb += refl * vec3(0.25);
+              // Vehicle Completion: lenses brighten and glow at night.
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.55, 0.58, 0.6) * (1.0 + uVehNight * 0.7), lamp * 0.9);
+              diffuseColor.rgb += refl * vec3(0.25) * (1.0 + uVehNight * 1.5);
+              vehGlow += lamp * vec3(1.0, 0.95, 0.78) * uVehNight * 1.35;
               float ind = step(${f(P.lampX1)}, abs(vp.x)) * step(abs(vp.x), ${f(P.lampX1 + 0.07)}) * step(${f(P.lampY0)}, vp.y) * step(vp.y, ${f(P.lampY1)});
-              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.45, 0.22, 0.04), ind * 0.9);
+              diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.45, 0.22, 0.04), vec3(1.15, 0.52, 0.06), indOn), ind * 0.9);
+              vehGlow += ind * indOn * vec3(1.0, 0.45, 0.05) * (0.35 + uVehNight * 0.9);
               ${P.grilleHalf > 0 ? `
               float grille = step(abs(vp.x), ${f(P.grilleHalf)}) * step(${f(P.grilleY0)}, vp.y) * step(vp.y, ${f(P.grilleY1)});
               // Chrome slats catch the sky at grazing angles (Round 2).
@@ -1089,7 +1241,13 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
             }
             if (vn.z < -0.5 && vp.z < ${f(P.rearZ + 0.06)}) {
               float tail = step(${f(P.tailX0)}, abs(vp.x)) * step(abs(vp.x), ${f(P.tailX1)}) * step(${f(P.tailY0)}, vp.y) * step(vp.y, ${f(P.tailY1)});
-              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.35, 0.03, 0.03), tail * 0.92);
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.35, 0.03, 0.03) * (1.0 + uVehNight * 0.6), tail * 0.92);
+              vehGlow += tail * vec3(1.0, 0.07, 0.05) * uVehNight * 0.9;
+              // Vehicle Completion: rear indicator segment outboard of
+              // the taillight, blinking with the front/side lenses.
+              float rInd = step(${f(P.tailX1)}, abs(vp.x)) * step(abs(vp.x), ${f(P.tailX1 + 0.08)}) * step(${f(P.tailY0)}, vp.y) * step(vp.y, ${f(P.tailY1)});
+              diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.45, 0.22, 0.04), vec3(1.15, 0.52, 0.06), indOn), rInd * 0.9);
+              vehGlow += rInd * indOn * vec3(1.0, 0.45, 0.05) * (0.35 + uVehNight * 0.9);
               // QUALITY ROUND 2: rear panel seams (centre door seam +
               // horizontal panel break above the lamps) and low mud spray
               // behind the rear wheels — the rear face was the plainest
@@ -1121,6 +1279,15 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.31, 0.33) * (0.8 + 0.6 * fres), max(pipe, muff * 0.9) * 0.9);
             float fins = (0.5 + 0.5 * sin(vp.y * 160.0)) * step(0.45, vp.y) * step(vp.y, 0.85) * step(-0.15, vp.z) * step(vp.z, 0.45);
             diffuseColor.rgb *= 1.0 - 0.18 * fins * micro;
+          }
+          if (vVehLimb < 0.5 && vn.z > 0.5 && vp.z > 0.7) {
+            // Vehicle Completion: indicator strips at the edges of the
+            // headlight plate, blinking with the turn signal; the plate
+            // itself glows at night.
+            float mInd = step(0.055, abs(vp.x)) * step(abs(vp.x), 0.085) * step(0.76, vp.y) * step(vp.y, 0.94);
+            diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.45, 0.22, 0.04), vec3(1.15, 0.52, 0.06), indOn), mInd * 0.9);
+            vehGlow += mInd * indOn * vec3(1.0, 0.45, 0.05) * (0.35 + uVehNight * 0.9);
+            vehGlow += (1.0 - mInd) * vec3(1.0, 0.95, 0.78) * uVehNight * 0.9 * step(0.76, vp.y) * step(vp.y, 0.94);
           }` : ''}
           if (vVehLimb > 3.5 && vVehLimb < 5.5) {
             // Wheels: 5-spoke rim + hub on the caps, sidewall ring,
@@ -1160,13 +1327,141 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
             diffuseColor.rgb *= 1.0 - 0.15 * scuff;
           }
         }`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        // Vehicle Completion: lens glow accumulated in color_fragment
+        // (headlights/taillights at night, indicators while blinking).
+        totalEmissiveRadiance += vehGlow;`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|vehdetail/${kind}/${limbs ? 1 : 0}`;
+  mat.customProgramCacheKey = () => `${prevKey}|vehdetail/${kind}/${limbs ? 1 : 0}/${variant}`;
   return mat;
 }
 
 const GLASS = '#10141c', TYRE = '#131315', SKIN = '#c99a7a', HELMET = '#e6e6e6';
+
+/**
+ * Vehicle Completion: car body variant from the spawn-index hash (no RNG
+ * draws — the spawn stream and pinned densities are unchanged). The
+ * distribution is parametric (sedan/hatch most common, then SUV, pickup,
+ * microvan), not a surveyed fleet count.
+ */
+export function carVariantFor(index: number): number {
+  const h = (((index + 1) * 3266489917) >>> 9) % 100;
+  return h < 40 ? 0 : h < 65 ? 2 : h < 85 ? 1 : 3;
+}
+
+/**
+ * Vehicle Completion: the four car body variants, modelled on real
+ * Nepalese vehicle classes with real dimensions — 0 sedan/hatch
+ * (4.30 m), 1 double-cab pickup with open bed (Bolero class, 4.60 m),
+ * 2 tall boxy SUV with roof rails (Scorpio class, 4.56 m), 3 cab-forward
+ * microvan (Eeco class, 4.40 m). All carry real interior geometry
+ * (seats, dashboard, RHD steering wheel, rearview mirror) inside the
+ * glass. Lengths stay within ~0.3 m of the traffic model's 4.3 m car
+ * envelope so queue gaps never close up (see QC note).
+ */
+export function carVariantGeometry(variant: number): THREE.BufferGeometry {
+  const wheels = (x: number, zf: number, zr: number) => [
+    wheel(WHEEL_R.car, 0.2, -x, WHEEL_R.car, zf, 4),
+    wheel(WHEEL_R.car, 0.2, x, WHEEL_R.car, zf, 4),
+    wheel(WHEEL_R.car, 0.2, -x, WHEEL_R.car, zr, 5),
+    wheel(WHEEL_R.car, 0.2, x, WHEEL_R.car, zr, 5),
+  ];
+  switch (variant) {
+    case 1: // Double-cab pickup, open bed (Bolero class).
+      return mergeGeometries([
+        box(1.8, 0.62, 4.6, 0.32),
+        fixed(1.62, 0.66, 1.9, 0.94, 0.55, GLASS),
+        box(1.56, 0.08, 1.75, 1.6, 0.5),
+        // Open bed: side walls + tailgate in body colour (bed floor is
+        // the body top; the cab rear closes the front of the bed).
+        box(0.08, 0.42, 1.9, 0.94, -1.25).translate(-0.86, 0, 0),
+        box(0.08, 0.42, 1.9, 0.94, -1.25).translate(0.86, 0, 0),
+        box(1.8, 0.42, 0.08, 0.94, -2.26),
+        fixed(1.5, 0.45, 3.4, 0.12, 0, TYRE),
+        fixed(1.84, 0.22, 0.18, 0.28, 2.24, '#26282c'),
+        fixed(1.84, 0.22, 0.18, 0.28, -2.24, '#26282c'),
+        fin(0.16, 0.14, '#26282c').translate(-0.95, 1.08, 1.35),
+        fin(0.16, 0.14, '#26282c').translate(0.95, 1.08, 1.35),
+        plate(0.52, 0.13, 0.33, 2.34, '#a52a2a'),
+        plate(0.52, 0.13, 0.33, -2.34, '#a52a2a', true),
+        fin(0.13, 0.18, '#26282c').translate(0.72, 0.94, 1.95),
+        dashBox(1.4, 1.0, 1.15),
+        seatBack(0.5, 0.52, 0.98, 0.75, -0.38),
+        seatBack(0.5, 0.52, 0.98, 0.75, 0.38),
+        seatBack(1.35, 0.52, 0.98, -0.15),
+        steeringWheel(-0.38, 1.04, 0.98),
+        plate(0.24, 0.08, 1.46, 1.42, MIRRORC, true),
+        ...wheels(0.78, 1.5, -1.5),
+      ])!;
+    case 2: // Tall boxy SUV with roof rails (Scorpio class).
+      return mergeGeometries([
+        box(1.82, 0.68, 4.56, 0.32),
+        fixed(1.66, 0.72, 3.1, 1.0, -0.35, GLASS),
+        box(1.6, 0.08, 2.9, 1.72, -0.4),
+        box(0.06, 0.07, 2.2, 1.8, -0.4).translate(-0.62, 0, 0),
+        box(0.06, 0.07, 2.2, 1.8, -0.4).translate(0.62, 0, 0),
+        fixed(1.52, 0.45, 3.2, 0.12, 0, TYRE),
+        fixed(1.86, 0.24, 0.18, 0.3, 2.22, '#26282c'),
+        fixed(1.86, 0.24, 0.18, 0.3, -2.22, '#26282c'),
+        fin(0.16, 0.14, '#26282c').translate(-0.97, 1.1, 1.05),
+        fin(0.16, 0.14, '#26282c').translate(0.97, 1.1, 1.05),
+        plate(0.52, 0.13, 0.35, 2.32, '#a52a2a'),
+        plate(0.52, 0.13, 0.35, -2.32, '#a52a2a', true),
+        dashBox(1.45, 1.04, 0.95),
+        seatBack(0.52, 0.55, 1.0, 0.5, -0.4),
+        seatBack(0.52, 0.55, 1.0, 0.5, 0.4),
+        seatBack(1.4, 0.55, 1.0, -0.7),
+        steeringWheel(-0.4, 1.08, 0.78),
+        plate(0.24, 0.08, 1.58, 1.12, MIRRORC, true),
+        ...wheels(0.79, 1.4, -1.4),
+      ])!;
+    case 3: // Cab-forward microvan (Eeco class).
+      return mergeGeometries([
+        box(1.7, 0.62, 4.4, 0.3),
+        fixed(1.56, 0.78, 3.6, 0.92, -0.25, GLASS),
+        box(1.52, 0.08, 3.4, 1.7, -0.3),
+        fixed(1.42, 0.42, 3.0, 0.1, 0, TYRE),
+        fixed(1.74, 0.22, 0.16, 0.28, 2.14, '#26282c'),
+        fixed(1.74, 0.22, 0.16, 0.28, -2.14, '#26282c'),
+        fin(0.15, 0.13, '#26282c').translate(-0.9, 1.06, 1.45),
+        fin(0.15, 0.13, '#26282c').translate(0.9, 1.06, 1.45),
+        plate(0.52, 0.13, 0.33, 2.23, '#a52a2a'),
+        plate(0.52, 0.13, 0.33, -2.23, '#a52a2a', true),
+        dashBox(1.35, 0.98, 1.25),
+        seatBack(0.5, 0.52, 0.96, 0.85, -0.37),
+        seatBack(0.5, 0.52, 0.96, 0.85, 0.37),
+        seatBack(1.3, 0.52, 0.96, -0.5),
+        steeringWheel(-0.37, 1.02, 1.08),
+        plate(0.24, 0.08, 1.56, 1.48, MIRRORC, true),
+        ...wheels(0.74, 1.3, -1.3),
+      ])!;
+    default: // 0: sedan/hatch (the R1/R2 car) + interior; mirrors are
+      // crossed-quad fins now (8 tris vs 20) — funds the interior.
+      return mergeGeometries([
+        box(1.8, 0.62, 4.3, 0.32),
+        fixed(1.62, 0.55, 2.25, 0.94, -0.2, GLASS),
+        box(1.56, 0.08, 1.9, 1.49, -0.25),
+        fixed(1.5, 0.45, 3.0, 0.12, 0, TYRE),
+        fixed(1.84, 0.22, 0.18, 0.28, 2.1, '#26282c'),
+        fixed(1.84, 0.22, 0.18, 0.28, -2.1, '#26282c'),
+        fin(0.14, 0.12, '#26282c').translate(-0.92, 1.0, 0.82),
+        fin(0.14, 0.12, '#26282c').translate(0.92, 1.0, 0.82),
+        plate(0.52, 0.13, 0.33, 2.2, '#a52a2a'),
+        plate(0.52, 0.13, 0.33, -2.2, '#a52a2a', true),
+        fin(0.15, 0.13, null).translate(0, 1.56, -1.02),
+        dashBox(1.4, 0.98, 0.72),
+        seatBack(0.5, 0.5, 0.95, 0.25, -0.38),
+        seatBack(0.5, 0.5, 0.95, 0.25, 0.38),
+        steeringWheel(-0.38, 1.0, 0.55),
+        plate(0.24, 0.08, 1.36, 0.86, MIRRORC, true),
+        ...wheels(0.78, 1.35, -1.35),
+      ])!;
+  }
+}
 
 /** Low-poly models, one per kind; the instance colour tints the shade 1 parts.
  *  Detail Round 4 additions (same meshes, no new draw calls): rider legs on
@@ -1199,6 +1494,10 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
         fixed(0.1, 0.55, 0.12, 0, 0, '#2d3138').rotateX(0.7).translate(-0.24, 0.45, 0.1),
         fixed(0.1, 0.55, 0.12, 0, 0, '#2d3138').rotateX(0.7).translate(0.24, 0.45, 0.1),
         plate(0.16, 0.14, 0.78, 0.76, '#d8d4c0'),
+        // Vehicle Completion: handlebar mirrors as crossed-quad fins
+        // (8 tris/moto — reads as stalk+mirror from every angle).
+        fin(0.12, 0.2, '#1c1e22').translate(-0.3, 1.18, 0.38),
+        fin(0.12, 0.2, '#1c1e22').translate(0.3, 1.18, 0.38),
         wheel(WHEEL_R.moto, 0.09, 0, WHEEL_R.moto, 0.62, 4),
         wheel(WHEEL_R.moto, 0.09, 0, WHEEL_R.moto, -0.62, 5),
       ])!;
@@ -1213,36 +1512,20 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
         fixed(0.24, 0.26, 0.26, 1.47, -0.1, skin),
         tagLimb(fixed(0.11, 0.52, 0.13, 0, 0, '#2d3138').rotateX(0.55).translate(-0.1, 0.55, 0.02), 1, 0.88, -0.05),
         tagLimb(fixed(0.11, 0.52, 0.13, 0, 0, '#2d3138').rotateX(-0.55).translate(0.1, 0.55, -0.18), 2, 0.88, -0.05),
-        wheel(WHEEL_R.bicycle, 0.045, 0, WHEEL_R.bicycle, 0.55, 4),
-        wheel(WHEEL_R.bicycle, 0.045, 0, WHEEL_R.bicycle, -0.55, 5),
+        // Vehicle Completion: 6-segment wheels on the bicycle (thin,
+        // rider-dominated) — frees 16 tris/bike for the car interiors.
+        wheel(WHEEL_R.bicycle, 0.045, 0, WHEEL_R.bicycle, 0.55, 4, 6),
+        wheel(WHEEL_R.bicycle, 0.045, 0, WHEEL_R.bicycle, -0.55, 5, 6),
       ])!;
     case 'car':
-      // Painted body and roof, dark glass cabin, a narrowed dark underbody
-      // between four real spinning wheels (Animation Round 2, tags 4/5),
-      // blank red plates front/rear (Nepal plates are red; no text invented).
-      // Vehicle Round 1: dark bumpers front/rear, side mirrors at the
-      // A-pillars; plates are quads mounted on the bumpers.
-      return mergeGeometries([
-        box(1.8, 0.62, 4.3, 0.32),
-        fixed(1.62, 0.55, 2.25, 0.94, -0.2, GLASS),
-        box(1.56, 0.08, 1.9, 1.49, -0.25),
-        fixed(1.5, 0.45, 3.0, 0.12, 0, TYRE),
-        fixed(1.84, 0.22, 0.18, 0.28, 2.1, '#26282c'),
-        fixed(1.84, 0.22, 0.18, 0.28, -2.1, '#26282c'),
-        fixed(0.06, 0.12, 0.16, 1.02, 0.82, '#26282c').translate(-0.96, 0, 0),
-        fixed(0.06, 0.12, 0.16, 1.02, 0.82, '#26282c').translate(0.96, 0, 0),
-        plate(0.52, 0.13, 0.33, 2.2, '#a52a2a'),
-        plate(0.52, 0.13, 0.33, -2.2, '#a52a2a', true),
-        // Vehicle Round 2: body-colour shark-fin antenna on the rear roof.
-        fin(0.15, 0.13, null).translate(0, 1.56, -1.02),
-        // Wheels at ±0.78: the outer cap (x ±0.88) sits 2 cm inside the
-        // body face (±0.9) like a real arch inset — at ±0.8 the cap was
-        // coplanar with the body side and z-fought (Vehicle Round 1 QC).
-        wheel(WHEEL_R.car, 0.2, -0.78, WHEEL_R.car, 1.35, 4),
-        wheel(WHEEL_R.car, 0.2, 0.78, WHEEL_R.car, 1.35, 4),
-        wheel(WHEEL_R.car, 0.2, -0.78, WHEEL_R.car, -1.35, 5),
-        wheel(WHEEL_R.car, 0.2, 0.78, WHEEL_R.car, -1.35, 5),
-      ])!;
+      // Vehicle Completion: four body variants (sedan/hatch, pickup,
+      // SUV, microvan) with real interiors — see carVariantGeometry.
+      // vehicleGeometry('car') stays the sedan (variant 0) for callers
+      // and tests that predate variants. Wheels at ±0.78: the outer cap
+      // (x ±0.88) sits 2 cm inside the body face (±0.9) like a real arch
+      // inset — at ±0.8 the cap was coplanar with the body side and
+      // z-fought (Vehicle Round 1 QC).
+      return carVariantGeometry(0);
     case 'bus':
       // Two-tone like Nepal's local buses: painted lower body, dark window band,
       // pale roof that stays pale whatever the livery colour is, dark underbody
@@ -1258,9 +1541,18 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
         fixed(2.0, 0.3, 9.6, 0.25, 0, TYRE),
         fixed(2.54, 0.3, 0.2, 0.3, 5.45, '#26282c'),
         fixed(2.54, 0.3, 0.2, 0.3, -5.45, '#26282c'),
-        fixed(0.08, 0.32, 0.12, 2.15, 5.35, '#26282c').translate(-1.32, 0, 0),
-        fixed(0.08, 0.32, 0.12, 2.15, 5.35, '#26282c').translate(1.32, 0, 0),
+        // Vehicle Completion: mirrors as crossed-quad fins (funds the
+        // interior below).
+        fin(0.12, 0.34, '#26282c').translate(-1.32, 2.15, 5.35),
+        fin(0.12, 0.34, '#26282c').translate(1.32, 2.15, 5.35),
         plate(1.1, 0.35, 2.05, 5.32, '#e9e7e0'),
+        // Vehicle Completion: real interior — two seat-row benches, the
+        // driver's seat, dashboard and steering wheel inside the glass.
+        fixed(0.45, 0.55, 8.5, 1.7, -0.3, SEAT).translate(-0.75, 0, 0),
+        fixed(0.45, 0.55, 8.5, 1.7, -0.3, SEAT).translate(0.75, 0, 0),
+        seatBack(0.55, 0.6, 1.7, 4.6, -0.7),
+        dashBox(1.8, 1.75, 5.0),
+        steeringWheel(-0.7, 1.95, 4.82),
         // Vehicle Round 2: roof air-conditioning pod (local buses carry
         // them; reads instantly from aerial and street views).
         fixed(1.2, 0.18, 3.0, 3.04, -0.5, '#d8d5cc'),
@@ -1281,8 +1573,17 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
         fixed(2.0, 0.5, 6.6, 0.3, 0.4, TYRE),
         fixed(2.34, 0.28, 0.18, 0.35, 3.68, '#26282c'),
         fixed(2.44, 0.24, 0.16, 0.4, -3.78, '#26282c'),
-        fixed(0.07, 0.3, 0.12, 1.85, 3.5, '#26282c').translate(-1.24, 0, 0),
-        fixed(0.07, 0.3, 0.12, 1.85, 3.5, '#26282c').translate(1.24, 0, 0),
+        // Vehicle Completion: mirrors as crossed-quad fins (funds the
+        // cab interior below).
+        fin(0.12, 0.32, '#26282c').translate(-1.24, 1.85, 3.5),
+        fin(0.12, 0.32, '#26282c').translate(1.24, 1.85, 3.5),
+        // Vehicle Completion: real cab interior — dashboard, two seats,
+        // RHD steering wheel, rearview mirror.
+        dashBox(1.9, 1.75, 3.35),
+        seatBack(0.55, 0.55, 1.75, 2.5, -0.55),
+        seatBack(0.55, 0.55, 1.75, 2.5, 0.55),
+        steeringWheel(-0.55, 1.95, 3.12),
+        plate(0.26, 0.09, 2.24, 3.58, MIRRORC, true),
         // Vehicle Round 2: vertical exhaust stack behind the cab (the
         // local truck norm) + a cab-roof antenna fin.
         fixed(0.12, 2.2, 0.12, 0.8, 1.5, '#3a3d42').translate(1.05, 0, 0),
@@ -1293,35 +1594,35 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
         wheel(WHEEL_R.truck, 0.28, 1.05, WHEEL_R.truck, -1.9, 5),
       ])!;
     case 'tempu':
-      // E-rickshaw: boxy three-wheeler, open sides under a canopy, driver up front (+z),
-      // two passengers on the rear bench (tint=2 clothing, skin-tone heads).
-      // Proportions follow the player tuktuk in rideVehicles.ts (1.3 m wide, ~2.4 m long,
-      // canopy top ~1.95 m).
+      // Vehicle Completion reshape (Bajaj RE class): two-step front cowl
+      // over the single front wheel, raked windshield, canopy roof on
+      // fin posts, open sides, driver with handlebar up front (+z), two
+      // passengers on the rear bench with a bench back. Proportions
+      // follow the player tuktuk in rideVehicles.ts (~1.4 m wide,
+      // ~2.55 m long, canopy top ~1.95 m). Rear wheels drop to 6
+      // segments (small, under the body) to fund the cowl.
       return mergeGeometries([
-        box(1.3, 0.5, 2.2, 0.35, -0.05),
-        box(0.78, 0.38, 0.4, 0.5, 1.12),
-        // Vehicle Round 1: small front bumper under the nose box.
-        fixed(1.34, 0.18, 0.12, 0.28, 1.28, '#26282c'),
-        fixed(1.1, 0.5, 0.06, 1.05, 0.92, GLASS),
-        box(1.42, 0.09, 1.95, 1.86, -0.12, 0.8),
-        // Vehicle Round 2: canopy posts as crossed-quad fins (4 tris
-        // each instead of 10-tri boxes) — funds this round's additions
-        // at 190 shown tempus.
+        box(1.35, 0.55, 2.3, 0.32, -0.05),
+        box(0.85, 0.5, 0.45, 0.45, 1.05),
+        box(0.68, 0.28, 0.32, 0.9, 0.98),
+        fixed(1.38, 0.18, 0.12, 0.26, 1.3, '#26282c'),
+        plate(1.15, 0.55, 0, 0, GLASS).rotateX(-0.12).translate(0, 1.02, 1.0),
+        box(1.42, 0.09, 2.0, 1.86, -0.1, 0.8),
         fin(0.05, 0.85, '#2f3238').translate(-0.62, 0.85, 0.8),
         fin(0.05, 0.85, '#2f3238').translate(0.62, 0.85, 0.8),
         fin(0.05, 0.85, '#2f3238').translate(-0.62, 0.85, -1.0),
         fin(0.05, 0.85, '#2f3238').translate(0.62, 0.85, -1.0),
-        // Animation Round 2: three spinning wheels (single front, pair rear)
-        // replace the two static tyre slabs.
         wheel(WHEEL_R.tempu, 0.1, 0, WHEEL_R.tempu, 0.8, 4),
-        wheel(WHEEL_R.tempu, 0.1, -0.55, WHEEL_R.tempu, -0.8, 5),
-        wheel(WHEEL_R.tempu, 0.1, 0.55, WHEEL_R.tempu, -0.8, 5),
+        wheel(WHEEL_R.tempu, 0.1, -0.55, WHEEL_R.tempu, -0.8, 5, 6),
+        wheel(WHEEL_R.tempu, 0.1, 0.55, WHEEL_R.tempu, -0.8, 5, 6),
         box(0.42, 0.55, 0.3, 0.85, 0.62),
         fixed(0.24, 0.26, 0.24, 1.42, 0.62, skin),
+        fin(0.5, 0.08, '#1c1e22').translate(0, 1.02, 0.78),
         trousersBox(0.4, 0.5, 0.26, 0.85, -0.55).translate(-0.32, 0, 0),
         trousersBox(0.4, 0.5, 0.26, 0.85, -0.55).translate(0.32, 0, 0),
         fixed(0.22, 0.24, 0.22, 1.37, -0.55, skin).translate(-0.32, 0, 0),
         fixed(0.22, 0.24, 0.22, 1.37, -0.55, skin).translate(0.32, 0, 0),
+        fin(1.1, 0.4, SEAT).translate(0, 0.9, -0.78),
       ])!;
   }
 }
@@ -1438,6 +1739,9 @@ export class Traffic {
   private localFocus = new THREE.Vector3();
   /** Frame counter for half-rate integration of far vehicles. */
   private frame = 0;
+  /** Vehicle Completion: accumulated simulation time (s) — drives the
+   *  indicator blink phase and the kerb-parking cycle. */
+  private time = 0;
   /** Per body-mesh packed-instance counters, reset each frame (no per-frame Map). */
   private writtenCount: Record<string, number> = {};
   private colorChanged: Record<string, boolean> = {};
@@ -1450,7 +1754,7 @@ export class Traffic {
   /** Animation Round 3: additive debug views for behaviour tests
    *  (precedent: PeopleManager.debugPositions). Read-only snapshots. */
   debugVehicles() {
-    return this.vehicles.map((v) => ({ path: v.path, d: v.d, dir: v.dir, speed: v.speed, lateral: v.latCur, kind: v.kind, fade: v.fade, steer: v.steer }));
+    return this.vehicles.map((v) => ({ path: v.path, d: v.d, dir: v.dir, speed: v.speed, lateral: v.latCur, kind: v.kind, fade: v.fade, steer: v.steer, park: v.parkState, ind: v.ind, variant: v.variant }));
   }
   debugWalkers() {
     return this.people.map((w) => ({ path: w.path, d: w.d, dir: w.dir, lateral: w.lateral + w.latOff, cross: w.cross, speed: w.curSpeed, mate: w.mate }));
@@ -1543,10 +1847,13 @@ export class Traffic {
         // Skin tone from the spawn index hash, not the shared RNG stream (keeps the
         // deterministic spawn sequence — and its tests — exactly as before).
         const skin = ((this.vehicles.length * 2654435761) >>> 8) % 2;
-        const bodyKey = bodyKeyOf(kind, skin);
+        // Vehicle Completion: car body variant + kerb-parking capability,
+        // also from spawn-index hashes (no RNG draws).
+        const variant = kind === 'car' ? carVariantFor(this.vehicles.length) : 0;
+        const bodyKey = bodyKeyOf(kind, skin, variant);
         const slot = perKey.get(bodyKey) ?? 0;
         perKey.set(bodyKey, slot + 1);
-        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100, wheel: (((this.vehicles.length + 1) * 2246822519) >>> 10) % 628 / 100, bounceY: 0, latCur: 0, filterOff: 0, steer: 0 });
+        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100, wheel: (((this.vehicles.length + 1) * 2246822519) >>> 10) % 628 / 100, bounceY: 0, latCur: 0, filterOff: 0, steer: 0, variant, parkState: 0, parkT: 0, parkStopD: 0, nextParkAt: 25 + (((this.vehicles.length + 1) * 3266489917) >>> 9) % 140, parkCapable: kind === 'car' && (((this.vehicles.length + 1) * 2246822519) >>> 10) % 4 === 0, ind: 0 });
         this.placeInLane(this.vehicles[this.vehicles.length - 1]);
         this.vehicles[this.vehicles.length - 1].latCur = this.vehicles[this.vehicles.length - 1].lateral;
       }
@@ -1600,10 +1907,12 @@ export class Traffic {
 
     for (const kind of VEHICLE_KINDS) {
       const tones = SKIN_KINDS.has(kind) ? [0, 1] : [0];
-      for (const tone of tones) {
-        const key = bodyKeyOf(kind, tone);
+      // Vehicle Completion: cars split across four body-variant meshes.
+      const variants = kind === 'car' ? [0, 1, 2, 3] : [0];
+      for (const tone of tones) for (const variant of variants) {
+        const key = bodyKeyOf(kind, tone, variant);
         const cap = perKey.get(key) ?? 0;
-        const geo = vehicleGeometry(kind, WALKER_SKINS[tone]);
+        const geo = kind === 'car' ? carVariantGeometry(variant) : vehicleGeometry(kind, WALKER_SKINS[tone]);
         const mat = applyTint(new THREE.MeshLambertMaterial({ vertexColors: true }));
         // Animation Round 1: bicycle riders pedal (limb shader + per-instance
         // phase). Animation Round 2: every kind spins its wheels; attributes
@@ -1611,7 +1920,7 @@ export class Traffic {
         // material (BICYCLE_LIMBS on every vehicle mesh) always finds them.
         applyLimbMotion(mat, kind === 'bicycle' ? BICYCLE_LIMBS : VEHICLE_LIMBS);
         // Vehicle Round 1: fragment-level body/glass/wheel detail.
-        applyVehicleDetail(mat, kind, true);
+        applyVehicleDetail(mat, kind, true, variant);
         const phase = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, cap)), 1);
         phase.setUsage(THREE.DynamicDrawUsage);
         geo.setAttribute('aPhase', phase);
@@ -1631,7 +1940,9 @@ export class Traffic {
         m.name = 'vehicles';
         // Vehicle Round 1: real mode rebuilds materials by mesh name; the
         // kind rides here so its detail shader uses the right constants.
+        // Vehicle Completion: the car variant rides along too.
         m.userData.vehicleKind = kind;
+        m.userData.carVariant = variant;
         m.frustumCulled = false;
         this.bodies.set(key, m);
         this.writtenCount[key] = 0;
@@ -1647,15 +1958,44 @@ export class Traffic {
 
     // One flat quad per lamp (2 tris instead of a 12-tri box), facing local +z;
     // taillights get a 180° yaw in update() so the single-sided plane reads correctly.
+    // Vehicle Completion: a third instance per vehicle is the headlight
+    // beam pool — a flat additive quad on the road ahead, gradient-faded
+    // in the shader (aBeam attribute marks beam instances). No per-vehicle
+    // lights; the whole mesh stays hidden by day, so beams are fully off
+    // in daylight.
     const lightGeo = new THREE.PlaneGeometry(1, 1);
-    this.lights = new THREE.InstancedMesh(lightGeo, new THREE.MeshBasicMaterial({ toneMapped: false }), Math.max(1, this.vehicles.length * 2));
+    const beamAttr = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, this.vehicles.length * 3)), 1);
+    for (let i = 0; i < this.vehicles.length; i++) beamAttr.setX(i * 3 + 2, 1);
+    lightGeo.setAttribute('aBeam', beamAttr);
+    const lightMat = new THREE.MeshBasicMaterial({ toneMapped: false, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+    lightMat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float aBeam;\nvarying float vBeam;\nvarying vec2 vBeamPos;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBeam = aBeam;\nvBeamPos = position.xy;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vBeam;\nvarying vec2 vBeamPos;')
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          if (vBeam > 0.5) {
+            // Headlight pool: brightest at the lamp end, fading forward
+            // and to the sides. Beam instances are pitched flat with
+            // plane-local +y pointing back toward the vehicle, so
+            // 'along' runs 0 at the lamps to 1 at the far end.
+            float along = 0.5 - vBeamPos.y;
+            float lat = abs(vBeamPos.x) * 2.0;
+            diffuseColor.a *= pow(max(0.0, 1.0 - along), 1.7) * (1.0 - smoothstep(0.5, 1.0, lat)) * smoothstep(0.0, 0.06, along);
+          }`);
+    };
+    lightMat.customProgramCacheKey = () => 'vehbeams';
+    this.lights = new THREE.InstancedMesh(lightGeo, lightMat, Math.max(1, this.vehicles.length * 3));
     const head = new THREE.Color(3.2, 2.9, 2.2);
     const tail = new THREE.Color(3, 0.15, 0.1);
+    const beamOff = new THREE.Color(0, 0, 0);
     for (let i = 0; i < this.vehicles.length; i++) {
-      this.lights.setColorAt(i * 2, head);
-      this.lights.setColorAt(i * 2 + 1, tail);
+      this.lights.setColorAt(i * 3, head);
+      this.lights.setColorAt(i * 3 + 1, tail);
+      this.lights.setColorAt(i * 3 + 2, beamOff);
     }
-    this.lights.count = this.vehicles.length * 2;
+    this.lights.count = this.vehicles.length * 3;
     this.lights.visible = false;
     this.lights.frustumCulled = false;
     this.lights.name = 'vehicleLights';
@@ -2041,6 +2381,7 @@ export class Traffic {
 
   setNight(night: number) {
     this.night = night;
+    VEH_NIGHT.value = night;
     this.lights.visible = night > 0.3;
     if (this.overlay) (this.overlay.material as THREE.MeshBasicMaterial).color.setScalar(0.9 + night * 0.25);
   }
@@ -2051,6 +2392,7 @@ export class Traffic {
 
   update(dt: number, focus?: THREE.Vector3, player?:TrafficPlayer) {
     this.frame++;
+    this.time += dt;
     this.obstacles.clear();
     this.group.updateWorldMatrix(true,false);
     this.group.getWorldScale(this.obstacleScale);
@@ -2100,7 +2442,9 @@ export class Traffic {
         for (let j = 0; j < arr.length; j++) {
           const v = this.vehicles[arr[j]];
           const s = sKey[arr[j]];
-          const latT = v.lateral + v.filterOff;
+          // Vehicle Completion: a car pulling over / parked at the kerb
+          // eases toward the kerb lateral, not its lane.
+          const latT = (v.parkState === 1 || v.parkState === 2) ? this.paths[v.path].road.width / 2 - 1.05 : v.lateral + v.filterOff;
           const needHold = latT !== v.latCur;
           // Following only matters within the desired gap (+ margin for
           // one frame of travel); beyond it the cap is unconstrained.
@@ -2139,7 +2483,8 @@ export class Traffic {
       // Junction claims: the closest visible vehicle to each path end.
       for (let i = 0; i < this.vehicles.length; i++) {
         const v = this.vehicles[i];
-        if (!this.peak[v.path] || v.fade < 0.3) continue;
+        // Vehicle Completion: a kerb-parked car doesn't claim the junction.
+        if (!this.peak[v.path] || v.fade < 0.3 || v.parkState === 2) continue;
         if (v.far && ((this.frame + i) & 1) === 1) continue;
         const p = this.paths[v.path];
         const toEnd = v.dir > 0 ? p.length - v.d : v.d;
@@ -2177,6 +2522,43 @@ export class Traffic {
         }
       }
       if (!slow) {
+        // Vehicle Completion: kerb-parking cycle for a hash subset of
+        // cars — pull over to the kerb, stop a while, rejoin. All
+        // transitions are hash-timed (no RNG draws, densities pinned);
+        // car-following, the no-overlap clamp and the instant
+        // player-yield stop are untouched (a parked car is just a
+        // stopped leader at the kerb lateral).
+        if (v.parkCapable) {
+          if (v.parkState === 0) {
+            if (this.time >= v.nextParkAt && v.speed > 2 && p.road.width >= 7.5 && !p.road.oneway) {
+              const toEndP = v.dir > 0 ? p.length - v.d : v.d;
+              if (toEndP > 45) {
+                v.parkState = 1;
+                v.parkStopD = v.d + v.dir * Math.min(18, 6 + v.speed * 1.2);
+                v.parkT = 0;
+              } else v.nextParkAt = this.time + 30;
+            }
+          } else if (v.parkState === 1) {
+            v.parkT += effDt;
+            const kerb = p.road.width / 2 - 1.05;
+            if (v.speed < 0.12 && Math.abs(v.latCur - kerb) < 0.45) {
+              v.parkState = 2;
+              v.parkT = 18 + ((v.slot * 37) % 25);
+            } else if (v.parkT > 12) {
+              v.parkState = 0;
+              v.nextParkAt = this.time + 60;
+            }
+          } else if (v.parkState === 2) {
+            v.parkT -= effDt;
+            if (v.parkT <= 0) { v.parkState = 3; v.parkT = 0; }
+          } else {
+            v.parkT += effDt;
+            if ((Math.abs(v.latCur - v.lateral) < 0.3 && v.speed > 1) || v.parkT > 15) {
+              v.parkState = 0;
+              v.nextParkAt = this.time + 150 + ((v.slot * 53) % 120);
+            }
+          }
+        }
         const prevSpeed = v.speed;
         const li = this.leaderOf[i];
         const leader = li >= 0 ? this.vehicles[li] : null;
@@ -2212,6 +2594,10 @@ export class Traffic {
               }
             }
           }
+          // Vehicle Completion: kerb-parking speed profile — roll to a
+          // stop at the chosen spot, stay stopped while parked.
+          if (v.parkState === 1) target = Math.min(target, Math.max(0, (v.parkStopD - v.d) * v.dir * 0.45));
+          else if (v.parkState === 2) target = 0;
           v.speed = approachSpeed(v.speed, target, ACCEL[v.kind], BRAKE[v.kind], effDt);
         }
         v.accel = effDt > 0 ? (v.speed - prevSpeed) / effDt : 0;
@@ -2238,7 +2624,10 @@ export class Traffic {
         }
         if (!this.latHold[i]) {
           v.filterOff = approachSpeed(v.filterOff, filterTarget, 1.0, 1.0, effDt);
-          v.latCur = approachSpeed(v.latCur, v.lateral + v.filterOff, 1.4, 1.4, effDt);
+          // Vehicle Completion: pulling over / parked cars ease to the
+          // kerb lateral (the mirror check above still guards the move).
+          const latTarget = (v.parkState === 1 || v.parkState === 2) ? p.road.width / 2 - 1.05 : v.lateral + v.filterOff;
+          v.latCur = approachSpeed(v.latCur, latTarget, 1.4, 1.4, effDt);
         }
         if (dist !== 0) { v.d += dist * v.dir; posFresh = false; }
         if (v.kind === 'bicycle') v.pedal += pedalPhaseFor(dist);
@@ -2302,12 +2691,33 @@ export class Traffic {
       if (phaseAttr) (phaseAttr.array as Float32Array)[k] = v.pedal;
       const wheelAttr = this.bodyWheel.get(v.bodyKey);
       if (wheelAttr) (wheelAttr.array as Float32Array)[k] = v.wheel;
+      // Vehicle Completion: turn-indicator state — blink toward the
+      // kerb while pulling over, away while rejoining; otherwise follow
+      // the steering angle, or the signed upcoming bend while approaching
+      // it. Parked and stopped-straight vehicles stay dark.
+      {
+        let ind = 0;
+        const kerbInd = this.drivingSide === 'left' ? 1 : -1;
+        if (v.parkState === 1) ind = kerbInd;
+        else if (v.parkState === 3) ind = -kerbInd;
+        else if (v.parkState === 0) {
+          if (Math.abs(v.steer) > 0.06) ind = Math.sign(v.steer);
+          else if (v.speed > 0.5) {
+            const ut = this.upcomingTurnSigned(v);
+            if (Math.abs(ut) > 0.3) ind = Math.sign(ut);
+          }
+        }
+        v.ind = ind;
+      }
       const animAttr = this.bodyAnim.get(v.bodyKey);
       if (animAttr) {
         const arr = animAttr.array as Float32Array;
         if (v.kind === 'bicycle') arr[k * 3] = Math.min(1, v.speed / 4);
         // Vehicle Round 1: steering angle for the front wheels (aAnim.y).
         arr[k * 3 + 1] = v.steer;
+        // Vehicle Completion: indicator (aAnim.z) — side × blink phase
+        // (per-vehicle phase offset so traffic doesn't blink in unison).
+        arr[k * 3 + 2] = v.ind * (((this.time * 1.5 + (v.slot % 9) * 0.11) % 1) < 0.55 ? 1 : 0);
       }
       if (writeInstanceColor(mesh, k, v.color)) changed[v.bodyKey] = true;
       if(trafficVisible&&mesh.visible&&v.fade>.6&&(!player||Math.abs(this.obstaclePosition.y-(player.y??0))<3)){
@@ -2323,17 +2733,30 @@ export class Traffic {
         t.scale.set(w, 0.22, 1);
         t.position.set(this.pos.x + fx, this.pos.y + hy, this.pos.z + fz);
         t.updateMatrix();
-        this.lights.setMatrixAt(lit * 2, t.matrix);
+        this.lights.setMatrixAt(lit * 3, t.matrix);
         // Taillight: same quad yawed 180° so its front faces backwards.
         t.rotation.y += Math.PI;
         t.position.set(this.pos.x - fx, this.pos.y + hy, this.pos.z - fz);
         t.updateMatrix();
-        this.lights.setMatrixAt(lit * 2 + 1, t.matrix);
+        this.lights.setMatrixAt(lit * 3 + 1, t.matrix);
         // Animation Round 2: brake lights brighten under braking (the
         // yield emergency stop reads instantly, eased braking glows).
         if (v.accel < -0.8) this.tmpColor.setRGB(6, 0.35, 0.25);
         else this.tmpColor.setRGB(3, 0.15, 0.1);
-        this.lights.setColorAt(lit * 2 + 1, this.tmpColor);
+        this.lights.setColorAt(lit * 3 + 1, this.tmpColor);
+        // Vehicle Completion: headlight beam pool — a flat additive quad
+        // on the road ahead (gradient in the shader, intensity from the
+        // instance colour × night × fade). Bicycles get no beam.
+        const beamLen = v.kind === 'bus' || v.kind === 'truck' ? 11 : v.kind === 'moto' || v.kind === 'tempu' ? 6.5 : 8.5;
+        const beamW = v.kind === 'moto' ? 1.1 : v.kind === 'tempu' ? 1.7 : 2.6;
+        t.rotation.set(-Math.PI / 2, v.yaw, 0);
+        t.scale.set(beamW, beamLen, 1);
+        t.position.set(this.pos.x + this.dir.x * (l / 2 + beamLen / 2 - 0.4), this.pos.y + 0.07, this.pos.z + this.dir.z * (l / 2 + beamLen / 2 - 0.4));
+        t.updateMatrix();
+        this.lights.setMatrixAt(lit * 3 + 2, t.matrix);
+        if (v.kind === 'bicycle') this.tmpColor.setRGB(0, 0, 0);
+        else this.tmpColor.setRGB(0.30, 0.28, 0.23).multiplyScalar(this.night * v.fade);
+        this.lights.setColorAt(lit * 3 + 2, this.tmpColor);
         lit++;
       }
     }
@@ -2349,7 +2772,7 @@ export class Traffic {
       if (animAttr) animAttr.needsUpdate = true;
     }
     if (showLights) {
-      this.lights.count = lit * 2;
+      this.lights.count = lit * 3;
       this.lights.instanceMatrix.needsUpdate = true;
       if (this.lights.instanceColor) this.lights.instanceColor.needsUpdate = true;
     }
@@ -2613,6 +3036,18 @@ export class Traffic {
     return worst;
   }
 
+  /** Vehicle Completion: sharpest upcoming turn WITH sign (+ = left in
+   *  the vehicle's travel direction), for the turn-indicator signal. */
+  private upcomingTurnSigned(v: Vehicle): number {
+    const look = Math.min(25, Math.max(6, v.speed * 1.4));
+    let worst = 0;
+    for (const t of this.turns[v.path]) {
+      const ahead = (t.d - v.d) * v.dir;
+      if (ahead > 0 && ahead < look && Math.abs(t.ang) > Math.abs(worst)) worst = t.ang;
+    }
+    return worst * v.dir;
+  }
+
   /** At a junction, continue on a connected road, preferring busier (bigger) ones. */
   /** Animation Round 3: is the entry point of a path (at distance `d`,
    *  travelling `dir`) occupied by a visible same-direction vehicle too
@@ -2631,6 +3066,9 @@ export class Traffic {
    *  the entry is occupied — the caller keeps the vehicle waiting at the
    *  end of its current path and retries next frame (junction queueing). */
   private advance(v: Vehicle): boolean {
+    // Vehicle Completion: reaching a junction mid-pull-over aborts the
+    // parking manoeuvre (the stop point was on the old path).
+    if (v.parkState === 1) { v.parkState = 0; v.nextParkAt = this.time + 30; }
     const p = this.paths[v.path];
     const end = v.d > p.length ? p.pts[p.pts.length - 1] : p.pts[0];
     const options = (this.ends.get(endKey(end)) ?? []).filter((o) => {

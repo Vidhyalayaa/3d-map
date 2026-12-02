@@ -1225,7 +1225,7 @@ export class Realism {
           // (set by the Traffic constructor) since every body mesh shares
           // the name 'vehicles'.
           const base = applyLimbMotion(applyTint(surfaceMaterial(m, mesh.name === 'vehicles' ? 'paint' : 'plain'), mesh.name !== 'vehicles'), mesh.name === 'vehicles' ? BICYCLE_LIMBS : WALKER_LIMBS);
-          return mesh.name === 'vehicles' ? applyVehicleDetail(base, (mesh.userData.vehicleKind as VehicleKind) ?? 'car', true) : base;
+          return mesh.name === 'vehicles' ? applyVehicleDetail(base, (mesh.userData.vehicleKind as VehicleKind) ?? 'car', true, (mesh.userData.carVariant as number) ?? 0) : base;
         }
         case 'trains':
           return surfaceMaterial(m, 'paint');

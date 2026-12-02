@@ -98,12 +98,16 @@ describe('VEGETATION ROUND 1 — counts and geometry unchanged (look only)', () 
     // Vehicle Round 2 re-baseline (+348): parked/detail vehicles only —
     // bus roof AC pods (26 × +10) and car antenna fins (22 × +4) in the
     // POI detail sets. Vegetation counts and crown budgets unchanged.
-    expect(unculledTris(group)).toBe(404581);
+    // Vehicle Completion re-baseline (+1,680): parked/detail vehicles
+    // only — POI buses 26 × +32 (interior benches), POI cars 22 × +24
+    // (mirrors + interior), POI motorcycles 40 × +8 (mirror fins).
+    // Vegetation counts and crown budgets unchanged.
+    expect(unculledTris(group)).toBe(406261);
     const realism = new Realism({} as THREE.WebGLRenderer);
     realism.apply(group);
-    expect(unculledTris(group)).toBe(650245);
+    expect(unculledTris(group)).toBe(651925);
     realism.restore();
-    expect(unculledTris(group)).toBe(404581);
+    expect(unculledTris(group)).toBe(406261);
   });
 });
 

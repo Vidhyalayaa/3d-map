@@ -154,8 +154,10 @@ describe('Animation Round 1 — traffic integration (densities pinned)', () => {
     // unchanged (centre-line wheels keep both caps).
     const tris = (g: THREE.BufferGeometry) => (g.getIndex() ? g.getIndex()!.count : g.getAttribute('position').count) / 3;
     const t = new Traffic(FIXTURE_PATHS, [], [], 2400, 700, 'left');
-    expect(tris(t.bodies.get('moto:0')!.geometry)).toBe(126);
-    expect(tris(t.bodies.get('bicycle:0')!.geometry)).toBe(114);
+    // Vehicle Completion re-pin: moto +8 (mirror fins), bicycle −16
+    // (6-segment wheels).
+    expect(tris(t.bodies.get('moto:0')!.geometry)).toBe(134);
+    expect(tris(t.bodies.get('bicycle:0')!.geometry)).toBe(98);
     const limb = t.bodies.get('bicycle:0')!.geometry.getAttribute('limb') as THREE.BufferAttribute;
     const tags = new Set<number>();
     for (let i = 0; i < limb.count; i++) tags.add(limb.getX(i));

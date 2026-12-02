@@ -41,16 +41,22 @@ describe('Detail Round 4 — vehicle geometry budgets', () => {
     // bus destination board became 2-tri quads, and the savings fund
     // bumpers + mirrors (car/bus/truck), a tempu front bumper and a moto
     // headlight lens — net −8..+8 tris per kind, draw calls unchanged.
-    expect(tris(vehicleGeometry('moto'))).toBe(126); // 60 + headlight quad + 2 centre wheels
+    // Vehicle Completion re-pin: moto +8 (crossed-quad mirrors), car
+    // (sedan variant) +24 (mirror fins + interior: dash, 2 seats,
+    // steering fin, rearview quad), bus +32 (seat benches + driver
+    // interior, mirrors became fins), truck +24 (cab interior, mirrors
+    // became fins), bicycle −16 (6-segment wheels), tempu −2 (Bajaj RE
+    // reshape: cowl/windshield/roof/bench, 6-seg rear wheels).
+    expect(tris(vehicleGeometry('moto'))).toBe(134); // 126 + 2 mirror fins
     // Vehicle Round 2 re-pin: car +4 (shark-fin antenna, crossed quads),
     // bus +10 (roof AC pod), truck +14 (exhaust stack + antenna fin),
     // tempu −24 (canopy posts became crossed-quad fins). Net across the
     // demo's shown traffic is negative (tempu is the second-commonest kind).
-    expect(tris(vehicleGeometry('car'))).toBe(184); // 80 boxes + 2 plate quads + 4 side wheels + antenna fin
-    expect(tris(vehicleGeometry('bus'))).toBe(188); // 80 boxes + destination quad + 4 side wheels + AC pod
-    expect(tris(vehicleGeometry('truck'))).toBe(190); // 80 boxes + 4 side wheels + exhaust stack + antenna fin
-    expect(tris(vehicleGeometry('bicycle'))).toBe(114); // 50 + 2 centre wheels
-    expect(tris(vehicleGeometry('tempu'))).toBe(206); // 126 boxes/fins + front centre wheel + 2 rear side wheels
+    expect(tris(vehicleGeometry('car'))).toBe(208); // sedan variant: 184 + mirrors + interior
+    expect(tris(vehicleGeometry('bus'))).toBe(220); // 188 + interior benches/driver seat
+    expect(tris(vehicleGeometry('truck'))).toBe(214); // 190 + cab interior
+    expect(tris(vehicleGeometry('bicycle'))).toBe(98); // 114 − 16 (6-segment wheels)
+    expect(tris(vehicleGeometry('tempu'))).toBe(204); // Bajaj RE reshape (was 206)
   });
 
   it('parked car geometry is unchanged (30 tris, funded the crowns)', () => {
@@ -129,7 +135,9 @@ describe('Detail Round 4 — traffic fixture (densities and spawns unchanged)', 
     expect(t.stats.people).toBe(53);
     expect(t.stats.byKind).toEqual({ moto: 135, car: 20, bus: 3, truck: 3, bicycle: 11, tempu: 31 });
     const bodies = Object.fromEntries([...t.bodies.entries()].map(([k, m]) => [k, m.count]));
-    expect(bodies).toEqual({ 'moto:0': 135, 'car:0': 20, 'bus:0': 3, 'truck:0': 3, 'bicycle:0': 3, 'bicycle:1': 8, 'tempu:0': 14, 'tempu:1': 17 });
+    // Vehicle Completion re-pin: the 20 cars split across the four body
+    // variants by spawn-index hash (densities unchanged: still 20 cars).
+    expect(bodies).toEqual({ 'moto:0': 135, 'car:0': 6, 'car:1': 4, 'car:2': 5, 'car:3': 5, 'bus:0': 3, 'truck:0': 3, 'bicycle:0': 3, 'bicycle:1': 8, 'tempu:0': 14, 'tempu:1': 17 });
     expect(t.walkers.reduce((s, m) => s + (m ? m.count : 0), 0)).toBe(53);
     dispose(t);
   });

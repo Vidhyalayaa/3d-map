@@ -105,12 +105,14 @@ describe('Vehicle Round 2 — per-kind systems', () => {
 
 describe('Vehicle Round 2 — geometry additions inside the same meshes', () => {
   it('per-kind triangle counts (antenna fins, AC pod, exhaust stack, tempu fin posts)', () => {
-    expect(tris(vehicleGeometry('moto'))).toBe(126);
-    expect(tris(vehicleGeometry('car'))).toBe(184); // +4 antenna fin
-    expect(tris(vehicleGeometry('bus'))).toBe(188); // +10 roof AC pod
-    expect(tris(vehicleGeometry('truck'))).toBe(190); // +10 exhaust stack +4 antenna fin
-    expect(tris(vehicleGeometry('bicycle'))).toBe(114);
-    expect(tris(vehicleGeometry('tempu'))).toBe(206); // canopy posts 40 → 16 tris
+    // Vehicle Completion re-pin (see detailRound4 for the breakdown):
+    // mirrors + interiors added, bicycle wheels 6-segment, tempu reshaped.
+    expect(tris(vehicleGeometry('moto'))).toBe(134);
+    expect(tris(vehicleGeometry('car'))).toBe(208); // sedan variant + mirrors + interior
+    expect(tris(vehicleGeometry('bus'))).toBe(220); // + interior benches
+    expect(tris(vehicleGeometry('truck'))).toBe(214); // + cab interior
+    expect(tris(vehicleGeometry('bicycle'))).toBe(98); // 6-segment wheels
+    expect(tris(vehicleGeometry('tempu'))).toBe(204); // Bajaj RE reshape
   });
 
   it('car antenna fin and bus AC pod reach their roof lines; tyres still touch y=0', () => {

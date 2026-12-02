@@ -1073,3 +1073,68 @@ never surveyed fact; plates and badges stay blank (no readable text).
 Close-range inspection: headless render harness per kind (front ¾ /
 rear ¾ / side / wheel / interior) — all six kinds inspected, glass
 contrast tuned once from the shots, harness deleted after.
+
+## VEHICLE COMPLETION ROUND — QC note (appended at build completion, 2026-12-02)
+
+QUALITY INSPECTION complete; FULLY COMPLETED not claimed (data/engine
+limits below). Directed 2026-12-02 ("dont miss anything... fix them
+all") against the vehicle missing-list. All seven items addressed:
+
+- **Body variants (car kind):** four hash-selected bodies — sedan/hatch
+  (208 tris), pickup with open bed walls + tailgate (248), boxy tall
+  SUV with roof rails (234), cab-forward microvan (214) — real Nepalese
+  class dimensions (Bolero/Scorpio classes), each with its own shader
+  detail parameters (glass band, arches, seams). Mix ≈ 40/20/25/15
+  (parametric, spawn-index hash). +3 draw calls (one mesh per variant).
+- **Turn indicators:** front/side/rear amber lenses blink while turning
+  (steering signal), approaching a signed bend, pulling over (kerb
+  side) or rejoining (traffic side); parked/stopped-straight dark.
+  Blink phase per vehicle (no unison flashing). Moto headlight-plate
+  strips included.
+- **Motorbike mirrors:** crossed-quad stalk+mirror fins (+8 tris/moto,
+  134 total), outboard of the bars.
+- **Tempu reshape:** Bajaj RE form — two-step front cowl, raked
+  windshield, roof on fin posts, open sides, rear bench, driver +
+  handlebar (204 tris, was 206).
+- **Real interior geometry:** dashboard, two front seat backs with
+  headrests, RHD steering fin, rearview mirror in every car variant;
+  rear bench in pickup/SUV/microvan; bus seat-row benches + driver
+  seat; truck cab interior. Glass is screen-door see-through at close
+  range in moving traffic only (parked glass stays opaque, R2
+  silhouettes kept as the far read).
+- **Night headlight beams:** additive light-pool quads ahead of moving
+  vehicles (merged into the existing lights mesh, gradient in shader,
+  intensity = night × fade; bicycles none), brighter lenses at night
+  via `uVehNight`. Fully off by day; no per-vehicle lights.
+- **Kerb-parking manoeuvres:** a hash subset (~25%) of cars on wide
+  two-way roads periodically indicates, pulls to the kerb, stops
+  18–43 s, indicates and rejoins. Car-following, the no-overlap clamp
+  and the instant player-yield stop are untouched (a parked car is a
+  stopped leader at the kerb lateral; mirror check guards both
+  lateral moves). No opening doors (out of scope).
+
+Budget: fixed-hour (12:00) settled bench 35/285,599 → **38 calls /
+291,229 tris** (budget 40/300k). Spent ≈ +6,756 (mirrors +3,592, car
+family +2,167, bus +224, truck +360, beams 0 by day); freed ≈ −1,126
+(bicycle 6-segment wheels −576, tempu reshape −286, bus/truck mirrors
+became fins −264); net +5,630 measured. Peak-hour (17:48) reads
+44/431k — over budget before this round too (traffic-density driven;
+this round's peak delta ≈ +12k, proportional). Tests 692/692
+(679 + 13 new in tests/vehicleCompletion.test.ts; 5 documented
+re-pins). GLSL 0 errors in colour/mono/real/pixel, day + night.
+Traffic.update 1.06 ms/frame fixture (R3 ≈ 1.0 — no regression).
+
+Honest limits: shared instanced models — variants are class-typical
+bodies, not per-photograph reconstructions; variant lengths (≤4.68 m)
+exceed the 4.3 m traffic spacing envelope (min visual queue gap
+≈0.8 m, documented); see-through glass is a screen-door dither at
+extreme close range; parked street cars keep the single 30-tri
+geometry (scale variety only, no parked variants) and the static
+parked set does not exchange with traffic (kerb cycle is within
+Traffic — the safe subset); bicycle/tempu-rear wheels are 6-segment
+(hexagonal at close zoom, grounded); bus interior harness framing
+missed (verified via front view + geometry tests instead); a
+pre-existing R3 two-wheeler filtering artefact (moto easing back
+alongside a tempu) was observed on the test fixture before parking
+is possible — not introduced by this round, parking-involved pairs
+hold the 1.2 m gap (measured min 1.204 m).
