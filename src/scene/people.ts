@@ -22,8 +22,8 @@ import { inWesternFrontage, westernFrontageAnchors, westernFrontageLayout, weste
 
 /**
  * Ambient people: locals who live in the scene — walking
- * the park paths and a few bazaar streets, standing at the
- * plaza, the pool and the memorial.
+ * the park avenue and a few bazaar streets, standing at the
+ * pavilion, the basin and the memorial.
  *
  * The manager drives BODIES through a small facade
  * ({ root, update(dt, speed) }). The bodies are the rigged
@@ -284,7 +284,15 @@ export class PeopleManager {
   private constructor() { /* use spawn() */ }
 
   static spawn(scene: THREE.Scene, data: CityData, proj: LocalProjection): PeopleManager | null {
-    if (!data.areas.some((a) => a.id === 'manual/star-plaza')) return null;
+    // Map Completion Round (2026-12-02): the cast used to gate on park.ts's manual
+    // "Central Park" features (manual/star-plaza). Those were invented (MAH-006
+    // verification: no Central Park exists) and are removed; the cast now anchors on
+    // the real triangular Campus Rd park derived from data by mahendraParks.ts.
+    // The demo city is excluded (its park anchors are synthetic; the cast is
+    // Bhimdatta's) — same net behaviour as the old manual-feature gate.
+    if (data.source === 'Demo (offline)') return null;
+    const mahAnchors = mahendraParkAnchors(data, proj);
+    if (!mahAnchors.triangularRing || !mahAnchors.triangularCentre) return null;
     if (!charactersReady()) return null;
     const m = new PeopleManager();
 
@@ -298,31 +306,44 @@ export class PeopleManager {
       m.addCollider(c.ring.map((v) => [v.x, v.y] as XZ), c.height);
     }
 
-    const plaza = data.areas.find((a) => a.id === 'manual/star-plaza');
-    const centre = proj.project(plaza!.polygon[0][0]);
-    // The park is the LARGEST park-kind area containing the
-    // plaza (smaller green patches can contain the point too).
-    const ringArea = (ring: XZ[]) => Math.abs(ring.reduce((acc, pt, i) => {
-      const q = ring[(i + 1) % ring.length];
-      return acc + pt[0] * q[1] - q[0] * pt[1];
-    }, 0)) / 2;
-    const parkRing = data.areas
-      .filter((a) => a.kind === 'park')
-      .map((a) => a.polygon[0].map((pt) => proj.project(pt)) as XZ[])
-      .filter((ring) => pointInRing(centre[0], centre[1], ring))
-      .sort((a, b) => ringArea(b) - ringArea(a))[0] ?? null;
+    // The park centre/ring come from the MAH-006 data-derived anchors
+    // (the mapped triangular park polygon), replacing the removed
+    // manual star-plaza anchor.
+    const centre = mahAnchors.triangularCentre;
+    const parkRing = mahAnchors.triangularRing;
 
     const routeOf = (line: [number, number][]): XZ[] => line.map((pt) => proj.project(pt));
     const lengthOf = (r: XZ[]) => r.reduce((acc, pt, i) => (i ? acc + Math.hypot(pt[0] - r[i - 1][0], pt[1] - r[i - 1][1]) : 0), 0);
 
-    // Park routes: the park's OWN traced paths (manual ids),
-    // or any path lying wholly inside the park ring. Generic
-    // 'path'-class roads elsewhere in town are NOT park paths.
+    // Park routes: any path lying wholly inside the park ring.
+    // Generic 'path'-class roads elsewhere in town are NOT park
+    // paths. (The hand-traced manual park paths were removed
+    // with the invented Central Park, 2026-12-02; datasets with
+    // no mapped interior paths simply have no park routes and
+    // the park cast stands at the MAH-006 layout spots instead.)
     const parkRoutes = data.roads
       .filter((r) => r.cls === 'path')
-      .map((r) => ({ id: r.id, route: routeOf(r.line) }))
-      .filter(({ id, route }) => lengthOf(route) >= 25 && (id.startsWith('manual/park-path') || (parkRing ? route.every((pt) => pointInRing(pt[0], pt[1], parkRing)) : false)))
-      .map(({ route }) => route);
+      .map((r) => routeOf(r.line))
+      .filter((route) => lengthOf(route) >= 25 && route.every((pt) => pointInRing(pt[0], pt[1], parkRing)));
+    // No mapped interior paths (the Bhimdatta snapshot after the
+    // manual-path removal): the park cast walks the MAH-006
+    // avenue instead — the same E–W avenue the geometry builds
+    // (triangularParkLayout), endpoints pulled inside the ring.
+    if (!parkRoutes.length) {
+      const av = triangularParkLayout(parkRing, 0x6006).avenue;
+      const dx = Math.cos(av.yaw), dz = -Math.sin(av.yaw);
+      const clamp = (x: number, z: number): XZ => {
+        let px = x, pz = z;
+        for (let i = 0; i < 8 && !pointInRing(px, pz, parkRing); i++) {
+          px = centre[0] + (px - centre[0]) * 0.8;
+          pz = centre[1] + (pz - centre[1]) * 0.8;
+        }
+        return [px, pz];
+      };
+      const a = clamp(av.x - dx * av.w * 0.45, av.z - dz * av.w * 0.45);
+      const b = clamp(av.x + dx * av.w * 0.45, av.z + dz * av.w * 0.45);
+      if (Math.hypot(b[0] - a[0], b[1] - a[1]) >= 25) parkRoutes.push([a, [av.x, av.z], b]);
+    }
     // MAH-001 deep pass: when the dataset has a bazaar band, street routes
     // that pass through it come first so the rigged cast actually walks the
     // bazaar streets (previously the first four routes in data order never
@@ -418,7 +439,6 @@ export class PeopleManager {
     // routes are already excluded by the parkRing filter in the
     // snapshot (the ring IS the park there); the park idlers
     // appended at the end cover the interior.
-    const mahAnchors = mahendraParkAnchors(data, proj);
     const mahZone = mahendraParksZone(data, proj, mahAnchors);
     const touchesMahParks = (route: XZ[]): boolean => {
       if (!mahZone) return false;
@@ -626,30 +646,22 @@ export class PeopleManager {
     };
 
     PARK_CAST.forEach((spec, i) => {
-      addWalker(spec, parkRoutes[i % parkRoutes.length], spec.speed ?? .95 + rnd() * .35);
+      if (parkRoutes.length) addWalker(spec, parkRoutes[i % parkRoutes.length], spec.speed ?? .95 + rnd() * .35);
     });
     STREET_CAST.forEach((spec, i) => {
       if (streetRoutes.length) addWalker(spec, streetRoutes[i % streetRoutes.length], spec.speed ?? 1.0 + rnd() * .35);
     });
-    // Idlers: one at the plaza facing the star, one by the
-    // pool, one at the memorial — all facing the park centre.
-    const memorial = data.buildings.find((b) => b.id === 'manual/memorial');
-    // Memorial idler stands EAST of the memorial's centroid,
-    // clear of its railing square (bands reach ±2.5 m).
-    const memorialSpot: XZ = memorial
-      ? (() => {
-          const pts = memorial.polygon[0].map((pt) => proj.project(pt));
-          const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length;
-          const cz = pts.reduce((a, p) => a + p[1], 0) / pts.length;
-          return [cx + 4.2, cz];
-        })()
-      : [centre[0] - 6, centre[1] - 5];
-    const idleSpots: XZ[] = [
-      [centre[0] + 6, centre[1] + 4],
-      proj.project([80.178395, 28.963315]).map((v, i) => i === 0 ? v + 5.5 : v + 1) as XZ,
-      memorialSpot,
-    ];
-    IDLE_CAST.forEach((spec, i) => addIdler(spec, idleSpots[i], centre));
+    // Idlers at the real park's features (MAH-006 layout spots:
+    // memorial, play area, avenue centre — the pavilion/obelisk/
+    // basin spots are used by the MAH-006 idler block below).
+    // Replaces the removed manual memorial building + hardcoded
+    // pool coordinate (Map Completion Round, 2026-12-02).
+    const layoutSpots = triangularParkLayout(parkRing, 0x6006).idlerSpots;
+    const idleSpots = [layoutSpots[3], layoutSpots[4], layoutSpots[5]].filter(Boolean);
+    IDLE_CAST.forEach((spec, i) => {
+      const s = idleSpots[i % idleSpots.length];
+      if (s) addIdler(spec, s.at, s.face);
+    });
 
     // MAH-003 station idlers: passengers waiting at the terminus —
     // under the northern shelter, at the ticket counter, by the
@@ -706,10 +718,11 @@ export class PeopleManager {
     // play area (spots from the same layouts the geometry uses,
     // mahendraParks.ts). Appended after the district-admin idlers
     // so the rnd() stream for every existing person is unchanged.
-    // In the bundled snapshot this adds nobody: the statue park
-    // has no anchor there and the triangular layout is guarded
-    // off (park.ts builds that park). Fictional background
-    // characters only.
+    // In the bundled snapshot the statue park still has no
+    // anchor (no POI/polygon in OSM-derived data), but the
+    // triangular layout now builds there too (the invented
+    // park.ts park was removed 2026-12-02), so its three
+    // visitors appear. Fictional background characters only.
     {
       const spots: { at: XZ; face: XZ }[] = [];
       if (mahZone) {

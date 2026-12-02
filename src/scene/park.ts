@@ -1,3 +1,12 @@
+// RETIRED (Map Completion Round, user decision 2026-12-02): this hand-built
+// "Central Park" conflated two real parks (MAH-006 verification 2026-11-30:
+// no place called Central Park exists in Mahendranagar; the pool/star/temple
+// features match neither real park). The manual snapshot features that gated
+// this module (manual/star-plaza etc.) were removed from the data, so nothing
+// here renders anymore — the real triangular Campus Rd park is built from
+// data by mahendraParks.ts (MAH-006) in every mode. The code is retained
+// (inert) for reference; do not re-add manual park features to revive it.
+//
 // Central Park (Mahendranagar) — hand-built 3D dressing for the Bhimdatta
 // snapshot, from the owner's measured spec: satellite measurements (z20/z21),
 // Street View heights and ground photos (2026-11-29). Everything here is

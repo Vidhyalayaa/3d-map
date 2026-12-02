@@ -17,7 +17,9 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Map Completion Round (2026-12-02): 60 → 120 so the height-tile
+    # generation budgets below fit after the build/bench steps.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -63,15 +65,19 @@ jobs:
           path: heights-z14
           key: heights-z14-v1-${{ github.run_id }}
           restore-keys: heights-z14-v1-
-      - name: Generate height tiles
-        if: github.event_name != 'pull_request'
-        run: node tools/height-tiles.mjs --out heights-z14 --budget-min 40 --concurrency 16
       # Kanchanpur district height tiles (Gap Fill Round 3): same z14 set,
       # rectangle mode over the district bbox + buffer. Resumes from the
       # same cache; tiles merge into the one index.json.
+      # Map Completion Round (2026-12-02): runs FIRST (the user's district
+      # progresses even if a run is cut short), budget 12 → 30 min, and
+      # --priority orders tiles nearest-first from Mahendranagar town so
+      # populated corridors complete before empty farmland.
       - name: Generate Kanchanpur district height tiles
         if: github.event_name != 'pull_request'
-        run: node tools/height-tiles.mjs --bbox 28.5207237,80.0270812,29.1673657,80.5872489 --out heights-z14 --budget-min 12 --concurrency 16
+        run: node tools/height-tiles.mjs --bbox 28.5207237,80.0270812,29.1673657,80.5872489 --out heights-z14 --budget-min 30 --concurrency 16 --priority 28.964,80.178
+      - name: Generate height tiles
+        if: github.event_name != 'pull_request'
+        run: node tools/height-tiles.mjs --out heights-z14 --budget-min 40 --concurrency 16
       - name: Save height tiles
         if: always() && github.event_name != 'pull_request'
         uses: actions/cache/save@v4

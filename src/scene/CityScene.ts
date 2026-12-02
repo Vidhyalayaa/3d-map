@@ -567,7 +567,10 @@ export class CityScene {
       this.exploration.refreshWalkerModel();
       this.people?.dispose();
       try {
-        this.people = parkGroup ? PeopleManager.spawn(this.scene, data, proj) : null;
+        // Map Completion Round (2026-12-02): spawn self-gates on the
+        // MAH-006 triangular park anchor (it used to require park.ts's
+        // manual Central Park group, now removed).
+        this.people = PeopleManager.spawn(this.scene, data, proj);
       } catch {
         this.people = null;
       }

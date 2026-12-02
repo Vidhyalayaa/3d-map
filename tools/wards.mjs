@@ -11,7 +11,7 @@ import { PMTiles } from 'pmtiles';
 import polygonClipping from 'polygon-clipping';
 import { mkdirSync, writeFileSync } from 'node:fs';
 
-const RELEASE = '2026-10-21.0';
+const RELEASE = '2026-11-18.0';
 const Z = 10; // localities appear from z10
 const CITIES = [
   { id: 'hcm', name: 'TP. Hồ Chí Minh', region: 'VN-SG', bbox: { west: 106.3, east: 107.65, south: 10.25, north: 11.6 } },
