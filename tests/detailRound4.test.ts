@@ -42,11 +42,15 @@ describe('Detail Round 4 — vehicle geometry budgets', () => {
     // bumpers + mirrors (car/bus/truck), a tempu front bumper and a moto
     // headlight lens — net −8..+8 tris per kind, draw calls unchanged.
     expect(tris(vehicleGeometry('moto'))).toBe(126); // 60 + headlight quad + 2 centre wheels
-    expect(tris(vehicleGeometry('car'))).toBe(180); // 80 boxes + 2 plate quads + 4 side wheels
-    expect(tris(vehicleGeometry('bus'))).toBe(178); // 80 boxes + destination quad + 4 side wheels
-    expect(tris(vehicleGeometry('truck'))).toBe(176); // 80 boxes + 4 side wheels
+    // Vehicle Round 2 re-pin: car +4 (shark-fin antenna, crossed quads),
+    // bus +10 (roof AC pod), truck +14 (exhaust stack + antenna fin),
+    // tempu −24 (canopy posts became crossed-quad fins). Net across the
+    // demo's shown traffic is negative (tempu is the second-commonest kind).
+    expect(tris(vehicleGeometry('car'))).toBe(184); // 80 boxes + 2 plate quads + 4 side wheels + antenna fin
+    expect(tris(vehicleGeometry('bus'))).toBe(188); // 80 boxes + destination quad + 4 side wheels + AC pod
+    expect(tris(vehicleGeometry('truck'))).toBe(190); // 80 boxes + 4 side wheels + exhaust stack + antenna fin
     expect(tris(vehicleGeometry('bicycle'))).toBe(114); // 50 + 2 centre wheels
-    expect(tris(vehicleGeometry('tempu'))).toBe(230); // 150 boxes + front centre wheel + 2 rear side wheels
+    expect(tris(vehicleGeometry('tempu'))).toBe(206); // 126 boxes/fins + front centre wheel + 2 rear side wheels
   });
 
   it('parked car geometry is unchanged (30 tris, funded the crowns)', () => {

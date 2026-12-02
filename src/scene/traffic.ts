@@ -270,6 +270,29 @@ function plate(w: number, h: number, y0: number, z: number, hex: string, rear = 
   return g;
 }
 
+/**
+ * Vehicle Round 2: two crossed vertical quads (4 tris) with the full
+ * attribute set — reads as a thin fin/post from every angle at a third
+ * of a box's cost. Base sits at y=0, centred on x/z=0; translate after.
+ * `hex` null = instance-coloured (tint 1, e.g. a body-colour shark-fin
+ * antenna); a hex keeps its own colour (tint 0, e.g. canopy posts).
+ */
+function fin(w: number, h: number, hex: string | null): THREE.BufferGeometry {
+  const a = new THREE.PlaneGeometry(w, h).translate(0, h / 2, 0);
+  const b = new THREE.PlaneGeometry(w, h).rotateY(Math.PI / 2).translate(0, h / 2, 0);
+  const g = mergeGeometries([a, b].map((p) => { const n = p.toNonIndexed(); n.deleteAttribute('uv'); return n; }))!;
+  const c = hex ? new THREE.Color(hex) : new THREE.Color(1, 1, 1);
+  const n = g.getAttribute('position').count;
+  const col = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setAttribute('tint', new THREE.BufferAttribute(new Float32Array(n).fill(hex ? 0 : 1), 1));
+  g.setAttribute('limb', new THREE.BufferAttribute(new Float32Array(n), 1));
+  g.setAttribute('pivot', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+  g.setAttribute('pivotX', new THREE.BufferAttribute(new Float32Array(n), 1));
+  return g;
+}
+
 /** Wheel radius per kind (m) — wheel angle advances by distance / radius. */
 export const WHEEL_R: Record<VehicleKind, number> = { moto: 0.32, car: 0.33, bus: 0.48, truck: 0.5, bicycle: 0.34, tempu: 0.26 };
 
@@ -698,6 +721,13 @@ interface VehicleDetailParams {
   seatZ: number[]; headrestY0: number; headrestY1: number;
   busWindows: boolean; cargoSeams: boolean;
   wheelR: number; wheelW: number;
+  // Vehicle Round 2: close-range detail anchors, measured from the models.
+  wheelZ: number[]; // axle z positions that get arch recess shading (side wheels only)
+  hood: { z0: number; z1: number; half: number } | null; // panel-gap lines on the top face
+  trunk: { z0: number; z1: number; half: number } | null;
+  exhaustX: number; // |x| of the exhaust outlet on the rear face (0 = none)
+  fuelCap: { y: number; z: number } | null; // filler cap on the +x rear quarter
+  indicatorZ: number; // side indicator z on the front fender (0 = none)
 }
 const VEHICLE_DETAIL: Record<VehicleKind, VehicleDetailParams> = {
   car: {
@@ -709,6 +739,8 @@ const VEHICLE_DETAIL: Record<VehicleKind, VehicleDetailParams> = {
     seams: [0.88, 0.02, -0.98], sillY: 0.94, handleZ: [0.16, -0.84], handleY: 0.8,
     seatZ: [0.35, -0.75], headrestY0: 1.12, headrestY1: 1.36,
     busWindows: false, cargoSeams: false, wheelR: WHEEL_R.car, wheelW: 0.2,
+    wheelZ: [1.35, -1.35], hood: { z0: 0.98, z1: 2.08, half: 0.62 }, trunk: { z0: -2.08, z1: -1.38, half: 0.62 },
+    exhaustX: 0.55, fuelCap: { y: 0.74, z: -1.62 }, indicatorZ: 1.0,
   },
   bus: {
     glassY0: 1.65, glassY1: 2.65, glassZ0: -5.1, glassZ1: 5.3,
@@ -719,6 +751,8 @@ const VEHICLE_DETAIL: Record<VehicleKind, VehicleDetailParams> = {
     seams: [4.7, 3.9], sillY: 1.65, handleZ: [], handleY: 0,
     seatZ: [], headrestY0: 2.05, headrestY1: 2.35,
     busWindows: true, cargoSeams: false, wheelR: WHEEL_R.bus, wheelW: 0.28,
+    wheelZ: [3.4, -3.4], hood: null, trunk: null,
+    exhaustX: 0.85, fuelCap: null, indicatorZ: 4.55,
   },
   truck: {
     glassY0: 1.7, glassY1: 2.4, glassZ0: 1.75, glassZ1: 3.65,
@@ -729,6 +763,8 @@ const VEHICLE_DETAIL: Record<VehicleKind, VehicleDetailParams> = {
     seams: [3.55, 1.85], sillY: 1.7, handleZ: [2.0], handleY: 1.55,
     seatZ: [2.6], headrestY0: 1.98, headrestY1: 2.22,
     busWindows: false, cargoSeams: true, wheelR: WHEEL_R.truck, wheelW: 0.28,
+    wheelZ: [2.7, -1.9], hood: null, trunk: null,
+    exhaustX: 0.8, fuelCap: null, indicatorZ: 3.62,
   },
   moto: {
     glassY0: 0, glassY1: 0, glassZ0: 0, glassZ1: 0,
@@ -739,6 +775,8 @@ const VEHICLE_DETAIL: Record<VehicleKind, VehicleDetailParams> = {
     seams: [], sillY: 0, handleZ: [], handleY: 0,
     seatZ: [], headrestY0: 0, headrestY1: 0,
     busWindows: false, cargoSeams: false, wheelR: WHEEL_R.moto, wheelW: 0.09,
+    wheelZ: [], hood: null, trunk: null,
+    exhaustX: 0, fuelCap: null, indicatorZ: 0,
   },
   bicycle: {
     glassY0: 0, glassY1: 0, glassZ0: 0, glassZ1: 0,
@@ -749,6 +787,8 @@ const VEHICLE_DETAIL: Record<VehicleKind, VehicleDetailParams> = {
     seams: [], sillY: 0, handleZ: [], handleY: 0,
     seatZ: [], headrestY0: 0, headrestY1: 0,
     busWindows: false, cargoSeams: false, wheelR: WHEEL_R.bicycle, wheelW: 0.045,
+    wheelZ: [], hood: null, trunk: null,
+    exhaustX: 0, fuelCap: null, indicatorZ: 0,
   },
   tempu: {
     glassY0: 1.05, glassY1: 1.55, glassZ0: 0.89, glassZ1: 0.95,
@@ -759,6 +799,8 @@ const VEHICLE_DETAIL: Record<VehicleKind, VehicleDetailParams> = {
     seams: [], sillY: 0, handleZ: [], handleY: 0,
     seatZ: [], headrestY0: 0, headrestY1: 0,
     busWindows: false, cargoSeams: false, wheelR: WHEEL_R.tempu, wheelW: 0.1,
+    wheelZ: [-0.8], hood: null, trunk: null,
+    exhaustX: 0.3, fuelCap: null, indicatorZ: 0,
   },
 };
 
@@ -771,6 +813,17 @@ const VEHICLE_DETAIL: Record<VehicleKind, VehicleDetailParams> = {
  * body faces; wheels with 5-spoke rims, hubs, sidewall rings and tread
  * grooves (the pattern rides the post-spin position, so spokes rotate
  * with the wheel). Per-kind constants are baked into the shader string.
+ *
+ * Vehicle Round 2 (close-range depth, still zero triangles): fresnel
+ * clearcoat sheen + metallic flake on paint; environment-reflecting
+ * glass (sky/ground gradient by view angle) with wipers, rearview
+ * mirror, steering wheel and driver silhouette (moving traffic only),
+ * bus passenger heads; wheel-arch recesses with lip highlights and mud
+ * spray; curved-panel shading; hood/trunk panel gaps, fuel cap, side
+ * indicators, blank grille badge; exhaust outlet + soot; brake discs,
+ * lug nuts, rubber variation and contact-patch darkening on wheels;
+ * moto exhaust pipe/muffler and engine fins. Quality Round 2's sharp
+ * rendering is what makes this detail resolve at close range.
  *
  * Must be applied AFTER applyTint (uses its `tint` attribute declaration
  * and the vertex `color` gate). `limbs` says whether applyLimbMotion is
@@ -785,9 +838,18 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
   const f = (n: number) => n.toFixed(3);
   const hasGlass = P.glassY1 > P.glassY0;
   const hasLamps = P.lampX1 > P.lampX0;
+  // Vehicle Round 2: Nepal is right-hand drive — the driver sits on the
+  // vehicle's right, which is -x when forward is +z. 0 = no driver drawn
+  // (two-wheelers/tempu carry real rider geometry instead).
+  const driverX = kind === 'bus' ? -0.7 : kind === 'truck' ? -0.55 : kind === 'car' ? -0.38 : 0;
   const seamGLSL = P.seams.map((s) => `seam = max(seam, 1.0 - smoothstep(0.0, 0.014, abs(vp.z - ${f(s)})));`).join('\n      ');
   const handleGLSL = P.handleZ.map((hz) => `hnd = max(hnd, (1.0 - smoothstep(0.05, 0.075, abs(vp.z - ${f(hz)}))) * (1.0 - smoothstep(0.012, 0.022, abs(vp.y - ${f(P.handleY)}))));`).join('\n      ');
   const seatGLSL = P.seatZ.map((sz) => `hr = max(hr, (1.0 - smoothstep(0.10, 0.17, abs(vp.z - ${f(sz)}))) * smoothstep(${f(P.headrestY0 - 0.04)}, ${f(P.headrestY0 + 0.04)}, vp.y) * (1.0 - smoothstep(${f(P.headrestY1 - 0.05)}, ${f(P.headrestY1 + 0.05)}, vp.y)));`).join('\n      ');
+  // Vehicle Round 2: wheel-arch recesses painted on the body side faces
+  // (the body boxes have no arch cutouts — R1 honest limit; a dark recess
+  // + lip highlight around each axle reads as the arch at close range).
+  const archR = P.wheelR * 1.25;
+  const archGLSL = P.wheelZ.map((wz) => `archD = min(archD, length(vec2(vp.y - ${f(P.wheelR)}, vp.z - ${f(wz)})));`).join('\n              ');
   mat.onBeforeCompile = (shader, r) => {
     prev(shader, r);
     shader.vertexShader = shader.vertexShader
@@ -797,6 +859,7 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
         ${limbs ? '' : 'attribute float limb;\n        attribute vec2 pivot;\n        attribute float pivotX;'}
         varying vec3 vVehPos;
         varying vec3 vVehNor;
+        varying vec3 vVehViewNormal;
         varying vec3 vVehPivot;
         varying float vVehGlass;
         varying float vVehPaint;
@@ -807,6 +870,13 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
         '#include <beginnormal_vertex>',
         `#include <beginnormal_vertex>
         vVehNor = objectNormal;`,
+      )
+      .replace(
+        '#include <defaultnormal_vertex>',
+        `#include <defaultnormal_vertex>
+        // Vehicle Round 2: view-space normal (instance-aware) for the
+        // fresnel clearcoat/glass reflections in the fragment detail.
+        vVehViewNormal = transformedNormal;`,
       )
       .replace(
         '#include <begin_vertex>',
@@ -836,6 +906,7 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
         `#include <common>
         varying vec3 vVehPos;
         varying vec3 vVehNor;
+        varying vec3 vVehViewNormal;
         varying vec3 vVehPivot;
         varying float vVehGlass;
         varying float vVehPaint;
@@ -855,35 +926,99 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
           vec3 vp = vVehPos;
           vec3 vn = normalize(vVehNor);
           float micro = 1.0 - smoothstep(25.0, 60.0, length(vViewPosition));
+          // Vehicle Round 2: fresnel from the view-space normal — grazing
+          // angles reflect the sky (clearcoat sheen on paint, env mirror
+          // on glass), head-on angles show the surface/interior.
+          vec3 vDir = normalize(vViewPosition);
+          float fres = pow(1.0 - abs(dot(normalize(vVehViewNormal), vDir)), 3.0);
           ${hasGlass ? `
           if (vVehGlass > 0.5) {
-            // Glass: sky reflection at the top, interior shadow at the
-            // bottom, dark frame at the box edges, per-instance tint
-            // variety (smoky <-> green-blue, continuing Detail Round 6).
+            // Glass (Round 2): dark interior with silhouettes, mixed
+            // toward a sky/ground environment gradient by fresnel —
+            // head-on you see seats/driver/dashboard, at grazing angles
+            // the pane mirrors the sky. Frames stay dark rubber.
             float gy = clamp((vp.y - ${f(P.glassY0)}) / ${f(P.glassY1 - P.glassY0)}, 0.0, 1.0);
-            vec3 gcol = mix(vec3(0.010, 0.014, 0.022), vec3(0.085, 0.11, 0.15), gy);
-            gcol *= mix(vec3(0.92, 1.0, 1.08), vec3(1.06, 1.0, 0.88), vVehVar);
-            float edgeD = min(min(vp.y - ${f(P.glassY0)}, ${f(P.glassY1)} - vp.y), min(vp.z - ${f(P.glassZ0)}, ${f(P.glassZ1)} - vp.z));
-            gcol *= 0.5 + 0.5 * smoothstep(0.0, 0.07, edgeD);
+            vec3 interior = mix(vec3(0.028, 0.030, 0.036), vec3(0.055, 0.062, 0.075), gy);
+            interior *= mix(vec3(0.92, 1.0, 1.08), vec3(1.06, 1.0, 0.88), vVehVar);
+            float shade = 1.0;
             // Interior silhouettes: dashboard band on the windshield,
             // seat backs + headrests behind the side glass.
-            if (vn.z > 0.5) gcol *= 1.0 - 0.45 * (1.0 - smoothstep(0.0, 0.22, vp.y - ${f(P.glassY0)}));
+            if (vn.z > 0.5) {
+              shade *= 1.0 - 0.45 * (1.0 - smoothstep(0.0, 0.22, vp.y - ${f(P.glassY0)}));
+              // Windscreen wipers parked at the base (close range only).
+              float wiper = 0.0;
+              for (int wi = 0; wi < 2; wi++) {
+                float wb = wi == 0 ? ${f(driverX - 0.06)} : ${f(driverX + 0.52)};
+                vec2 wq = vec2(vp.x - wb, vp.y - ${f(P.glassY0)});
+                float wd = abs(wq.x * 0.906 - wq.y * 0.423);
+                float wl = wq.x * 0.423 + wq.y * 0.906;
+                wiper = max(wiper, (1.0 - smoothstep(0.006, 0.018, wd)) * step(0.0, wl) * (1.0 - smoothstep(0.36, 0.46, wl)));
+              }
+              shade *= 1.0 - 0.65 * wiper * micro;
+              // Rearview mirror at the top centre of the windscreen.
+              float mir = step(abs(vp.x), 0.11) * step(${f(P.glassY1 - 0.16)}, vp.y) * step(vp.y, ${f(P.glassY1 - 0.05)});
+              shade *= 1.0 - 0.55 * mir * micro;
+              ${driverX !== 0 && limbs ? `
+              // Driver (moving traffic only — parked vehicles stay empty):
+              // steering-wheel ring + head/shoulders silhouette.
+              float swD = length(vec2(vp.x - ${f(driverX)}, (vp.y - ${f(P.glassY0 + 0.30)}) * 1.35));
+              float swheel = 1.0 - smoothstep(0.012, 0.032, abs(swD - 0.165));
+              float dHead = 1.0 - smoothstep(0.07, 0.11, length(vec2(vp.x - ${f(driverX)}, vp.y - ${f(P.glassY0 + 0.44)})));
+              float dSh = step(abs(vp.x - ${f(driverX)}), 0.19) * step(${f(P.glassY0 + 0.06)}, vp.y) * step(vp.y, ${f(P.glassY0 + 0.36)});
+              shade *= 1.0 - (0.6 * swheel + 0.62 * max(dHead, dSh)) * micro;` : ''}
+            }
+            if (vn.z < -0.5) {
+              // Rear glass: two headrest bumps seen from behind.
+              float rh = (1.0 - smoothstep(0.09, 0.19, abs(abs(vp.x) - ${f(Math.abs(driverX) || 0.38)}))) * smoothstep(${f(P.headrestY0 - 0.04)}, ${f(P.headrestY0 + 0.04)}, vp.y) * (1.0 - smoothstep(${f(P.headrestY1 - 0.05)}, ${f(P.headrestY1 + 0.05)}, vp.y));
+              shade *= 1.0 - 0.45 * rh * micro;
+            }
             if (abs(vn.x) > 0.5) {
-              gcol *= 1.0 - 0.30 * (1.0 - smoothstep(0.0, 0.35, vp.y - ${f(P.glassY0)}));
-              ${P.seatZ.length ? `float hr = 0.0;\n              ${seatGLSL}\n              gcol *= 1.0 - 0.5 * hr;` : ''}
+              shade *= 1.0 - 0.30 * (1.0 - smoothstep(0.0, 0.35, vp.y - ${f(P.glassY0)}));
+              ${P.seatZ.length ? `float hr = 0.0;\n              ${seatGLSL}\n              shade *= 1.0 - 0.5 * hr;` : ''}
+              ${driverX !== 0 && limbs && P.seatZ.length ? `
+              float dHeadS = 1.0 - smoothstep(0.06, 0.10, length(vec2(vp.z - ${f(P.seatZ[0])}, vp.y - ${f(P.headrestY1 + 0.10)})));
+              shade *= 1.0 - 0.45 * dHeadS * micro;` : ''}
               ${P.busWindows ? `
               float pd = abs(fract((vp.z - ${f(P.glassZ0)}) / 1.15 + 0.5) - 0.5) * 1.15;
-              gcol *= 1.0 - 0.55 * (1.0 - smoothstep(0.0, 0.035, pd));
+              shade *= 1.0 - 0.55 * (1.0 - smoothstep(0.0, 0.035, pd));
               float hb = smoothstep(${f(P.headrestY0 - 0.03)}, ${f(P.headrestY0 + 0.07)}, vp.y) * (1.0 - smoothstep(${f(P.headrestY1 - 0.05)}, ${f(P.headrestY1 + 0.07)}, vp.y)) * (0.5 + 0.5 * sin((vp.z - ${f(P.glassZ0)}) * 5.464));
-              gcol *= 1.0 - 0.35 * hb;` : ''}
+              shade *= 1.0 - 0.35 * hb;
+              // Passenger heads above the headrests, hash-occupied seats.
+              float seatI = floor((vp.z - ${f(P.glassZ0)}) / 0.55);
+              float occ = step(0.4, vehHash(vec2(seatI, 3.7)));
+              float pHead = (1.0 - smoothstep(0.06, 0.11, length(vec2(fract((vp.z - ${f(P.glassZ0)}) / 0.55) * 0.55 - 0.275, vp.y - ${f(P.headrestY1 + 0.13)})))) * occ;
+              shade *= 1.0 - 0.4 * pHead * micro;` : ''}
             }
+            vec3 env = mix(vec3(0.045, 0.042, 0.040), vec3(0.30, 0.38, 0.48), gy);
+            vec3 gcol = mix(interior * shade, env, 0.22 + 0.70 * fres);
+            float edgeD = min(min(vp.y - ${f(P.glassY0)}, ${f(P.glassY1)} - vp.y), min(vp.z - ${f(P.glassZ0)}, ${f(P.glassZ1)} - vp.z));
+            gcol *= 0.5 + 0.5 * smoothstep(0.0, 0.07, edgeD);
             diffuseColor.rgb = mix(diffuseColor.rgb, gcol, 0.94);
           }` : ''}
           if (vVehPaint > 0.5) {
             // Road dust low on the body + faint scratch/wear noise.
             float dust = (1.0 - smoothstep(0.02, 0.55, vp.y)) * (0.7 + 0.3 * vehNoise(vp.xz * 2.5 + vp.yy * 1.7));
-            diffuseColor.rgb *= 1.0 - 0.20 * dust;
+            diffuseColor.rgb *= 1.0 - 0.20 * dust * (0.6 + 0.7 * vVehVar);
             diffuseColor.rgb *= 1.0 - 0.045 * micro * mix(0.5, vehNoise(vp.xy * 34.0 + vp.zz * 21.0), clamp(1.0 - max(fwidth(vp.x), fwidth(vp.y)) * 34.0 * 1.2, 0.0, 1.0));
+            // Vehicle Round 2: clearcoat-style fresnel sheen + metallic
+            // flake sparkle (hash subset of vehicles; fwidth-faded so it
+            // never sparkles at distance) — paint stops reading as flat
+            // plastic at close range.
+            diffuseColor.rgb += fres * vec3(0.055, 0.065, 0.085) * (0.5 + 0.6 * vVehVar);
+            float metallic = step(0.4, vVehVar);
+            float flakeFade = clamp(1.0 - max(fwidth(vp.x), fwidth(vp.z)) * 150.0, 0.0, 1.0);
+            diffuseColor.rgb *= 1.0 + (vehNoise(vp.xz * 150.0 + vp.yy * 130.0) - 0.5) * 0.09 * flakeFade * metallic * micro;
+            // Curved-panel shading: a soft highlight rolling across the
+            // panel mid-height, darker at the panel edges, so flat box
+            // sides read as pressed steel rather than slabs.
+            ${P.sillY > 0 ? `
+            if (abs(vn.x) > 0.5) {
+              float panelT = clamp((vp.y - 0.30) / ${f(Math.max(P.sillY - 0.30, 0.05))}, 0.0, 1.0);
+              diffuseColor.rgb *= 0.93 + 0.11 * sin(panelT * 3.14159);
+            }` : ''}
+            // Underbody contact shading: the lowest band of the body sits
+            // in its own shadow (with GTAO this grounds the vehicle).
+            diffuseColor.rgb *= 1.0 - 0.22 * (1.0 - smoothstep(0.28, 0.5, vp.y));
             if (abs(vn.x) > 0.5) {
               ${P.seams.length ? `
               float seam = 0.0;
@@ -898,7 +1033,43 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
               float cd = abs(fract((vp.z + 3.8) / 1.3 + 0.5) - 0.5) * 1.3;
               float cs = (1.0 - smoothstep(0.0, 0.02, cd)) * step(vp.z, 1.4) * step(0.55, vp.y);
               diffuseColor.rgb *= 1.0 - 0.3 * cs;` : ''}
+              ${P.wheelZ.length ? `
+              // Vehicle Round 2: wheel-arch recesses — dark wheel well +
+              // pressed lip highlight around each axle, mud spray fanned
+              // behind the rear wheel. Band-limited with fwidth.
+              float archD = 1e5;
+              ${archGLSL}
+              float archAa = max(fwidth(archD), 0.004) * 1.5;
+              float archIn = 1.0 - smoothstep(${f(archR)} - archAa, ${f(archR)} + archAa, archD);
+              diffuseColor.rgb *= 1.0 - 0.62 * archIn;
+              float archLip = 1.0 - smoothstep(0.0, 0.028 + archAa, abs(archD - ${f(archR + 0.02)}));
+              diffuseColor.rgb *= 1.0 + 0.10 * archLip * (1.0 - archIn);
+              float sprayT = ${f(P.wheelZ[P.wheelZ.length - 1])} - vp.z;
+              float spray = smoothstep(0.05, 0.45, sprayT) * (1.0 - smoothstep(0.55, 1.15, sprayT)) * (1.0 - smoothstep(0.08, 0.7, vp.y)) * (0.5 + 0.5 * vehNoise(vp.yz * 6.0));
+              diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.72, 0.62, 0.5), spray * 0.55 * (0.5 + 0.6 * vVehVar));` : ''}
+              ${P.fuelCap ? `
+              // Fuel filler cap on the +x rear quarter (ring + lid).
+              float fcD = length(vec2(vp.y - ${f(P.fuelCap.y)}, vp.z - ${f(P.fuelCap.z)}));
+              float fc = (1.0 - smoothstep(0.006, 0.016, abs(fcD - 0.07))) * step(0.5, vp.x);
+              diffuseColor.rgb *= 1.0 - 0.4 * fc * micro;` : ''}
+              ${P.indicatorZ ? `
+              // Side indicator on the front fender.
+              float sInd = step(abs(vp.z - ${f(P.indicatorZ)}), 0.05) * step(abs(vp.y - ${f(P.sillY > 0 ? P.sillY - 0.22 : 0.72)}), 0.028);
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.5, 0.26, 0.05), sInd * 0.85 * micro);` : ''}
             }
+            ${P.hood || P.trunk ? `
+            if (vn.y > 0.5) {
+              // Vehicle Round 2: hood/trunk panel-gap lines on the top
+              // face (two longitudinal seams + the shut edge).
+              ${P.hood ? `
+              float hoodGap = (1.0 - smoothstep(0.0, 0.014, abs(abs(vp.x) - ${f(P.hood.half)}))) * step(${f(P.hood.z0)}, vp.z) * step(vp.z, ${f(P.hood.z1)});
+              hoodGap = max(hoodGap, (1.0 - smoothstep(0.0, 0.014, abs(vp.z - ${f(P.hood.z1)}))) * step(abs(vp.x), ${f(P.hood.half)}));
+              diffuseColor.rgb *= 1.0 - 0.35 * hoodGap;` : ''}
+              ${P.trunk ? `
+              float trunkGap = (1.0 - smoothstep(0.0, 0.014, abs(abs(vp.x) - ${f(P.trunk.half)}))) * step(${f(P.trunk.z0)}, vp.z) * step(vp.z, ${f(P.trunk.z1)});
+              trunkGap = max(trunkGap, (1.0 - smoothstep(0.0, 0.014, abs(vp.z - ${f(P.trunk.z0)}))) * step(abs(vp.x), ${f(P.trunk.half)}));
+              diffuseColor.rgb *= 1.0 - 0.35 * trunkGap;` : ''}
+            }` : ''}
             ${hasLamps ? `
             if (vn.z > 0.5 && vp.z > ${f(P.frontZ - 0.06)}) {
               float lamp = step(${f(P.lampX0)}, abs(vp.x)) * step(abs(vp.x), ${f(P.lampX1)}) * step(${f(P.lampY0)}, vp.y) * step(vp.y, ${f(P.lampY1)});
@@ -909,7 +1080,12 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.45, 0.22, 0.04), ind * 0.9);
               ${P.grilleHalf > 0 ? `
               float grille = step(abs(vp.x), ${f(P.grilleHalf)}) * step(${f(P.grilleY0)}, vp.y) * step(vp.y, ${f(P.grilleY1)});
-              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03) * (0.75 + 0.25 * sin(vp.x * 90.0)), grille * 0.92);` : ''}
+              // Chrome slats catch the sky at grazing angles (Round 2).
+              vec3 grilleCol = vec3(0.03) * (0.75 + 0.25 * sin(vp.x * 90.0)) + fres * vec3(0.10, 0.11, 0.13) * (0.5 + 0.5 * sin(vp.x * 90.0));
+              diffuseColor.rgb = mix(diffuseColor.rgb, grilleCol, grille * 0.92);
+              // Blank badge shape at the grille centre (no logo/text).
+              float badge = (1.0 - smoothstep(0.03, 0.055, length(vec2(vp.x, (vp.y - ${f((P.grilleY0 + P.grilleY1) / 2)}) * 1.5)))) * grille;
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.35, 0.36, 0.38) + fres * 0.2, badge * 0.85 * micro);` : ''}
             }
             if (vn.z < -0.5 && vp.z < ${f(P.rearZ + 0.06)}) {
               float tail = step(${f(P.tailX0)}, abs(vp.x)) * step(abs(vp.x), ${f(P.tailX1)}) * step(${f(P.tailY0)}, vp.y) * step(vp.y, ${f(P.tailY1)});
@@ -923,8 +1099,29 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
               diffuseColor.rgb *= 1.0 - 0.30 * max(rSeamV, rSeamH);
               float mud = (1.0 - smoothstep(0.0, 0.5, vp.y)) * (0.6 + 0.4 * vehNoise(vp.xy * 3.0));
               diffuseColor.rgb *= 1.0 - 0.18 * mud;
+              ${P.exhaustX ? `
+              // Vehicle Round 2: exhaust outlet (dark bore + metal rim)
+              // with a soot streak above it.
+              float exD = length(vec2(abs(vp.x) - ${f(P.exhaustX)}, vp.y - 0.24));
+              float exBore = 1.0 - smoothstep(0.028, 0.045, exD);
+              float exRim = (1.0 - smoothstep(0.0, 0.016, abs(exD - 0.052))) * (0.6 + 0.6 * fres);
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.02), exBore * 0.95);
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.32, 0.33, 0.35), exRim * 0.8);
+              float soot = (1.0 - smoothstep(0.0, 0.09, abs(abs(vp.x) - ${f(P.exhaustX)}))) * smoothstep(0.24, 0.3, vp.y) * (1.0 - smoothstep(0.3, 0.62, vp.y)) * (0.5 + 0.5 * vehNoise(vp.xy * 5.0));
+              diffuseColor.rgb *= 1.0 - 0.28 * soot * micro;` : ''}
             }` : ''}
           }
+          ${kind === 'moto' ? `
+          if (vVehPaint < 0.5 && vVehGlass < 0.5 && vVehLimb < 0.5 && abs(vn.x) > 0.5) {
+            // Vehicle Round 2: moto exhaust — header pipe sweeping low
+            // along the engine slab into a wider muffler at the rear,
+            // plus cooling-fin lines on the engine block.
+            float pipe = (1.0 - smoothstep(0.015, 0.035, abs(vp.y - 0.44))) * step(-0.72, vp.z) * step(vp.z, 0.35);
+            float muff = step(-0.72, vp.z) * step(vp.z, -0.3) * step(0.36, vp.y) * step(vp.y, 0.52);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.31, 0.33) * (0.8 + 0.6 * fres), max(pipe, muff * 0.9) * 0.9);
+            float fins = (0.5 + 0.5 * sin(vp.y * 160.0)) * step(0.45, vp.y) * step(vp.y, 0.85) * step(-0.15, vp.z) * step(vp.z, 0.45);
+            diffuseColor.rgb *= 1.0 - 0.18 * fins * micro;
+          }` : ''}
           if (vVehLimb > 3.5 && vVehLimb < 5.5) {
             // Wheels: 5-spoke rim + hub on the caps, sidewall ring,
             // tread grooves on the band. vVehPos is post-spin, so the
@@ -934,15 +1131,33 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
             float ang = atan(wc.y, wc.x);
             float onCap = step(${f(P.wheelW * 0.3)}, abs(vp.x - vVehPivot.x));
             float spoke = 1.0 - smoothstep(0.16, 0.28, abs(fract(ang * 0.795775) - 0.5));
+            // Vehicle Round 2: real rubber — grey variation, never pure
+            // black; per-vehicle wear (some tyres greyer than others).
+            float tyreZone = max(1.0 - onCap, smoothstep(${f(P.wheelR * 0.6)}, ${f(P.wheelR * 0.7)}, rad));
+            diffuseColor.rgb *= 1.0 + tyreZone * ((vehNoise(wc * 20.0) - 0.5) * 0.22 + (vVehVar - 0.5) * 0.18);
+            // Brake disc visible in the gaps between spokes.
+            float disc = onCap * smoothstep(${f(P.wheelR * 0.2)}, ${f(P.wheelR * 0.28)}, rad) * (1.0 - smoothstep(${f(P.wheelR * 0.5)}, ${f(P.wheelR * 0.58)}, rad)) * (1.0 - spoke);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.17, 0.17, 0.18), disc * 0.85);
             float rimZone = smoothstep(${f(P.wheelR * 0.18)}, ${f(P.wheelR * 0.24)}, rad) * (1.0 - smoothstep(${f(P.wheelR * 0.58)}, ${f(P.wheelR * 0.64)}, rad));
             float rimRing = 1.0 - smoothstep(0.0, 0.035, abs(rad - ${f(P.wheelR * 0.62)}));
             float hub = 1.0 - smoothstep(${f(P.wheelR * 0.14)}, ${f(P.wheelR * 0.2)}, rad);
             float rimMask = onCap * max(max(rimZone * spoke, rimRing), hub);
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.31, 0.33), rimMask * 0.92);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.31, 0.33) * (0.85 + 0.5 * fres), rimMask * 0.92);
+            // Lug nuts on the hub circle, aligned with the spokes.
+            float lug = onCap * spoke * (1.0 - smoothstep(0.0, 0.032, abs(rad - ${f(P.wheelR * 0.30)})));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.43, 0.45), lug * 0.8 * micro);
             float ring = (1.0 - smoothstep(0.0, 0.018, abs(rad - ${f(P.wheelR * 0.8)}))) * onCap;
             diffuseColor.rgb *= 1.0 + 0.22 * ring;
+            float ring2 = (1.0 - smoothstep(0.0, 0.014, abs(rad - ${f(P.wheelR * 0.93)}))) * onCap;
+            diffuseColor.rgb *= 1.0 + 0.12 * ring2;
             float tread = (1.0 - onCap) * smoothstep(0.38, 0.5, abs(fract(ang * 3.8197) - 0.5));
             diffuseColor.rgb *= 1.0 - 0.30 * tread * micro;
+            // Contact patch: the tyre darkens where it meets the road
+            // (position-based, so it stays at the bottom while spinning).
+            float contact = (1.0 - onCap) * (1.0 - smoothstep(${f(-P.wheelR * 0.92)}, ${f(-P.wheelR * 0.5)}, wc.x));
+            diffuseColor.rgb *= 1.0 - 0.30 * contact;
+            float scuff = onCap * (1.0 - smoothstep(${f(-P.wheelR * 0.95)}, ${f(-P.wheelR * 0.6)}, wc.x)) * smoothstep(${f(P.wheelR * 0.6)}, ${f(P.wheelR * 0.95)}, rad);
+            diffuseColor.rgb *= 1.0 - 0.15 * scuff;
           }
         }`,
       );
@@ -963,7 +1178,11 @@ const GLASS = '#10141c', TYRE = '#131315', SKIN = '#c99a7a', HELMET = '#e6e6e6';
  *  bumper on the tempu, a headlight lens on the moto; plates and the bus
  *  destination board are 2-tri quads. Door seams, handles, grilles, lamp
  *  lenses, glass gradients/interiors and rim detail are drawn by the
- *  applyVehicleDetail fragment shader (0 tris). */
+ *  applyVehicleDetail fragment shader (0 tris).
+ *  Vehicle Round 2 additions: shark-fin antennas (car/truck, crossed-quad
+ *  fins), truck exhaust stack, bus roof AC pod — funded by tempu canopy
+ *  posts becoming crossed-quad fins (40 → 16 tris). Everything else this
+ *  round is fragment-shader detail in applyVehicleDetail. */
 export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.BufferGeometry {
   switch (kind) {
     case 'moto':
@@ -1014,6 +1233,8 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
         fixed(0.06, 0.12, 0.16, 1.02, 0.82, '#26282c').translate(0.96, 0, 0),
         plate(0.52, 0.13, 0.33, 2.2, '#a52a2a'),
         plate(0.52, 0.13, 0.33, -2.2, '#a52a2a', true),
+        // Vehicle Round 2: body-colour shark-fin antenna on the rear roof.
+        fin(0.15, 0.13, null).translate(0, 1.56, -1.02),
         // Wheels at ±0.78: the outer cap (x ±0.88) sits 2 cm inside the
         // body face (±0.9) like a real arch inset — at ±0.8 the cap was
         // coplanar with the body side and z-fought (Vehicle Round 1 QC).
@@ -1040,6 +1261,9 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
         fixed(0.08, 0.32, 0.12, 2.15, 5.35, '#26282c').translate(-1.32, 0, 0),
         fixed(0.08, 0.32, 0.12, 2.15, 5.35, '#26282c').translate(1.32, 0, 0),
         plate(1.1, 0.35, 2.05, 5.32, '#e9e7e0'),
+        // Vehicle Round 2: roof air-conditioning pod (local buses carry
+        // them; reads instantly from aerial and street views).
+        fixed(1.2, 0.18, 3.0, 3.04, -0.5, '#d8d5cc'),
         wheel(WHEEL_R.bus, 0.28, -1.05, WHEEL_R.bus, 3.4, 4),
         wheel(WHEEL_R.bus, 0.28, 1.05, WHEEL_R.bus, 3.4, 4),
         wheel(WHEEL_R.bus, 0.28, -1.05, WHEEL_R.bus, -3.4, 5),
@@ -1059,6 +1283,10 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
         fixed(2.44, 0.24, 0.16, 0.4, -3.78, '#26282c'),
         fixed(0.07, 0.3, 0.12, 1.85, 3.5, '#26282c').translate(-1.24, 0, 0),
         fixed(0.07, 0.3, 0.12, 1.85, 3.5, '#26282c').translate(1.24, 0, 0),
+        // Vehicle Round 2: vertical exhaust stack behind the cab (the
+        // local truck norm) + a cab-roof antenna fin.
+        fixed(0.12, 2.2, 0.12, 0.8, 1.5, '#3a3d42').translate(1.05, 0, 0),
+        fin(0.14, 0.15, null).translate(0, 2.39, 2.0),
         wheel(WHEEL_R.truck, 0.28, -1.05, WHEEL_R.truck, 2.7, 4),
         wheel(WHEEL_R.truck, 0.28, 1.05, WHEEL_R.truck, 2.7, 4),
         wheel(WHEEL_R.truck, 0.28, -1.05, WHEEL_R.truck, -1.9, 5),
@@ -1076,10 +1304,13 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
         fixed(1.34, 0.18, 0.12, 0.28, 1.28, '#26282c'),
         fixed(1.1, 0.5, 0.06, 1.05, 0.92, GLASS),
         box(1.42, 0.09, 1.95, 1.86, -0.12, 0.8),
-        fixed(0.05, 0.85, 0.05, 0.85, 0.8, '#2f3238').translate(-0.62, 0, 0),
-        fixed(0.05, 0.85, 0.05, 0.85, 0.8, '#2f3238').translate(0.62, 0, 0),
-        fixed(0.05, 0.85, 0.05, 0.85, -1.0, '#2f3238').translate(-0.62, 0, 0),
-        fixed(0.05, 0.85, 0.05, 0.85, -1.0, '#2f3238').translate(0.62, 0, 0),
+        // Vehicle Round 2: canopy posts as crossed-quad fins (4 tris
+        // each instead of 10-tri boxes) — funds this round's additions
+        // at 190 shown tempus.
+        fin(0.05, 0.85, '#2f3238').translate(-0.62, 0.85, 0.8),
+        fin(0.05, 0.85, '#2f3238').translate(0.62, 0.85, 0.8),
+        fin(0.05, 0.85, '#2f3238').translate(-0.62, 0.85, -1.0),
+        fin(0.05, 0.85, '#2f3238').translate(0.62, 0.85, -1.0),
         // Animation Round 2: three spinning wheels (single front, pair rear)
         // replace the two static tyre slabs.
         wheel(WHEEL_R.tempu, 0.1, 0, WHEEL_R.tempu, 0.8, 4),

@@ -1010,3 +1010,66 @@ variation parametric (hash/noise), never surveyed fact; plates stay
 blank red quads (no invented registration numbers). Close-up
 inspection: headless render harness per kind (front ¾ / rear ¾ / side
 / wheel) — all six kinds inspected, harness deleted after.
+
+## VEHICLE ROUND 2 — QC note (appended at build completion, 2026-12-02)
+
+User directive (2026-12-02, second master prompt): vehicles that look
+real at close range — curved panels, wheel arches, wipers, antennas,
+exhausts, badges, panel gaps; metallic paint / clearcoat / real rubber /
+environment-reflecting glass; visible interiors (seats, steering wheel,
+dashboard, driver); close-range inspection front/rear/side/aerial.
+Status: **QUALITY INSPECTION complete; FULLY COMPLETED not claimed.**
+**No photorealistic claim** (the user's own prompt requires this):
+shared instanced models per kind, no per-photograph reconstruction.
+Full QC at
+`~/workspace/goals/vidhyalayaa-3d-map-development/hidden_files/VEHICLE-R2-QC.md`.
+
+Shader-first; three small geometry additions funded by trimming tempu
+canopy posts to crossed-quad fins (40 → 16 tris). Bench 35 calls /
+289,873 tris (round-start baseline 35 / 291,345 on this VM; budget
+≤40/300k — net negative). Tests 679/679 (10 new in
+`tests/vehicleRound2.test.ts`; re-pins in detailRound4/vegetationRound1/
+qualityRound2/vehicleRound1, documented, no assertion weakened). GLSL 0
+shader errors in color/mono/real/pixel. No per-frame CPU changes
+(shader strings + static geometry only). Files changed (mtime diff):
+`traffic.ts` + 5 test files. Snapshot, MAH zones, people, densities,
+hand pumps, QR2 render settings untouched.
+
+- **Materials (`applyVehicleDetail`):** fresnel from an instance-aware
+  view normal (`vVehViewNormal`) — clearcoat-style sheen + fwidth-faded
+  metallic flake on paint (hash subset of vehicles), curved-panel
+  highlight rolloff, underbody contact darkening; glass = fresnel
+  environment reflection (sky top / ground bounce) over a lighter
+  interior base so silhouettes read; rubber grey variation + per-vehicle
+  wear, second sidewall ring, rim fresnel sheen.
+- **Body detail (shader, 0 tris):** wheel-arch recesses (dark well +
+  pressed lip highlight, fwidth band-limited, arch radius = wheelR×1.25
+  — test-pinned > tyre radius), mud spray behind rear wheels, hood/trunk
+  panel-gap lines (car), blank grille badge (shape only, no logo/text),
+  side indicators, fuel cap ring (car), exhaust outlet + soot streak
+  (car/bus/truck/tempu), wipers + rearview mirror on windscreens.
+- **Interiors:** steering-wheel ring + driver head/shoulders (Nepal
+  right-hand drive; moving traffic only — parked vehicles stay empty,
+  test-pinned), rear headrests, bus passenger heads at hash-occupied
+  seats. Silhouettes behind opaque glass, close-range gated (`micro`).
+- **Wheels:** brake disc in spoke gaps, lug nuts on the hub circle,
+  contact-patch darkening (position-based, stays at the bottom while
+  spinning), sidewall scuff.
+- **Moto:** exhaust pipe + muffler and engine cooling fins drawn on the
+  engine slab (shader). Bicycle geometry unchanged (rider-dominated).
+- **Geometry:** car shark-fin antenna (4 tris), truck exhaust stack +
+  antenna fin (14), bus roof AC pod (10) — funded by tempu canopy posts
+  becoming fins (−24/tempu). Shown-traffic net −3,862 tris; unculled
+  demo +348 (parked/detail sets only).
+
+Honest limits: shared instanced models per kind — no per-photograph
+vehicle reconstruction, no photogrammetry; arch recesses are painted
+shading, not cut-out geometry (the real wheel sits behind the body
+face inside the painted arch — verified at close range, no clipping);
+interiors are silhouettes behind opaque glass, not modelled cabins;
+parked cars (separate 30-tri geometry with a TYRE slab) get only
+partial arch paint above the slab; variation parametric (hash/noise),
+never surveyed fact; plates and badges stay blank (no readable text).
+Close-range inspection: headless render harness per kind (front ¾ /
+rear ¾ / side / wheel / interior) — all six kinds inspected, glass
+contrast tuned once from the shots, harness deleted after.

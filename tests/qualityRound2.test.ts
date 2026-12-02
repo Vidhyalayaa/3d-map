@@ -231,6 +231,8 @@ describe('QUALITY ROUND 2 — coverage parity (every place)', () => {
   it('budget: demo unculled total freed vs Vehicle R1 baseline (426691)', () => {
     const { group } = buildCity(generateDemoCity(bbox));
     expect(unculledTris(group)).toBeLessThan(426691);
-    expect(unculledTris(group)).toBe(404233);
+    // Vehicle Round 2 re-pin (+348): bus AC pods + car antenna fins in
+    // the parked/detail vehicle sets (see vegetationRound1 re-baseline).
+    expect(unculledTris(group)).toBe(404581);
   });
 });

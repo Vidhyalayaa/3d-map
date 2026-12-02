@@ -95,12 +95,15 @@ describe('VEGETATION ROUND 1 — counts and geometry unchanged (look only)', () 
     // lamp bulbs 20→8 tris, rocks 20→8, bins 36→25, dishes 30→15, tanks
     // 24→20, parked scooters 72→60, parked bikes 48→36. Vegetation counts
     // and crown budgets unchanged.
-    expect(unculledTris(group)).toBe(404233);
+    // Vehicle Round 2 re-baseline (+348): parked/detail vehicles only —
+    // bus roof AC pods (26 × +10) and car antenna fins (22 × +4) in the
+    // POI detail sets. Vegetation counts and crown budgets unchanged.
+    expect(unculledTris(group)).toBe(404581);
     const realism = new Realism({} as THREE.WebGLRenderer);
     realism.apply(group);
-    expect(unculledTris(group)).toBe(649897);
+    expect(unculledTris(group)).toBe(650245);
     realism.restore();
-    expect(unculledTris(group)).toBe(404233);
+    expect(unculledTris(group)).toBe(404581);
   });
 });
 
