@@ -903,3 +903,52 @@ heuristic where data has none, parametric placements flagged per
 round, stream water/drainage networks unverified and unmodelled,
 real-mode triangles over the default-mode budget by fidelity
 choice. MAH-015 waits until the user names it.
+
+## DETAIL ROUND 6 — QC note (appended at build completion, 2026-12-02)
+
+User directive (2026-12-02): "continue to make 15% more better more
+detailed and push in github". Status: **QUALITY INSPECTION complete;
+FULLY COMPLETED not claimed** (engine/data limits below). Full QC at
+`~/workspace/goals/vidhyalayaa-3d-map-development/hidden_files/DETAIL-R6-QC.md`.
+
+Shader-first uplift, **+0 triangles, +0 draw calls** (bench identical
+before/after: 35 calls / 289,539 tris; unculled pins 424,147 /
+669,811 unchanged). Files changed (mtime diff): `buildings.ts`,
+`realistic.ts`, `roads.ts`, `visualPatches.ts`, `traffic.ts`,
+`streetDetails.ts` + new `tests/detailRound6.test.ts` (639/639 tests;
+9 new). GLSL 0 shader errors in color/mono/real/pixel.
+
+- **Facades (both shaders):** plinth band + sunlit lip, window
+  joinery (centre mullion + transom, thirds on a hash subset), side
+  reveals, glass vertical gradient, algae/moss low on damp walls,
+  efflorescence patches, deeper under-slab shadow (stylised),
+  flat-roof expansion joints + 3-way roof tint variety, moss on
+  pitched/tile roofs (hash subset), wider per-sheet tin tint range.
+- **Roads (both shaders):** city-wide asphalt crack network (worn
+  stretches, distance-faded), concrete panel joints (tight colour
+  band — surface truth preserved), stone-sett paving pattern,
+  stones through dirt lanes, crumbling edges; real mode adds tar
+  seams around repair patches, oil drip spots, aggregate speckle.
+- **Ground (both shaders):** worn desire-path streaks on green
+  ground, leaf litter clustered in damp patches, mid-scale clump
+  octave; real soil gains stones + dust drift.
+- **Vehicles/people (shader only):** per-instance condition fade
+  (sun-faded paint / worn cloth, `gl_InstanceID` hash — stable per
+  slot, no flicker) and glass tint variety in `applyTint`; tint
+  0/1/2 semantics unchanged (R4 test passes unmodified).
+- **Props:** benches, bus stops, manholes gain per-instance
+  weathering colours (position-hash post-pass, no RNG draws,
+  placements byte-identical) joining R5's bins/poles/transformers.
+
+Honest limits: variation is parametric character (hash/noise), never
+per-building surveyed fact; concrete-joint mask is deliberately tight
+(catches only near-untinted concrete lanes — tinted ones keep the
+plain read rather than risk joints on asphalt); no manhole/shader
+placement invented (manholes already exist as geometry); contact
+darkening beyond the existing building-base AO needs wall-position
+data the ground shader cannot see — not faked; shadow softness is
+already PCFSoft (radius is a no-op there) — left alone; clothing
+pattern breakup beyond per-instance fade needs fragment work in the
+limb materials — deferred, recorded. Update-path JS untouched
+(applyTint change is shader-string only); bench buildMs within noise
+(4,098 vs 4,188 baseline, SwiftShader artefact band).

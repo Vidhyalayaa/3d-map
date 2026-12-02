@@ -279,15 +279,43 @@ const DA_SOIL = /* glsl */ `
 const SURFACES = {
   asphalt: /* glsl */ `
     vec2 p = vWPos.xz;
+    vec3 surfBase = diffuseColor.rgb;
     float n = rFbm(p * 0.25);
     float grain = rNoise(p * 7.0);
     diffuseColor.rgb *= 0.74 + 0.32 * n + 0.1 * grain;
     // Patched repairs and oil stains along the lanes.
-    float patchM = smoothstep(0.6, 0.64, rFbm(p * 0.045 + 3.0));
+    float patchF = rFbm(p * 0.045 + 3.0);
+    float patchM = smoothstep(0.6, 0.64, patchF);
     diffuseColor.rgb *= 1.0 - 0.14 * patchM;
     diffuseColor.rgb *= 1.0 - 0.35 * uWet;
     rRough = mix(0.93, 0.22 + 0.2 * n, uWet);
     rH = grain * 0.025;
+    // DETAIL ROUND 6: tar seam around each repair patch, a fine
+    // aggregate speckle, oil drip spots (darker + glossier), and a
+    // crack network in worn stretches. All screen-faded via rAA.
+    float seam = smoothstep(0.585, 0.6, patchF) * (1.0 - smoothstep(0.6, 0.615, patchF));
+    diffuseColor.rgb *= 1.0 - 0.25 * seam;
+    rH -= seam * 0.01;
+    diffuseColor.rgb *= 1.0 + (rNoise(p * 22.0) - 0.5) * 0.10 * rAA(p.x * 22.0);
+    float oil = smoothstep(0.72, 0.85, rFbm(p * 0.3 + 41.0));
+    diffuseColor.rgb *= 1.0 - 0.2 * oil;
+    rRough = mix(rRough, 0.35, oil * 0.6);
+    float crackN = abs(rFbm(p * 0.9 + 61.0) - 0.5);
+    float crack = (1.0 - smoothstep(0.0, 0.04, crackN)) * smoothstep(0.4, 0.7, rFbm(p * 0.05 + 67.0));
+    diffuseColor.rgb *= 1.0 - 0.3 * crack * rAA(p.x * 0.9);
+    rH -= crack * 0.015;
+    // DETAIL ROUND 6: concrete-surface lanes (surface=concrete colour,
+    // tight band so tinted asphalt service roads stay clear) get laid
+    // panel joints + per-panel tone, as in the stylised view.
+    float concM = 1.0 - smoothstep(0.015, 0.03, distance(surfBase, ${lin3('#7d828c')}));
+    if (concM > 0.001) {
+      vec2 cc = p / 2.5;
+      vec2 cf = fract(cc);
+      float cJoint = smoothstep(0.0, 0.04, min(min(cf.x, 1.0 - cf.x), min(cf.y, 1.0 - cf.y)));
+      float panelTone = 0.92 + 0.14 * rHash(floor(cc));
+      diffuseColor.rgb *= mix(1.0, mix(0.78, panelTone, cJoint), concM);
+      rH -= (1.0 - cJoint) * concM * 0.012;
+    }
     // DETAIL ROUND 2 — dirt/gravel lanes share the roads mesh (their vertex
     // colour is pale tan, not asphalt grey): pale dust drift across the lane
     // and darker damp patches with a wet sheen. Luminance-gated, so asphalt
@@ -342,6 +370,16 @@ const SURFACES = {
       diffuseColor.rgb = mix(diffuseColor.rgb * 0.45, grass, 0.75) * (0.85 + 0.3 * blade);
       float litter = step(0.86, rHash(floor(p * 6.0) + 37.0));
       diffuseColor.rgb *= 1.0 - litter * 0.14 * scrubMask * rAA(p.x * 6.0);
+      // DETAIL ROUND 6: worn desire-path streaks across green ground
+      // (pale, foot-worn lines) and leaf litter clustered where the
+      // ground stays damp — not only in scrub.
+      float dampG = smoothstep(0.58, 0.88, rFbm(p * 0.055 + 41.0));
+      float litterG = step(0.88, rHash(floor(p * 6.0) + 109.0)) * dampG;
+      diffuseColor.rgb *= 1.0 - litterG * 0.10 * rAA(p.x * 6.0);
+      vec2 pd1 = vec2(dot(p, vec2(0.83, 0.55)), dot(p, vec2(-0.55, 0.83)));
+      vec2 pd2 = vec2(dot(p, vec2(0.55, -0.83)), dot(p, vec2(0.83, 0.55)));
+      float pathStreak = max(smoothstep(0.62, 0.86, rNoise(vec2(pd1.x * 0.05, pd1.y * 0.9) + 103.0)), smoothstep(0.62, 0.86, rNoise(vec2(pd2.x * 0.05, pd2.y * 0.9) + 107.0)));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.14, 1.05, 0.80), pathStreak * 0.30);
       diffuseColor.rgb *= mix(1.0, 0.93 + 0.12 * (0.5 + 0.5 * sin(p.x * 2.62)), parkMask);
       rRough = 0.97;
       rH = blade * 0.04;
@@ -359,6 +397,13 @@ const SURFACES = {
     float n = rFbm(p * 0.08);
     diffuseColor.rgb *= 0.7 + 0.45 * n;
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.36, 0.33, 0.27), 0.35 * rFbm(p * 0.5 + 9.0));
+    // DETAIL ROUND 6: stones showing through bare earth + dry dust
+    // drift, so the earth slab never reads as one flat tone.
+    float stone = step(0.85, rHash(floor(p * 11.0) + 5.0));
+    diffuseColor.rgb *= 1.0 + (stone - 0.5) * 0.14 * rAA(p.x * 11.0);
+    rH += stone * 0.015;
+    float dustDrift = smoothstep(0.55, 0.85, rFbm(p * 0.06 + 47.0));
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.10, 1.05, 0.94), dustDrift * 0.35);
     rRough = 0.97;
     rH = rNoise(p * 5.0) * 0.03;
   `,
@@ -413,7 +458,7 @@ interface SurfaceOptions {
 }
 
 /** A MeshStandardMaterial that mirrors `orig`'s parameters and adds the given procedural surface. */
-function surfaceMaterial(orig: THREE.Material, surface: Surface, o: SurfaceOptions = {}): THREE.MeshStandardMaterial {
+export function surfaceMaterial(orig: THREE.Material, surface: Surface, o: SurfaceOptions = {}): THREE.MeshStandardMaterial {
   const src = orig as THREE.MeshLambertMaterial;
   const mat = new THREE.MeshStandardMaterial({
     color: src.color?.clone() ?? new THREE.Color(1, 1, 1),
@@ -633,7 +678,7 @@ function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
  * tôn (with rust) or clay tile on pitched roofs. Shares uNight/uSourceView/uSelected with the
  * stylised material so the rest of the app drives both the same way.
  */
-function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
+export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
   const uniforms = orig.userData.uniforms as { uNight: { value: number }; uSourceView: { value: number }; uSelected: { value: number }; uLit: { value: number } };
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0, flatShading: (orig as THREE.MeshLambertMaterial).flatShading });
   mat.userData.uniforms = uniforms;
@@ -725,6 +770,13 @@ function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
           base *= 1.0 - 0.2 * streak;
           base *= mix(0.72, 1.0, smoothstep(0.0, 1.4, y));
           rH += grain * 0.012;
+          // DETAIL ROUND 6: plinth — darker base band with a raised lip
+          // (windows/doors drawn below paint over it where they sit).
+          float plinth = 1.0 - smoothstep(0.42, 0.5, y);
+          base *= 1.0 - 0.24 * plinth;
+          float plinthLip = smoothstep(0.48, 0.52, y) * (1.0 - smoothstep(0.52, 0.58, y));
+          base *= 1.0 + 0.06 * plinthLip;
+          rH += plinthLip * 0.02;
           if (matCode > 1.5 && matCode < 2.5) {
             // Exposed brick with mortar joints.
             vec2 bp = vec2(u / 0.25, y / 0.075);
@@ -800,7 +852,14 @@ function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
             vec3 curtain = mix(vec3(0.55, 0.5, 0.42), vec3(0.3, 0.38, 0.45), rHash(cell + 7.0));
             vec3 glass = mix(vec3(0.05, 0.06, 0.07), curtain * 0.35, step(0.55, rHash(cell + 5.0)) * smoothstep(0.6, 0.9, f.y));
             glass = mix(rGlass(glass), glass, uNight);
+            // DETAIL ROUND 6: glass gradient (sky at the top of the pane,
+            // interior shadow at the bottom) and shaded side reveals.
+            float gy = clamp((f.y - a0.y) / max(a1.y - a0.y, 0.01), 0.0, 1.0);
+            glass *= 0.82 + 0.36 * gy;
             base = mix(base, glass, win);
+            float sideRev = (1.0 - smoothstep(0.0, 0.05, min(f.x - a0.x, a1.x - f.x))) * win;
+            base *= 1.0 - 0.2 * sideRev;
+            rH -= sideRev * 0.01;
             rRough = mix(rRough, 0.12, win);
             rH += (frame - win) * 0.015 + sill * 0.02;
             winMask = win;
@@ -814,6 +873,15 @@ function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
             base = mix(base, vec3(0.10, 0.10, 0.11), bars * win * grillOn * 0.9);
             rH += bars * win * grillOn * 0.02;
             winBright *= 1.0 - 0.35 * bars * grillOn;
+            // DETAIL ROUND 6: window joinery — centre mullion + transom
+            // bar in the frame colour (thirds on a per-building hash).
+            float mullV = (1.0 - smoothstep(0.015, 0.045, abs(lx - 0.5)))
+              + step(0.6, rHash(vec2(rnd * 43.0, 5.1))) * (1.0 - smoothstep(0.015, 0.045, min(abs(lx - 0.33), abs(lx - 0.67))));
+            float mullH = 1.0 - smoothstep(0.02, 0.05, abs(ly - 0.58));
+            float mull = clamp(max(mullV, mullH), 0.0, 1.0) * win;
+            base = mix(base, frameCol * 0.92, mull * 0.9);
+            rH += mull * 0.012;
+            winBright *= 1.0 - 0.25 * mull;
             // Air-conditioner boxes beside some windows.
             float ac = box(f, vec2(0.84, 0.32), vec2(0.97, 0.5), aa) * step(0.7, rHash(cell + 11.0));
             base = mix(base, vec3(0.82, 0.82, 0.8), ac);
@@ -848,6 +916,13 @@ function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
               float peel = smoothstep(0.66, 0.82, rFbm(vec2(u, y) * 0.45 + rnd * 41.0)) * peelAmt;
               base = mix(base, vec3(0.60, 0.57, 0.50), peel * (1.0 - winMask));
               rH -= peel * 0.01;
+              // DETAIL ROUND 6: algae/moss low on damp walls and pale
+              // efflorescence (salt bloom) patches — never over glass.
+              float algae = (1.0 - smoothstep(0.0, 1.1, y)) * smoothstep(0.55, 0.8, rFbm(vec2(u, y) * 0.5 + rnd * 77.0));
+              base = mix(base, base * vec3(0.72, 0.86, 0.66), algae * 0.5 * (1.0 - winMask));
+              rRough = mix(rRough, 0.98, algae * 0.5);
+              float effl = smoothstep(0.68, 0.85, rFbm(vec2(u, y) * 0.28 + rnd * 91.0));
+              base = mix(base, vec3(0.55, 0.54, 0.50), effl * 0.3 * (1.0 - winMask));
             }
           }
         } else if (bN.y > 0.97) {
@@ -863,6 +938,15 @@ function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
           // catalogue) — per-building dark variant.
           float darkRoof = step(0.55, rHash(vec2(floor(vSeed * 3.0), 5.9)));
           base = mix(base, base * 0.55 + vec3(0.05), darkRoof * 0.6);
+          // DETAIL ROUND 6: expansion joints + per-building roof tint
+          // variety (warm grey / cool grey / faint red-oxide wash).
+          vec2 rj = fract(p / 3.0);
+          float rJoint = smoothstep(0.0, 0.03, min(min(rj.x, 1.0 - rj.x), min(rj.y, 1.0 - rj.y)));
+          base *= mix(0.78, 1.0, rJoint);
+          rH -= (1.0 - rJoint) * 0.015;
+          float roofTint = rHash(vec2(floor(vSeed * 5.0), 7.7));
+          base = mix(base, base * vec3(1.07, 0.98, 0.86), step(0.62, roofTint) * 0.5);
+          base = mix(base, base * vec3(0.91, 0.97, 1.06), (1.0 - step(0.30, roofTint)) * 0.5);
           rRough = mix(0.95, 0.3, uWet);
           rH = rNoise(p * 6.0) * 0.03;
         } else {
@@ -881,6 +965,10 @@ function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
             float tileAA = rAA(tp.y);
             base *= mix(0.83, mix(0.65, 1.0, tf.y) * mix(0.85, 1.0, smoothstep(0.0, 0.15, min(tf.x, 1.0 - tf.x))), tileAA);
             base *= 0.8 + 0.3 * rFbm(vWPos.xz * 0.2);
+            // DETAIL ROUND 6: moss patches on clay tiles (monsoon
+            // character, hash subset of buildings).
+            float moss = smoothstep(0.62, 0.85, rFbm(vWPos.xz * 0.35 + rnd * 53.0)) * step(0.5, rHash(vec2(rnd * 37.0, 2.9)));
+            base = mix(base, vec3(0.14, 0.19, 0.08), moss * 0.4);
             rRough = 0.8;
             rH = tf.y * 0.05 * tileAA;
           } else {

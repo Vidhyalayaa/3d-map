@@ -346,6 +346,43 @@ export function patchRoadWear(mat: THREE.Material, bazaarCentre: XZ | null = nul
             float slabTone = 0.93 + 0.11 * roadHash(floor(sc));
             diffuseColor.rgb *= mix(1.0, mix(0.80, slabTone, sJoint), walkMask);
           }
+          // DETAIL ROUND 6 — concrete-surface lanes (surface=concrete,
+          // tight colour band so tinted asphalt service roads stay
+          // clear): laid panel joints + per-panel tone.
+          float concMask = 1.0 - smoothstep(0.015, 0.03, distance(baseCol, ${lin3(SURFACE_COLORS.concrete)}));
+          if (concMask > 0.001) {
+            vec2 cc = rp / 2.5;
+            vec2 cf = fract(cc);
+            float cJoint = smoothstep(0.0, 0.04, min(min(cf.x, 1.0 - cf.x), min(cf.y, 1.0 - cf.y)));
+            float panelTone = 0.92 + 0.14 * roadHash(floor(cc));
+            diffuseColor.rgb *= mix(1.0, mix(0.78, panelTone, cJoint), concMask);
+          }
+          // DETAIL ROUND 6 — stone-sett / cobble lanes (surface=paving,
+          // warm-toned colour): small setts with joints and per-sett tone.
+          float pavingMask = (1.0 - smoothstep(0.035, 0.065, distance(baseCol, ${lin3(SURFACE_COLORS.paving)}))) * smoothstep(0.0, 0.03, baseCol.r - baseCol.b);
+          if (pavingMask > 0.001) {
+            vec2 sc2 = rp / vec2(0.25, 0.18);
+            sc2.x += mod(floor(sc2.y), 2.0) * 0.5;
+            vec2 sf2 = fract(sc2);
+            float settJoint = smoothstep(0.0, 0.10, min(min(sf2.x, 1.0 - sf2.x), min(sf2.y, 1.0 - sf2.y)));
+            float settTone = 0.88 + 0.22 * roadHash(floor(sc2));
+            float settAA = clamp(1.0 - fwidth(sc2.x) * 1.5, 0.0, 1.0);
+            diffuseColor.rgb *= mix(1.0, mix(1.0, mix(0.72, settTone, settJoint), settAA), pavingMask);
+          }
+          // DETAIL ROUND 6 — city-wide asphalt crack network (the bazaar
+          // band below adds its own stronger version): thin dark lines
+          // in worn stretches, distance-faded, paved surfaces only.
+          float crackFade = clamp(1.0 - length(vViewPosition) / 350.0, 0.0, 1.0);
+          float pavedDark = (1.0 - dirt) * (1.0 - pathMask) * (1.0 - walkMask) * (1.0 - concMask) * (1.0 - pavingMask);
+          float crackN = abs(roadFbm(rp * 0.9 + 61.0) - 0.5);
+          float crack = (1.0 - smoothstep(0.0, 0.045, crackN)) * smoothstep(0.4, 0.7, roadFbm(rp * 0.05 + 67.0));
+          diffuseColor.rgb *= 1.0 - 0.26 * crack * pavedDark * crackFade;
+          // DETAIL ROUND 6 — stones showing through dirt/gravel/sand
+          // lanes, and crumbling carriageway edges.
+          float stone = step(0.85, roadHash(floor(rp * 11.0) + 5.0));
+          diffuseColor.rgb *= 1.0 + (stone - 0.5) * 0.14 * dirt * crackFade;
+          float crumble = smoothstep(0.85, 1.0, abs(vRoadLat)) * step(0.8, roadHash(floor(rp * 9.0) + 3.0));
+          diffuseColor.rgb *= 1.0 - 0.12 * crumble * crackFade;
           ${bazaarCentre ? `
           // Bazaar core streets: cracked and potholed carriageways, crumbling
           // edges, weeds in the kerb line, wet open drains, dusty tyre tracks

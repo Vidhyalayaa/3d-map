@@ -290,6 +290,18 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
             float vegLitter = step(0.86, vpHash(floor(gp * 6.0) + 37.0));
             diffuseColor.rgb *= 1.0 - vegLitter * 0.12 * scrubMask * vegFade;
           }
+          // DETAIL ROUND 6: worn desire-path streaks across green ground
+          // (pale foot-worn lines on two diagonal axes), leaf litter
+          // clustered where the ground stays damp (not only in scrub),
+          // and a mid-scale clump octave so green reads patchy at
+          // mid-distance too. Tonal only, no new uniforms.
+          diffuseColor.rgb *= 1.0 + (vpNoise(gp * 0.35 + 113.0) - 0.5) * 0.10 * greenish;
+          float litterG = step(0.88, vpHash(floor(gp * 6.0) + 109.0)) * dampM;
+          diffuseColor.rgb *= 1.0 - litterG * 0.10 * greenish * vegFade;
+          vec2 pd1 = vec2(dot(gp, vec2(0.83, 0.55)), dot(gp, vec2(-0.55, 0.83)));
+          vec2 pd2 = vec2(dot(gp, vec2(0.55, -0.83)), dot(gp, vec2(0.83, 0.55)));
+          float pathStreak = max(smoothstep(0.62, 0.86, vpNoise(vec2(pd1.x * 0.05, pd1.y * 0.9) + 103.0)), smoothstep(0.62, 0.86, vpNoise(vec2(pd2.x * 0.05, pd2.y * 0.9) + 107.0)));
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.14, 1.05, 0.80), pathStreak * greenish * 0.30);
           ${bazaarCentre ? `
           // Bazaar core ground micro-detail: damp soil patches, dry dust
           // drift, gravel speckle and weed flecks, fading at the band edge.

@@ -532,6 +532,10 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
           vec3 vDirB = normalize(vWPos - cameraPosition);
           float fresB = pow(1.0 - abs(dot(vDirB, bN)), 3.0);
           glass += vec3(0.30, 0.40, 0.50) * fresB * 0.4 * (1.0 - uNight);
+          // DETAIL ROUND 6: glass gradient — panes mirror more sky at the
+          // top and read darker at the bottom (interior shadow), so a
+          // window is never one flat rectangle of colour.
+          glass *= 0.82 + 0.36 * clamp((f.y - wy0) / max(wy1 - wy0, 0.01), 0.0, 1.0);
           if (glassWall) {
             // Curtain wall: bluish, a little brighter towards the top (sky reflection).
             glass = mix(vec3(0.30, 0.45, 0.62) + 0.12 * clamp(vWPos.y / 120.0, 0.0, 1.0), vec3(0.06, 0.08, 0.14), uNight);
@@ -543,6 +547,11 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
             // line under it, and a grime streak running down from some sills.
             float recess = smoothstep(wy1 - 0.12, wy1, f.y) * winMask;
             diffuseColor.rgb *= 1.0 - 0.38 * recess;
+            // DETAIL ROUND 6: side reveals — the opening's left/right edges
+            // shade like the top, so the window reads set into the wall
+            // instead of pasted on it.
+            float sideRev = (1.0 - smoothstep(0.0, 0.06, min(f.x - wx0, wx1 - f.x))) * winMask;
+            diffuseColor.rgb *= 1.0 - 0.22 * sideRev;
             float sill = step(wy0 - 0.055, f.y) * (1.0 - smoothstep(wy0 - 0.02, wy0, f.y)) * mx;
             diffuseColor.rgb *= 1.0 + 0.12 * sill;
             float underWin = mx * (1.0 - smoothstep(0.0, wy0, f.y)) * step(0.55, h21(vec2(cell.x * 1.3, cell.y + fract(vSeed) * 41.0)));
@@ -561,6 +570,16 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
             float bars = max(smoothstep(0.78, 0.92, fract(lx * 5.0)), (1.0 - smoothstep(0.03, 0.09, abs(ly - 0.5))) * 0.9);
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.10, 0.10, 0.11), bars * winMask * grillOn * 0.9);
             winBright *= 1.0 - 0.35 * bars * grillOn;
+            // DETAIL ROUND 6: window joinery — a centre mullion and a
+            // transom bar in the frame colour divide every pane, the way
+            // real timber/aluminium windows are built. Wider windows get
+            // two mullions (thirds) on a per-building hash.
+            float mullV = (1.0 - smoothstep(0.015, 0.045, abs(lx - 0.5)))
+              + step(0.6, h21(vec2(rndB * 43.0, 5.1))) * (1.0 - smoothstep(0.015, 0.045, min(abs(lx - 0.33), abs(lx - 0.67))));
+            float mullH = 1.0 - smoothstep(0.02, 0.05, abs(ly - 0.58));
+            float mull = clamp(max(mullV, mullH), 0.0, 1.0) * winMask;
+            diffuseColor.rgb = mix(diffuseColor.rgb, frameCol * 0.92, mull * 0.9);
+            winBright *= 1.0 - 0.25 * mull;
           }
           // Some windows are shuttered / boarded (common in the bazaar): darker
           // brown-grey instead of glass, and never lit at night.
@@ -613,9 +632,25 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
             float streak = smoothstep(0.55, 0.95, vn(vec2(u2 * 1.4, floor(vWPos.y / 3.3) + seedOff))) * (1.0 - fy);
             diffuseColor.rgb *= 1.0 - 0.16 * streak;
             // Floor slab edge: a shadow line at each storey with a lit lip under it.
-            diffuseColor.rgb *= 1.0 - 0.12 * (1.0 - smoothstep(0.0, 0.03, fy)) + 0.05 * smoothstep(0.03, 0.06, fy) * (1.0 - smoothstep(0.06, 0.1, fy));
+            diffuseColor.rgb *= 1.0 - 0.16 * (1.0 - smoothstep(0.0, 0.03, fy)) + 0.06 * smoothstep(0.03, 0.06, fy) * (1.0 - smoothstep(0.06, 0.1, fy));
+            // DETAIL ROUND 6: shadow band just under each slab (the wall
+            // strip the slab above shades), deepening the storey rhythm.
+            diffuseColor.rgb *= 1.0 - 0.10 * smoothstep(0.86, 1.0, fy);
             // Terai dust splash zone: warm tan grime near the ground.
             diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.03, 0.96, 0.86), (1.0 - smoothstep(0.0, 1.6, vWPos.y)) * 0.45);
+            // DETAIL ROUND 6: plinth — the darker base band every Terai
+            // house sits on, with a sunlit lip along its top edge.
+            float plinth = 1.0 - smoothstep(0.42, 0.5, vWPos.y);
+            diffuseColor.rgb *= 1.0 - 0.26 * plinth * (1.0 - winMask);
+            float plinthLip = smoothstep(0.48, 0.52, vWPos.y) * (1.0 - smoothstep(0.52, 0.58, vWPos.y));
+            diffuseColor.rgb *= 1.0 + 0.07 * plinthLip * (1.0 - winMask);
+            // DETAIL ROUND 6: algae/moss tint where damp lingers low on
+            // the wall, and pale efflorescence (salt bloom) patches
+            // higher up — both patchy, never over glass.
+            float algae = (1.0 - smoothstep(0.0, 1.1, vWPos.y)) * smoothstep(0.55, 0.8, fbm3(vec2(u2, vWPos.y) * 0.5 + seedOff + 77.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.72, 0.86, 0.66), algae * 0.5 * (1.0 - winMask));
+            float effl = smoothstep(0.68, 0.85, fbm3(vec2(u2, vWPos.y) * 0.28 + seedOff + 91.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.78, 0.77, 0.72), effl * 0.32 * (1.0 - winMask));
             // DETAIL ROUND 1: peeling paint — patches where the coat has failed
             // to bare plaster (never over window glass).
             float peelAmt = 0.55 * h21(vec2(rndB * 23.0, 9.4));
@@ -630,6 +665,15 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
             // the catalogue — a per-building dark variant.
             float darkRoof = step(0.55, h21(vec2(floor(vSeed * 3.0), 5.9)));
             diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.55 + vec3(0.05), darkRoof * 0.6);
+            // DETAIL ROUND 6: flat-roof expansion joints (the grid every
+            // concrete roof slab is cast in) and per-building roof tint
+            // variety — warm grey, cool grey, faint red-oxide wash.
+            vec2 rj = fract(vWPos.xz / 3.0);
+            float rJoint = smoothstep(0.0, 0.03, min(min(rj.x, 1.0 - rj.x), min(rj.y, 1.0 - rj.y)));
+            diffuseColor.rgb *= mix(0.80, 1.0, rJoint);
+            float roofTint = h21(vec2(floor(vSeed * 5.0), 7.7));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.07, 0.98, 0.86), step(0.62, roofTint) * 0.5);
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.91, 0.97, 1.06), (1.0 - step(0.30, roofTint)) * 0.5);
           } else {
             // Pitched roofs: corrugated tin / tile rows with rust weathering
             // (satellite: blue tin dominant, rust patches and down-slope streaks).
@@ -644,7 +688,11 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
             // its own rate (the real-mode shader already had these).
             float sheet = h21(vec2(floor(a2 / 0.9), rndB * 31.0));
             float seam = smoothstep(0.0, 0.05, abs(fract(a2 / 0.9) - 0.5) * 2.0);
-            diffuseColor.rgb *= (0.92 + 0.14 * sheet) * mix(0.82, 1.0, seam);
+            diffuseColor.rgb *= (0.88 + 0.22 * sheet) * mix(0.82, 1.0, seam);
+            // DETAIL ROUND 6: moss creeping over shaded pitched roofs on
+            // a hash subset of buildings (monsoon character).
+            float moss = smoothstep(0.62, 0.85, fbm3(vWPos.xz * 0.35 + seedOff + 53.0)) * step(0.5, h21(vec2(rndB * 37.0, 2.9)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.38, 0.20), moss * 0.35);
             float rust = smoothstep(0.6, 0.9, fbm3(vWPos.xz * 0.45 + seedOff + 13.0));
             float streak = smoothstep(0.6, 0.95, vn(vec2(a2 * 2.5, s2 * 0.12 + seedOff)));
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.38, 0.2, 0.11), max(rust * 0.55, streak * 0.3));

@@ -804,7 +804,18 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
     inst.name = name;
     group.add(inst);
   };
-  add('detail-benches', benchGeometry(), new THREE.MeshLambertMaterial({ color: '#6d5a44' }), benches);
+  // DETAIL ROUND 6: per-instance weathering colours for benches, bus
+  // stops and manholes (position-hash post-pass like the R5 bins — no
+  // RNG draws, placements untouched). Instance colours multiply the
+  // material colour, so values hover around 1.0.
+  const weatherColors = (list: THREE.Matrix4[], salt: number, rusty = false) => list.map((mm) => {
+    const h = positionHash(mm.elements[12] * 1.7 + salt, mm.elements[14] * 1.3 - salt * 0.7);
+    const v = 0.82 + 0.3 * h;
+    const c = new THREE.Color().setRGB(v * 1.02, v, v * 0.96);
+    if (rusty && h > 0.62) c.setRGB(v * 1.18, v * 0.92, v * 0.78); // rust-brown subset
+    return c;
+  });
+  add('detail-benches', benchGeometry(), new THREE.MeshLambertMaterial({ color: '#6d5a44' }), benches, weatherColors(benches, 11.3));
   // Detail Round 5: per-bin weathering colours by position hash — a
   // post-pass over the placed matrices, so the placement RNG streams
   // (and every established position) are untouched.
@@ -813,7 +824,7 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
   add('detail-parked-cars', parkedCarGeometry(), applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), cars, carColors);
   add('detail-parked-bikes', bikeGeometry(), new THREE.MeshLambertMaterial(), bikes, bikeColors);
   add('detail-parked-scooters', scooterGeometry(), new THREE.MeshLambertMaterial(), scooters, scooterColors);
-  add('detail-bus-stops', busStopGeometry(), new THREE.MeshLambertMaterial({ color: '#5f6a72' }), busStops);
+  add('detail-bus-stops', busStopGeometry(), new THREE.MeshLambertMaterial({ color: '#5f6a72' }), busStops, weatherColors(busStops, 23.9));
   add('detail-vendor-carts', cartGeometry(), new THREE.MeshLambertMaterial(), carts, cartColors);
   add('detail-vendor-tarps', tarpGeometry(), new THREE.MeshLambertMaterial(), tarps, tarpColors);
   add('detail-vendor-umbrellas', umbrellaGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), umbrellas, umbrellaColors);
@@ -822,7 +833,7 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
   add('detail-billboards', billboardGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), billboards, billboardColors);
   add('detail-milestones', milestoneGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), milestones);
   add('detail-direction-signs', directionSignGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), dirSigns);
-  add('detail-manholes', manholeGeometry(), new THREE.MeshLambertMaterial({ color: '#2e2e30' }), manholes);
+  add('detail-manholes', manholeGeometry(), new THREE.MeshLambertMaterial({ color: '#2e2e30' }), manholes, weatherColors(manholes, 37.1, true));
   add('detail-kerb-stones', new THREE.IcosahedronGeometry(0.14, 0).translate(0, 0.08, 0), new THREE.MeshLambertMaterial({ flatShading: true }), kerbStones, kerbStoneColors);
   return group;
 }

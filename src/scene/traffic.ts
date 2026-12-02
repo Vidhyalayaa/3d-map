@@ -298,9 +298,28 @@ export function applyTint(mat: THREE.Material) {
         `vColor = vec4(1.0);
         #ifdef USE_COLOR
           vColor.rgb *= color.rgb;
+          // DETAIL ROUND 6: glass tint variety — glass-coloured vertices
+          // (dark, blue-dominant; tyres/trim stay neutral) shift smoky /
+          // green-blue per instance, so no two windscreens match.
+          #ifdef USE_INSTANCING
+            if (tint < 0.5 && color.b > color.r * 1.6 && color.r < 0.03) {
+              float gHash = fract(sin(float(gl_InstanceID) * 78.233) * 12543.21);
+              vColor.rgb *= mix(vec3(0.9, 1.0, 1.05), vec3(1.05, 1.0, 0.85), gHash);
+            }
+          #endif
         #endif
         #ifdef USE_INSTANCING_COLOR
           vec3 tintCol = mix(vec3(1.0), instanceColor.rgb, clamp(tint, 0.0, 1.0));
+          // DETAIL ROUND 6: per-instance condition — sun-faded paint /
+          // worn cloth on the tint=1 parts (vehicle bodies, shirts):
+          // a hash subset desaturates and lifts, the rest vary ±6%.
+          if (tint > 0.5 && tint < 1.5) {
+            float instHash = fract(sin(float(gl_InstanceID) * 12.9898) * 43758.5453);
+            float fadeAmt = smoothstep(0.55, 0.95, instHash);
+            float fadeGrey = dot(tintCol, vec3(0.333));
+            tintCol = mix(tintCol, vec3(fadeGrey) * 1.06, fadeAmt * 0.35);
+            tintCol *= 0.94 + 0.12 * instHash;
+          }
           if (tint > 1.5) {
             float tintGrey = dot(instanceColor.rgb, vec3(0.333));
             tintCol = mix(instanceColor.rgb, vec3(tintGrey), 0.7) * 0.42;
