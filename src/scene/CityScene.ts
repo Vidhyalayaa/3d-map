@@ -86,7 +86,14 @@ export function adaptPixelRatio(current: number, fps: number, quality: QualityMo
   return current;
 }
 
-const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+// Race rAF against a timer: a hidden/background tab pauses rAF, which used
+// to stall world loading forever at "Preparing nearby graphics".
+const nextFrame = () => new Promise<void>((r) => {
+  let done = false;
+  const finish = () => { if (!done) { done = true; r(); } };
+  requestAnimationFrame(finish);
+  setTimeout(finish, 50);
+});
 
 /** Smallest street dressing: hidden beyond ~200 m even when the rest of the detail shows. */
 const SMALL_DETAILS = new Set([
@@ -539,7 +546,7 @@ export class CityScene {
     this.lampPools = this.lampBulbs ? createLampPools(this.lampBulbs) : null;
     if (this.lampPools) built.group.add(this.lampPools);
     onProgress('build', .9, 'Preparing nearby graphics');
-    this.spatialGraphics = await prepareSpatialGraphics(built.group, nextFrame);
+    this.spatialGraphics = await prepareSpatialGraphics(built.group, nextFrame, (f) => onProgress('build', .9 + .02 * f, 'Preparing nearby graphics'));
     this.buildingPickMeshes = this.spatialGraphics.meshes.filter(o => o.name === 'buildings' || o.name.startsWith('buildings-'));
     this.buildingsMesh = (this.buildingPickMeshes[0] as THREE.Mesh | undefined) ?? null;
     this.details = [];

@@ -49,24 +49,36 @@ function copyObject(source: RenderMesh, target: RenderMesh) {
   target.frustumCulled = true;
 }
 
-function triangleChunks(source: RenderMesh): RenderMesh[] {
+async function triangleChunks(source: RenderMesh, slicer?: TimeSlicer): Promise<RenderMesh[]> {
   const g = source.geometry;
   const position = g.getAttribute('position');
   if (!position || Object.values(g.attributes).some(a => (a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute) || Object.keys(g.morphAttributes).length) return [source];
   const count = g.index?.count ?? position.count;
   const buckets = new Map<string, { vertices: number[]; materials: number[] }>();
-  const point = new THREE.Vector3();
+  const point = new THREE.Vector3(), tmp = new THREE.Vector3();
+  // Groups are walked once with a moving pointer (offsets increase
+  // monotonically); the old per-triangle groups.find() was quadratic on
+  // grouped geometries and could freeze loading for minutes.
+  const groups = [...g.groups].sort((a, b) => a.start - b.start);
+  let gi = 0;
+  const index = g.index;
   for (let offset = 0; offset + 2 < count; offset += 3) {
-    const vertices = [0, 1, 2].map(n => g.index ? g.index.getX(offset + n) : offset + n);
-    point.set(0, 0, 0);
-    for (const vertex of vertices) point.add(new THREE.Vector3().fromBufferAttribute(position, vertex));
+    const v0 = index ? index.getX(offset) : offset;
+    const v1 = index ? index.getX(offset + 1) : offset + 1;
+    const v2 = index ? index.getX(offset + 2) : offset + 2;
+    point.set(0, 0, 0)
+      .add(tmp.fromBufferAttribute(position, v0))
+      .add(tmp.fromBufferAttribute(position, v1))
+      .add(tmp.fromBufferAttribute(position, v2));
     point.multiplyScalar(1 / 3).applyMatrix4(source.matrixWorld);
     const key = cell(point.x, point.z);
     let bucket = buckets.get(key);
     if (!bucket) buckets.set(key, bucket = { vertices: [], materials: [] });
-    bucket.vertices.push(...vertices);
-    const group = g.groups.find(gr => offset >= gr.start && offset < gr.start + gr.count);
+    bucket.vertices.push(v0, v1, v2);
+    while (gi < groups.length && offset >= groups[gi].start + groups[gi].count) gi++;
+    const group = gi < groups.length && offset >= groups[gi].start ? groups[gi] : undefined;
     bucket.materials.push(group?.materialIndex ?? 0);
+    if (slicer && (offset & 0x3fff) === 0) await slicer.maybeYield();
   }
   if (buckets.size <= 1) return [source];
   return [...buckets.values()].map(bucket => {
@@ -88,7 +100,7 @@ function triangleChunks(source: RenderMesh): RenderMesh[] {
   });
 }
 
-function instanceChunks(source: THREE.InstancedMesh): RenderMesh[] {
+async function instanceChunks(source: THREE.InstancedMesh, slicer?: TimeSlicer): Promise<RenderMesh[]> {
   if (Object.values(source.geometry.attributes).some(attr => (attr as THREE.InstancedBufferAttribute).isInstancedBufferAttribute && (attr as THREE.InstancedBufferAttribute).meshPerAttribute !== 1)) return [source];
   const groups = new Map<string, number[]>();
   const matrix = new THREE.Matrix4(), point = new THREE.Vector3();
@@ -99,6 +111,7 @@ function instanceChunks(source: THREE.InstancedMesh): RenderMesh[] {
     let group = groups.get(key);
     if (!group) groups.set(key, group = []);
     group.push(i);
+    if (slicer && (i & 0x3ff) === 0) await slicer.maybeYield();
   }
   if (groups.size <= 1) return [source];
   return [...groups.values()].map(indices => {
@@ -206,18 +219,33 @@ export class SpatialGraphics {
   dispose() { this.disposed = true; this.chunks = []; this.far = []; this.meshes.length = 0; }
 }
 
-export async function prepareSpatialGraphics(root: THREE.Object3D, onYield: () => Promise<void> = async () => {}): Promise<SpatialGraphics> {
+/** Yields to the frame loop whenever a time slice is exhausted, so chunking
+ * a huge streamed world never freezes the page (or the loading bar). */
+export class TimeSlicer {
+  private deadline = 0;
+  constructor(private yieldFn: () => Promise<void>, private budgetMs = 12) {}
+  async maybeYield(): Promise<void> {
+    const now = performance.now();
+    if (now < this.deadline) return;
+    await this.yieldFn();
+    this.deadline = performance.now() + this.budgetMs;
+  }
+}
+
+export async function prepareSpatialGraphics(root: THREE.Object3D, onYield: () => Promise<void> = async () => {}, onProgress?: (fraction: number) => void): Promise<SpatialGraphics> {
   root.updateWorldMatrix(true, true);
   const originals: RenderMesh[] = [];
   root.traverse(o => { if ((o as THREE.Mesh).isMesh) originals.push(o as RenderMesh); });
   const meshes: RenderMesh[] = [], enabled: boolean[] = [], sliced: boolean[] = [];
   const farMeshes: RenderMesh[] = [], farEnabled: boolean[] = [];
+  const slicer = new TimeSlicer(onYield);
+  let done = 0;
   for (const source of originals) {
     const parent = source.parent;
-    if (!parent) continue;
+    if (!parent) { done++; continue; }
     let visible = source.visible;
     for (let p = source.parent; p && p !== root.parent; p = p.parent) visible &&= p.visible;
-    const chunks = dynamicLamp(source.name) ? [source] : (source as THREE.InstancedMesh).isInstancedMesh ? instanceChunks(source as THREE.InstancedMesh) : triangleChunks(source);
+    const chunks = dynamicLamp(source.name) ? [source] : (source as THREE.InstancedMesh).isInstancedMesh ? await instanceChunks(source as THREE.InstancedMesh, slicer) : await triangleChunks(source, slicer);
     const wasSliced = chunks.length > 0 && chunks[0] !== source;
     if (wasSliced) {
       // Keep the source in the graph as the far twin; the slices join it under
@@ -229,7 +257,9 @@ export async function prepareSpatialGraphics(root: THREE.Object3D, onYield: () =
     }
     const actual = chunks.length ? chunks : [source];
     meshes.push(...actual); enabled.push(...actual.map(() => visible)); sliced.push(...actual.map(() => wasSliced));
-    await onYield();
+    done++;
+    onProgress?.(originals.length ? done / originals.length : 1);
+    await slicer.maybeYield();
   }
   root.updateWorldMatrix(true, true);
   return new SpatialGraphics(meshes, enabled, farMeshes, farEnabled, sliced);
