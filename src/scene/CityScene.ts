@@ -546,7 +546,7 @@ export class CityScene {
     this.lampPools = this.lampBulbs ? createLampPools(this.lampBulbs) : null;
     if (this.lampPools) built.group.add(this.lampPools);
     onProgress('build', .9, 'Preparing nearby graphics');
-    this.spatialGraphics = await prepareSpatialGraphics(built.group, nextFrame, (f) => onProgress('build', .9 + .02 * f, 'Preparing nearby graphics'));
+    this.spatialGraphics = await prepareSpatialGraphics(built.group, nextFrame, (f) => onProgress('build', .9 + .07 * f, 'Preparing nearby graphics'));
     this.buildingPickMeshes = this.spatialGraphics.meshes.filter(o => o.name === 'buildings' || o.name.startsWith('buildings-'));
     this.buildingsMesh = (this.buildingPickMeshes[0] as THREE.Mesh | undefined) ?? null;
     this.details = [];
@@ -583,7 +583,7 @@ export class CityScene {
       }
     });
 
-    onProgress('build', 0.92, 'Traffic');
+    onProgress('build', 0.98, 'Traffic');
     await nextFrame();
     const tTraffic = performance.now();
     const attractors = data.pois.filter((p) => /market|school|college|university|hospital|place_of_worship|stadium/.test(p.kind)).map((p) => proj.project(p.pos));

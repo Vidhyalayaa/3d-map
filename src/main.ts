@@ -436,7 +436,9 @@ function hideArenaLoad() {
 
 const arenaProgress: typeof progress = (step, f, detail) => {
   progress(step, f, detail);
-  if (step === 'build') arenaStage(0.18 + Math.min(1, f / 0.9) * 0.62, detail);
+  // Full build range (incl. the graphics-prep tail past 0.9) so the bar
+  // keeps moving instead of plateauing at 80% for the whole chunking phase.
+  if (step === 'build') arenaStage(0.18 + Math.min(1, f) * 0.72, detail);
 };
 
 const arenaWait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -463,24 +465,29 @@ async function revealArena() {
     if (!grow.length) return;
     for (const o of [...grow, ...late]) o.visible = false;
     arenaStage(0.84, 'Roads & ground');
-    await arenaWait(350);
+    await arenaWait(200);
     for (const o of grow) o.visible = true;
     arenaStage(0.92, 'Buildings');
     const t0 = performance.now();
-    await new Promise<void>((done) => {
-      const tick = () => {
-        const t = Math.min(1, (performance.now() - t0) / 700);
-        const e = 1 - Math.pow(1 - t, 3);
-        for (const o of grow) o.scale.y = Math.max(0.02, e);
-        if (t < 1) requestAnimationFrame(tick);
-        else done();
-      };
-      requestAnimationFrame(tick);
-    });
+    // Cap the grow animation: on slow frame rates a single frame can take
+    // seconds, and the reveal must never hold the world hostage.
+    await Promise.race([
+      new Promise<void>((done) => {
+        const tick = () => {
+          const t = Math.min(1, (performance.now() - t0) / 700);
+          const e = 1 - Math.pow(1 - t, 3);
+          for (const o of grow) o.scale.y = Math.max(0.02, e);
+          if (t < 1) requestAnimationFrame(tick);
+          else done();
+        };
+        requestAnimationFrame(tick);
+      }),
+      arenaWait(1500),
+    ]);
     for (const o of grow) o.scale.y = 1;
     for (const o of late) o.visible = true;
     arenaStage(1, 'Trees & details');
-    await arenaWait(300);
+    await arenaWait(150);
   } catch {
     /* the reveal is cosmetic; a failure must never break the build */
   }
@@ -606,8 +613,11 @@ async function build(source: 'osm' | 'demo' | 'snapshot', snapshot?: SnapshotEnt
     const bench = BENCH ? startBench(city) : null;
     const stats = await city.build(data, source === 'snapshot' ? arenaProgress : progress);
     if (source === 'snapshot') {
-      await revealArena();
+      // Fade the loading overlay FIRST so the staged reveal plays over the
+      // visible city (it used to run hidden behind the opaque overlay,
+      // adding its whole duration to the perceived loading time).
       hideArenaLoad();
+      await revealArena();
     }
     bench?.(stats.seconds, data);
     applyTime();
