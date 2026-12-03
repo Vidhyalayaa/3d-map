@@ -68,6 +68,28 @@ export function patchClothWeave(mat: THREE.MeshStandardMaterial): void {
   mat.customProgramCacheKey = () => 'cast-cloth-weave';
 }
 
+/**
+ * PEOPLE REALISM ROUND: soft skin response for the rigged cast. Wrap
+ * lighting (direct light wraps 0.35 around the terminator) plus a
+ * matte roughness floor, so skin reads as skin instead of hard
+ * plastic under the sun. Applied to per-body skin material clones
+ * only; guarded — a no-op if the three lighting chunk differs.
+ */
+export function patchSkinSoft(mat: THREE.MeshStandardMaterial): void {
+  if (mat.userData.skinSoft) return;
+  mat.userData.skinSoft = true;
+  const DOTNL = 'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );';
+  const prev = mat.onBeforeCompile.bind(mat);
+  mat.onBeforeCompile = (shader, r) => {
+    prev(shader, r);
+    if (shader.fragmentShader.includes(DOTNL)) {
+      shader.fragmentShader = shader.fragmentShader.replace(DOTNL, 'float dotNL = saturate( ( dot( geometryNormal, directLight.direction ) + 0.35 ) / 1.35 );');
+    }
+  };
+  mat.customProgramCacheKey = () => 'cast-skin-wrap';
+  mat.roughness = Math.max(mat.roughness, 0.6);
+}
+
 interface Template {
   scene: THREE.Group;
   clips: Map<string, THREE.AnimationClip>;
@@ -221,7 +243,8 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
       // REALISM ROUND 3: woven-cloth breakup on clothing clones only.
       if (part) patchClothWeave(cloned);
       if (part) partMaterials[part].push({ material: cloned, original: cloned.color.clone() });
-      if (tpl.skinMaterials.has(mat.name)) skinEntries.push({ material: cloned, original: cloned.color.clone() });
+      // PEOPLE REALISM ROUND: wrap-lit skin on the cast's skin clones.
+      if (tpl.skinMaterials.has(mat.name)) { patchSkinSoft(cloned); skinEntries.push({ material: cloned, original: cloned.color.clone() }); }
       if (tpl.hairMaterials.has(mat.name)) hairEntries.push({ material: cloned, original: cloned.color.clone() });
       return cloned;
     };

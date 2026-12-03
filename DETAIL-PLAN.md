@@ -1364,3 +1364,52 @@ tris / −4 calls vs baseline; contact shadows are opaque ellipses
 (no sun-angle stretch); hair is a two-colour parametric cap;
 glitter strength not visually tuned on this VM (shader-compile +
 unit-pin evidence); faces/photo-facades remain engine limits.
+
+## People Realism Round (2026-12-03) — "improve person character looks more real human improve 30 %"
+
+User directive: "improve person character looks more real human
+improve 30 %". People realism only — no game features (cancelled by
+the user 2026-12-03). Full audit: `hidden_files/PEOPLE-REALISM-QC.md`
+in the goal workspace. Status: QUALITY INSPECTION complete, FULLY
+COMPLETED not claimed. Built in the agent clone only — uncommitted;
+parent handles laptop sync/commit/push. Faces remain an engine
+limit (not claimed, not faked); "30%" is not measurable — quantified
+as 11 systems improved at net +796 bench tris / +0 calls.
+
+- **Instanced pedestrians** (shader-first): per-instance 5-step
+  skin-tone ramp over the 2 base tones (~10 effective tones);
+  wrap lighting (0.35) on walker materials in both stylised and
+  real modes; per-instance hair colour black→brown + ~8% grey;
+  hash-selected ponytail fin (~27%, tag 12, rides head yaw); arms
+  split at the elbow (sleeve fin tags 1/2 + bare forearm fin tags
+  10/11, shader elbow flex with resting bend); independent trouser
+  hue families (navy/brown/olive/charcoal); shoe/sandal hem band +
+  shirt hem/collar lines; head crown gradient + gait-scaled head
+  nod; idle weight-shift sway for standing walkers + stride yaw
+  wobble (visual only — paths/behaviour untouched).
+- **Riders**: bicycle rider gains arms to the handlebar (was
+  armless; pedalling legs became fins to fund them); tempu driver
+  gains arms to the bar; tempu passenger hair restored as fins
+  (R6-trimmed caps at half cost).
+- **Rigged cast**: skin material clones get wrap lighting +
+  roughness floor 0.6 (`patchSkinSoft`, player body included);
+  idlers slowly look around (wandering gaze via head-bone yaw).
+- **Budget trims** (visual-loss-free): sealed head/trouser top
+  faces dropped; sleeves + backpack as crossed fins; contact disc
+  4-tri fan → 2-tri diamond (same silhouette). Walker 72→66 tris
+  (82→70 bagged), bicycle 108→104, tempu 206→222.
+
+Budget: bench (plain harness, this VM) 35/297,373 → **35/298,169**
+(net +796 tris, +0 calls; budget 40/300k). Tests **799/799** (788 +
+11 new in `tests/peopleRealism.test.ts`; tri-count/tag pins re-pinned
+with documented reasons; densities and spawn RNG streams unchanged).
+GLSL 0 errors in color/mono/real/pixel (Playwright capture with
+camera movement; VM-proxy + PCFSoft warnings pre-existing). Snapshot
+untouched (721 trees byte-identical); MAH zones, helicopter, hand
+pumps, six vehicle kinds, all behaviour (avoidance, crossings,
+car-following, player-yield stop) untouched. Honest limits: faces
+remain an engine limit; hairstyles/clothing are parametric everyday
+ranges (no uniforms/logos/text/identifiable persons); ponytail
+hashes on instance id (can flip when the cull set reorders, same as
+the Quality R2 cloth pattern); forearms/sleeves are crossed fins,
+not volumetric limbs.

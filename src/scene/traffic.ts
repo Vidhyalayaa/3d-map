@@ -397,8 +397,8 @@ function fixed(w: number, h: number, l: number, y0: number, z: number, hex: stri
 /** Like box(), but tint=2: the dark desaturated derivative of the instance
  *  colour (trousers under a coloured shirt — Detail Round 4). Vertex colour
  *  keeps box()'s dust gradient, so the result is tintCol × dust. */
-function trousersBox(w: number, h: number, l: number, y0: number, z = 0): THREE.BufferGeometry {
-  const g = box(w, h, l, y0, z);
+function trousersBox(w: number, h: number, l: number, y0: number, z = 0, openTop = false): THREE.BufferGeometry {
+  const g = box(w, h, l, y0, z, 1, openTop);
   (g.getAttribute('tint').array as Float32Array).fill(2);
   return g;
 }
@@ -439,19 +439,21 @@ function contactQuad(hw: number, hl: number): THREE.BufferGeometry {
   return finishPart(g, '#23201c');
 }
 
-/** REALISM ROUND 6: pedestrian contact shadow — a 4-triangle fan disc
- * under the feet (walkers cast no shadow-map shadow either). */
+/** REALISM ROUND 6: pedestrian contact shadow under the feet (walkers
+ * cast no shadow-map shadow either). People Realism Round: the 4-tri
+ * fan became a 2-tri diamond quad — a 4-segment fan IS a diamond, so
+ * the silhouette is unchanged at half the triangles. */
 function contactDisc(r: number): THREE.BufferGeometry {
-  const y = 0.04, seg = 4;
-  const pos: number[] = [], nor: number[] = [];
-  for (let i = 0; i < seg; i++) {
-    const a0 = (i / seg) * Math.PI * 2, a1 = ((i + 1) / seg) * Math.PI * 2;
-    pos.push(0, y, 0, Math.cos(a1) * r, y, Math.sin(a1) * r, Math.cos(a0) * r, y, Math.sin(a0) * r);
-    for (let k = 0; k < 3; k++) nor.push(0, 1, 0);
-  }
+  const y = 0.04;
+  const pos = new Float32Array([
+    0, y, -r, -r, y, 0, r, y, 0,
+    0, y, -r, r, y, 0, 0, y, r,
+  ]);
+  const nor = new Float32Array(18);
+  for (let i = 0; i < 6; i++) nor.set([0, 1, 0], i * 3);
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
-  g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nor), 3));
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   return finishPart(g, '#23201c');
 }
 
@@ -498,18 +500,40 @@ export function walkerGeometry(skin: string, bag: boolean): THREE.BufferGeometry
   // Animation Round 2: pivots ride in the geometry (hip y 0.85, shoulder
   // y 1.44); tag 6 = head, yawed around the neck by the per-instance
   // head-yaw so walkers look into their turns.
+  // PEOPLE REALISM ROUND: arms split at the elbow (sleeve tags 1/2 +
+  // bare forearm fins tags 10/11 flexed in the shader), a hash-selected
+  // ponytail (tag 12), and two sealed faces dropped (head top under the
+  // hair cap, upper-trouser top inside the torso) to fund most of it.
+  const hair = hairFor(skin);
+  const head = fixed(0.24, 0.26, 0.24, 1.47, 0, skin, true);
+  {
+    // Soft form shading on the head box: crown a touch lighter than
+    // the jaw so the face plane reads rounded, not a flat slab.
+    const hp = head.getAttribute('position'), hc = head.getAttribute('color');
+    for (let i = 0; i < hp.count; i++) {
+      const s = 0.93 + 0.12 * ((hp.getY(i) - 1.47) / 0.26);
+      hc.setXYZ(i, hc.getX(i) * s, hc.getY(i) * s, hc.getZ(i) * s);
+    }
+  }
   const parts = [
     tagLimb(trousersBox(0.38, 0.45, 0.24, 0.0, 0), 3, 0.85, 0),
-    tagLimb(trousersBox(0.4, 0.4, 0.26, 0.45, 0), 3, 0.85, 0),
+    tagLimb(trousersBox(0.4, 0.4, 0.26, 0.45, 0, true), 3, 0.85, 0),
     box(0.46, 0.6, 0.28, 0.85, 0),
-    tagLimb(box(0.09, 0.52, 0.11, 0.92, 0).translate(-0.28, 0, 0), 1, 1.44, 0),
-    tagLimb(box(0.09, 0.52, 0.11, 0.92, 0).translate(0.28, 0, 0), 2, 1.44, 0),
-    tagLimb(fixed(0.24, 0.26, 0.24, 1.47, 0, skin), 6, 0, 0),
+    // Sleeves are crossed fins (tint=1 shirt colour) like the R6 moto
+    // rider legs — at 9 cm wide they read as arms from every angle and
+    // fund the forearm fins + ponytail inside the bench budget.
+    tagLimb(fin(0.09, 0.30, null).translate(-0.28, 1.14, 0), 1, 1.44, 0),
+    tagLimb(fin(0.09, 0.30, null).translate(0.28, 1.14, 0), 2, 1.44, 0),
+    tagLimb(fin(0.085, 0.26, skin).translate(-0.28, 0.90, 0), 10, 1.44, 0),
+    tagLimb(fin(0.085, 0.26, skin).translate(0.28, 0.90, 0), 11, 1.44, 0),
+    tagLimb(head, 6, 0, 0),
     // REALISM ROUND 6: hair cap (rides the head-yaw tag) + contact disc.
-    tagLimb(hairCap(0.24, 0.24, 1.73, 0, hairFor(skin)), 6, 0, 0),
+    tagLimb(hairCap(0.24, 0.24, 1.73, 0, hair), 6, 0, 0),
+    tagLimb(fin(0.09, 0.30, hair).rotateX(0.15).translate(0, 1.40, -0.15), 12, 0, 0),
     contactDisc(0.34),
   ];
-  if (bag) parts.push(fixed(0.32, 0.42, 0.15, 0.95, -0.22, '#3a3f47'));
+  // People Realism Round: backpack as a crossed fin (was a 10-tri box).
+  if (bag) parts.push(fin(0.24, 0.42, '#3a3f47').translate(0, 0.95, -0.22));
   return mergeGeometries(parts)!;
 }
 
@@ -541,6 +565,24 @@ export function applyTint(mat: THREE.Material, cloth = false) {
               vColor.rgb *= mix(vec3(0.9, 1.0, 1.05), vec3(1.05, 1.0, 0.85), gHash);
             }
           #endif
+          ${cloth ? `// PEOPLE REALISM ROUND: per-instance skin-tone + hair-colour
+          // variety for walkers. Skin verts (tint=0, warm mid-brown)
+          // take a 5-step tone ramp around the two base tones so the
+          // crowd shows a full skin-tone range instead of two clones;
+          // hair verts (tint=0, near-black warm, high on the body)
+          // shift black->brown with a grey subset (older reads).
+          #ifdef USE_INSTANCING
+            if (tint < 0.5 && color.r > 0.12 && color.r < 0.6 && color.r > color.g * 1.6 && color.g > color.b * 1.5) {
+              float sHash = fract(sin(float(gl_InstanceID) * 17.31) * 31415.9);
+              float sMul = 0.74 + floor(sHash * 5.0) * 0.12;
+              vColor.rgb *= vec3(sMul, sMul * 0.985, sMul * 0.96);
+            } else if (tint < 0.5 && color.r < 0.05 && color.r > color.b && position.y > 1.35) {
+              float hHash = fract(sin(float(gl_InstanceID) * 23.77) * 27183.1);
+              float hMul = 0.85 + hHash * 1.1;
+              vColor.rgb *= vec3(hMul, hMul * 0.95, hMul * 0.88);
+              vColor.rgb = mix(vColor.rgb, vec3(0.16, 0.15, 0.14), step(0.92, hHash) * 0.55);
+            }
+          #endif` : ''}
         #endif
         #ifdef USE_INSTANCING_COLOR
           vec3 tintCol = mix(vec3(1.0), instanceColor.rgb, clamp(tint, 0.0, 1.0));
@@ -557,6 +599,17 @@ export function applyTint(mat: THREE.Material, cloth = false) {
           if (tint > 1.5) {
             float tintGrey = dot(instanceColor.rgb, vec3(0.333));
             tintCol = mix(instanceColor.rgb, vec3(tintGrey), 0.7) * 0.42;
+            // PEOPLE REALISM ROUND: trousers take an independent
+            // per-instance hue family (navy / brown / olive / charcoal
+            // shifts) so legs are not all the same desaturated
+            // derivative of the shirt.
+            float tHash = fract(sin(float(gl_InstanceID) * 31.17) * 14142.1);
+            vec3 tShift = vec3(1.0);
+            if (tHash < 0.25) tShift = vec3(0.78, 0.88, 1.3);
+            else if (tHash < 0.5) tShift = vec3(1.25, 0.98, 0.72);
+            else if (tHash < 0.75) tShift = vec3(0.88, 1.08, 0.8);
+            else tShift = vec3(0.82, 0.84, 0.9);
+            tintCol *= tShift;
           }
           vColor.rgb *= tintCol;
         #endif`,
@@ -587,8 +640,29 @@ export function applyTint(mat: THREE.Material, cloth = false) {
             float weave = mod(floor(vClothPos.x * 14.0) + floor(vClothPos.y * 14.0), 2.0);
             float wFw = max(fwidth(vClothPos.x), fwidth(vClothPos.y)) * 14.0;
             diffuseColor.rgb *= 1.0 - clamp(1.0 - wFw * 1.2, 0.0, 1.0) * 0.10 * weave;
+          }
+          // PEOPLE REALISM ROUND: shoe/sandal band at the trouser hem
+          // (dark shoe or tan sandal by hash) and shirt hem/collar
+          // shadow lines, so garments read as garments at street range.
+          if (vClothTint > 1.5 && vClothPos.y < 0.1) {
+            float shoeAmt = smoothstep(0.1, 0.06, vClothPos.y);
+            vec3 shoeCol = mix(vec3(0.045, 0.035, 0.028), vec3(0.22, 0.15, 0.09), step(0.68, vClothHash));
+            diffuseColor.rgb = mix(diffuseColor.rgb, shoeCol, shoeAmt * 0.9);
+          }
+          if (vClothTint > 0.5 && vClothTint < 1.5) {
+            float hem = smoothstep(0.035, 0.0, abs(vClothPos.y - 0.9));
+            float collar = smoothstep(0.03, 0.0, abs(vClothPos.y - 1.43));
+            diffuseColor.rgb *= 1.0 - hem * 0.12 - collar * 0.08;
           }`,
         );
+      // PEOPLE REALISM ROUND: wrap lighting for people — direct light
+      // wraps 0.35 around the terminator so skin (and cloth) does not
+      // read as hard plastic under the sun. Guarded: only when the
+      // three lighting chunk matches (Lambert stylised / Physical real).
+      const DOTNL = 'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );';
+      if (shader.fragmentShader.includes(DOTNL)) {
+        shader.fragmentShader = shader.fragmentShader.replace(DOTNL, 'float dotNL = saturate( ( dot( geometryNormal, directLight.direction ) + 0.35 ) / 1.35 );');
+      }
     }
   };
   mat.customProgramCacheKey = () => 'tinted-' + mat.type + (cloth ? '-cloth' : '');
@@ -761,6 +835,9 @@ export interface LimbMotionConfig {
    *  undefined = full amplitude always. Gait blending: as a walker slows
    *  into a turn the stride shortens instead of skating at full swing. */
   gait12?: 'x' | 'y';
+  /** People Realism Round: forearm tags 10/11 ride the shoulder swing
+   *  (pivot = shoulder) then flex at the elbow (y 1.16). Walkers only. */
+  elbows?: boolean;
   /** Scale tag 3 (trousers) by aAnim.x. */
   gait3?: boolean;
   /** Tag 6 head yaw from aAnim.z (walkers look into their turns). */
@@ -794,7 +871,7 @@ export interface LimbMotionConfig {
 export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
   const prev = mat.onBeforeCompile.bind(mat);
   const prevKey = mat.customProgramCacheKey();
-  const useAnim = cfg.gait12 !== undefined || cfg.gait3 === true || cfg.head === true || cfg.steer === true || cfg.door === true;
+  const useAnim = cfg.gait12 !== undefined || cfg.gait3 === true || cfg.head === true || cfg.steer === true || cfg.door === true || cfg.elbows === true;
   const gait12 = cfg.gait12 === 'x' ? 'aAnim.x' : cfg.gait12 === 'y' ? 'aAnim.y' : '1.0';
   const gait3 = cfg.gait3 ? 'aAnim.x' : '1.0';
   const kneeY = (cfg.kneeY ?? 0.45).toFixed(3);
@@ -837,6 +914,25 @@ export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
           transformed.y = legV.x;
           transformed.z = legV.y;
         }
+        ${cfg.elbows ? `
+        if (limb > 9.5 && limb < 11.5) {
+          // PEOPLE REALISM ROUND: forearms (tags 10/11) ride the
+          // shoulder swing (pivot = shoulder) then flex at the elbow —
+          // the forward bend grows as the arm swings forward, with a
+          // resting bend at idle so arms never hang like sticks.
+          float shAng = (limb < 10.5 ? sin(aPhase) : -sin(aPhase)) * ${cfg.amp12.toFixed(3)} * ${gait12};
+          float sc2 = cos(shAng), ss2 = sin(shAng);
+          vec2 sv2 = vec2(transformed.y, transformed.z) - pivot;
+          transformed.y = pivot.x + sv2.x * sc2 - sv2.y * ss2;
+          transformed.z = pivot.y + sv2.x * ss2 + sv2.y * sc2;
+          vec2 ev = vec2(1.16, 0.0) - pivot;
+          vec2 elbow = pivot + vec2(ev.x * sc2 - ev.y * ss2, ev.x * ss2 + ev.y * sc2);
+          float flex = -(0.16 + 0.5 * ${gait12} * (0.5 + 0.5 * (limb < 10.5 ? -sin(aPhase) : sin(aPhase))));
+          float ec = cos(flex), es = sin(flex);
+          vec2 fv = vec2(transformed.y, transformed.z) - elbow;
+          transformed.y = elbow.x + fv.x * ec - fv.y * es;
+          transformed.z = elbow.y + fv.x * es + fv.y * ec;
+        }` : ''}
         ${cfg.wheels ? `
         if (limb > 3.5 && limb < 5.5) {
           float wc = cos(aWheel), ws = sin(aWheel);
@@ -857,11 +953,29 @@ export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
           transformed.z = pivot.y - sv.x * ss + sv.y * sc;
         }` : ''}
         ${cfg.head ? `
-        if (limb > 5.5 && limb < 6.5) {
+        if ((limb > 5.5 && limb < 6.5) || (limb > 11.5 && limb < 12.5)) {
+          // PEOPLE REALISM ROUND: the optional ponytail (tag 12)
+          // collapses into the head unless the per-instance hash
+          // selects it (~27% of walkers), so one geometry carries two
+          // hairstyles. It then rides the same head yaw as tag 6.
+          #ifdef USE_INSTANCING
+          if (limb > 11.5) {
+            float hsHash = fract(sin(float(gl_InstanceID) * 41.13) * 19231.7);
+            float show = step(0.58, hsHash) * step(hsHash, 0.85);
+            transformed = mix(vec3(0.0, 1.62, -0.04), transformed, show);
+          }
+          #endif
           float hyc = cos(aAnim.z), hys = sin(aAnim.z);
           vec2 hyv = vec2(transformed.x, transformed.z) - pivot;
           transformed.x = pivot.x + hyv.x * hyc + hyv.y * hys;
           transformed.z = pivot.y - hyv.x * hys + hyv.y * hyc;
+          // PEOPLE REALISM ROUND: gentle head nod at twice the step
+          // frequency, scaled by leg gait so it settles at a standstill.
+          float nod = sin(aPhase * 2.0) * 0.035 * aAnim.x;
+          float nc = cos(nod), ns = sin(nod);
+          vec2 nv = vec2(transformed.y, transformed.z) - vec2(1.47, 0.0);
+          transformed.y = 1.47 + nv.x * nc - nv.y * ns;
+          transformed.z = nv.x * ns + nv.y * nc;
         }` : ''}
         ${cfg.door ? `
         if (limb > 6.5 && limb < 7.5) {
@@ -875,7 +989,7 @@ export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
         }` : ''}`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|limb2/${cfg.amp12}/${cfg.amp3}/${cfg.kneeAmp ?? 0}/${cfg.kneeY ?? 0}/${cfg.gait12 ?? '-'}/${cfg.gait3 ? 1 : 0}/${cfg.head ? 1 : 0}/${cfg.wheels ? 1 : 0}/${cfg.steer ? 1 : 0}/${cfg.door ? 1 : 0}`;
+  mat.customProgramCacheKey = () => `${prevKey}|limb2/${cfg.amp12}/${cfg.amp3}/${cfg.kneeAmp ?? 0}/${cfg.kneeY ?? 0}/${cfg.gait12 ?? '-'}/${cfg.gait3 ? 1 : 0}/${cfg.head ? 1 : 0}/${cfg.wheels ? 1 : 0}/${cfg.steer ? 1 : 0}/${cfg.door ? 1 : 0}/${cfg.elbows ? 1 : 0}`;
   return mat;
 }
 
@@ -885,7 +999,7 @@ export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
  *  with the sign flipped by the tag assignment (left arm opposite the left
  *  leg); gait from aAnim (x legs, y arms with per-person variety), head
  *  (tag 6) yaws from aAnim.z. */
-export const WALKER_LIMBS: LimbMotionConfig = { amp12: 0.45, amp3: 0.38, kneeAmp: 0.85, kneeY: 0.45, gait12: 'y', gait3: true, head: true };
+export const WALKER_LIMBS: LimbMotionConfig = { amp12: 0.45, amp3: 0.38, kneeAmp: 0.85, kneeY: 0.45, gait12: 'y', gait3: true, head: true, elbows: true };
 /** Bicycle limb config: legs pedal ±0.55 rad around the hip (y 0.88, z −0.05,
  *  pivot in geometry), gait-scaled; wheels spin (tags 4/5). In real mode
  *  this config is applied to every vehicle mesh — non-bicycle kinds simply
@@ -1731,9 +1845,15 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
         fixed(0.24, 0.26, 0.26, 1.47, -0.1, skin),
         // REALISM ROUND 6: rider hair + contact shadow.
         hairCap(0.24, 0.26, 1.73, -0.1, hairFor(skin)),
+        // PEOPLE REALISM ROUND: rider arms reaching to the handlebar
+        // (the rider had no arms at all before this round).
+        fin(0.07, 0.68, skin).rotateX(-0.91).translate(-0.20, 0.98, 0.42),
+        fin(0.07, 0.68, skin).rotateX(-0.91).translate(0.20, 0.98, 0.42),
         contactQuad(0.24, 0.88),
-        tagLimb(fixed(0.11, 0.52, 0.13, 0, 0, '#2d3138').rotateX(0.55).translate(-0.1, 0.55, 0.02), 1, 0.88, -0.05),
-        tagLimb(fixed(0.11, 0.52, 0.13, 0, 0, '#2d3138').rotateX(-0.55).translate(0.1, 0.55, -0.18), 2, 0.88, -0.05),
+        // People Realism Round: pedalling legs as crossed fins (the R6
+        // moto-leg trim) — funds the rider arms inside the budget.
+        tagLimb(fin(0.11, 0.52, '#2d3138').rotateX(0.55).translate(-0.1, 0.55, 0.02), 1, 0.88, -0.05),
+        tagLimb(fin(0.11, 0.52, '#2d3138').rotateX(-0.55).translate(0.1, 0.55, -0.18), 2, 0.88, -0.05),
         // Vehicle Completion: 6-segment wheels on the bicycle (thin,
         // rider-dominated) — frees 16 tris/bike for the car interiors.
         wheel(WHEEL_R.bicycle, 0.045, 0, WHEEL_R.bicycle, 0.55, 4, 6),
@@ -1847,12 +1967,17 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
         // REALISM ROUND 6: driver + passenger hair caps.
         hairCap(0.24, 0.24, 1.68, 0.62, hairFor(skin)),
         fin(0.5, 0.08, '#1c1e22').translate(0, 1.02, 0.78),
+        // PEOPLE REALISM ROUND: driver arms to the handlebar.
+        fin(0.07, 0.36, skin).rotateX(-0.41).translate(-0.18, 1.02, 0.76),
+        fin(0.07, 0.36, skin).rotateX(-0.41).translate(0.18, 1.02, 0.76),
         trousersBox(0.4, 0.5, 0.26, 0.85, -0.55).translate(-0.32, 0, 0),
         trousersBox(0.4, 0.5, 0.26, 0.85, -0.55).translate(0.32, 0, 0),
         fixed(0.22, 0.24, 0.22, 1.37, -0.55, skin).translate(-0.32, 0, 0),
         fixed(0.22, 0.24, 0.22, 1.37, -0.55, skin).translate(0.32, 0, 0),
-        // (Passenger hair caps were built then trimmed for the bench
-        // budget — passengers sit under the canopy; the driver keeps his.)
+        // PEOPLE REALISM ROUND: passenger hair as crossed fins (trimmed
+        // in R6 for budget; fins restore the read at half the cost).
+        fin(0.2, 0.14, hairFor(skin)).translate(-0.32, 1.50, -0.55),
+        fin(0.2, 0.14, hairFor(skin)).translate(0.32, 1.50, -0.55),
         fin(1.1, 0.4, SEAT).translate(0, 0.9, -0.78),
         // REALISM ROUND 6: contact shadow.
         contactQuad(0.74, 1.36),
@@ -3293,7 +3418,21 @@ export class Traffic {
       const gait = Math.min(1, w.curSpeed / 1.2);
       t.position.copy(this.pos);
       t.position.y += Math.abs(Math.sin(w.phase)) * 0.035 * gait;
-      t.rotation.set(0.045 * gait, w.yaw, Math.sin(w.phase) * 0.05 * gait);
+      // PEOPLE REALISM ROUND: standing people shift their weight (slow
+      // lateral sway + roll, faded out as gait rises) instead of
+      // freezing mid-pose at crossings and pauses; walking gains a
+      // slight whole-body yaw wobble at step frequency. Visual only —
+      // the path position and all behaviour are untouched.
+      const idleAmt = 1 - gait;
+      const swayPh = this.time * 0.45 + w.phase * 3.1;
+      const sway = Math.sin(swayPh) * 0.02 * idleAmt;
+      t.position.x += Math.cos(w.yaw) * sway;
+      t.position.z -= Math.sin(w.yaw) * sway;
+      t.rotation.set(
+        0.045 * gait,
+        w.yaw + Math.sin(w.phase) * 0.04 * gait,
+        Math.sin(w.phase) * 0.05 * gait + Math.sin(swayPh) * 0.015 * idleAmt,
+      );
       t.scale.set(w.wScale, w.hScale, w.wScale);
       t.updateMatrix();
       mesh.setMatrixAt(k, t.matrix);

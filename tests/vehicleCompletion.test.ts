@@ -212,7 +212,7 @@ describe('Vehicle Completion — moto mirrors + tempu reshape', () => {
     }
     expect(windshield).toBe(true);
     expect(roof).toBe(true);
-    expect(tris(g)).toBe(206); // Realism R6: −8 (6-seg front wheel) +8 (driver hair) +2 (contact quad)
+    expect(tris(g)).toBe(222); // Realism R6: −8 (6-seg front wheel) +8 (driver hair) +2 (contact quad); People Realism: +8 driver arms +8 passenger hair fins
     g.dispose();
   });
 });

@@ -158,7 +158,7 @@ describe('Animation Round 1 — traffic integration (densities pinned)', () => {
     // (6-segment wheels). Realism Round 6 re-pin: moto −26 net (6-seg
     // wheels, leg fins, contact quad), bicycle +10 (hair + contact quad).
     expect(tris(t.bodies.get('moto:0')!.geometry)).toBe(108);
-    expect(tris(t.bodies.get('bicycle:0')!.geometry)).toBe(108);
+    expect(tris(t.bodies.get('bicycle:0')!.geometry)).toBe(104); // People Realism Round: +8 rider arm fins, −12 leg fins
     const limb = t.bodies.get('bicycle:0')!.geometry.getAttribute('limb') as THREE.BufferAttribute;
     const tags = new Set<number>();
     for (let i = 0; i < limb.count; i++) tags.add(limb.getX(i));
@@ -166,7 +166,7 @@ describe('Animation Round 1 — traffic integration (densities pinned)', () => {
     const wLimb = t.walkers.find((m) => m)!.geometry.getAttribute('limb') as THREE.BufferAttribute;
     const wTags = new Set<number>();
     for (let i = 0; i < wLimb.count; i++) wTags.add(wLimb.getX(i));
-    expect(wTags).toEqual(new Set([0, 1, 2, 3, 6])); // body + arms + trousers + head
+    expect(wTags).toEqual(new Set([0, 1, 2, 3, 6, 10, 11, 12])); // body + arms + trousers + head; People Realism Round adds forearms (10/11) + ponytail (12)
     dispose(t);
   });
 });

@@ -114,8 +114,8 @@ describe('Vehicle Round 2 — geometry additions inside the same meshes', () => 
     expect(tris(vehicleGeometry('car'))).toBe(210); // sedan variant + door panel (Completion R3)
     expect(tris(vehicleGeometry('bus'))).toBe(220); // + interior benches
     expect(tris(vehicleGeometry('truck'))).toBe(216); // + cab interior + contact quad (R6)
-    expect(tris(vehicleGeometry('bicycle'))).toBe(108); // 6-segment wheels + hair + contact quad (R6)
-    expect(tris(vehicleGeometry('tempu'))).toBe(206); // Bajaj RE reshape + driver hair + contact quad (R6)
+    expect(tris(vehicleGeometry('bicycle'))).toBe(104); // 6-segment wheels + hair + contact quad (R6) + rider arms − leg fins (People Realism)
+    expect(tris(vehicleGeometry('tempu'))).toBe(222); // Bajaj RE reshape + driver hair + contact quad (R6) + driver arms + passenger hair fins (People Realism)
   });
 
   it('car antenna fin and bus AC pod reach their roof lines; tyres still touch y=0', () => {

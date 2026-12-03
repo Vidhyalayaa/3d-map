@@ -908,7 +908,9 @@ export class PeopleManager {
         );
         root.rotation.z = Math.sin(now * .45 + person.seed * 1.7) * .012;
         // Skip the skeletal animation while off-screen; it resumes on return.
-        if (visible) person.body.update(step, 0);
+        // PEOPLE REALISM ROUND: idlers slowly look around (wandering
+        // gaze, per-person phase) instead of staring dead ahead.
+        if (visible) person.body.update(step, 0, Math.sin(now * .23 + person.seed * 2.7) * .4 * (.5 + .5 * Math.sin(now * .061 + person.seed)));
       } else {
         person.blend = Math.min(1, person.blend + step * 3);
         this.advance(person, step);

@@ -60,8 +60,8 @@ describe('Detail Round 4 — vehicle geometry budgets', () => {
     expect(tris(vehicleGeometry('car'))).toBe(210); // sedan variant + door panel (Completion R3)
     expect(tris(vehicleGeometry('bus'))).toBe(220); // 188 + interior benches/driver seat
     expect(tris(vehicleGeometry('truck'))).toBe(216); // 214 + 2 contact quad (Realism R6)
-    expect(tris(vehicleGeometry('bicycle'))).toBe(108); // 98 + 8 hair + 2 contact quad (Realism R6)
-    expect(tris(vehicleGeometry('tempu'))).toBe(206); // 204 − 8 front wheel + 8 driver hair + 2 contact quad (Realism R6; passenger hair trimmed for budget)
+    expect(tris(vehicleGeometry('bicycle'))).toBe(104); // 98 + 8 hair + 2 contact quad (Realism R6) + 8 rider arms − 12 leg fins (People Realism)
+    expect(tris(vehicleGeometry('tempu'))).toBe(222); // 204 − 8 front wheel + 8 driver hair + 2 contact quad (Realism R6) + 8 driver arms + 8 passenger hair fins (People Realism)
   });
 
   it('parked car geometry is unchanged (30 tris, funded the crowns)', () => {
@@ -99,8 +99,12 @@ describe('Detail Round 4 — pedestrian geometry', () => {
     // Animation Round 2 re-pin: the trousers box is now two stacked boxes
     // (shin + thigh) so the limb shader can bend the knee (+10 tris).
     // Realism Round 6 re-pin: +8 hair cap, +4 contact-shadow disc.
-    expect(tris(walkerGeometry('#b07a52', false))).toBe(72);
-    expect(tris(walkerGeometry('#b07a52', true))).toBe(82);
+    // People Realism Round re-pin: +8 forearm fins, +4 ponytail fin,
+    // −4 sealed faces dropped (head top, upper-trouser top), sleeves
+    // became crossed fins (−12), contact disc 4→2 tris, backpack fin
+    // (−6) = net −6 plain / −12 bagged vs R6.
+    expect(tris(walkerGeometry('#b07a52', false))).toBe(66);
+    expect(tris(walkerGeometry('#b07a52', true))).toBe(70);
     const g = walkerGeometry('#b07a52', false);
     g.computeBoundingBox();
     // Arms widen the silhouette past the 0.46 m torso.

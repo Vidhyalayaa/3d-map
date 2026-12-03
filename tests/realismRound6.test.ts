@@ -133,9 +133,9 @@ describe('REALISM ROUND 6 — Part B: contact shadows', () => {
     expect(s.fragmentShader).toContain('diffuseColor.rgb *= mix(1.8, 0.4, cedge);');
   });
 
-  it('walkers carry a 4-tri contact disc at y 0.04', () => {
+  it('walkers carry a contact disc at y 0.04 (2-tri diamond since People Realism)', () => {
     const g = walkerGeometry('#b07a52', false);
-    expect(countVerts(g, (_x, y, _z, _nx, ny) => ny > 0.9 && Math.abs(y - 0.04) < 1e-6)).toBe(12);
+    expect(countVerts(g, (_x, y, _z, _nx, ny) => ny > 0.9 && Math.abs(y - 0.04) < 1e-6)).toBe(6);
     g.dispose();
   });
 });
@@ -144,7 +144,8 @@ describe('REALISM ROUND 6 — Part B: hair on procedural heads', () => {
   it('walker heads wear a hair cap above the hairline, tagged with the head limb', () => {
     const g = walkerGeometry('#b07a52', false);
     // 8 tris = 24 verts of hair colour above y 1.55 (head top 1.73).
-    expect(countColoured(g, '#241812', (y) => y > 1.55)).toBe(24);
+    // People Realism Round re-pin: +6 ponytail-fin verts above 1.55.
+    expect(countColoured(g, '#241812', (y) => y > 1.55)).toBe(30);
     const limb = g.getAttribute('limb') as THREE.BufferAttribute;
     const col = g.getAttribute('color') as THREE.BufferAttribute;
     const hair = new THREE.Color('#241812');
@@ -155,7 +156,7 @@ describe('REALISM ROUND 6 — Part B: hair on procedural heads', () => {
     expect(tagged).toBe(24); // hair yaws with the head
     g.dispose();
     const g2 = walkerGeometry('#8a5a3b', true);
-    expect(countColoured(g2, '#120d0a', (y) => y > 1.55)).toBe(24);
+    expect(countColoured(g2, '#120d0a', (y) => y > 1.55)).toBe(30); // People Realism Round: + ponytail fin verts
     g2.dispose();
   });
 
@@ -164,8 +165,9 @@ describe('REALISM ROUND 6 — Part B: hair on procedural heads', () => {
     expect(countColoured(bike, '#241812', (y) => y > 1.55)).toBe(24);
     bike.dispose();
     const tempu = vehicleGeometry('tempu', '#8a5a3b');
-    // Driver head only (passenger caps trimmed for the bench budget).
-    expect(countColoured(tempu, '#120d0a', (y) => y > 1.45)).toBe(24);
+    // People Realism Round re-pin: driver cap (24) + both passenger
+    // hair fins restored (2×12) = 48 hair verts above y 1.45.
+    expect(countColoured(tempu, '#120d0a', (y) => y > 1.45)).toBe(48);
     tempu.dispose();
   });
 });
