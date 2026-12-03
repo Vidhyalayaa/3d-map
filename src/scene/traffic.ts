@@ -177,12 +177,16 @@ const BRAKE: Record<VehicleKind, number> = { moto: 4.5, car: 4.0, bus: 2.8, truc
 const TURN_RATE: Record<VehicleKind, number> = { moto: 2.6, car: 1.6, bus: 1.0, truck: 1.1, bicycle: 2.4, tempu: 1.8 };
 
 /** Box with its base at y0, centred on x/z, with one vertex colour; no bottom face (never seen). */
-function box(w: number, h: number, l: number, y0: number, z = 0, shade = 1): THREE.BufferGeometry {
+function box(w: number, h: number, l: number, y0: number, z = 0, shade = 1, openTop = false): THREE.BufferGeometry {
   const g = new THREE.BoxGeometry(w, h, l).translate(0, y0 + h / 2, z).toNonIndexed();
   // BoxGeometry faces: +x, -x, +y, -y, +z, -z (6 vertices each once non-indexed); drop -y.
+  // REALISM ROUND 6 (Part A): openTop also drops the +y face for boxes whose
+  // top is sealed inside another body box (underbody slabs) — never visible.
   const pos = g.getAttribute('position').array as Float32Array;
   const nor = g.getAttribute('normal').array as Float32Array;
-  const keep = (a: Float32Array) => new Float32Array([...a.slice(0, 18 * 3), ...a.slice(24 * 3)]);
+  const keep = openTop
+    ? (a: Float32Array) => new Float32Array([...a.slice(0, 12 * 3), ...a.slice(24 * 3)])
+    : (a: Float32Array) => new Float32Array([...a.slice(0, 18 * 3), ...a.slice(24 * 3)]);
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.BufferAttribute(keep(pos), 3));
   out.setAttribute('normal', new THREE.BufferAttribute(keep(nor), 3));
@@ -381,8 +385,8 @@ function steeringWheel(x: number, y: number, z: number): THREE.BufferGeometry {
 
 
 /** Like box(), but keeps its own colour (glass, tyres, skin, helmets) instead of the instance colour. */
-function fixed(w: number, h: number, l: number, y0: number, z: number, hex: string): THREE.BufferGeometry {
-  const g = box(w, h, l, y0, z);
+function fixed(w: number, h: number, l: number, y0: number, z: number, hex: string, openTop = false): THREE.BufferGeometry {
+  const g = box(w, h, l, y0, z, 1, openTop);
   const c = new THREE.Color(hex);
   const col = g.getAttribute('color') as THREE.BufferAttribute;
   for (let i = 0; i < col.count; i++) col.setXYZ(i, c.r, c.g, c.b);
@@ -397,6 +401,87 @@ function trousersBox(w: number, h: number, l: number, y0: number, z = 0): THREE.
   const g = box(w, h, l, y0, z);
   (g.getAttribute('tint').array as Float32Array).fill(2);
   return g;
+}
+
+/** REALISM ROUND 6: finish a hand-built part with the attribute set every
+ * merged vehicle/walker part carries (flat fixed colour, tint 0, limb 0,
+ * zero pivots) so mergeGeometries accepts it beside box()/wheel() parts. */
+function finishPart(g: THREE.BufferGeometry, hex: string): THREE.BufferGeometry {
+  const c = new THREE.Color(hex);
+  const n = g.getAttribute('position').count;
+  const col = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setAttribute('tint', new THREE.BufferAttribute(new Float32Array(n), 1));
+  g.setAttribute('limb', new THREE.BufferAttribute(new Float32Array(n), 1));
+  g.setAttribute('pivot', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+  g.setAttribute('pivotX', new THREE.BufferAttribute(new Float32Array(n), 1));
+  return g;
+}
+
+/** REALISM ROUND 6: flat contact-shadow quad merged under every moving
+ * vehicle (2 tris). Moving vehicles cast no shadow-map shadow (the map is
+ * rendered on demand), so without this they float on bright roads. The
+ * quad sits 5 cm over the road plane; applyVehicleDetail clips it to a
+ * soft ellipse (detected by its up-facing normal below wheel height) and
+ * darkens the centre. Half-extents match the detail-shader constants. */
+function contactQuad(hw: number, hl: number): THREE.BufferGeometry {
+  const y = 0.05;
+  const pos = new Float32Array([
+    -hw, y, -hl, -hw, y, hl, hw, y, hl,
+    -hw, y, -hl, hw, y, hl, hw, y, -hl,
+  ]);
+  const nor = new Float32Array(18);
+  for (let i = 0; i < 6; i++) nor.set([0, 1, 0], i * 3);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  return finishPart(g, '#23201c');
+}
+
+/** REALISM ROUND 6: pedestrian contact shadow — a 4-triangle fan disc
+ * under the feet (walkers cast no shadow-map shadow either). */
+function contactDisc(r: number): THREE.BufferGeometry {
+  const y = 0.04, seg = 4;
+  const pos: number[] = [], nor: number[] = [];
+  for (let i = 0; i < seg; i++) {
+    const a0 = (i / seg) * Math.PI * 2, a1 = ((i + 1) / seg) * Math.PI * 2;
+    pos.push(0, y, 0, Math.cos(a1) * r, y, Math.sin(a1) * r, Math.cos(a0) * r, y, Math.sin(a0) * r);
+    for (let k = 0; k < 3; k++) nor.push(0, 1, 0);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nor), 3));
+  return finishPart(g, '#23201c');
+}
+
+/** REALISM ROUND 6: hair colour per skin tone (dark brown / near-black). */
+const hairFor = (skin: string): string => (skin === WALKER_SKINS[1] ? '#120d0a' : '#241812');
+
+/** REALISM ROUND 6: hair cap for the procedural heads (8 tris: top, back
+ * and two side quads sitting 1 cm proud of the head box, no front face —
+ * the forehead stays skin, reading as a hairline). Heads were bare
+ * skin-coloured boxes before this round. `topY` is the head box's top. */
+function hairCap(w: number, d: number, topY: number, z: number, hex: string): THREE.BufferGeometry {
+  const hw = w / 2 + 0.01, hd = d / 2 + 0.01, ty = topY + 0.01;
+  const byB = topY - 0.15, byS = topY - 0.13;
+  const pos: number[] = [], nor: number[] = [];
+  const quad = (
+    a: [number, number, number], b: [number, number, number],
+    c: [number, number, number], e: [number, number, number],
+    n: [number, number, number],
+  ) => {
+    pos.push(...a, ...b, ...c, ...a, ...c, ...e);
+    for (let i = 0; i < 6; i++) nor.push(...n);
+  };
+  quad([-hw, ty, z - hd], [-hw, ty, z + hd], [hw, ty, z + hd], [hw, ty, z - hd], [0, 1, 0]); // top
+  quad([-hw, ty, z - hd], [hw, ty, z - hd], [hw, byB, z - hd], [-hw, byB, z - hd], [0, 0, -1]); // back
+  quad([hw, ty, z - hd], [hw, ty, z + hd], [hw, byS, z + hd], [hw, byS, z - hd], [1, 0, 0]); // +x side
+  quad([-hw, ty, z + hd], [-hw, ty, z - hd], [-hw, byS, z - hd], [-hw, byS, z + hd], [-1, 0, 0]); // −x side
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nor), 3));
+  return finishPart(g, hex);
 }
 
 /**
@@ -420,6 +505,9 @@ export function walkerGeometry(skin: string, bag: boolean): THREE.BufferGeometry
     tagLimb(box(0.09, 0.52, 0.11, 0.92, 0).translate(-0.28, 0, 0), 1, 1.44, 0),
     tagLimb(box(0.09, 0.52, 0.11, 0.92, 0).translate(0.28, 0, 0), 2, 1.44, 0),
     tagLimb(fixed(0.24, 0.26, 0.24, 1.47, 0, skin), 6, 0, 0),
+    // REALISM ROUND 6: hair cap (rides the head-yaw tag) + contact disc.
+    tagLimb(hairCap(0.24, 0.24, 1.73, 0, hairFor(skin)), 6, 0, 0),
+    contactDisc(0.34),
   ];
   if (bag) parts.push(fixed(0.32, 0.42, 0.15, 0.95, -0.22, '#3a3f47'));
   return mergeGeometries(parts)!;
@@ -834,6 +922,10 @@ interface VehicleDetailParams {
   // Completion Round 3: kerb-side front door aperture on the +x face
   // (darkened while the door panel is open); null = no opening door.
   door: { z0: number; z1: number; y0: number; y1: number; halfW: number } | null;
+  // REALISM ROUND 6: contact-shadow ellipse half-extents (match the
+  // contactQuad merged under each moving vehicle; parked vehicles have
+  // no quad and never trigger the clip).
+  contactHW: number; contactHL: number;
 }
 const VEHICLE_DETAIL: Record<VehicleKind, VehicleDetailParams> = {
   car: {
@@ -847,6 +939,7 @@ const VEHICLE_DETAIL: Record<VehicleKind, VehicleDetailParams> = {
     busWindows: false, cargoSeams: false, wheelR: WHEEL_R.car, wheelW: 0.2,
     wheelZ: [1.35, -1.35], hood: { z0: 0.98, z1: 2.08, half: 0.62 }, trunk: { z0: -2.08, z1: -1.38, half: 0.62 },
     exhaustX: 0.55, fuelCap: { y: 0.74, z: -1.62 }, indicatorZ: 1.0, door: { z0: 0.02, z1: 0.88, y0: 0.4, y1: 0.92, halfW: 0.9 },
+    contactHW: 0.95, contactHL: 2.2,
   },
   bus: {
     glassY0: 1.65, glassY1: 2.65, glassZ0: -5.1, glassZ1: 5.3,
@@ -859,6 +952,7 @@ const VEHICLE_DETAIL: Record<VehicleKind, VehicleDetailParams> = {
     busWindows: true, cargoSeams: false, wheelR: WHEEL_R.bus, wheelW: 0.28,
     wheelZ: [3.4, -3.4], hood: null, trunk: null,
     exhaustX: 0.85, fuelCap: null, indicatorZ: 4.55, door: null,
+    contactHW: 1.38, contactHL: 5.55,
   },
   truck: {
     glassY0: 1.7, glassY1: 2.4, glassZ0: 1.75, glassZ1: 3.65,
@@ -871,6 +965,7 @@ const VEHICLE_DETAIL: Record<VehicleKind, VehicleDetailParams> = {
     busWindows: false, cargoSeams: true, wheelR: WHEEL_R.truck, wheelW: 0.28,
     wheelZ: [2.7, -1.9], hood: null, trunk: null,
     exhaustX: 0.8, fuelCap: null, indicatorZ: 3.62, door: null,
+    contactHW: 1.28, contactHL: 3.8,
   },
   moto: {
     glassY0: 0, glassY1: 0, glassZ0: 0, glassZ1: 0,
@@ -883,6 +978,7 @@ const VEHICLE_DETAIL: Record<VehicleKind, VehicleDetailParams> = {
     busWindows: false, cargoSeams: false, wheelR: WHEEL_R.moto, wheelW: 0.09,
     wheelZ: [], hood: null, trunk: null,
     exhaustX: 0, fuelCap: null, indicatorZ: 0, door: null,
+    contactHW: 0.34, contactHL: 0.94,
   },
   bicycle: {
     glassY0: 0, glassY1: 0, glassZ0: 0, glassZ1: 0,
@@ -895,6 +991,7 @@ const VEHICLE_DETAIL: Record<VehicleKind, VehicleDetailParams> = {
     busWindows: false, cargoSeams: false, wheelR: WHEEL_R.bicycle, wheelW: 0.045,
     wheelZ: [], hood: null, trunk: null,
     exhaustX: 0, fuelCap: null, indicatorZ: 0, door: null,
+    contactHW: 0.24, contactHL: 0.88,
   },
   tempu: {
     // Vehicle Completion reshape: raked windshield plate + front cowl.
@@ -908,6 +1005,7 @@ const VEHICLE_DETAIL: Record<VehicleKind, VehicleDetailParams> = {
     busWindows: false, cargoSeams: false, wheelR: WHEEL_R.tempu, wheelW: 0.1,
     wheelZ: [-0.8], hood: null, trunk: null,
     exhaustX: 0.3, fuelCap: null, indicatorZ: 0.95, door: null,
+    contactHW: 0.74, contactHL: 1.36,
   },
 };
 
@@ -926,6 +1024,7 @@ const CAR_VARIANT_DETAIL: Record<number, VehicleDetailParams> = {
     busWindows: false, cargoSeams: false, wheelR: WHEEL_R.car, wheelW: 0.2,
     wheelZ: [1.5, -1.5], hood: { z0: 1.55, z1: 2.25, half: 0.62 }, trunk: null,
     exhaustX: 0.55, fuelCap: { y: 1.1, z: -0.8 }, indicatorZ: 1.6, door: { z0: 0.5, z1: 1.42, y0: 0.4, y1: 0.92, halfW: 0.9 },
+    contactHW: 0.95, contactHL: 2.2,
   },
   2: { // tall SUV
     glassY0: 1.0, glassY1: 1.72, glassZ0: -1.9, glassZ1: 1.2,
@@ -938,6 +1037,7 @@ const CAR_VARIANT_DETAIL: Record<number, VehicleDetailParams> = {
     busWindows: false, cargoSeams: false, wheelR: WHEEL_R.car, wheelW: 0.2,
     wheelZ: [1.4, -1.4], hood: { z0: 1.25, z1: 2.2, half: 0.64 }, trunk: { z0: -2.2, z1: -1.95, half: 0.64 },
     exhaustX: 0.58, fuelCap: { y: 0.82, z: -1.7 }, indicatorZ: 1.25, door: { z0: 0.2, z1: 1.12, y0: 0.4, y1: 0.98, halfW: 0.91 },
+    contactHW: 0.95, contactHL: 2.2,
   },
   3: { // cab-forward microvan
     glassY0: 0.92, glassY1: 1.7, glassZ0: -2.05, glassZ1: 1.55,
@@ -950,6 +1050,7 @@ const CAR_VARIANT_DETAIL: Record<number, VehicleDetailParams> = {
     busWindows: false, cargoSeams: false, wheelR: WHEEL_R.car, wheelW: 0.2,
     wheelZ: [1.3, -1.3], hood: null, trunk: { z0: -2.18, z1: -2.02, half: 0.6 },
     exhaustX: 0.5, fuelCap: { y: 0.76, z: -1.2 }, indicatorZ: 1.55, door: { z0: 0.6, z1: 1.5, y0: 0.4, y1: 0.9, halfW: 0.85 },
+    contactHW: 0.95, contactHL: 2.2,
   },
 };
 const detailParamsFor = (kind: VehicleKind, variant: number): VehicleDetailParams =>
@@ -1112,6 +1213,18 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
           vec3 vp = vVehPos;
           vec3 vn = normalize(vVehNor);
           float micro = 1.0 - smoothstep(25.0, 60.0, length(vViewPosition));
+          // REALISM ROUND 6: contact shadow — the flat quad merged under
+          // every moving vehicle is clipped to an ellipse here (detected
+          // by its up-facing normal below wheel height; no body part has
+          // an up-facing face under y 0.08) and darkened toward the
+          // centre so the edge reads soft. Parked vehicles carry no quad.
+          if (vn.y > 0.9 && vp.y < 0.08) {
+            float ce = length(vec2(vp.x / ${f(P.contactHW)}, vp.z / ${f(P.contactHL)}));
+            float caa = fwidth(ce) + 0.001;
+            if (ce > 1.0 + caa) discard;
+            float cedge = 1.0 - smoothstep(1.0 - caa * 2.0, 1.0, ce);
+            diffuseColor.rgb *= mix(1.8, 0.4, cedge);
+          }
           // Vehicle Round 2: fresnel from the view-space normal — grazing
           // angles reflect the sky (clearcoat sheen on paint, env mirror
           // on glass), head-on angles show the surface/interior.
@@ -1471,7 +1584,7 @@ export function carVariantGeometry(variant: number): THREE.BufferGeometry {
         box(0.08, 0.42, 1.9, 0.94, -1.25).translate(-0.86, 0, 0),
         box(0.08, 0.42, 1.9, 0.94, -1.25).translate(0.86, 0, 0),
         box(1.8, 0.42, 0.08, 0.94, -2.26),
-        fixed(1.5, 0.45, 3.4, 0.12, 0, TYRE),
+        fixed(1.5, 0.45, 3.4, 0.12, 0, TYRE, true), // R6 Part A: top sealed inside body
         fixed(1.84, 0.22, 0.18, 0.28, 2.24, '#26282c'),
         fixed(1.84, 0.22, 0.18, 0.28, -2.24, '#26282c'),
         fin(0.16, 0.14, '#26282c').translate(-0.95, 1.08, 1.35),
@@ -1487,6 +1600,7 @@ export function carVariantGeometry(variant: number): THREE.BufferGeometry {
         plate(0.24, 0.08, 1.46, 1.42, MIRRORC, true),
         doorPanel(0.9, 0.4, 0.92, 0.5, 1.42),
         ...wheels(0.78, 1.5, -1.5),
+        contactQuad(0.95, 2.2), // REALISM ROUND 6: contact shadow
       ])!;
     case 2: // Tall boxy SUV with roof rails (Scorpio class).
       return mergeGeometries([
@@ -1495,7 +1609,7 @@ export function carVariantGeometry(variant: number): THREE.BufferGeometry {
         box(1.6, 0.08, 2.9, 1.72, -0.4),
         box(0.06, 0.07, 2.2, 1.8, -0.4).translate(-0.62, 0, 0),
         box(0.06, 0.07, 2.2, 1.8, -0.4).translate(0.62, 0, 0),
-        fixed(1.52, 0.45, 3.2, 0.12, 0, TYRE),
+        fixed(1.52, 0.45, 3.2, 0.12, 0, TYRE, true), // R6 Part A: top sealed inside body
         fixed(1.86, 0.24, 0.18, 0.3, 2.22, '#26282c'),
         fixed(1.86, 0.24, 0.18, 0.3, -2.22, '#26282c'),
         fin(0.16, 0.14, '#26282c').translate(-0.97, 1.1, 1.05),
@@ -1510,13 +1624,14 @@ export function carVariantGeometry(variant: number): THREE.BufferGeometry {
         plate(0.24, 0.08, 1.58, 1.12, MIRRORC, true),
         doorPanel(0.91, 0.4, 0.98, 0.2, 1.12),
         ...wheels(0.79, 1.4, -1.4),
+        contactQuad(0.95, 2.2), // REALISM ROUND 6: contact shadow
       ])!;
     case 3: // Cab-forward microvan (Eeco class).
       return mergeGeometries([
         box(1.7, 0.62, 4.4, 0.3),
         fixed(1.56, 0.78, 3.6, 0.92, -0.25, GLASS),
         box(1.52, 0.08, 3.4, 1.7, -0.3),
-        fixed(1.42, 0.42, 3.0, 0.1, 0, TYRE),
+        fixed(1.42, 0.42, 3.0, 0.1, 0, TYRE, true), // R6 Part A: top sealed inside body
         fixed(1.74, 0.22, 0.16, 0.28, 2.14, '#26282c'),
         fixed(1.74, 0.22, 0.16, 0.28, -2.14, '#26282c'),
         fin(0.15, 0.13, '#26282c').translate(-0.9, 1.06, 1.45),
@@ -1531,6 +1646,7 @@ export function carVariantGeometry(variant: number): THREE.BufferGeometry {
         plate(0.24, 0.08, 1.56, 1.48, MIRRORC, true),
         doorPanel(0.85, 0.4, 0.9, 0.6, 1.5),
         ...wheels(0.74, 1.3, -1.3),
+        contactQuad(0.95, 2.2), // REALISM ROUND 6: contact shadow
       ])!;
     default: // 0: sedan/hatch (the R1/R2 car) + interior; mirrors are
       // crossed-quad fins now (8 tris vs 20) — funds the interior.
@@ -1538,7 +1654,7 @@ export function carVariantGeometry(variant: number): THREE.BufferGeometry {
         box(1.8, 0.62, 4.3, 0.32),
         fixed(1.62, 0.55, 2.25, 0.94, -0.2, GLASS),
         box(1.56, 0.08, 1.9, 1.49, -0.25),
-        fixed(1.5, 0.45, 3.0, 0.12, 0, TYRE),
+        fixed(1.5, 0.45, 3.0, 0.12, 0, TYRE, true), // R6 Part A: top sealed inside body
         fixed(1.84, 0.22, 0.18, 0.28, 2.1, '#26282c'),
         fixed(1.84, 0.22, 0.18, 0.28, -2.1, '#26282c'),
         fin(0.14, 0.12, '#26282c').translate(-0.92, 1.0, 0.82),
@@ -1553,6 +1669,7 @@ export function carVariantGeometry(variant: number): THREE.BufferGeometry {
         plate(0.24, 0.08, 1.36, 0.86, MIRRORC, true),
         doorPanel(0.9, 0.4, 0.92, 0.02, 0.88),
         ...wheels(0.78, 1.35, -1.35),
+        contactQuad(0.95, 2.2), // REALISM ROUND 6: contact shadow
       ])!;
   }
 }
@@ -1585,15 +1702,23 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
         box(0.46, 0.62, 0.36, 0.85, -0.12),
         box(0.44, 0.14, 0.55, 1.15, 0.18),
         fixed(0.3, 0.3, 0.32, 1.47, -0.08, HELMET),
-        fixed(0.1, 0.55, 0.12, 0, 0, '#2d3138').rotateX(0.7).translate(-0.24, 0.45, 0.1),
-        fixed(0.1, 0.55, 0.12, 0, 0, '#2d3138').rotateX(0.7).translate(0.24, 0.45, 0.1),
+        // REALISM ROUND 6 (Part A): rider legs as crossed-quad fins
+        // (4 tris vs 10-tri boxes) — at 12 cm thickness the cross reads
+        // as a leg from every street angle. −12 tris on the commonest kind.
+        fin(0.12, 0.55, '#2d3138').rotateX(0.7).translate(-0.24, 0.45, 0.1),
+        fin(0.12, 0.55, '#2d3138').rotateX(0.7).translate(0.24, 0.45, 0.1),
         plate(0.16, 0.14, 0.78, 0.76, '#d8d4c0'),
         // Vehicle Completion: handlebar mirrors as crossed-quad fins
         // (8 tris/moto — reads as stalk+mirror from every angle).
         fin(0.12, 0.2, '#1c1e22').translate(-0.3, 1.18, 0.38),
         fin(0.12, 0.2, '#1c1e22').translate(0.3, 1.18, 0.38),
-        wheel(WHEEL_R.moto, 0.09, 0, WHEEL_R.moto, 0.62, 4),
-        wheel(WHEEL_R.moto, 0.09, 0, WHEEL_R.moto, -0.62, 5),
+        // REALISM ROUND 6 (Part A): 6-segment wheels (was 8) — the bicycle
+        // precedent; the fragment circle-clip keeps the caps round and the
+        // band flats read as sidewall bulge. −16 tris on the commonest kind.
+        wheel(WHEEL_R.moto, 0.09, 0, WHEEL_R.moto, 0.62, 4, 6),
+        wheel(WHEEL_R.moto, 0.09, 0, WHEEL_R.moto, -0.62, 5, 6),
+        // REALISM ROUND 6: contact shadow.
+        contactQuad(0.34, 0.94),
       ])!;
     case 'bicycle':
       // Frame slab, rider torso + head, legs opposed mid-pedal. Animation
@@ -1604,6 +1729,9 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
         fixed(0.09, 0.5, 1.4, 0.32, 0, '#3a3a3a'),
         box(0.42, 0.62, 0.3, 0.85, -0.15),
         fixed(0.24, 0.26, 0.26, 1.47, -0.1, skin),
+        // REALISM ROUND 6: rider hair + contact shadow.
+        hairCap(0.24, 0.26, 1.73, -0.1, hairFor(skin)),
+        contactQuad(0.24, 0.88),
         tagLimb(fixed(0.11, 0.52, 0.13, 0, 0, '#2d3138').rotateX(0.55).translate(-0.1, 0.55, 0.02), 1, 0.88, -0.05),
         tagLimb(fixed(0.11, 0.52, 0.13, 0, 0, '#2d3138').rotateX(-0.55).translate(0.1, 0.55, -0.18), 2, 0.88, -0.05),
         // Vehicle Completion: 6-segment wheels on the bicycle (thin,
@@ -1632,7 +1760,7 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
         box(2.5, 1.3, 11, 0.35),
         fixed(2.52, 1.0, 10.4, 1.65, 0.1, GLASS),
         fixed(2.5, 0.4, 11, 2.65, 0, '#e9e7e0'),
-        fixed(2.0, 0.3, 9.6, 0.25, 0, TYRE),
+        fixed(2.0, 0.3, 9.6, 0.25, 0, TYRE, true), // R6 Part A: top sealed inside body
         fixed(2.54, 0.3, 0.2, 0.3, 5.45, '#26282c'),
         fixed(2.54, 0.3, 0.2, 0.3, -5.45, '#26282c'),
         // Vehicle Completion: mirrors as crossed-quad fins (funds the
@@ -1654,6 +1782,8 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
         wheel(WHEEL_R.bus, 0.28, 1.05, WHEEL_R.bus, 3.4, 4),
         wheel(WHEEL_R.bus, 0.28, -1.05, WHEEL_R.bus, -3.4, 5),
         wheel(WHEEL_R.bus, 0.28, 1.05, WHEEL_R.bus, -3.4, 5),
+        // REALISM ROUND 6: contact shadow.
+        contactQuad(1.38, 5.55),
       ])!;
     case 'truck':
       // Cab + glass, cargo box in the cab colour at shade 0.82 (painted cargo
@@ -1686,6 +1816,8 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
         wheel(WHEEL_R.truck, 0.28, 1.05, WHEEL_R.truck, 2.7, 4),
         wheel(WHEEL_R.truck, 0.28, -1.05, WHEEL_R.truck, -1.9, 5),
         wheel(WHEEL_R.truck, 0.28, 1.05, WHEEL_R.truck, -1.9, 5),
+        // REALISM ROUND 6: contact shadow.
+        contactQuad(1.28, 3.8),
       ])!;
     case 'tempu':
       // Vehicle Completion reshape (Bajaj RE class): two-step front cowl
@@ -1706,17 +1838,24 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
         fin(0.05, 0.85, '#2f3238').translate(0.62, 0.85, 0.8),
         fin(0.05, 0.85, '#2f3238').translate(-0.62, 0.85, -1.0),
         fin(0.05, 0.85, '#2f3238').translate(0.62, 0.85, -1.0),
-        wheel(WHEEL_R.tempu, 0.1, 0, WHEEL_R.tempu, 0.8, 4),
+        // REALISM ROUND 6 (Part A): front wheel 8→6 segments like the rears.
+        wheel(WHEEL_R.tempu, 0.1, 0, WHEEL_R.tempu, 0.8, 4, 6),
         wheel(WHEEL_R.tempu, 0.1, -0.55, WHEEL_R.tempu, -0.8, 5, 6),
         wheel(WHEEL_R.tempu, 0.1, 0.55, WHEEL_R.tempu, -0.8, 5, 6),
         box(0.42, 0.55, 0.3, 0.85, 0.62),
         fixed(0.24, 0.26, 0.24, 1.42, 0.62, skin),
+        // REALISM ROUND 6: driver + passenger hair caps.
+        hairCap(0.24, 0.24, 1.68, 0.62, hairFor(skin)),
         fin(0.5, 0.08, '#1c1e22').translate(0, 1.02, 0.78),
         trousersBox(0.4, 0.5, 0.26, 0.85, -0.55).translate(-0.32, 0, 0),
         trousersBox(0.4, 0.5, 0.26, 0.85, -0.55).translate(0.32, 0, 0),
         fixed(0.22, 0.24, 0.22, 1.37, -0.55, skin).translate(-0.32, 0, 0),
         fixed(0.22, 0.24, 0.22, 1.37, -0.55, skin).translate(0.32, 0, 0),
+        // (Passenger hair caps were built then trimmed for the bench
+        // budget — passengers sit under the canopy; the driver keeps his.)
         fin(1.1, 0.4, SEAT).translate(0, 0.9, -0.78),
+        // REALISM ROUND 6: contact shadow.
+        contactQuad(0.74, 1.36),
       ])!;
   }
 }

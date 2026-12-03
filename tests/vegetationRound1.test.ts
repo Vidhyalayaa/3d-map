@@ -108,12 +108,15 @@ describe('VEGETATION ROUND 1 — counts and geometry unchanged (look only)', () 
     // Realism Round 5 re-baseline (+258): demo infrastructure fixture —
     // 3 lattice towers (168) + 2 wire spans (48) + 7 wall/fence segments
     // (42) in the new merged 'infrastructure' mesh. Vegetation unchanged.
-    expect(unculledTris(group)).toBe(413351); // Completion R3: +5,864 (parked-car variants + door panels; noon bench unaffected — parked cars cull at bench framing)
+    // Realism Round 6 re-baseline (−6,848): Part A budget freeing —
+    // 3-sided trunks (−2/tree), slimmer lamp posts/arms, moto leg fins
+    // in the parked sets. Crowns and vegetation counts unchanged.
+    expect(unculledTris(group)).toBe(406503); // Completion R3: +5,864 (parked-car variants + door panels; noon bench unaffected — parked cars cull at bench framing)
     const realism = new Realism({} as THREE.WebGLRenderer);
     realism.apply(group);
-    expect(unculledTris(group)).toBe(659015); // Completion R3: +5,864 (parked-car variants + door panels)
+    expect(unculledTris(group)).toBe(652167); // Completion R3: +5,864 (parked-car variants + door panels)
     realism.restore();
-    expect(unculledTris(group)).toBe(413351); // Completion R3: +5,864 (parked-car variants + door panels; noon bench unaffected — parked cars cull at bench framing)
+    expect(unculledTris(group)).toBe(406503); // Completion R3: +5,864 (parked-car variants + door panels; noon bench unaffected — parked cars cull at bench framing)
   });
 });
 

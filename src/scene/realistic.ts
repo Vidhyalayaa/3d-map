@@ -20,6 +20,9 @@ export const realUniforms = {
   uTime: { value: 0 },
   /** 0 dry … 1 soaked (rain): roads get darker and glossy. */
   uWet: { value: 0 },
+  /** REALISM ROUND 6: water-glitter light (sun by day, moon by night). */
+  uGlitterDir: { value: new THREE.Vector3(0, 1, 0) },
+  uGlitterAmt: { value: 0 },
   /** Sky colours mirrored by window glass (cheap planar reflection). */
   uSkyTop: { value: new THREE.Color('#5b8fd0') },
   uSkyHorizon: { value: new THREE.Color('#cfe0f0') },
@@ -28,6 +31,9 @@ export const realUniforms = {
 const NOISE = /* glsl */ `
 uniform float uTime;
 uniform float uWet;
+uniform vec3 uGlitterDir;
+uniform float uGlitterAmt;
+float rGlitter = 0.0;
 varying vec3 vWPos;
 varying vec3 vWNormal;
 float rHash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -664,6 +670,10 @@ export function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial 
           float sparkle = smoothstep(0.8, 0.96, rNoise(p * 5.0 + vec2(uTime * 0.6, -uTime * 0.45))) * clamp(1.0 - length(vViewPosition) / 600.0, 0.0, 1.0);
           diffuseColor.rgb += vec3(0.4, 0.5, 0.55) * sparkle * 0.18;
           ${flow ? `
+          // REALISM ROUND 6: shallow wet margin — darkens toward the
+          // banks where the water runs thin over wet earth (foam below
+          // still mixes over it). Mirrors the stylised water.
+          diffuseColor.rgb *= 1.0 - 0.38 * smoothstep(0.78, 1.0, abs(vLat));
           // Animation Round 3: drifting depth-tint bands + foam streaks
           // along banks and around bridge piers (distance-faded).
           float fAmtC = length(vFlow);
@@ -693,9 +703,16 @@ export function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial 
           float k = 1.4 * clamp(1.0 - length(vViewPosition) / 2500.0, 0.25, 1.0);
           vec3 nW = normalize(vec3(-hx * k, 1.0, -hz * k));
           normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);
+          // REALISM ROUND 6: sun/moon glitter from the perturbed normal
+          // (added to outgoingLight after the lighting pass).
+          vec3 vDirW = normalize(cameraPosition - vWPos);
+          vec3 hv = normalize(vDirW + uGlitterDir);
+          rGlitter = pow(max(dot(nW, hv), 0.0), 180.0) * uGlitterAmt * clamp(1.0 - length(vViewPosition) / 900.0, 0.0, 1.0);
         }`,
       )
-      .replace('#include <opaque_fragment>', 'outgoingLight *= vec3(0.72, 0.92, 1.12);\n#include <opaque_fragment>');
+      // outgoingLight is declared after lights_fragment_end in this
+      // three version, so the glitter lands just before opaque_fragment.
+      .replace('#include <opaque_fragment>', 'outgoingLight += vec3(0.85, 0.92, 1.0) * rGlitter * 1.5;\noutgoingLight *= vec3(0.72, 0.92, 1.12);\n#include <opaque_fragment>');
   };
   const prev = mat.onBeforeCompile;
   mat.onBeforeCompile = (shader, r) => {
@@ -1323,6 +1340,16 @@ export class Realism {
     u.turbidity.value = 4 + cloud * 8;
     realUniforms.uSkyTop.value.copy(light.hemiSky).multiplyScalar(0.7);
     realUniforms.uSkyHorizon.value.copy(light.sky);
+    // REALISM ROUND 6: water glitter follows the sun, then the moon.
+    if (sunDir.y > -0.02) {
+      realUniforms.uGlitterDir.value.copy(sunDir);
+      realUniforms.uGlitterAmt.value = THREE.MathUtils.smoothstep(sunDir.y, -0.02, 0.08) * (1 - cloud * 0.8);
+    } else if (moonDir) {
+      realUniforms.uGlitterDir.value.copy(moonDir);
+      realUniforms.uGlitterAmt.value = moonIllum * 0.4 * THREE.MathUtils.smoothstep(moonDir.y, -0.02, 0.08) * (1 - cloud * 0.8);
+    } else {
+      realUniforms.uGlitterAmt.value = 0;
+    }
     const d = this.envDome.uniforms;
     d.uZenith.value.copy(light.hemiSky).multiplyScalar(0.9);
     d.uHorizon.value.copy(light.sky).lerp(light.hemiSky, 0.3);

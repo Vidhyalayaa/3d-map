@@ -487,7 +487,10 @@ export class CityScene {
           gl_FragColor = vec4(c, 1.0);
         }`,
     });
-    this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(8000, 24, 12), this.skyDomeMat);
+    // REALISM ROUND 6 (Part A): 16×10 segments (was 24×12, 528 tris) — the
+    // sky shader normalizes the interpolated direction per fragment, so
+    // the gradient, sun disc and stars are unchanged at 288 tris.
+    this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(8000, 16, 10), this.skyDomeMat);
     this.skyDome.name = 'skyDome';
     this.skyDome.renderOrder = -100;
     this.skyDome.frustumCulled = false;
@@ -1377,6 +1380,15 @@ export class CityScene {
     }
     realUniforms.uTime.value = this.timer.getElapsed();
     visualUniforms.uTime.value = realUniforms.uTime.value;
+    // REALISM ROUND 6: water glitter follows the sun while it is up and
+    // the moon (phase-scaled, dimmer) after dark; cloud dims both.
+    if (this.sunDir.y > -0.02) {
+      visualUniforms.uGlitterDir.value.copy(this.sunDir);
+      visualUniforms.uGlitterAmt.value = THREE.MathUtils.smoothstep(this.sunDir.y, -0.02, 0.08) * (1 - this.cloud * 0.8);
+    } else {
+      visualUniforms.uGlitterDir.value.copy(this.moonDir);
+      visualUniforms.uGlitterAmt.value = this.moonIllum * 0.4 * THREE.MathUtils.smoothstep(this.moonDir.y, -0.02, 0.08) * (1 - this.cloud * 0.8);
+    }
     realUniforms.uWet.value += (this.wet - realUniforms.uWet.value) * Math.min(1, dt * 0.5);
     if (this.realism.sky.visible) this.realism.sky.position.copy(this.camera.position);
     if (this.skyDome.visible) this.skyDome.position.copy(this.camera.position);

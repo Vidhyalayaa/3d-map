@@ -145,13 +145,15 @@ export function isDoubleLamp(i: number): boolean {
   return ((i * 2246822519) >>> 8) % 100 < 35;
 }
 
-/** Street-lamp post (Detail Round 5): open 5-sided post + square-tube arm
- *  baked in at the top — 18 tris single-arm, 26 double-arm (arms were
- *  12-tri boxes before this round). Local +x = arm direction. */
+/** Street-lamp post (Detail Round 5): open post + tube arm baked in at
+ *  the top. REALISM ROUND 6 (Part A): post 5→4 sides, arm 4→3 sides —
+ *  14 tris single-arm, 20 double-arm (was 18/26). At 8–10 cm post
+ *  thickness and 7 cm arm thickness, 6 m up, the section change is
+ *  invisible. Local +x = arm direction. */
 export function lampGeometry(doubleArm: boolean): THREE.BufferGeometry {
-  const arm = (dir: number) => new THREE.CylinderGeometry(0.07 / Math.SQRT2, 0.07 / Math.SQRT2, 1.3, 4, 1, true)
+  const arm = (dir: number) => new THREE.CylinderGeometry(0.07 / Math.SQRT2, 0.07 / Math.SQRT2, 1.3, 3, 1, true)
     .rotateZ(Math.PI / 2).rotateX(Math.PI / 4).translate(dir * 0.65, 5.95, 0);
-  const parts = [new THREE.CylinderGeometry(0.08, 0.1, 6, 5, 1, true).translate(0, 3, 0), arm(1)];
+  const parts = [new THREE.CylinderGeometry(0.08, 0.1, 6, 4, 1, true).translate(0, 3, 0), arm(1)];
   if (doubleArm) parts.push(arm(-1));
   return mergeGeometries(parts)!;
 }
@@ -294,6 +296,39 @@ export function waterwayFlowVecs(pts: XZ[], cum: number[], speed: number, others
   return vecs;
 }
 
+/** REALISM ROUND 6 (Part A): two-group ground slab — group 0 is the top
+ * face (material 0, the tonal ground), group 1 is the four sides + bottom
+ * (material 1). Replaces a six-group BoxGeometry: identical surfaces
+ * (top y −0.01, base y −6.01, same 12 triangles) at two draw calls
+ * instead of six. Non-indexed; normals explicit; no uv (the slab
+ * materials are untextured and patchGroundTone works in world space). */
+export function slabGeometry(width: number, depth: number): THREE.BufferGeometry {
+  const hw = width / 2, hd = depth / 2, top = -0.01, bot = -6.01;
+  const pos: number[] = [], nor: number[] = [];
+  const quad = (
+    a: [number, number, number], b: [number, number, number],
+    c: [number, number, number], d: [number, number, number],
+    n: [number, number, number],
+  ) => {
+    pos.push(...a, ...b, ...c, ...a, ...c, ...d);
+    for (let i = 0; i < 6; i++) nor.push(...n);
+  };
+  // Group 0: top face (+y).
+  quad([-hw, top, -hd], [-hw, top, hd], [hw, top, hd], [hw, top, -hd], [0, 1, 0]);
+  // Group 1: sides (+x, −x, +z, −z) and bottom (−y).
+  quad([hw, top, -hd], [hw, top, hd], [hw, bot, hd], [hw, bot, -hd], [1, 0, 0]);
+  quad([-hw, top, hd], [-hw, top, -hd], [-hw, bot, -hd], [-hw, bot, hd], [-1, 0, 0]);
+  quad([hw, top, hd], [-hw, top, hd], [-hw, bot, hd], [hw, bot, hd], [0, 0, 1]);
+  quad([-hw, top, -hd], [hw, top, -hd], [hw, bot, -hd], [-hw, bot, -hd], [0, 0, -1]);
+  quad([-hw, bot, -hd], [hw, bot, -hd], [hw, bot, hd], [-hw, bot, hd], [0, -1, 0]);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nor), 3));
+  g.addGroup(0, 6, 0);
+  g.addGroup(6, 30, 1);
+  return g;
+}
+
 export function buildLandscape(
   data: CityData,
   proj: LocalProjection,
@@ -415,16 +450,17 @@ export function buildLandscape(
 
   // Ground slab with a little thickness so the model reads as a "tiny" diorama.
   // The top face gets world-space tonal variation so bare earth is never one flat colour.
+  // REALISM ROUND 6 (Part A): the slab was a BoxGeometry with six material
+  // groups (six draw calls for 12 triangles). It is now a hand-built
+  // two-group slab — group 0 = the top face (slabTop), group 1 = the four
+  // sides + bottom (one side material) — same 12 triangles, same surfaces
+  // (top at y −0.01, base at −6.01), four fewer draw calls in every mode.
   const slabTop = new THREE.MeshLambertMaterial({ color: GROUND_COLOR, depthWrite: false });
   patchGroundTone(slabTop, bazaar, busPark, hospital, temple, campus, lanes, station, municipal, districtAdmin);
-  const slab = new THREE.Mesh(
-    new THREE.BoxGeometry(width, 6, depth).translate(0, -3.01, 0),
-    [
-      ...Array(2).fill(new THREE.MeshLambertMaterial({ color: '#b9a98a' })),
-      slabTop,
-      ...Array(3).fill(new THREE.MeshLambertMaterial({ color: '#b9a98a' })),
-    ],
-  );
+  const slab = new THREE.Mesh(slabGeometry(width, depth), [
+    slabTop,
+    new THREE.MeshLambertMaterial({ color: '#b9a98a' }),
+  ]);
   slab.renderOrder = -10;
   slab.receiveShadow = true;
   slab.name = 'ground';
@@ -1289,8 +1325,10 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
   g.name = 'trees';
   const crown = crownGeometry();
   // Open-ended trunk: caps sit underground / inside the crown, so they are pure cost.
-  // 4 radial segments are plenty at trunk thickness and save 2 tris per tree.
-  const trunk = new THREE.CylinderGeometry(0.18, 0.25, 2.8, 4, 1, true).translate(0, 1.4, 0);
+  // REALISM ROUND 6 (Part A): 3 radial segments (was 4) — at 18–25 cm trunk
+  // thickness under the bark shader the triangular section is invisible at
+  // street distance; saves 2 tris per tree across every tree in the world.
+  const trunk = new THREE.CylinderGeometry(0.18, 0.25, 2.8, 3, 1, true).translate(0, 1.4, 0);
   const trunkMat = new THREE.MeshLambertMaterial({ color: '#7a5a3c' });
   // Vegetation Round 1: bark fissures + per-trunk tint (shader only).
   patchBarkTone(trunkMat);

@@ -585,13 +585,16 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
   mat.onBeforeCompile = (shader, renderer) => {
     prev(shader, renderer);
     shader.uniforms.uTime = visualUniforms.uTime;
+    // REALISM ROUND 6: sun/moon glitter uniforms (shared, CityScene-driven).
+    shader.uniforms.uGlitterDir = visualUniforms.uGlitterDir;
+    shader.uniforms.uGlitterAmt = visualUniforms.uGlitterAmt;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${WORLD_POS}${flow ? '\nattribute vec2 aFlow;\nvarying vec2 vFlow;\nattribute float aLat;\nvarying float vLat;\nattribute float aFoam;\nvarying float vFoam;' : ''}`)
       .replace('#include <project_vertex>', `#include <project_vertex>\nvVpWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;${flow ? '\nvFlow = aFlow;\nvLat = aLat;\nvFoam = aFoam;' : ''}`);
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        `#include <common>\n${WORLD_POS}\nuniform float uTime;${flow ? '\nvarying vec2 vFlow;\nvarying float vLat;\nvarying float vFoam;' : ''}\n${NOISE}
+        `#include <common>\n${WORLD_POS}\nuniform float uTime;\nuniform vec3 uGlitterDir;\nuniform float uGlitterAmt;\nfloat vpGlitter = 0.0;${flow ? '\nvarying vec2 vFlow;\nvarying float vLat;\nvarying float vFoam;' : ''}\n${NOISE}
         float vpWave(vec2 p) {
           float t = uTime;
           ${flow ? `
@@ -646,6 +649,10 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
           float sparkle = smoothstep(0.78, 0.95, sparkleN) * (0.25 + 0.75 * fres) * sparkleFade;
           diffuseColor.rgb += vec3(0.55, 0.62, 0.68) * sparkle * 0.35;
           ${flow ? `
+          // REALISM ROUND 6: shallow wet margin — the water darkens
+          // toward the banks where it runs thin over wet earth (the foam
+          // below still mixes over it, so churned banks stay bright).
+          diffuseColor.rgb *= 1.0 - 0.38 * smoothstep(0.78, 1.0, abs(vLat));
           // Animation Round 3: foam streaks along the banks and around
           // bridge piers, plus slow depth-tint bands drifting downstream
           // (a gentle level-variation feel, no geometry change). Foam is
@@ -672,7 +679,22 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
         {
           float fade = clamp(1.0 - length(vViewPosition) / 1500.0, 0.15, 1.0);
           normal = vpBump(-vViewPosition, normal, vpWave(vVpWPos.xz) * 0.22 * fade);
+          // REALISM ROUND 6: true sun/moon glitter — a view-dependent
+          // specular streak from the perturbed normal (the R3 sparkle is
+          // noise-only and ignores where the light actually is). Added
+          // to outgoingLight after the lighting pass below.
+          vec3 nW = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
+          vec3 vDirW = normalize(cameraPosition - vVpWPos);
+          vec3 hv = normalize(vDirW + uGlitterDir);
+          vpGlitter = pow(max(dot(nW, hv), 0.0), 180.0) * uGlitterAmt * clamp(1.0 - length(vViewPosition) / 900.0, 0.0, 1.0);
         }`,
+      )
+      // outgoingLight is declared after lights_fragment_end in this
+      // three version, so the glitter lands just before opaque_fragment.
+      .replace(
+        '#include <opaque_fragment>',
+        `outgoingLight += vec3(0.85, 0.92, 1.0) * vpGlitter * 1.5;
+        #include <opaque_fragment>`,
       );
   };
   mat.customProgramCacheKey = () => `${prevKey}|waterGlint${flow ? 'F' : ''}`;

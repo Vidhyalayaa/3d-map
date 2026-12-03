@@ -187,7 +187,7 @@ describe('Vehicle Completion — moto mirrors + tempu reshape', () => {
       if (Math.abs(pos.getX(i)) > 0.28 && pos.getY(i) > 1.05) mirrors++;
     }
     expect(mirrors).toBeGreaterThan(0);
-    expect(tris(g)).toBe(134);
+    expect(tris(g)).toBe(108); // Realism R6: −16 (6-seg wheels) −12 (leg fins) +2 (contact quad)
     g.dispose();
   });
 
@@ -212,7 +212,7 @@ describe('Vehicle Completion — moto mirrors + tempu reshape', () => {
     }
     expect(windshield).toBe(true);
     expect(roof).toBe(true);
-    expect(tris(g)).toBe(204);
+    expect(tris(g)).toBe(206); // Realism R6: −8 (6-seg front wheel) +8 (driver hair) +2 (contact quad)
     g.dispose();
   });
 });

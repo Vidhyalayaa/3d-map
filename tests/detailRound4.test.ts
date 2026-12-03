@@ -47,16 +47,21 @@ describe('Detail Round 4 — vehicle geometry budgets', () => {
     // interior, mirrors became fins), truck +24 (cab interior, mirrors
     // became fins), bicycle −16 (6-segment wheels), tempu −2 (Bajaj RE
     // reshape: cowl/windshield/roof/bench, 6-seg rear wheels).
-    expect(tris(vehicleGeometry('moto'))).toBe(134); // 126 + 2 mirror fins
+    // Realism Round 6 re-pin: moto −16 (6-segment wheels, Part A) +2
+    // (contact-shadow quad, Part B); truck +2 (contact quad); bicycle
+    // +10 (rider hair cap + contact quad); tempu −8 (6-seg front wheel)
+    // +26 (3 hair caps + contact quad). Car/bus net 0 (−2 sealed
+    // underbody top, +2 contact quad).
+    expect(tris(vehicleGeometry('moto'))).toBe(108); // 134 − 16 wheels − 12 leg fins + 2 quad (Realism R6)
     // Vehicle Round 2 re-pin: car +4 (shark-fin antenna, crossed quads),
     // bus +10 (roof AC pod), truck +14 (exhaust stack + antenna fin),
     // tempu −24 (canopy posts became crossed-quad fins). Net across the
     // demo's shown traffic is negative (tempu is the second-commonest kind).
     expect(tris(vehicleGeometry('car'))).toBe(210); // sedan variant + door panel (Completion R3)
     expect(tris(vehicleGeometry('bus'))).toBe(220); // 188 + interior benches/driver seat
-    expect(tris(vehicleGeometry('truck'))).toBe(214); // 190 + cab interior
-    expect(tris(vehicleGeometry('bicycle'))).toBe(98); // 114 − 16 (6-segment wheels)
-    expect(tris(vehicleGeometry('tempu'))).toBe(204); // Bajaj RE reshape (was 206)
+    expect(tris(vehicleGeometry('truck'))).toBe(216); // 214 + 2 contact quad (Realism R6)
+    expect(tris(vehicleGeometry('bicycle'))).toBe(108); // 98 + 8 hair + 2 contact quad (Realism R6)
+    expect(tris(vehicleGeometry('tempu'))).toBe(206); // 204 − 8 front wheel + 8 driver hair + 2 contact quad (Realism R6; passenger hair trimmed for budget)
   });
 
   it('parked car geometry is unchanged (30 tris, funded the crowns)', () => {
@@ -93,8 +98,9 @@ describe('Detail Round 4 — pedestrian geometry', () => {
   it('walker is 50 tris plain / 60 with backpack, with arms', () => {
     // Animation Round 2 re-pin: the trousers box is now two stacked boxes
     // (shin + thigh) so the limb shader can bend the knee (+10 tris).
-    expect(tris(walkerGeometry('#b07a52', false))).toBe(60);
-    expect(tris(walkerGeometry('#b07a52', true))).toBe(70);
+    // Realism Round 6 re-pin: +8 hair cap, +4 contact-shadow disc.
+    expect(tris(walkerGeometry('#b07a52', false))).toBe(72);
+    expect(tris(walkerGeometry('#b07a52', true))).toBe(82);
     const g = walkerGeometry('#b07a52', false);
     g.computeBoundingBox();
     // Arms widen the silhouette past the 0.46 m torso.

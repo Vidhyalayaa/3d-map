@@ -201,9 +201,10 @@ describe('DETAIL ROUND 5 — power details build', () => {
 });
 
 describe('DETAIL ROUND 5 — street lamps', () => {
-  it('lamp geometry budgets: 18 tris single-arm, 26 double-arm', () => {
-    expect(tris(lampGeometry(false))).toBe(18);
-    expect(tris(lampGeometry(true))).toBe(26);
+  it('lamp geometry budgets: 14 tris single-arm, 20 double-arm', () => {
+    // Realism Round 6 re-pin (Part A): post 5→4 sides, arm 4→3 sides.
+    expect(tris(lampGeometry(false))).toBe(14);
+    expect(tris(lampGeometry(true))).toBe(20);
     const g = lampGeometry(true);
     g.computeBoundingBox();
     expect(g.boundingBox!.max.x - g.boundingBox!.min.x).toBeCloseTo(2.6, 1);

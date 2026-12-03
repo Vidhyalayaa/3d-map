@@ -1315,3 +1315,52 @@ moon disc slightly oversized vs the true 0.5° for legibility; tower
 lattice parametric; walls may overlap hand-placed MAH-zone walls
 where data duplicates them (no mitigation); faces/photo-facades
 remain engine limits.
+
+## Realism Round 6 (2026-12-03) — "20% better" (budget freeing + grounding)
+
+User directive: "i need 20% more better". Map realism only — no game
+features (cancelled by the user 2026-12-03). Two-part round: free
+bench headroom first, then spend part of it on the highest-value
+remaining gaps. Full audit: `hidden_files/REALISM-R6-QC.md` in the
+goal workspace. Status: QUALITY INSPECTION complete, FULLY COMPLETED
+not claimed. Built in the agent clone only — uncommitted; parent
+handles laptop sync/commit/push.
+
+- **Part A — freed 16,396 bench tris + 4 calls** (39/300,441 →
+  35/284,045, same-session baseline): ground slab rebuilt as a
+  2-group geometry (was 6 material groups = 6 calls for 12 tris);
+  trunks 4→3 sides; lamp posts/arms slimmer (18/26 → 14/20 tris);
+  moto wheels 8→6 segments + rider legs as crossed-quad fins;
+  tempu front wheel 8→6; sealed underbody top faces dropped; sky
+  dome 24×12 → 16×10 segments. Crowns deliberately untouched
+  (Quality R2 silhouette protection).
+- **Contact shadows** (Part B): flat ellipse-clipped quad merged
+  under every moving vehicle (detail shader clips + centre-darkens;
+  sized inside body bounding boxes so dimension tests still measure
+  bodywork) and a 4-tri disc under every pedestrian — moving things
+  cast no shadow-map shadow and previously floated. Parked vehicles
+  keep real shadows.
+- **Hair** (Part B): 8-tri caps (top/back/sides, forehead = hairline)
+  on walkers (head-yaw tagged), bicycle riders, tempu driver,
+  coloured per skin tone. Tempu passenger caps trimmed for budget.
+- **Water glitter + wet banks** (Part B, shader-only): view-dependent
+  sun/moon specular streak from the perturbed normal in both waters
+  (shared uniforms; sun by day, phase-scaled moon by night,
+  cloud-dimmed), and shallow-margin darkening toward the banks.
+  Audited-already-done and not rebuilt: sill streaks, wheel
+  tracks/ruts, parapets, lamp pools, sun-colour ramp, sky sun disc.
+
+Budget: bench (plain harness, this VM) 39/300,441 → Part A
+35/284,045 → final **35/295,001–295,155** (two settled runs). Within
+40/300k with more headroom than the round started (~5k tris / 5
+calls). Tests **788/788** (775 + 13 new; tri-count pins re-pinned
+with documented reasons). GLSL 0 errors in color/mono/real/pixel
+(capture caught + verified an `outgoingLight` injection-point fix).
+Snapshot untouched (721 trees byte-identical); densities, six
+vehicle kinds, MAH zones, helicopter, hand pumps untouched; no
+behaviour/update-path JS changed. Honest limits: "20%" is not
+measurable — quantified as 4 systems improved at net −5.4k bench
+tris / −4 calls vs baseline; contact shadows are opaque ellipses
+(no sun-angle stretch); hair is a two-colour parametric cap;
+glitter strength not visually tuned on this VM (shader-compile +
+unit-pin evidence); faces/photo-facades remain engine limits.
