@@ -26,6 +26,7 @@ import { computeStats } from './data/enrich';
 import { icon, type IconName } from './ui/icons';
 import { searchWorldPlaces } from './world/placeSearch';
 import { WORLD_NAME, WORLD_SPAWN, WORLD_TILE_METRES, WORLD_BBOX, START_BBOX, districtContains, filterDistrictData, type DistrictFeature } from './world/kanchanpur';
+import { loadStorySeen, runCharacterSelect, runGameStart, saveStorySeen, shouldShowGameStart, showControlsHint } from './ui/gameStart';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const fmt = (n: number, d = 0) => n.toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: d });
@@ -1304,6 +1305,20 @@ $('settings-reset').addEventListener('click', () => {
   city?.exploration.setPlayerTint('top', null);
   city?.exploration.setPlayerTint('trousers', null);
 });
+// Game Start: the explore HUD's Character button re-opens the
+// character select; confirming swaps the walk body live through
+// the same setters the Settings panel uses.
+document.getElementById('btn-character')?.addEventListener('click', async () => {
+  try {
+    const choice = await runCharacterSelect({ initialModel: playerPrefs.model, initialTop: playerPrefs.top, initialTrousers: playerPrefs.trousers });
+    if (choice.cancelled) return;
+    playerPrefs = { model: choice.model, top: choice.top, trousers: choice.trousers };
+    savePlayerPrefs(); syncSettingsPanel();
+    city?.exploration.setPlayerCharacter(choice.model);
+    city?.exploration.setPlayerTint('top', choice.top);
+    city?.exploration.setPlayerTint('trousers', choice.trousers);
+  } catch { /* keep the current character */ }
+});
 $('explore-restart').addEventListener('click', () => {
   if(city?.exploration.mode==='helicopter'){void startAirportHelicopter();return;}
   if (city?.data && city.exploration.mode !== 'map') city.exploration.start(city.exploration.mode, city.worldData ?? city.data, city.worldRoadPaths);
@@ -1552,8 +1567,34 @@ async function boot() {
     // A playable daylight start; the time controls remain available from overview.
     slider.value='720';applyTime();
     worldStreamer.update(WORLD_SPAWN.lon,WORLD_SPAWN.lat);
-    scene.exploration.start('walk',scene.worldData??seed,scene.worldRoadPaths);
     hideArenaLoad();
+    // Game Start: first visit shows the story, then character
+    // select, then the walk begins with the chosen character.
+    // Returning players (story seen) and bench/preview go
+    // straight in, exactly as before. Any failure in the flow
+    // falls back to starting the walk directly.
+    if (shouldShowGameStart({ bench: BENCH, preview: PREVIEW, storySeen: loadStorySeen() })) {
+      try {
+        const choice = await runGameStart({ initialModel: playerPrefs.model, initialTop: playerPrefs.top, initialTrousers: playerPrefs.trousers, showStory: true });
+        if (!choice.cancelled) {
+          playerPrefs = { model: choice.model, top: choice.top, trousers: choice.trousers };
+          savePlayerPrefs(); applyPlayerPrefs(); syncSettingsPanel();
+        }
+        if (choice.dontShowAgain) saveStorySeen();
+        scene.exploration.start('walk',scene.worldData??seed,scene.worldRoadPaths);
+        // The confirm click is the user gesture pointer lock
+        // needs; if the browser refuses, drag-look still works
+        // and the hint card says to click the view.
+        if (!choice.cancelled) {
+          try { const req = scene.renderer.domElement.requestPointerLock?.() as unknown as Promise<void> | undefined; req?.catch?.(() => {}); } catch { /* drag-look remains */ }
+        }
+        showControlsHint();
+      } catch {
+        scene.exploration.start('walk',scene.worldData??seed,scene.worldRoadPaths);
+      }
+    } else {
+      scene.exploration.start('walk',scene.worldData??seed,scene.worldRoadPaths);
+    }
     window.addEventListener('pagehide',()=>worldStreamer?.dispose(),{once:true});
   } catch(error) {
     hideArenaLoad();

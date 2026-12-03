@@ -1272,3 +1272,53 @@ benefits land on streamed/live loads. Honest limits: facades stay
 palette-parametric over measured heights (no colour data exists for this
 town); lane defaults heuristic; plantation row direction parametric;
 land-cover edges coarse; faces/photo-facades remain engine limits.
+
+## Game Start (2026-12-03) — story intro + character select
+
+User directive: "it should run in my laptop so i can experience the
+game where we can choose multiple character to play and at starting
+it should have perfect story to show then we can play games" +
+"ok make 10 percent more better" (polish bar).
+
+**What was built** (new `src/ui/gameStart.ts` + `gameStart.css`):
+- **Story intro**: 4-panel overlay on first world entry, grounded
+  only in real places/facts in the map (Bhimdatta/Mahendranagar,
+  Kanchanpur, Mahakali river, East–West Highway, Far-Western
+  University). Next/Back/Skip, progress dots, arrow-key support,
+  "Don't show this again" persisted (`game-start-story-v1`).
+- **Character select**: the 9 existing rigged cast models with
+  friendly names + one-liners, clothing tint pickers (top/trousers,
+  same semantics as Settings), and a live rotating preview (small
+  dedicated renderer, idle animation; degrades to cards-only if
+  models/WebGL unavailable). Confirm sets playerModel/playerTint
+  before `exploration.start('walk', …)` and persists via the
+  existing `player-customisation-v1` prefs.
+- **Polish**: native `<dialog>` screens (explore input already
+  pauses for dialogs; Escape skips story / cancels select),
+  fade/slide transitions, full keyboard navigation (arrows move
+  panels and the character grid, Enter confirms), pointer lock
+  requested from the confirm click (drag-look fallback), a
+  self-dismissing controls hint card after the first start, and a
+  "Character" HUD button that re-opens select and swaps the walk
+  body live through the existing setters.
+- **Fallbacks**: any failure resolves as cancelled and boot starts
+  the walk directly as before; bench/preview/demo paths bypass the
+  intro entirely; returning players (story seen) go straight in.
+
+**Verification**: typecheck clean; tests **766/766** (755 + 11 new
+in `tests/gameStart.test.ts` — flow state machine, storage
+round-trip, gating, roster/panel pins); build clean; bench
+38 calls / 294,343 tris (budget 40/300k; timing overages are the
+pre-existing SwiftShader artefacts); headless end-to-end probe
+(probe-gamestart.mjs, temporary, deleted after use) covering
+story → select Farmer → walk with Farmer → reload straight-in →
+HUD re-open → Hoodie. Files changed: `src/ui/gameStart.ts` (new),
+`src/ui/gameStart.css` (new), `src/main.ts`, `openstreetmap/index.html`,
+`tests/gameStart.test.ts` (new), this section. Snapshot/public,
+traffic/people behaviour, MAH zones, helicopter: untouched.
+
+**Honest limits**: the preview is a studio-lit turntable, not the
+in-world lighting; story is 4 short factual panels, not a campaign;
+the HUD Character button needs a free cursor (in pointer-locked
+walk, Esc first — same as Restart/Exit; Settings remains the
+always-available path).

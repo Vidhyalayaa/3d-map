@@ -1,0 +1,266 @@
+/* Game Start: story intro + character select.
+   Uses the app palette from style.css (--panel, --line,
+   --text, --muted, --accent) so it reads as one product. */
+
+dialog.game-start {
+  width: min(680px, 94vw);
+  max-height: 92vh;
+  overflow: auto;
+  padding: 26px 28px 22px;
+  color: var(--text);
+  animation: gs-in 0.28s ease both;
+}
+
+dialog.game-start::backdrop {
+  background: rgba(5, 8, 14, 0.62);
+  backdrop-filter: blur(3px);
+  animation: gs-fadein 0.28s ease both;
+}
+
+@keyframes gs-in {
+  from { opacity: 0; transform: translateY(14px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes gs-fadein {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.gs-kicker {
+  font-size: 11px;
+  letter-spacing: 0.32em;
+  color: var(--muted);
+  text-align: center;
+}
+
+.gs-title {
+  margin: 10px 0 12px;
+  font-size: 26px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.gs-body {
+  margin: 0 auto;
+  max-width: 52ch;
+  font-size: 15px;
+  line-height: 1.65;
+  text-align: center;
+  color: var(--text);
+}
+
+.gs-body.gs-fade {
+  animation: gs-fadein 0.35s ease both;
+}
+
+.gs-dots {
+  display: flex;
+  gap: 7px;
+  justify-content: center;
+  margin: 18px 0 4px;
+}
+
+.gs-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--line);
+  transition: background 0.2s ease, transform 0.2s ease;
+}
+
+.gs-dot.on {
+  background: var(--accent);
+  transform: scale(1.25);
+}
+
+.gs-controls {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  align-items: center;
+  margin-top: 18px;
+  flex-wrap: wrap;
+}
+
+.gs-controls .gs-skip {
+  color: var(--muted);
+}
+
+.gs-dontshow {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  align-items: center;
+  margin-top: 14px;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.gs-dontshow input {
+  accent-color: var(--accent);
+}
+
+/* --- Character select --- */
+
+.gs-select-main {
+  display: flex;
+  gap: 18px;
+  align-items: stretch;
+  margin-top: 6px;
+}
+
+.gs-preview {
+  position: relative;
+  flex: none;
+  width: 220px;
+  min-height: 280px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: radial-gradient(120% 90% at 50% 0%, rgba(255, 255, 255, 0.07), rgba(0, 0, 0, 0.18));
+  overflow: hidden;
+}
+
+.gs-preview-canvas {
+  display: block;
+  width: 220px;
+  height: 280px;
+}
+
+.gs-preview-note {
+  position: absolute;
+  inset: auto 8px 10px;
+  text-align: center;
+}
+
+.gs-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  align-content: start;
+}
+
+.gs-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 10px 11px;
+  text-align: left;
+  border-radius: 10px;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+}
+
+.gs-card:hover {
+  transform: translateY(-1px);
+}
+
+.gs-card.on {
+  border-color: var(--accent);
+  background: rgba(255, 122, 69, 0.16);
+}
+
+.gs-card:focus-visible {
+  outline: 2px solid var(--accent-2);
+  outline-offset: 2px;
+}
+
+.gs-card-name {
+  font-weight: 700;
+  font-size: 13.5px;
+}
+
+.gs-card-blurb {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
+.gs-tints {
+  display: flex;
+  gap: 18px;
+  justify-content: center;
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
+
+.gs-tint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.gs-tint label {
+  color: var(--muted);
+  min-width: 58px;
+}
+
+.gs-tint input[type='color'] {
+  width: 44px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+}
+
+/* --- Controls hint card --- */
+
+.gs-hint {
+  position: fixed;
+  left: 50%;
+  bottom: 92px;
+  transform: translate(-50%, 12px);
+  z-index: 60;
+  padding: 10px 16px;
+  font-size: 13px;
+  text-align: center;
+  opacity: 0;
+  transition: opacity 0.35s ease, transform 0.35s ease;
+  pointer-events: auto;
+  cursor: pointer;
+  max-width: 92vw;
+}
+
+.gs-hint.on {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.gs-hint kbd {
+  font-size: 11px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0 5px;
+  margin: 0 1px;
+}
+
+/* --- Small windows --- */
+
+@media (max-width: 640px) {
+  dialog.game-start {
+    padding: 20px 16px 16px;
+  }
+  .gs-title {
+    font-size: 21px;
+  }
+  .gs-select-main {
+    flex-direction: column;
+    align-items: center;
+  }
+  .gs-grid {
+    grid-template-columns: repeat(2, 1fr);
+    width: 100%;
+  }
+  .gs-preview {
+    min-height: 220px;
+  }
+  .gs-preview-canvas {
+    height: 220px;
+  }
+}
