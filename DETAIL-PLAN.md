@@ -1217,3 +1217,58 @@ existing things — nothing invented; hand pumps, helicopter, densities,
 MAH zones, snapshot (721 trees byte-identical) untouched. Honest
 limits: real-mode sky starless; AO texel ~0.8 m at demo scale (coarser
 on district tiles); faces/photo-facades remain engine limits.
+
+## Realism Round 4 (2026-12-02) — "looks same as exists" (data-driven fidelity)
+
+User directive: "need everything more real that looks same as exist".
+Theme: wire in real attributes the pipeline already carries but the
+renderers ignored or collapsed — audited against live Overpass counts,
+live Overture tiles and the bundled snapshot before building. Full audit
+with coverage numbers: `hidden_files/REALISM-R4-QC.md` in the goal
+workspace. Status: QUALITY INSPECTION complete, FULLY COMPLETED not
+claimed. Built in the agent clone only — uncommitted; parent handles
+laptop sync/commit/push.
+
+- **Overture `road_surface`** (was read by nobody): ranged paved/unpaved
+  values now reach `Road.surface` per piece in `roadsFromSegment`;
+  renderer kinds already map paved→asphalt, unpaved→dirt. Centre-tile
+  coverage 202/324 segments (126 unpaved, 76 paved). Surface truth now
+  reaches the default Overture path, not only Overpass loads.
+- **Lane dividers**: roads with 4+ lanes (OSM `lanes` tag where mapped,
+  else class default — heuristic flagged) get dashed dividers at ±¼
+  width in the existing markings mesh. +968 unculled demo tris.
+- **Finer landcover classes** (`AreaFeature.sub` from OSM + Overture):
+  orchard/vineyard (plantations — no paddy bunds, shader row stripes in
+  both ground shaders), meadow (grass, fixing the old agriculture→field
+  misroute with bunds), cemetery, scrub, wetland, quarry. Per-sub ground
+  colours pinned clear of the park/plaza/forest shader masks.
+- **Satellite land cover** (Overture `land_cover`, ESA WorldCover): was
+  never read. Now palette-only ground tints (cover-forest/barren/crop/
+  shrub/grass/urban) under mapped polygons; excluded from bunds and all
+  tree-scatter rings. Centre tile: 69 polygons.
+- **Intermittent waterways** (OSM tag + Overture `is_intermittent`):
+  dry gravel bed instead of a flowing water surface; road culvert/bridge
+  logic unchanged. Live: 5/137 waterways.
+- **Sun initial state**: legacy Vietnam coordinates replaced with the
+  active region's real location (28.964, 80.178); `setTime` already used
+  the projection centre.
+
+Audited and deliberately not wired (live counts in QC): building style
+tags (0–1 of 18,771 — plumbing already correct, town has none), building
+levels→window rows (GOB measured heights preferred; centre coverage 2),
+`lit` (0), `roof:material`/`roof:direction` (0, kept-unread), crossings
+(1 node), tree species (0), speed_limits (behaviour, out of scope),
+Overture `infrastructure` layer (61 centre-tile features — walls/fences/
+power towers; future geometry-round candidate), POI shop props
+(ground-truth rule).
+
+Budget: bench (plain harness) 43/303,759 → **43/304,935** (+0 calls;
++1,176 tris = 968 dividers + traffic variance). Noon-settled baseline
+38/291,339 rises by at most the 968 divider tris (≈292.3k < 300k).
+Tests **755/755** (732 + 23 new; two unculled-total pins re-pinned +968,
+documented). GLSL 0 errors in color/mono/real/pixel. Snapshot/public
+untouched (721 trees byte-identical); frozen data gains nothing —
+benefits land on streamed/live loads. Honest limits: facades stay
+palette-parametric over measured heights (no colour data exists for this
+town); lane defaults heuristic; plantation row direction parametric;
+land-cover edges coarse; faces/photo-facades remain engine limits.

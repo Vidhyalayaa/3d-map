@@ -78,7 +78,14 @@ export interface AreaFeature {
   id: string;
   polygon: Polygon;
   kind: 'water' | 'park' | 'grass' | 'forest' | 'plaza' | 'parking' | 'field' | 'sand';
-  /** Finer source class kept when it drives detail (e.g. 'pitch' for a sports pitch). */
+  /**
+   * Finer source class kept when it drives detail (Realism Round 4): 'pitch'
+   * (sports pitch), 'orchard' / 'vineyard' (plantations, no paddy bunds),
+   * 'cemetery', 'scrub', 'wetland', 'meadow', 'quarry', and satellite
+   * land-cover tints 'cover-forest' / 'cover-barren' / 'cover-crop' /
+   * 'cover-shrub' / 'cover-grass' / 'cover-urban' (Overture land_cover layer,
+   * ground palette only — never bunds or tree scatter).
+   */
   sub?: string;
 }
 
@@ -86,6 +93,8 @@ export interface Waterway {
   id: string;
   line: LngLat[];
   width: number;
+  /** Seasonal/intermittent channel (OSM intermittent=yes, Overture is_intermittent): dry bed most of the year. */
+  intermittent?: boolean;
 }
 
 export interface PointOfInterest {

@@ -52,6 +52,8 @@ export function lin3(hex: string): string {
 const PARK_GREEN = lin3('#82bf5f'); // AREA_COLORS.park
 const PLAZA_CREAM = lin3('#e2d8c2'); // AREA_COLORS.plaza
 const FOREST_GREEN = lin3('#639f4b'); // AREA_COLORS.forest
+const ORCHARD_GREEN = lin3('#7da653'); // SUB_COLORS.orchard (Realism Round 4)
+const VINEYARD_GREEN = lin3('#8aa84b'); // SUB_COLORS.vineyard (Realism Round 4)
 
 /**
  * World-space tonal variation for flat ground layers (greens, earth slab): two
@@ -308,6 +310,18 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
             diffuseColor.rgb *= mix(1.0, 0.82 + 0.3 * vpFbm(gp * 0.3 + 13.0), scrubMask);
             float vegLitter = mix(0.14, step(0.86, vpHash(floor(gp * 6.0) + 37.0)), vpCellAA(gp * 6.0));
             diffuseColor.rgb *= 1.0 - vegLitter * 0.12 * scrubMask * vegFade;
+          }
+          // REALISM ROUND 4: mapped orchards/vineyards (exact sub colours)
+          // read as plantations — planted rows at ~4 m spacing with a
+          // canopy clump octave, faded when sub-pixel. Row direction is a
+          // world axis (parametric; the data carries no row bearing).
+          float plantMask = 1.0 - smoothstep(0.015, 0.05, min(distance(baseCol, ${ORCHARD_GREEN}), distance(baseCol, ${VINEYARD_GREEN})));
+          if (plantMask > 0.001) {
+            float rowCoord = gp.x * 0.25;
+            float rowAA = clamp(1.0 - fwidth(rowCoord) * 1.6, 0.0, 1.0);
+            float rows = mix(0.5, 0.5 + 0.5 * sin(rowCoord * 6.2831), rowAA);
+            diffuseColor.rgb *= mix(1.0, 0.90 + 0.16 * rows, plantMask);
+            diffuseColor.rgb *= 1.0 + (vpNoise(gp * 0.8 + 131.0) - 0.5) * 0.18 * plantMask;
           }
           // DETAIL ROUND 6: worn desire-path streaks across green ground
           // (pale foot-worn lines on two diagonal axes), leaf litter

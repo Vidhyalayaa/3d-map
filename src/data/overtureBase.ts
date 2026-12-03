@@ -74,6 +74,12 @@ export function roadsFromSegment(props: Record<string, unknown>, line: LngLat[],
   const levels = parseList(props['level_rules']);
   const cuts = [...new Set([...flags, ...levels].flatMap((r) => r.between ?? []).filter((f) => f > 0.01 && f < 0.99))].sort((a, b) => a - b);
   const widthRule = parseList(props['width_rules']).find((r) => !r.between && typeof r.value === 'number');
+  // Realism Round 4: Overture carries the real surface (paved/unpaved, ranged
+  // like the flags) — it was read by nobody, so streamed roads fell back to
+  // the class inference. The renderer's surface kinds already map both
+  // values (paved→asphalt, unpaved→dirt); surface truth now reaches the
+  // default Overture path, not only Overpass loads.
+  const surfaces = parseList(props['road_surface']);
   const lanes = DEFAULT_LANES[cls];
   const width = widthRule?.value ?? lanes * LANE_W[cls] + (cls === 'path' ? 0 : 1);
   const oneway = parseList(props['access_restrictions']).some(
@@ -89,6 +95,7 @@ export function roadsFromSegment(props: Record<string, unknown>, line: LngLat[],
     const level = Math.max(0, ...here.map((r) => r.value ?? 0));
     const tunnel = here.some((r) => (r.value ?? 0) < 0) || flags.some((r) => r.values?.includes('is_tunnel') && covers(r, at));
     const bridge = flags.some((r) => r.values?.includes('is_bridge') && covers(r, at)) || level > 0;
+    const surfaceRule = surfaces.find((r) => covers(r, at) && typeof (r as { value?: unknown }).value === 'string');
     pieces.push({
       id: cuts.length ? `${id}/${k}` : id,
       line: part,
@@ -100,6 +107,7 @@ export function roadsFromSegment(props: Record<string, unknown>, line: LngLat[],
       bridge,
       tunnel,
       name: typeof props['@name'] === 'string' ? (props['@name'] as string) : undefined,
+      surface: surfaceRule ? String((surfaceRule as { value?: unknown }).value) : undefined,
     });
   }
   return pieces;
@@ -125,6 +133,59 @@ export function sliceLine(line: LngLat[], f0: number, f1: number): LngLat[] {
 
 const inBox = (b: BBox, p: LngLat, pad = 0.002) =>
   p[0] >= b.west - pad && p[0] <= b.east + pad && p[1] >= b.south - pad && p[1] <= b.north + pad;
+
+/**
+ * Realism Round 4: satellite land-cover subtype → ground-palette area.
+ * Cover subs are palette-only (no bunds, no tree scatter — landscape.ts).
+ */
+export function coverFromLandCover(sub: string): { kind: AreaFeature['kind']; sub: string } | null {
+  switch (sub) {
+    case 'forest': return { kind: 'forest', sub: 'cover-forest' };
+    case 'crop': return { kind: 'field', sub: 'cover-crop' };
+    case 'barren': return { kind: 'sand', sub: 'cover-barren' };
+    case 'shrub': return { kind: 'grass', sub: 'cover-shrub' };
+    case 'grass': return { kind: 'grass', sub: 'cover-grass' };
+    case 'urban': return { kind: 'grass', sub: 'cover-urban' };
+    default: return null;
+  }
+}
+
+/**
+ * Realism Round 4: Overture land_use subtype/class → area kind + finer sub.
+ * Meadow is grassland, not a paddy field (it previously fell into 'field'
+ * via subtype 'agriculture' and got bunds + season tint); orchards and
+ * vineyards are plantations; cemeteries and quarries keep their own read.
+ */
+export function areaFromLandUse(sub: string, cls: string): { kind: AreaFeature['kind']; sub?: string } | null {
+  const kind: AreaFeature['kind'] | null =
+    sub === 'park' || cls === 'recreation_ground' || cls === 'garden' ? 'park'
+    : cls === 'grass' || cls === 'pitch' || cls === 'playground' || cls === 'meadow' || sub === 'cemetery' ? 'grass'
+    : cls === 'parking' ? 'parking'
+    : cls === 'quarry' ? 'sand'
+    : cls === 'farmland' || cls === 'orchard' || cls === 'vineyard' || sub === 'agriculture' ? 'field'
+    : null;
+  if (!kind) return null;
+  const areaSub =
+    cls === 'pitch' ? 'pitch'
+    : cls === 'meadow' ? 'meadow'
+    : cls === 'orchard' ? 'orchard'
+    : cls === 'vineyard' ? 'vineyard'
+    : cls === 'quarry' ? 'quarry'
+    : sub === 'cemetery' ? 'cemetery'
+    : undefined;
+  return { kind, sub: areaSub };
+}
+
+/** Overture land subtype → area kind + finer sub (scrub/wetland keep their class, Round 4). */
+export function areaFromLand(sub: string): { kind: AreaFeature['kind']; sub?: string } | null {
+  const kind: AreaFeature['kind'] | null =
+    sub === 'forest' ? 'forest'
+    : sub === 'grass' || sub === 'shrub' || sub === 'wetland' ? 'grass'
+    : sub === 'sand' ? 'sand'
+    : null;
+  if (!kind) return null;
+  return { kind, sub: sub === 'shrub' ? 'scrub' : sub === 'wetland' ? 'wetland' : undefined };
+}
 
 /** Completeness Round: tree points every ~8 m along a mapped tree-row line (capped). */
 export function sampleTreeRow(line: LngLat[], bbox: BBox): LngLat[] {
@@ -201,25 +262,33 @@ export async function loadOvertureContext(bbox: BBox, signal?: AbortSignal): Pro
         const sub = String(p['subtype'] ?? ''), cls = String(p['class'] ?? '');
         if (f.type === 2) {
           for (const line of lines(f, x, y, 13))
-            if (line.some((q) => inBox(bbox, q))) out.waterways.push({ id: `overture/w/${p['id']}`, line, width: WATERWAY_W[cls] ?? WATERWAY_W[sub] ?? 4 });
+            // Realism Round 4: Overture flags seasonal channels
+            // (is_intermittent) — carry it so they render as dry beds.
+            if (line.some((q) => inBox(bbox, q))) out.waterways.push({ id: `overture/w/${p['id']}`, line, width: WATERWAY_W[cls] ?? WATERWAY_W[sub] ?? 4, intermittent: p['is_intermittent'] === true || undefined });
         } else if (f.type === 3) {
           for (const polygon of polygons(f, x, y, 13))
             if (polygon[0].some((q) => inBox(bbox, q, 0.005))) out.areas.push({ id: `overture/w/${p['id']}`, polygon, kind: 'water' });
         }
       });
+      // Realism Round 4: the satellite land-cover layer (ESA WorldCover via
+      // Overture) was never read — the base ground stayed one flat colour
+      // everywhere. Cover polygons become ground-palette tints only (subs
+      // 'cover-*'; the renderer excludes them from bunds and tree scatter),
+      // and they are pushed FIRST so mapped land_use/land polygons paint
+      // over them.
+      each('land_cover', (f, p) => {
+        if (f.type !== 3) return;
+        const cover = coverFromLandCover(String(p['subtype'] ?? ''));
+        if (!cover) return;
+        for (const polygon of polygons(f, x, y, 13))
+          if (polygon[0].some((q) => inBox(bbox, q))) out.areas.push({ id: `overture/lc/${p['id']}`, polygon, kind: cover.kind, sub: cover.sub });
+      });
       each('land_use', (f, p) => {
         if (f.type !== 3) return;
-        const sub = String(p['subtype'] ?? ''), cls = String(p['class'] ?? '');
-        const kind: AreaFeature['kind'] | null =
-          sub === 'park' || cls === 'recreation_ground' || cls === 'garden' ? 'park'
-          : cls === 'grass' || cls === 'pitch' || cls === 'playground' || sub === 'cemetery' ? 'grass'
-          : cls === 'parking' ? 'parking'
-          : cls === 'farmland' || cls === 'orchard' || cls === 'vineyard' || sub === 'agriculture' ? 'field'
-          : null;
-        if (!kind) return;
-        const areaSub = cls === 'pitch' ? 'pitch' : undefined;
+        const mapped = areaFromLandUse(String(p['subtype'] ?? ''), String(p['class'] ?? ''));
+        if (!mapped) return;
         for (const polygon of polygons(f, x, y, 13))
-          if (polygon[0].some((q) => inBox(bbox, q))) out.areas.push({ id: `overture/lu/${p['id']}`, polygon, kind, sub: areaSub });
+          if (polygon[0].some((q) => inBox(bbox, q))) out.areas.push({ id: `overture/lu/${p['id']}`, polygon, kind: mapped.kind, sub: mapped.sub });
       });
       each('land', (f, p) => {
         const sub = String(p['subtype'] ?? '');
@@ -238,14 +307,10 @@ export async function loadOvertureContext(bbox: BBox, signal?: AbortSignal): Pro
           // vegetated ground, sand is the mapped river bars — all were
           // dropped before, leaving bare ground colour in the jungles and
           // on the Mahakali bars.
-          const kind: AreaFeature['kind'] | null =
-            sub === 'forest' ? 'forest'
-            : sub === 'grass' || sub === 'shrub' || sub === 'wetland' ? 'grass'
-            : sub === 'sand' ? 'sand'
-            : null;
-          if (!kind) return;
+          const mapped = areaFromLand(sub);
+          if (!mapped) return;
           for (const polygon of polygons(f, x, y, 13))
-            if (polygon[0].some((q) => inBox(bbox, q))) out.areas.push({ id: `overture/l/${p['id']}`, polygon, kind });
+            if (polygon[0].some((q) => inBox(bbox, q))) out.areas.push({ id: `overture/l/${p['id']}`, polygon, kind: mapped.kind, sub: mapped.sub });
         }
       });
     }

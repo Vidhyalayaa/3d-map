@@ -209,7 +209,7 @@ const KEPT_TAGS = new Set([
   'roof:shape', 'roof:height', 'roof:levels', 'roof:colour', 'roof:material', 'roof:direction', 'roof:orientation',
   'building:colour', 'building:material', 'name', 'amenity', 'religion', 'highway', 'lanes', 'width', 'oneway',
   'junction', 'layer', 'bridge', 'tunnel', 'area', 'railway', 'waterway', 'natural', 'landuse', 'leisure', 'shop', 'surface',
-  'public_transport', 'aeroway',
+  'public_transport', 'aeroway', 'intermittent',
   'addr:housenumber', 'addr:street', 'addr:district', 'addr:city',
 ]);
 
@@ -378,7 +378,9 @@ export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
         for (const polygon of polygonsOf(el)) out.areas.push({ id, polygon, kind: 'water' });
       } else if (!t['tunnel']) {
         const w = parseNumber(t['width']) ?? ({ river: 25, canal: 12, stream: 4, drain: 3, ditch: 3 }[t['waterway']] ?? 4);
-        out.waterways.push({ id, line: toLL(el.geometry), width: w } satisfies Waterway);
+        // Realism Round 4: a mapped intermittent channel is dry most of the
+        // year — carry the tag so the renderer draws a dry bed, not water.
+        out.waterways.push({ id, line: toLL(el.geometry), width: w, intermittent: t['intermittent'] === 'yes' || undefined } satisfies Waterway);
       }
       continue;
     }
@@ -426,11 +428,21 @@ export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
     // sand/beach are the mapped river bars.
     else if (t['landuse'] === 'forest' || t['natural'] === 'wood') kind = 'forest';
     else if (t['natural'] === 'sand' || t['natural'] === 'beach') kind = 'sand';
-    else if (t['natural'] === 'scrub' || t['natural'] === 'wetland') kind = 'grass';
+    // Realism Round 4: keep the finer source class — scrub, wetland, meadow
+    // and cemetery are not lawn grass, and orchards/vineyards are plantations
+    // (no paddy bunds), not crop fields. The renderer keys on `sub`.
+    else if (t['natural'] === 'scrub') { kind = 'grass'; sub = 'scrub'; }
+    else if (t['natural'] === 'wetland') { kind = 'grass'; sub = 'wetland'; }
     else if (t['landuse'] === 'grass' || t['landuse'] === 'meadow' || t['landuse'] === 'cemetery' || t['leisure'] === 'pitch' || t['leisure'] === 'playground') {
       kind = 'grass';
       if (t['leisure'] === 'pitch') sub = 'pitch';
-    } else if (t['landuse'] === 'farmland' || t['landuse'] === 'orchard' || t['landuse'] === 'vineyard' || t['landuse'] === 'plant_nursery') kind = 'field';
+      else if (t['landuse'] === 'meadow') sub = 'meadow';
+      else if (t['landuse'] === 'cemetery') sub = 'cemetery';
+    } else if (t['landuse'] === 'farmland' || t['landuse'] === 'orchard' || t['landuse'] === 'vineyard' || t['landuse'] === 'plant_nursery') {
+      kind = 'field';
+      if (t['landuse'] === 'orchard' || t['landuse'] === 'plant_nursery') sub = 'orchard';
+      else if (t['landuse'] === 'vineyard') sub = 'vineyard';
+    }
     else if (t['amenity'] === 'parking') kind = 'parking';
     if (kind) {
       for (const polygon of polygonsOf(el)) out.areas.push({ id, polygon, kind, sub });

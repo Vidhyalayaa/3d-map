@@ -362,6 +362,9 @@ const SURFACES = {
     // mottle, leaf-litter speckle. Field season tints stay clear of
     // this mask (pinned by test), as in the stylised ground shader.
     float scrubMask = 1.0 - smoothstep(0.015, 0.05, distance(diffuseColor.rgb, ${lin3('#639f4b')}));
+    // REALISM ROUND 4: mapped orchards/vineyards (exact sub colours) get
+    // planted rows, as in the stylised ground shader.
+    float plantMask = 1.0 - smoothstep(0.015, 0.05, min(distance(diffuseColor.rgb, ${lin3('#7da653')}), distance(diffuseColor.rgb, ${lin3('#8aa84b')})));
     if (greenness > 0.05) {
       // Lawn: two scales of colour variation, dry patches, blade grain.
       float n = rFbm(p * 0.12);
@@ -391,6 +394,10 @@ const SURFACES = {
       float pathStreak = max(smoothstep(0.62, 0.86, rNoise(vec2(pd1.x * 0.05, pd1.y * 0.9) + 103.0)), smoothstep(0.62, 0.86, rNoise(vec2(pd2.x * 0.05, pd2.y * 0.9) + 107.0)));
       diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.14, 1.05, 0.80), pathStreak * 0.30);
       diffuseColor.rgb *= mix(1.0, 0.93 + 0.12 * (0.5 + 0.5 * sin(p.x * 2.62)), parkMask);
+      // REALISM ROUND 4: plantation rows (~4 m spacing, AA-faded).
+      float rowCoord = p.x * 0.25;
+      float rows = mix(0.5, 0.5 + 0.5 * sin(rowCoord * 6.2831), rAA(rowCoord));
+      diffuseColor.rgb *= mix(1.0, 0.90 + 0.16 * rows, plantMask);
       rRough = 0.97;
       rH = blade * 0.04;
     } else {

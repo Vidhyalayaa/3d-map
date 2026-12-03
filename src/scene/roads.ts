@@ -1115,18 +1115,27 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection, 
         for (const side of [-1, 1]) ribbon(mm, pts, edgeY, 0.12, { offset: side * (road.width / 2 - 0.35) });
       }
       const dash = road.cls === 'residential' ? 2 : 3;
+      // Realism Round 4: roads the data says carry 4+ lanes get dashed lane
+      // dividers at ±¼ width as well as the centre line (lanes come from the
+      // OSM `lanes` tag where mapped, else the class default — the divider
+      // read matches the real multi-lane carriageways, e.g. NH01).
+      const dividerOffsets = road.lanes >= 4 ? [0, -road.width / 4, road.width / 4] : [0];
       sampleAlong(pts, dash * 2.5, (x, z, dx, dz, i, d) => {
         const y = (isElevated ? interp(dist, heights, i, d) : 0) + 0.04;
         const hx = dx * dash * 0.5;
         const hz = dz * dash * 0.5;
         const nx = -dz * 0.09;
         const nz = dx * 0.09;
-        mm.quad(
-          { x: x - hx - nx, y, z: z - hz - nz },
-          { x: x - hx + nx, y, z: z - hz + nz },
-          { x: x + hx + nx, y, z: z + hz + nz },
-          { x: x + hx - nx, y, z: z + hz - nz },
-        );
+        for (const off of dividerOffsets) {
+          const ox = -dz * off;
+          const oz = dx * off;
+          mm.quad(
+            { x: x + ox - hx - nx, y, z: z + oz - hz - nz },
+            { x: x + ox - hx + nx, y, z: z + oz - hz + nz },
+            { x: x + ox + hx + nx, y, z: z + oz + hz + nz },
+            { x: x + ox + hx - nx, y, z: z + oz + hz - nz },
+          );
+        }
       });
     }
 

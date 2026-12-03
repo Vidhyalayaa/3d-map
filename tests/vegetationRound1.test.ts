@@ -102,12 +102,15 @@ describe('VEGETATION ROUND 1 — counts and geometry unchanged (look only)', () 
     // only — POI buses 26 × +32 (interior benches), POI cars 22 × +24
     // (mirrors + interior), POI motorcycles 40 × +8 (mirror fins).
     // Vegetation counts and crown budgets unchanged.
-    expect(unculledTris(group)).toBe(412125); // Completion R3: +5,864 (parked-car variants + door panels; noon bench unaffected — parked cars cull at bench framing)
+    // Realism Round 4 re-baseline (+968): dashed lane dividers on the demo's
+    // 4+ lane roads (two 6-lane primaries + the 4-lane motorway) in the
+    // existing markings mesh. Vegetation counts and crown budgets unchanged.
+    expect(unculledTris(group)).toBe(413093); // Completion R3: +5,864 (parked-car variants + door panels; noon bench unaffected — parked cars cull at bench framing)
     const realism = new Realism({} as THREE.WebGLRenderer);
     realism.apply(group);
-    expect(unculledTris(group)).toBe(657789); // Completion R3: +5,864 (parked-car variants + door panels)
+    expect(unculledTris(group)).toBe(658757); // Completion R3: +5,864 (parked-car variants + door panels)
     realism.restore();
-    expect(unculledTris(group)).toBe(412125); // Completion R3: +5,864 (parked-car variants + door panels; noon bench unaffected — parked cars cull at bench framing)
+    expect(unculledTris(group)).toBe(413093); // Completion R3: +5,864 (parked-car variants + door panels; noon bench unaffected — parked cars cull at bench framing)
   });
 });
 

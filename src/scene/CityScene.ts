@@ -194,7 +194,11 @@ export class CityScene {
    * movement through streamed cells doesn't re-render the shadow map every frame. */
   private shadowPending = false;
   private lastShadowFlush = 0;
-  private light = lighting(sunState(new Date(), 10.8, 106.7), 0);
+  // Realism Round 4: the pre-build light state used the legacy Vietnam
+  // coordinates — the first frame's sun was for Ho Chi Minh City, not
+  // Mahendranagar. Use the active region's real location; setTime already
+  // computes from the projection centre once data loads.
+  private light = lighting(sunState(new Date(), ACTIVE_REGION.defaultLocation.lat, ACTIVE_REGION.defaultLocation.lon), 0);
   private sun = new THREE.DirectionalLight('#ffffff', 2.5);
   private hemi = new THREE.HemisphereLight('#bcd8ff', '#d8c9a8', 1.2);
   private city = new THREE.Group();

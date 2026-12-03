@@ -42,6 +42,42 @@ const AREA_COLORS: Record<AreaFeature['kind'], string> = {
   // gravel tone as the sand banks under wide waterways below.
   sand: '#d9c9a3',
 };
+
+/**
+ * Realism Round 4: ground colours for the finer source classes the data
+ * carries (AreaFeature.sub). Every colour is chosen to stay clear of the
+ * ground shaders' exact-colour masks (park #82bf5f / plaza #e2d8c2 at
+ * 0.04–0.09, forest #639f4b at 0.015–0.05 — distances pinned by
+ * tests/realismRound4.test.ts), except cover-forest, which intentionally
+ * shares the forest colour so satellite tree-cover gets the forest-floor
+ * treatment. cover-crop shares the field colour (crop cover is fields).
+ */
+export const SUB_COLORS: Record<string, string> = {
+  orchard: '#7da653', // plantation green (rows added by the ground shader mask)
+  vineyard: '#8aa84b', // yellow-green vine rows
+  cemetery: '#b3ba9c', // pale gravel-green
+  scrub: '#a39a63', // dry olive scrub, not lawn
+  wetland: '#5f8a63', // dark wet green
+  meadow: '#a9d17f', // lighter meadow grass
+  'cover-forest': '#639f4b', // = AREA_COLORS.forest (intentional mask share)
+  'cover-crop': '#a2ba6c', // = AREA_COLORS.field
+  'cover-barren': '#d6c096', // satellite bare earth
+  'cover-shrub': '#9c945f',
+  'cover-grass': '#9cc873',
+  'cover-urban': '#d3c4a2', // built-up dusty ground, greyer than the slab
+};
+
+/** Satellite land-cover tints: ground palette only, never bunds or tree scatter. */
+export const isCoverSub = (sub?: string): boolean => !!sub && sub.startsWith('cover-');
+
+/** Ground colour for an area: finer source class first, then the kind colour (fields keep their season tint). */
+export function areaColorOf(a: AreaFeature): THREE.Color | string {
+  if (a.sub && SUB_COLORS[a.sub]) return SUB_COLORS[a.sub];
+  return a.kind === 'field' ? fieldTint(a.id) : AREA_COLORS[a.kind];
+}
+
+/** Paddy bunds outline real farmland only — plantations and satellite crop cover have none. */
+export const getsBunds = (a: AreaFeature): boolean => a.kind === 'field' && !a.sub;
 /** Dry-season Terai earth: grey-brown tan (satellite), a touch darker/greyer than beach sand. */
 export const GROUND_COLOR = '#ded0ac';
 
@@ -413,7 +449,8 @@ export function buildLandscape(
     const rings = a.polygon.map((r) => r.map((p) => proj.project(p)));
     // Round 3: fields carry a per-polygon parametric season tint
     // (see fieldTint); every other kind keeps its exact base colour.
-    const g = flatPolygon(rings, 0, a.kind === 'field' ? fieldTint(a.id) : AREA_COLORS[a.kind]);
+    // Realism Round 4: finer source classes (sub) carry their own colours.
+    const g = flatPolygon(rings, 0, areaColorOf(a));
     if (!g) continue;
     // Animation Round 2: still-water polygons carry a zero flow vector so
     // they merge with the flowing waterway ribbons (same attribute set).
@@ -442,7 +479,7 @@ export function buildLandscape(
       const sg = flatPolygon([strip], 0.04, '#c8a878');
       if (sg) greens.push(sg);
     }
-    if (a.kind === 'field' && bundSegments < MAX_BUND_SEGMENTS) {
+    if (getsBunds(a) && bundSegments < MAX_BUND_SEGMENTS) {
       // Round 3: bund tone varies a little per field polygon.
       bunds.setColor(bundTint(a.id));
       for (const ring of rings) {
@@ -454,10 +491,14 @@ export function buildLandscape(
     // Central Park (Bhimdatta) is planted by hand from measured rows, so the
     // generic park scatter must not add random trees on its lawns. The
     // MAH-006 parks are hand-built the same way (mahendraParks.ts).
-    if ((a.kind === 'park' || a.kind === 'forest') && a.id !== 'overture/lu/b915fbee-7831-3a06-beff-1e16250c089d' && !isMahParkRing(rings[0])) parkRings.push(rings[0]);
-    if (a.kind === 'park') allParkRings.push(rings[0]);
-    if (a.kind === 'grass') grassRings.push(rings[0]);
-    if (a.kind === 'forest') forestRings.push(rings[0]);
+    // Realism Round 4: satellite land-cover tints (cover-*) are ground
+    // palette only — they never join the tree-scatter rings.
+    if (!isCoverSub(a.sub)) {
+      if ((a.kind === 'park' || a.kind === 'forest') && a.id !== 'overture/lu/b915fbee-7831-3a06-beff-1e16250c089d' && !isMahParkRing(rings[0])) parkRings.push(rings[0]);
+      if (a.kind === 'park') allParkRings.push(rings[0]);
+      if (a.kind === 'grass') grassRings.push(rings[0]);
+      if (a.kind === 'forest') forestRings.push(rings[0]);
+    }
   }
   // Sand/gravel banks under the wide waterways (rivers/canals): a wider pale ribbon
   // beneath the water reads as the braided sand bars of the Mahakali at low water.
@@ -469,13 +510,23 @@ export function buildLandscape(
   }
   if (!sb.empty) greens.push(sb.build());
   if (!bunds.empty) greens.push(bunds.build());
+  // Realism Round 4: channels the data flags intermittent/seasonal are dry
+  // most of the year — draw a pale gravel bed (ground tone, in the greens
+  // mesh under the moisture banks) instead of a water surface with flow.
+  const db = new MeshBuilder().setColor('#d9c9a3');
+  for (const w of data.waterways) {
+    if (!w.intermittent) continue;
+    const pts = w.line.map((p) => proj.project(p));
+    ribbon(db, pts, pts.map(() => 0), w.width);
+  }
+  if (!db.empty) greens.push(db.build());
   const wb = new MeshBuilder().setColor(AREA_COLORS.water);
   // Animation Round 3: project every waterway once, find where data roads
   // cross them (bridge piers/abutments churn the water), then bake foam
   // and confluence-blended flow into the ribbons. Flow still follows the
   // data direction (line vertex order — usually downstream, not verified
   // per waterway; recorded limit), wider water flowing faster.
-  const waterLines = data.waterways.map((w) => {
+  const waterLines = data.waterways.filter((w) => !w.intermittent).map((w) => {
     const pts = w.line.map((p) => proj.project(p));
     const cum = [0];
     for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
