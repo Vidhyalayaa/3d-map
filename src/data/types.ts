@@ -104,6 +104,24 @@ export interface PointOfInterest {
   kind: string;
 }
 
+/**
+ * A mapped linear barrier (Realism Round 5): OSM barrier=wall/fence ways and
+ * Overture infrastructure barrier features. Compound walls and fences are
+ * real, visible street furniture in this town; until now only hand-built
+ * MAH-zone walls rendered.
+ */
+export interface Barrier {
+  id: string;
+  line: LngLat[];
+  kind: 'wall' | 'fence';
+}
+
+/** A mapped transmission line (OSM power=line / Overture power_line). */
+export interface PowerLine {
+  id: string;
+  line: LngLat[];
+}
+
 export interface CityStats {
   footprints: Record<FootprintSource, number>;
   heights: Record<HeightSource, number>;
@@ -121,6 +139,14 @@ export interface CityData {
   waterways: Waterway[];
   trees: LngLat[];
   pois: PointOfInterest[];
+  /**
+   * Realism Round 5: mapped infrastructure the pipelines used to drop —
+   * compound walls/fences, transmission towers and lines. Optional:
+   * frozen snapshots and older fixtures simply have none.
+   */
+  barriers?: Barrier[];
+  powerTowers?: LngLat[];
+  powerLines?: PowerLine[];
   source: string;
 }
 

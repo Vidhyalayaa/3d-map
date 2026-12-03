@@ -49,6 +49,9 @@ export function buildOverpassQuery(b: BBox): string {
   way["amenity"~"^(fuel|school|college|bus_station|charging_station)$"]["name"](${bb});
   node["public_transport"="station"]["name"](${bb});
   way["public_transport"="station"]["name"](${bb});
+  way["barrier"~"^(wall|fence)$"](${bb});
+  node["power"="tower"](${bb});
+  way["power"="line"](${bb});
 );
 out geom qt;`;
 }
@@ -209,7 +212,7 @@ const KEPT_TAGS = new Set([
   'roof:shape', 'roof:height', 'roof:levels', 'roof:colour', 'roof:material', 'roof:direction', 'roof:orientation',
   'building:colour', 'building:material', 'name', 'amenity', 'religion', 'highway', 'lanes', 'width', 'oneway',
   'junction', 'layer', 'bridge', 'tunnel', 'area', 'railway', 'waterway', 'natural', 'landuse', 'leisure', 'shop', 'surface',
-  'public_transport', 'aeroway', 'intermittent',
+  'public_transport', 'aeroway', 'intermittent', 'barrier', 'power',
   'addr:housenumber', 'addr:street', 'addr:district', 'addr:city',
 ]);
 
@@ -308,6 +311,7 @@ const SERVICE_POI_KINDS = new Set(['fuel', 'school', 'college', 'bus_station', '
 export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
   const out: CityData = {
     bbox, buildings: [], roads: [], rails: [], areas: [], waterways: [], trees: [], pois: [],
+    barriers: [], powerTowers: [], powerLines: [],
     source: 'OpenStreetMap',
   };
   const poiSeen = new Set<string>();
@@ -319,6 +323,8 @@ export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
     if (el.type === 'node') {
       if (el.lat == null || el.lon == null) continue;
       if (t['natural'] === 'tree') out.trees.push([el.lon, el.lat]);
+      // Realism Round 5: mapped transmission towers are real landmarks.
+      else if (t['power'] === 'tower') out.powerTowers!.push([el.lon, el.lat]);
       else if (t['name']) addPoi(out.pois, poiSeen, { id, pos: [el.lon, el.lat], name: t['name'], kind: t['amenity'] ?? (t['public_transport'] === 'station' ? 'bus_station' : '') });
       continue;
     }
@@ -405,6 +411,17 @@ export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
           surface: 'dirt',
         });
       }
+      continue;
+    }
+
+    // Realism Round 5: mapped compound walls/fences and transmission lines
+    // are real, visible objects that every pipeline used to drop.
+    if ((t['barrier'] === 'wall' || t['barrier'] === 'fence') && el.type === 'way' && el.geometry) {
+      out.barriers!.push({ id, line: toLL(el.geometry), kind: t['barrier'] });
+      continue;
+    }
+    if (t['power'] === 'line' && el.type === 'way' && el.geometry) {
+      out.powerLines!.push({ id, line: toLL(el.geometry) });
       continue;
     }
 

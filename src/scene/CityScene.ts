@@ -186,6 +186,9 @@ export class CityScene {
   private skyDomeMat: THREE.ShaderMaterial;
   private hemiBase = 1.2;
   private sunDir = new THREE.Vector3(0, 1, 0);
+  /** Realism Round 5: computed moon direction + illuminated fraction (sun.ts). */
+  private moonDir = new THREE.Vector3(0, -1, 0);
+  private moonIllum = 0;
   private night = 0;
   private wet = 0;
   private lightDirty = false;
@@ -459,9 +462,11 @@ export class CityScene {
         uSunTint: { value: new THREE.Color('#fff3d6') },
         uSunAmt: { value: 0 },
         uNight: { value: 0 },
+        uMoonDir: { value: new THREE.Vector3(0, -1, 0) },
+        uMoonAmt: { value: 0 },
       },
       vertexShader: 'varying vec3 vDir; void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: `uniform vec3 uZenith, uHorizon, uGround, uSunDir, uSunTint; uniform float uSunAmt; uniform float uNight; varying vec3 vDir;
+      fragmentShader: `uniform vec3 uZenith, uHorizon, uGround, uSunDir, uSunTint, uMoonDir; uniform float uSunAmt; uniform float uNight; uniform float uMoonAmt; varying vec3 vDir;
         float starHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
         void main() {
           vec3 d = normalize(vDir);
@@ -469,6 +474,10 @@ export class CityScene {
           // Sun disc + halo + broad glow so the sky has a light source, not just a gradient.
           float s = max(dot(d, uSunDir), 0.0);
           c += uSunTint * (pow(s, 600.0) * 1.6 + pow(s, 90.0) * 0.45 + pow(s, 6.0) * 0.14) * uSunAmt;
+          // REALISM ROUND 5: moon disc + halo at the computed moon position
+          // (slightly oversized vs the true 0.5° for legibility at map scale).
+          float md = max(dot(d, uMoonDir), 0.0);
+          c += vec3(0.92, 0.95, 1.0) * (smoothstep(0.9993, 0.9997, md) * 0.85 + pow(md, 350.0) * 0.25) * uMoonAmt;
           // REALISM ROUND 3: stars fade in with night — generic sky
           // sparkle (no constellations or positions claimed).
           vec3 sp = d * 160.0;
@@ -915,12 +924,20 @@ export class CityScene {
       this.sun.color.copy(L.sunColor);
       this.sun.intensity = L.sunIntensity;
     } else {
-      // Moonlight: a dim, cool key light from a fixed high angle so night scenes keep their shape.
+      // Moonlight: a dim, cool key light so night scenes keep their shape.
       // It fades in from zero as the sun sinks, so the switch of light direction is invisible (#22).
-      this.sun.position.set(-0.4, 0.8, -0.45).normalize().multiplyScalar(ext * 1.5);
+      // REALISM ROUND 5: when the moon is up, the light comes from the real
+      // computed moon direction (matching the sky's moon disc) and scales
+      // with the illuminated fraction; moonless nights keep the old fixed
+      // fallback angle so the scene never goes shapeless.
+      if (s.moonDirection.y > 0.02) this.sun.position.copy(s.moonDirection).multiplyScalar(ext * 1.5);
+      else this.sun.position.set(-0.4, 0.8, -0.45).normalize().multiplyScalar(ext * 1.5);
       this.sun.color.set('#8fa2ff');
-      this.sun.intensity = (this.colorMode === 'real' ? 0.3 : 0.55) * THREE.MathUtils.smoothstep(-s.direction.y, 0.01, 0.25);
+      const moonScale = s.moonDirection.y > 0.02 ? 0.35 + 0.65 * s.moonIllumination : 1;
+      this.sun.intensity = (this.colorMode === 'real' ? 0.3 : 0.55) * moonScale * THREE.MathUtils.smoothstep(-s.direction.y, 0.01, 0.25);
     }
+    this.moonDir.copy(s.moonDirection);
+    this.moonIllum = s.moonIllumination;
     this.hemiBase = L.hemiIntensity;
     this.hemi.intensity = this.colorMode === 'real' ? L.hemiIntensity * 0.15 : L.hemiIntensity;
     this.sunDir.copy(s.direction);
@@ -981,6 +998,10 @@ export class CityScene {
     u.uSunAmt.value = Math.max(0, Math.min(1, (this.sunDir.y + 0.03) * 3.5)) * (1 - this.night * 0.85);
     // REALISM ROUND 3: stars follow the night factor.
     u.uNight.value = this.night;
+    // REALISM ROUND 5: moon disc follows the computed moon (night-gated,
+    // phase-scaled, cloud-dimmed like the stars).
+    (u.uMoonDir.value as THREE.Vector3).copy(this.moonDir);
+    u.uMoonAmt.value = this.night * this.moonIllum * THREE.MathUtils.smoothstep(this.moonDir.y, -0.02, 0.08) * (1 - this.cloud * 0.85);
     if (this.light) (u.uSunTint.value as THREE.Color).copy(monoSky(this.light.sunColor, colorModeUniforms.uMono.value));
   }
 
@@ -1000,7 +1021,7 @@ export class CityScene {
     if (on) {
       this.realism.apply(this.city);
       if (this.traffic) this.realism.apply(this.traffic.group);
-      this.realism.update(this.scene, this.sunDir, this.night, this.cloud, this.light);
+      this.realism.update(this.scene, this.sunDir, this.night, this.cloud, this.light, this.moonDir, this.moonIllum);
     } else {
       this.realism.restore();
       this.scene.environment = null;
@@ -1352,7 +1373,7 @@ export class CityScene {
       this.lightDirty = false;
       this.lastLightUpdate = now;
       this.renderer.shadowMap.needsUpdate = true;
-      if (this.colorMode === 'real') this.realism.update(this.scene, this.sunDir, this.night, this.cloud, this.light);
+      if (this.colorMode === 'real') this.realism.update(this.scene, this.sunDir, this.night, this.cloud, this.light, this.moonDir, this.moonIllum);
     }
     realUniforms.uTime.value = this.timer.getElapsed();
     visualUniforms.uTime.value = realUniforms.uTime.value;

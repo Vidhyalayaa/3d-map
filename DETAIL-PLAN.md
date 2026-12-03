@@ -1272,3 +1272,46 @@ benefits land on streamed/live loads. Honest limits: facades stay
 palette-parametric over measured heights (no colour data exists for this
 town); lane defaults heuristic; plantation row direction parametric;
 land-cover edges coarse; faces/photo-facades remain engine limits.
+
+## Realism Round 5 (2026-12-03) — "10% better" (night sky + mapped infrastructure)
+
+User directive: "Make the map 10% better (realism round)". Map realism
+only — no game features (cancelled by the user the same day). Theme:
+close the two gaps R3/R4 left recorded — the starless real-mode night
+sky, and the unread Overture `infrastructure` layer — plus moonlight
+coherence. Full audit: `hidden_files/REALISM-R5-QC.md` in the goal
+workspace. Status: QUALITY INSPECTION complete, FULLY COMPLETED not
+claimed. Built in the agent clone only — uncommitted; parent handles
+laptop sync/commit/push.
+
+- **Real-mode stars**: the scattering Sky now carries the same hash
+  star field as the stylised dome (R3 left real mode starless), riding
+  on the faded background colour; the mesh stays visible at night
+  while stars/moon are non-zero. Cloud-dimmed like the dome. +0 tris.
+- **Moon**: computed moon position + illuminated fraction in `sun.ts`
+  (same astronomy family as the sun). Moon disc + halo in both skies;
+  the night key light now comes from the real moon direction when the
+  moon is up and scales with phase (fixed fallback angle kept for
+  moonless nights). Moonless-night shape unchanged.
+- **Mapped infrastructure** (Overture `infrastructure` + OSM
+  barrier/power — 61 centre-tile features live-counted): compound
+  walls and fences as extruded ribbons, transmission towers as
+  crossed-quad lattice pylons with sagging conductors between
+  same-line towers. One merged vertex-coloured mesh, null when the
+  dataset carries none. Bridges/ATM/bus stops/weirs deliberately not
+  wired (owned by other pipelines or not honestly renderable).
+- Demo fixture carries a small transmission line + compound walls so
+  the bench exercises the renderer honestly (+258 unculled tris).
+
+Budget: bench (plain harness, this VM) 38/293,953 → **39/294,461**
+(+1 call for the infrastructure mesh, present only when data carries
+it; +258 unculled demo tris). Within 40/300k; headroom now ~5.5k tris
+/ 1 call. Tests **775/775** (755 + 20 new; two unculled-total pins
+re-pinned +258, documented). GLSL 0 errors in color/mono/real/pixel.
+Snapshot untouched (721 trees byte-identical) — infrastructure lands
+on streamed/live loads and the demo. Honest limits: "10%" is not
+measurable — quantified as 3 systems improved at +258 tris/+1 call;
+moon disc slightly oversized vs the true 0.5° for legibility; tower
+lattice parametric; walls may overlap hand-placed MAH-zone walls
+where data duplicates them (no mitigation); faces/photo-facades
+remain engine limits.

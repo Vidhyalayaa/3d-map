@@ -24,6 +24,11 @@ export function mergeSnapshotTiles(base: CityData, tiles: CityData[]): CityData 
     areas: [...base.areas],
     pois: [...base.pois],
     trees: [...base.trees],
+    // Realism Round 5: infrastructure merges like other line features
+    // (frozen snapshot tiles carry none today; future regeneration-safe).
+    barriers: [...(base.barriers ?? [])],
+    powerTowers: [...(base.powerTowers ?? [])],
+    powerLines: [...(base.powerLines ?? [])],
   };
   const seen = {
     buildings: new Set(base.buildings.map((b) => b.id)),
@@ -33,6 +38,9 @@ export function mergeSnapshotTiles(base: CityData, tiles: CityData[]): CityData 
     areas: new Set(base.areas.map((a) => a.id)),
     pois: new Set(base.pois.map((p) => p.id)),
     trees: new Set(base.trees.map((t) => `${t[0]},${t[1]}`)),
+    barriers: new Set((base.barriers ?? []).map((w) => w.id)),
+    powerTowers: new Set((base.powerTowers ?? []).map((t) => `${t[0]},${t[1]}`)),
+    powerLines: new Set((base.powerLines ?? []).map((w) => w.id)),
   };
   let bbox: BBox = { ...base.bbox };
   for (const tile of tiles) {
@@ -51,6 +59,12 @@ export function mergeSnapshotTiles(base: CityData, tiles: CityData[]): CityData 
     for (const t of tile.trees) {
       const key = `${t[0]},${t[1]}`;
       if (!seen.trees.has(key)) { seen.trees.add(key); merged.trees.push(t); }
+    }
+    for (const w of tile.barriers ?? []) if (!seen.barriers.has(w.id)) { seen.barriers.add(w.id); merged.barriers!.push(w); }
+    for (const w of tile.powerLines ?? []) if (!seen.powerLines.has(w.id)) { seen.powerLines.add(w.id); merged.powerLines!.push(w); }
+    for (const t of tile.powerTowers ?? []) {
+      const key = `${t[0]},${t[1]}`;
+      if (!seen.powerTowers.has(key)) { seen.powerTowers.add(key); merged.powerTowers!.push(t); }
     }
   }
   merged.bbox = bbox;

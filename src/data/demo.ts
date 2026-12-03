@@ -355,6 +355,19 @@ export function generateDemoCity(bbox: BBox, seed = 7): CityData {
       { id: 'demo/west/2', pos: ll(gobralyaX - 60, airportZ + 120), name: 'Demo Ncell Tower', kind: 'tower' },
       { id: 'demo/west/3', pos: ll(gobralyaX + 40, airportZ - 15), name: 'Demo Highway Store', kind: 'convenience' },
     ],
+    // Realism Round 5: a small transmission line (3 towers) across the
+    // north fields and two compound walls + a fence, so the bench and
+    // tests exercise the infrastructure renderer honestly. Passive
+    // geometry only — no derivation reads these fields.
+    barriers: [
+      { id: 'demo/wall/0', kind: 'wall', line: [ll(x0 + W * 0.58, z0 + D * 0.72), ll(x0 + W * 0.66, z0 + D * 0.72), ll(x0 + W * 0.66, z0 + D * 0.8), ll(x0 + W * 0.58, z0 + D * 0.8), ll(x0 + W * 0.58, z0 + D * 0.72)] },
+      { id: 'demo/wall/1', kind: 'wall', line: [ll(x0 + W * 0.12, z0 + D * 0.84), ll(x0 + W * 0.2, z0 + D * 0.84)] },
+      { id: 'demo/fence/0', kind: 'fence', line: [ll(x0 + W * 0.3, z0 + D * 0.86), ll(x0 + W * 0.42, z0 + D * 0.86), ll(x0 + W * 0.42, z0 + D * 0.92)] },
+    ],
+    powerTowers: [ll(x0 + W * 0.15, z0 + D * 0.2), ll(x0 + W * 0.45, z0 + D * 0.2), ll(x0 + W * 0.75, z0 + D * 0.2)],
+    powerLines: [
+      { id: 'demo/power/0', line: [ll(x0 + W * 0.02, z0 + D * 0.2), ll(x0 + W * 0.15, z0 + D * 0.2), ll(x0 + W * 0.45, z0 + D * 0.2), ll(x0 + W * 0.75, z0 + D * 0.2), ll(x0 + W * 0.98, z0 + D * 0.2)] },
+    ],
     source: 'Demo (offline)',
   };
 }

@@ -1,7 +1,7 @@
 import { VectorTile, type VectorTileFeature } from '@mapbox/vector-tile';
 import { PbfReader } from 'pbf';
 import { fetchTileBytes, overtureUrl, tileRange } from './overture';
-import type { AreaFeature, BBox, LngLat, Polygon, Rail, Road, RoadClass, Waterway } from './types';
+import type { AreaFeature, Barrier, BBox, LngLat, Polygon, PowerLine, Rail, Road, RoadClass, Waterway } from './types';
 
 /**
  * Streets, rail, water, parks and trees from Overture's transportation and base themes.
@@ -14,6 +14,28 @@ export interface OvertureContext {
   areas: AreaFeature[];
   waterways: Waterway[];
   trees: LngLat[];
+  /** Realism Round 5: mapped infrastructure (walls/fences, power towers/lines). */
+  barriers: Barrier[];
+  powerTowers: LngLat[];
+  powerLines: PowerLine[];
+}
+
+/**
+ * Realism Round 5: which Overture `infrastructure` features become scene
+ * data. The layer (61 features in the town-centre tile, measured live)
+ * mixes renderable real objects with POI-ish points other pipelines own:
+ * walls/fences and the transmission network are real, visible and were
+ * dropped by everybody; bridges belong to the road pipeline, bus stops /
+ * ATMs / chargers to the POI pipeline, weirs to water. Pure + exported
+ * for tests, following the R4 mapping-helper pattern.
+ */
+export type InfraKind = 'wall' | 'fence' | 'tower' | 'line';
+export function infraKindOf(subtype: string, cls: string): InfraKind | null {
+  if (subtype === 'barrier' && cls === 'wall') return 'wall';
+  if (subtype === 'barrier' && cls === 'fence') return 'fence';
+  if (subtype === 'power' && cls === 'power_tower') return 'tower';
+  if (subtype === 'power' && cls === 'power_line') return 'line';
+  return null;
 }
 
 const ROAD_CLASS: Record<string, RoadClass | null> = {
@@ -212,7 +234,7 @@ export function sampleTreeRow(line: LngLat[], bbox: BBox): LngLat[] {
 }
 
 export async function loadOvertureContext(bbox: BBox, signal?: AbortSignal): Promise<OvertureContext> {
-  const out: OvertureContext = { roads: [], rails: [], areas: [], waterways: [], trees: [] };
+  const out: OvertureContext = { roads: [], rails: [], areas: [], waterways: [], trees: [], barriers: [], powerTowers: [], powerLines: [] };
 
   // Transportation (z14).
   const t = tileRange(bbox, 14);
@@ -311,6 +333,34 @@ export async function loadOvertureContext(bbox: BBox, signal?: AbortSignal): Pro
           if (!mapped) return;
           for (const polygon of polygons(f, x, y, 13))
             if (polygon[0].some((q) => inBox(bbox, q))) out.areas.push({ id: `overture/l/${p['id']}`, polygon, kind: mapped.kind, sub: mapped.sub });
+        }
+      });
+      // Realism Round 5: the infrastructure layer was never read — mapped
+      // compound walls/fences and the transmission network (17 towers + 1
+      // line in the centre tile) are real, visible objects. Only the
+      // renderable kinds are carried (see infraKindOf); bridges stay with
+      // the road pipeline, POI-ish points with the POI pipeline.
+      each('infrastructure', (f, p) => {
+        const kind = infraKindOf(String(p['subtype'] ?? ''), String(p['class'] ?? ''));
+        if (!kind) return;
+        const id = `overture/i/${p['id']}`;
+        if (kind === 'tower') {
+          if (f.type !== 1) return;
+          const g = f.toGeoJSON(x, y, 13).geometry;
+          if (g.type === 'Point' && inBox(bbox, g.coordinates as LngLat, 0)) out.powerTowers.push(g.coordinates as LngLat);
+        } else if (kind === 'line') {
+          if (f.type !== 2) return;
+          for (const line of lines(f, x, y, 13))
+            if (line.some((q) => inBox(bbox, q))) out.powerLines.push({ id, line });
+        } else if (f.type === 2) {
+          for (const line of lines(f, x, y, 13))
+            if (line.some((q) => inBox(bbox, q))) out.barriers.push({ id, line, kind });
+        } else if (f.type === 3) {
+          // A walled compound mapped as a polygon: its outer ring is the wall.
+          for (const polygon of polygons(f, x, y, 13)) {
+            const ring = polygon[0];
+            if (ring?.length >= 3 && ring.some((q) => inBox(bbox, q))) out.barriers.push({ id, line: [...ring, ring[0]], kind });
+          }
         }
       });
     }

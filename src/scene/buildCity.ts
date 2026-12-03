@@ -25,6 +25,7 @@ import { buildBuildings } from './buildings';
 import { buildLandscape } from './landscape';
 import { sampleAlong } from './geometry';
 import { buildPowerDetails } from './powerDetails';
+import { buildInfrastructure } from './infrastructure';
 import { buildPoiDetails, type PoiSpot } from './poiDetails';
 import { centralParkRing } from './park';
 import { buildRoads, type RailPath, type RoadPath } from './roads';
@@ -186,6 +187,10 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
     if (ring && ring.length >= 3) houseAnchors.push({ ring, height: b.height });
   }
   group.add(buildPowerDetails(roads.paths, bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone, hwZone, arZone, hrZone, urZone, rbZone, wfZone, houseAnchors));
+  // Realism Round 5: mapped walls/fences + transmission network (null
+  // when the dataset carries none — frozen snapshot, plain fixtures).
+  const infra = buildInfrastructure(data, proj);
+  if (infra) group.add(infra);
   onProgress(0.3, 'Buildings');
   const b = buildBuildings(data.buildings, proj, {
     // Preserve mapped footprint corners in neighborhood models; retain instancing for large areas.

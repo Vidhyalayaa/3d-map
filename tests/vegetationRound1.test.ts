@@ -105,12 +105,15 @@ describe('VEGETATION ROUND 1 — counts and geometry unchanged (look only)', () 
     // Realism Round 4 re-baseline (+968): dashed lane dividers on the demo's
     // 4+ lane roads (two 6-lane primaries + the 4-lane motorway) in the
     // existing markings mesh. Vegetation counts and crown budgets unchanged.
-    expect(unculledTris(group)).toBe(413093); // Completion R3: +5,864 (parked-car variants + door panels; noon bench unaffected — parked cars cull at bench framing)
+    // Realism Round 5 re-baseline (+258): demo infrastructure fixture —
+    // 3 lattice towers (168) + 2 wire spans (48) + 7 wall/fence segments
+    // (42) in the new merged 'infrastructure' mesh. Vegetation unchanged.
+    expect(unculledTris(group)).toBe(413351); // Completion R3: +5,864 (parked-car variants + door panels; noon bench unaffected — parked cars cull at bench framing)
     const realism = new Realism({} as THREE.WebGLRenderer);
     realism.apply(group);
-    expect(unculledTris(group)).toBe(658757); // Completion R3: +5,864 (parked-car variants + door panels)
+    expect(unculledTris(group)).toBe(659015); // Completion R3: +5,864 (parked-car variants + door panels)
     realism.restore();
-    expect(unculledTris(group)).toBe(413093); // Completion R3: +5,864 (parked-car variants + door panels; noon bench unaffected — parked cars cull at bench framing)
+    expect(unculledTris(group)).toBe(413351); // Completion R3: +5,864 (parked-car variants + door panels; noon bench unaffected — parked cars cull at bench framing)
   });
 });
 

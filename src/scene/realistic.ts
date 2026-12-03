@@ -1112,6 +1112,30 @@ interface Saved {
   geometry?: THREE.BufferGeometry;
 }
 
+/**
+ * REALISM ROUND 5: night treatment for the scattering Sky — the same hash
+ * star field as the stylised dome (R3 left real mode starless) plus a moon
+ * disc at the computed moon position. Stars/moon ride on top of the faded
+ * background colour (uBg), so the mesh stays visible at night instead of
+ * hiding to a flat background. Exported for tests.
+ */
+export function applyNightSkyPatch(sky: Sky) {
+  const u = sky.material.uniforms;
+  u.uStars = { value: 0 };
+  u.uMoonDir = { value: new THREE.Vector3(0, -1, 0) };
+  u.uMoonAmt = { value: 0 };
+  sky.material.fragmentShader = 'uniform float uStars;\nuniform vec3 uMoonDir;\nuniform float uMoonAmt;\nfloat starHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }\n' + sky.material.fragmentShader;
+  sky.material.fragmentShader = sky.material.fragmentShader.replace('#include <tonemapping_fragment>', `vec3 skyCol = mix(uBg, min(gl_FragColor.rgb * 0.2, vec3(1.1)), uFade);
+        vec3 sp = direction * 160.0;
+        float sh = starHash(floor(sp));
+        float star = smoothstep(0.45, 0.0, length(fract(sp) - 0.5)) * step(0.992, sh) * (0.5 + 0.5 * fract(sh * 57.0));
+        skyCol += vec3(0.9, 0.95, 1.0) * star * uStars * smoothstep(0.02, 0.25, direction.y) * 0.8;
+        float md = max(dot(direction, uMoonDir), 0.0);
+        skyCol += vec3(0.92, 0.95, 1.0) * (smoothstep(0.9993, 0.9997, md) * 0.85 + pow(md, 350.0) * 0.25) * uMoonAmt;
+        gl_FragColor = vec4(skyCol, 1.0);
+#include <tonemapping_fragment>`);
+}
+
 export class Realism {
   readonly sky = new Sky();
   private envScene = new THREE.Scene();
@@ -1141,7 +1165,8 @@ export class Realism {
       u.uFade = { value: 1 };
       u.uBg = { value: new THREE.Color() };
       s.material.fragmentShader = 'uniform float uFade;\nuniform vec3 uBg;\n' + s.material.fragmentShader;
-      s.material.fragmentShader = s.material.fragmentShader.replace('#include <tonemapping_fragment>', 'gl_FragColor = vec4(mix(uBg, min(gl_FragColor.rgb * 0.2, vec3(1.1)), uFade), 1.0);\n#include <tonemapping_fragment>');
+      // REALISM ROUND 5: stars + moon for the real-mode night sky.
+      applyNightSkyPatch(s);
     }
     this.sky.scale.setScalar(9000);
     this.sky.name = 'sky';
@@ -1291,7 +1316,7 @@ export class Realism {
   }
 
   /** Updates the sky and, when the light changed noticeably, the environment map. */
-  update(scene: THREE.Scene, sunDir: THREE.Vector3, night: number, cloud: number, light: { sky: THREE.Color; hemiSky: THREE.Color; hemiGround: THREE.Color; sunColor: THREE.Color }) {
+  update(scene: THREE.Scene, sunDir: THREE.Vector3, night: number, cloud: number, light: { sky: THREE.Color; hemiSky: THREE.Color; hemiGround: THREE.Color; sunColor: THREE.Color }, moonDir?: THREE.Vector3, moonIllum = 0) {
     const u = this.sky.material.uniforms;
     u.sunPosition.value.copy(sunDir);
     u.cloudCoverage.value = 0.25 + cloud * 0.6;
@@ -1320,7 +1345,13 @@ export class Realism {
     // app's own sky colour before it turns dark at sunset.
     u.uFade.value = THREE.MathUtils.smoothstep(sunDir.y, 0.02, 0.2);
     u.uBg.value.copy(light.sky);
-    this.sky.visible = u.uFade.value > 0.001;
+    // REALISM ROUND 5: stars + moon keep the mesh alive at night (it used
+    // to hide entirely, leaving a flat background colour). Both fade with
+    // cloud cover; the moon also scales with its illuminated fraction.
+    u.uStars.value = night * (1 - cloud * 0.8);
+    if (moonDir) (u.uMoonDir.value as THREE.Vector3).copy(moonDir);
+    u.uMoonAmt.value = moonDir ? night * moonIllum * THREE.MathUtils.smoothstep(moonDir.y, -0.02, 0.08) * (1 - cloud * 0.85) : 0;
+    this.sky.visible = u.uFade.value > 0.001 || u.uStars.value > 0.001 || u.uMoonAmt.value > 0.001;
   }
 
   dispose() {
