@@ -6,7 +6,7 @@ import { cacheClearUnpinned, cacheUsage } from './data/cache';
 import { type CityId, deletePackage, downloadPackage, listPackages, loadWards, packageSize, registerServiceWorker, searchWards, type Ward, wardAreaKm2 } from './data/offline';
 import { loadCity } from './data/loader';
 import type { BBox, Building, CityData, FootprintSource, HeightSource, ProgressStep } from './data/types';
-import { bboxAreaKm2, pointInRing, LocalProjection } from './geo/projection';
+import { bboxAreaKm2, bboxAround, pointInRing, LocalProjection } from './geo/projection';
 import type { CityScene } from './scene/CityScene';
 import { CHARACTER_MODELS, type CharacterModel } from './scene/characterModels';
 import type { ColorMode } from './scene/colorMode';
@@ -40,7 +40,6 @@ interface SnapshotEntry {
 }
 
 let mapView: MapView | null = null;
-let mapViewModule: typeof import('./ui/MapView') | null = null;
 let mapViewPromise: Promise<MapView> | null = null;
 /**
  * The 2D builder map — and with it MapLibre — loads only when a
@@ -49,7 +48,6 @@ let mapViewPromise: Promise<MapView> | null = null;
 function ensureMapView(): Promise<MapView> {
   if (mapView) return Promise.resolve(mapView);
   mapViewPromise ??= import('./ui/MapView').then((mod) => {
-    mapViewModule = mod;
     mapView = new mod.MapView($('map'), undefined, undefined, 'offline');
     mapView.onChange = onBBox;
     mapView.maxKm2 = MAX_KM2;
@@ -61,6 +59,11 @@ function ensureMapView(): Promise<MapView> {
   return mapViewPromise;
 }
 let city: CityScene | null = null;
+let performanceHudEnabled = false;
+let performanceObserver: PerformanceObserver | null = null;
+let performanceTimer = 0;
+let performanceLongTasks: { startTime: number; duration: number }[] = [];
+let longTaskObserverAvailable = false;
 
 // Player customisation (Settings panel): which cast member
 // the player is, plus clothing tints. Persisted in local
@@ -268,7 +271,7 @@ $('btn-locate').addEventListener('click', async () => {
 async function goTo(lat: number, lon: number, label: string) {
   const mv = await ensureMapView();
   mv.flyTo(lon, lat, label, 15.5);
-  mv.setBBox(mapViewModule!.bboxAround(lon, lat, DEFAULT_AREA_HALF_M));
+  mv.setBBox(bboxAround(lon, lat, DEFAULT_AREA_HALF_M));
 }
 
 let locationNotice = '';
@@ -537,13 +540,12 @@ async function loadData(b: BBox, signal: AbortSignal): Promise<CityData> {
 }
 
 async function build(source: 'osm' | 'demo' | 'snapshot', snapshot?: SnapshotEntry) {
-  // The demo bench (?demo&bench, CI) builds at boot, before the
-  // lazy MapView has loaded: its bbox must be awaited, or the
-  // build silently returns and the bench never starts. The
-  // pre-split code had the map synchronously; keep that
-  // guarantee for the demo path only (world boots stay lazy).
-  if (source === 'demo' && !mapView) await ensureMapView();
-  const b = snapshot?.bbox ?? mapView?.bbox ?? (source === 'demo' ? mapView?.bboxAroundCenter() ?? null : null);
+  // The demo bench uses the default map center directly so it does not
+  // initialize MapLibre just to calculate a bounding box.
+  if (source === 'demo' && !mapView && !BENCH) await ensureMapView();
+  const b = snapshot?.bbox ?? mapView?.bbox ?? (source === 'demo'
+    ? mapView?.bboxAroundCenter() ?? (BENCH ? bboxAround(DEFAULT_LOCATION.lon, DEFAULT_LOCATION.lat, 400) : null)
+    : null);
   if (!b || busy) return;
   busy = true;
   $<HTMLButtonElement>('btn-build').disabled = true;
@@ -574,6 +576,7 @@ async function build(source: 'osm' | 'demo' | 'snapshot', snapshot?: SnapshotEnt
     if (!city) {
       const { CityScene } = await import('./scene/CityScene');
       city = new CityScene($('canvas'), $('labels'));
+      city.setPerformanceMonitorEnabled(performanceHudEnabled);
       applyPlayerPrefs();
     }
     setLayout(layout);
@@ -730,7 +733,7 @@ $('off-pick').addEventListener('click', () => {
   const b = offWard.bbox;
   // A buildable area: the whole ward when small enough, else 800 m around its centre.
   void ensureMapView().then((mv) => {
-    const sel = bboxAreaKm2(b) <= MAX_KM2 ? b : mapViewModule!.bboxAround((b.west + b.east) / 2, (b.south + b.north) / 2, DEFAULT_AREA_HALF_M);
+    const sel = bboxAreaKm2(b) <= MAX_KM2 ? b : bboxAround((b.west + b.east) / 2, (b.south + b.north) / 2, DEFAULT_AREA_HALF_M);
     mv.setBBox(sel);
     mv.fitBBox(sel);
   });
@@ -1304,6 +1307,73 @@ function updateHud() {
   $('t-view').innerHTML = `${fmt(bearing)}° ${compassLabel(bearing, true)}<br><small>tilt ${fmt(tilt)}°</small>`;
 }
 
+$<HTMLButtonElement>('btn-performance').addEventListener('click', () => setPerformanceHudEnabled(!performanceHudEnabled));
+
+function setPerformanceHudEnabled(enabled: boolean) {
+  if (performanceHudEnabled === enabled) return;
+  performanceHudEnabled = enabled;
+  const button = $<HTMLButtonElement>('btn-performance');
+  button.classList.toggle('on', enabled);
+  button.setAttribute('aria-expanded', String(enabled));
+  $('performance-panel').hidden = !enabled;
+  city?.setPerformanceMonitorEnabled(enabled);
+
+  if (!enabled) {
+    window.clearInterval(performanceTimer);
+    performanceObserver?.disconnect();
+    performanceObserver = null;
+    performanceLongTasks = [];
+    longTaskObserverAvailable = false;
+    return;
+  }
+
+  performanceLongTasks = [];
+  longTaskObserverAvailable = typeof PerformanceObserver !== 'undefined'
+    && PerformanceObserver.supportedEntryTypes.includes('longtask');
+  if (longTaskObserverAvailable) {
+    try {
+      performanceObserver = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) performanceLongTasks.push({ startTime: entry.startTime, duration: entry.duration });
+      });
+      performanceObserver.observe({ type: 'longtask', buffered: false });
+    } catch (error) {
+      console.warn('Performance HUD long-task observer unavailable', error);
+      performanceObserver = null;
+      longTaskObserverAvailable = false;
+    }
+  }
+
+  renderPerformanceHud();
+  performanceTimer = window.setInterval(renderPerformanceHud, 500);
+}
+
+function renderPerformanceHud() {
+  if (!performanceHudEnabled) return;
+  const fps = city?.fps ?? 0;
+  $('perf-fps').textContent = fps > 0 ? `${fps.toFixed(1)} FPS` : 'Warming up…';
+  $('perf-frame-time').textContent = fps > 0 ? `${(1000 / fps).toFixed(1)} ms` : '—';
+
+  const cutoff = performance.now() - 10_000;
+  performanceLongTasks = performanceLongTasks.filter((task) => task.startTime >= cutoff);
+  const maxLongTask = Math.max(0, ...performanceLongTasks.map((task) => task.duration));
+  $('perf-long-tasks').textContent = longTaskObserverAvailable
+    ? `${performanceLongTasks.length} in 10 s${maxLongTask ? ` · max ${maxLongTask.toFixed(0)} ms` : ''}`
+    : 'Unavailable';
+
+  const stats = city?.performanceStats;
+  $('perf-renderer').textContent = stats
+    ? `${fmt(stats.calls)} calls · ${fmt(stats.triangles)} triangles`
+    : 'Unavailable';
+  $('perf-resources').textContent = stats
+    ? `${fmt(stats.geometries)} geometries · ${fmt(stats.textures)} textures`
+    : 'Unavailable';
+
+  const usedHeapBytes = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize;
+  $('perf-memory').textContent = typeof usedHeapBytes === 'number'
+    ? `${(usedHeapBytes / (1024 * 1024)).toFixed(1)} MB JS heap estimate`
+    : 'Unavailable in this browser';
+}
+
 document.querySelectorAll<HTMLButtonElement>('[data-cam]').forEach((btn) =>
   btn.addEventListener('click', () => {
     if (!city) return;
@@ -1398,11 +1468,14 @@ function startBench(scene: CityScene) {
     const render = scene.measureRender();
     scene.paused = false;
     await new Promise((r) => setTimeout(r, 4500));
+    const usedHeapBytes = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize;
     (window as unknown as { __bench: unknown }).__bench = {
       buildMs: Math.round(buildSeconds * 1000),
       // Longest synchronous step of our own build code on the main thread.
       mainThreadMaxMs: Math.round(Math.max(0, ...Object.values(scene.mainThreadSlices))),
       mainThreadSlices: scene.mainThreadSlices,
+      trafficInitMs: Number((scene.mainThreadSlices.traffic ?? 0).toFixed(1)),
+      jsHeapUsedMB: typeof usedHeapBytes === 'number' ? Number((usedHeapBytes / (1024 * 1024)).toFixed(1)) : null,
       // All long tasks in the window (includes MapLibre etc.); informational only.
       longTasks: longTasks.map(Math.round),
       drawCalls: render.calls,
@@ -1423,7 +1496,7 @@ function worldMapPoint(lon:number,lat:number):[number,number] {
 
 async function boot() {
   if (/[?&]demo\b/.test(location.search)) {
-    await ensureMapView();
+    if (!BENCH) await ensureMapView();
     await build('demo');
     return;
   }
