@@ -57,6 +57,12 @@ export function bboxAreaKm2(b: BBox): number {
   return (width * depth) / 1e6;
 }
 
+export function bboxAround(lon: number, lat: number, halfMeters = 400): BBox {
+  const dLat = halfMeters / metersPerDegLat(lat);
+  const dLon = halfMeters / metersPerDegLon(lat);
+  return { south: lat - dLat, north: lat + dLat, west: lon - dLon, east: lon + dLon };
+}
+
 /** Signed area of a ring in projected (x, z) space. */
 export function ringArea(ring: [number, number][]): number {
   let a = 0;

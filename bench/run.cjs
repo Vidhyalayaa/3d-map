@@ -5,11 +5,13 @@ const budget = require('./budget.json');
 (async () => {
   const url = process.argv[2] || 'http://localhost:4173/openstreetmap/?demo&bench';
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: 'block' });
+  const page = await context.newPage();
   page.on('pageerror', (e) => console.error('pageerror:', e.message));
   await page.goto(url, { waitUntil: 'domcontentloaded' });
   await page.waitForFunction(() => window.__bench, null, { timeout: 120000 });
   const r = await page.evaluate(() => window.__bench);
+  await context.close();
   await browser.close();
   console.log(JSON.stringify(r, null, 2));
   let failed = false;

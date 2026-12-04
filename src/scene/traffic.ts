@@ -2109,7 +2109,7 @@ export class Traffic {
    *  each interior vertex, by path distance) for curvature slowdown. */
   private turns: { d: number; ang: number }[][] = [];
   readonly trains: THREE.InstancedMesh | null = null;
-  readonly overlay: THREE.Mesh | null = null;
+  overlay: THREE.Mesh | null = null;
   private vehicles: Vehicle[] = [];
   private people: Walker[] = [];
   private ends = new Map<string, { path: number; atStart: boolean }[]>();
@@ -2615,8 +2615,7 @@ export class Traffic {
       this.group.add(this.trains);
     }
 
-    this.overlay = this.buildOverlay();
-    if (this.overlay) this.group.add(this.overlay);
+    this.stats.segments = this.paths.filter((p) => p.road.cls !== 'path' && p.road.cls !== 'service' && p.road.cls !== 'residential').length;
     this.setHour(12);
   }
 
@@ -2728,7 +2727,6 @@ export class Traffic {
     m.renderOrder = -4;
     m.visible = false;
     m.name = 'trafficOverlay';
-    this.stats.segments = this.overlayRanges.filter((o) => this.paths[o.path].road.cls !== 'residential').length;
     return m;
   }
 
@@ -2773,8 +2771,14 @@ export class Traffic {
     const prev = this.lastHour;
     this.lastHour = hour;
     this.walk = walkProfile(hour);
+    let flow = 0, flowRoads = 0;
     for (let i = 0; i < this.paths.length; i++) {
-      if (!this.peak[i]) continue;
+      const roadClass = this.paths[i].road.cls;
+      const reportsFlow = roadClass !== 'path' && roadClass !== 'service' && roadClass !== 'residential';
+      if (!this.peak[i]) {
+        if (reportsFlow) (flow += this.speedRatio[i], flowRoads++);
+        continue;
+      }
       const load = roadLoad(this.paths[i].road.cls, hour, this.boost[i]);
       this.ratio[i] = Math.min(1, load.density / this.peak[i]);
       this.speedRatio[i] = load.speedRatio;
@@ -2784,7 +2788,10 @@ export class Traffic {
         this.speedRatio[i] = obs;
         this.ratio[i] = obs < 0.3 ? 1 : obs < 0.6 ? Math.max(this.ratio[i], 0.85) : this.ratio[i];
       }
+      if (reportsFlow) (flow += this.speedRatio[i], flowRoads++);
     }
+    this.stats.flow = flowRoads ? flow / flowRoads : 1;
+    this.stats.observed = this.observed.size;
     const byKind = Object.fromEntries(VEHICLE_KINDS.map((k) => [k, 0])) as Record<VehicleKind, number>;
     let visible = 0;
     // A real jump of the clock (slider, first build) re-deals who is on the street; small steps
@@ -2804,18 +2811,19 @@ export class Traffic {
     this.cullR = cullRadiusFor(visible);
     this.stats.people = this.people.filter((w) => w.threshold < this.walk * (1 - this.night * 0.6)).length;
     if (!this.overlay) return;
+    this.updateOverlayColors();
+  }
+
+  private updateOverlayColors() {
+    if (!this.overlay) return;
     const col = this.overlay.geometry.attributes.color as THREE.BufferAttribute;
     const c = new THREE.Color();
-    let sum = 0, n = 0;
     for (const rg of this.overlayRanges) {
       const f = this.speedRatio[rg.path];
-      if (this.paths[rg.path].road.cls !== 'residential') (sum += f, n++);
       c.set(loadColor(f));
       for (let i = rg.start; i < rg.start + rg.count; i++) col.setXYZ(i, c.r, c.g, c.b);
     }
     col.needsUpdate = true;
-    this.stats.flow = n ? sum / n : 1;
-    this.stats.observed = this.observed.size;
   }
 
   setNight(night: number) {
@@ -2826,6 +2834,14 @@ export class Traffic {
   }
 
   setOverlayVisible(v: boolean) {
+    if (v && !this.overlay) {
+      this.overlay = this.buildOverlay();
+      if (this.overlay) {
+        this.group.add(this.overlay);
+        this.overlay.material instanceof THREE.MeshBasicMaterial && this.overlay.material.color.setScalar(0.9 + this.night * 0.25);
+        this.updateOverlayColors();
+      }
+    }
     if (this.overlay) this.overlay.visible = v;
   }
 
