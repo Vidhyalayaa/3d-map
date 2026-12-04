@@ -34,7 +34,7 @@ function orientedRectangle(bounds:THREE.Box3,matrix:THREE.Matrix4,height:number)
 /** Palms have wide high fronds. Their collider footprint must follow the trunk
  * near the ground, not the canopy's full bounding box. */
 function trunkBounds(geometry:THREE.BufferGeometry):THREE.Box3 {
-  geometry.computeBoundingBox();
+  if(!geometry.boundingBox)geometry.computeBoundingBox();
   const full=geometry.boundingBox!;
   const positions=geometry.getAttribute('position');
   const low=new THREE.Box3(),point=new THREE.Vector3();
@@ -76,14 +76,22 @@ export function collectPropColliders(root:THREE.Object3D):PropCollider[] {
     const name=String(object.userData.spatialSource??object.name);
     const baseOnly=BASE_NAMES.has(name),solid=BOX_NAMES.has(name)||object.userData.solidProp===true;
     if(!baseOnly&&!solid)return;
-    mesh.geometry.computeBoundingBox();
+    if(!mesh.geometry.boundingBox)mesh.geometry.computeBoundingBox();
     const full=mesh.geometry.boundingBox;if(!full||full.isEmpty())return;
     const local=baseOnly?trunkBounds(mesh.geometry):full;
     const append=(matrix:THREE.Matrix4)=>{
-      const fullWorld=full.clone().applyMatrix4(matrix);
+      // Only the world-space vertical extent is needed for the ground filter
+      // and obstacle height. Avoid transforming all eight Box3 corners for
+      // every instance in these large city prop batches.
+      const e=matrix.elements;
+      const cx=(full.min.x+full.max.x)*.5,cy=(full.min.y+full.max.y)*.5,cz=(full.min.z+full.max.z)*.5;
+      const hx=(full.max.x-full.min.x)*.5,hy=(full.max.y-full.min.y)*.5,hz=(full.max.z-full.min.z)*.5;
+      const centerY=e[1]*cx+e[5]*cy+e[9]*cz+e[13];
+      const radiusY=Math.abs(e[1])*hx+Math.abs(e[5])*hy+Math.abs(e[9])*hz;
+      const minY=centerY-radiusY,maxY=centerY+radiusY;
       // Decorative elevated fixtures and underground slab pieces are not ground obstacles.
-      if(fullWorld.min.y>1.7||fullWorld.max.y<.2)return;
-      const collider=orientedRectangle(local,matrix,fullWorld.max.y);
+      if(minY>1.7||maxY<.2)return;
+      const collider=orientedRectangle(local,matrix,maxY);
       if(collider)result.push(collider);
     };
     const instanced=mesh as THREE.InstancedMesh;
