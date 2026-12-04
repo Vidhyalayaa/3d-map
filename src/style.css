@@ -92,6 +92,11 @@ button.toggle.on, .draw-tools button.on { background: rgba(255, 122, 69, 0.25); 
 .w-icon { font-size: 20px; }
 .toolbar { position: absolute; top: 12px; right: 12px; display: flex; align-items: center; gap: 4px; padding: 4px; }
 .toolbar button { padding: 6px 10px; }
+.performance-panel { position: absolute; z-index: 6; top: 64px; right: 12px; width: min(280px, calc(100% - 24px)); padding: 12px; font-size: 12px; }
+.performance-panel dl { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; margin: 10px 0; }
+.performance-panel dt { color: var(--muted); }
+.performance-panel dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.performance-panel p { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.4; }
 .compass { font-size: 12px; text-align: center; padding: 0 10px; line-height: 1.15; }
 .compass small { color: var(--muted); font-size: 10px; }
 .cam-tools { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 4px; padding: 4px; }
@@ -254,6 +259,7 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 2px solid 
   #city-view .timebar { bottom: 88px; width: calc(100% - 16px); gap: 8px; }
   #city-view .area-info-trigger { top: 72px; left: 8px; }
   #city-view .cam-tools { right: 8px; }
+  .performance-panel { top: 58px; right: 8px; width: min(280px, calc(100% - 16px)); }
 }
 main[data-layout="split"] #city-view .toolbar { flex-wrap: nowrap; justify-content: flex-start; }
 .explore-panel { position: absolute; left: 18px; top: 138px; width: min(380px, calc(100% - 36px)); padding: 14px; font-size: 12px; }

@@ -61,6 +61,11 @@ function ensureMapView(): Promise<MapView> {
   return mapViewPromise;
 }
 let city: CityScene | null = null;
+let performanceHudEnabled = false;
+let performanceObserver: PerformanceObserver | null = null;
+let performanceTimer = 0;
+let performanceLongTasks: { startTime: number; duration: number }[] = [];
+let longTaskObserverAvailable = false;
 
 // Player customisation (Settings panel): which cast member
 // the player is, plus clothing tints. Persisted in local
@@ -574,6 +579,7 @@ async function build(source: 'osm' | 'demo' | 'snapshot', snapshot?: SnapshotEnt
     if (!city) {
       const { CityScene } = await import('./scene/CityScene');
       city = new CityScene($('canvas'), $('labels'));
+      city.setPerformanceMonitorEnabled(performanceHudEnabled);
       applyPlayerPrefs();
     }
     setLayout(layout);
@@ -1304,6 +1310,73 @@ function updateHud() {
   $('t-view').innerHTML = `${fmt(bearing)}° ${compassLabel(bearing, true)}<br><small>tilt ${fmt(tilt)}°</small>`;
 }
 
+$<HTMLButtonElement>('btn-performance').addEventListener('click', () => setPerformanceHudEnabled(!performanceHudEnabled));
+
+function setPerformanceHudEnabled(enabled: boolean) {
+  if (performanceHudEnabled === enabled) return;
+  performanceHudEnabled = enabled;
+  const button = $<HTMLButtonElement>('btn-performance');
+  button.classList.toggle('on', enabled);
+  button.setAttribute('aria-expanded', String(enabled));
+  $('performance-panel').hidden = !enabled;
+  city?.setPerformanceMonitorEnabled(enabled);
+
+  if (!enabled) {
+    window.clearInterval(performanceTimer);
+    performanceObserver?.disconnect();
+    performanceObserver = null;
+    performanceLongTasks = [];
+    longTaskObserverAvailable = false;
+    return;
+  }
+
+  performanceLongTasks = [];
+  longTaskObserverAvailable = typeof PerformanceObserver !== 'undefined'
+    && PerformanceObserver.supportedEntryTypes?.includes('longtask') === true;
+  if (longTaskObserverAvailable) {
+    try {
+      performanceObserver = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) performanceLongTasks.push({ startTime: entry.startTime, duration: entry.duration });
+      });
+      performanceObserver.observe({ type: 'longtask', buffered: false });
+    } catch (error) {
+      console.warn('Performance HUD long-task observer unavailable', error);
+      performanceObserver = null;
+      longTaskObserverAvailable = false;
+    }
+  }
+
+  renderPerformanceHud();
+  performanceTimer = window.setInterval(renderPerformanceHud, 500);
+}
+
+function renderPerformanceHud() {
+  if (!performanceHudEnabled) return;
+  const fps = city?.fps ?? 0;
+  $('perf-fps').textContent = fps > 0 ? `${fps.toFixed(1)} FPS` : 'Warming up…';
+  $('perf-frame-time').textContent = fps > 0 ? `${(1000 / fps).toFixed(1)} ms` : '—';
+
+  const cutoff = performance.now() - 10_000;
+  performanceLongTasks = performanceLongTasks.filter((task) => task.startTime >= cutoff);
+  const maxLongTask = Math.max(0, ...performanceLongTasks.map((task) => task.duration));
+  $('perf-long-tasks').textContent = longTaskObserverAvailable
+    ? `${performanceLongTasks.length} in 10 s${maxLongTask ? ` · max ${maxLongTask.toFixed(0)} ms` : ''}`
+    : 'Unavailable';
+
+  const stats = city?.performanceStats;
+  $('perf-renderer').textContent = stats
+    ? `${fmt(stats.calls)} calls · ${fmt(stats.triangles)} triangles`
+    : 'Unavailable';
+  $('perf-resources').textContent = stats
+    ? `${fmt(stats.geometries)} geometries · ${fmt(stats.textures)} textures`
+    : 'Unavailable';
+
+  const usedHeapBytes = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize;
+  $('perf-memory').textContent = typeof usedHeapBytes === 'number'
+    ? `${(usedHeapBytes / (1024 * 1024)).toFixed(1)} MB JS heap estimate`
+    : 'Unavailable in this browser';
+}
+
 document.querySelectorAll<HTMLButtonElement>('[data-cam]').forEach((btn) =>
   btn.addEventListener('click', () => {
     if (!city) return;
@@ -1398,11 +1471,14 @@ function startBench(scene: CityScene) {
     const render = scene.measureRender();
     scene.paused = false;
     await new Promise((r) => setTimeout(r, 4500));
+    const usedHeapBytes = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize;
     (window as unknown as { __bench: unknown }).__bench = {
       buildMs: Math.round(buildSeconds * 1000),
       // Longest synchronous step of our own build code on the main thread.
       mainThreadMaxMs: Math.round(Math.max(0, ...Object.values(scene.mainThreadSlices))),
       mainThreadSlices: scene.mainThreadSlices,
+      trafficInitMs: Number((scene.mainThreadSlices.traffic ?? 0).toFixed(1)),
+      jsHeapUsedMB: typeof usedHeapBytes === 'number' ? Number((usedHeapBytes / (1024 * 1024)).toFixed(1)) : null,
       // All long tasks in the window (includes MapLibre etc.); informational only.
       longTasks: longTasks.map(Math.round),
       drawCalls: render.calls,
