@@ -7,7 +7,7 @@ import { cacheClearUnpinned, cacheUsage } from './data/cache';
 import { type CityId, deletePackage, downloadPackage, listPackages, loadWards, packageSize, registerServiceWorker, searchWards, type Ward, wardAreaKm2 } from './data/offline';
 import { loadCity } from './data/loader';
 import type { BBox, Building, CityData, FootprintSource, HeightSource, ProgressStep } from './data/types';
-import { bboxAreaKm2, pointInRing, LocalProjection } from './geo/projection';
+import { bboxAreaKm2, bboxAround, pointInRing, LocalProjection } from './geo/projection';
 import type { CityScene } from './scene/CityScene';
 import { CHARACTER_MODELS, type CharacterModel } from './scene/characterModels';
 import type { ColorMode } from './scene/colorMode';
@@ -25,7 +25,7 @@ import { WorldStreamer } from './world/WorldStreamer';
 import { computeStats } from './data/enrich';
 import { icon, type IconName } from './ui/icons';
 import { searchWorldPlaces } from './world/placeSearch';
-import { WORLD_NAME, WORLD_SPAWN, WORLD_TILE_METRES, WORLD_BBOX, START_BBOX, districtContains, filterDistrictData, type DistrictFeature } from './world/kanchanpur';
+import { WORLD_NAME, WORLD_SPAWN, WORLD_TILE_METRES, WORLD_BBOX, START_BBOX, districtContains, filterDistrictData, parseWorldLocationHash, worldLocationHash, type DistrictFeature, type WorldLocation } from './world/kanchanpur';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const fmt = (n: number, d = 0) => n.toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: d });
@@ -41,7 +41,6 @@ interface SnapshotEntry {
 }
 
 let mapView: MapView | null = null;
-let mapViewModule: typeof import('./ui/MapView') | null = null;
 let mapViewPromise: Promise<MapView> | null = null;
 /**
  * The 2D builder map — and with it MapLibre — loads only when a
@@ -50,7 +49,6 @@ let mapViewPromise: Promise<MapView> | null = null;
 function ensureMapView(): Promise<MapView> {
   if (mapView) return Promise.resolve(mapView);
   mapViewPromise ??= import('./ui/MapView').then((mod) => {
-    mapViewModule = mod;
     mapView = new mod.MapView($('map'), undefined, undefined, 'offline');
     mapView.onChange = onBBox;
     mapView.maxKm2 = MAX_KM2;
@@ -62,6 +60,11 @@ function ensureMapView(): Promise<MapView> {
   return mapViewPromise;
 }
 let city: CityScene | null = null;
+let performanceHudEnabled = false;
+let performanceObserver: PerformanceObserver | null = null;
+let performanceTimer = 0;
+let performanceLongTasks: { startTime: number; duration: number }[] = [];
+let longTaskObserverAvailable = false;
 
 // Player customisation (Settings panel): which cast member
 // the player is, plus clothing tints. Persisted in local
@@ -87,6 +90,9 @@ function applyPlayerPrefs() {
 let busy = false;
 let worldStreamer: WorldStreamer | null = null;
 let worldLastUpdate = 0;
+let worldHashTracking = false;
+let worldHashPosition = '';
+let worldHashUpdatedAt = 0;
 let worldDistrict: DistrictFeature | null = null;
 let destination: Place | null = null;
 let travelFocus: Place | null = null;
@@ -195,7 +201,8 @@ function pinDestination(p:Place) {
   // otherwise the pin waits for the card's travel buttons, as before.
   if(destinationLoaded(p)){city.flyTo(p.lon,p.lat);$('destination-status').textContent='Flying there…';}
 }
-function destinationLoaded(p:Place) {return [...worldAreas.values()].some(b=>p.lon>=b.west&&p.lon<=b.east&&p.lat>=b.south&&p.lat<=b.north);}
+function worldLocationLoaded(location: WorldLocation) {return [...worldAreas.values()].some(b=>location.lon>=b.west&&location.lon<=b.east&&location.lat>=b.south&&location.lat<=b.north);}
+function destinationLoaded(p:Place) {return worldLocationLoaded(p);}
 async function travelDestination(walk:boolean, target=destination, helicopter=false) {
   const p=target,scene=city;if(!p||!scene||!worldStreamer)return;
   const token=++travelToken;travelFocus=p;scene.exploration.stop();
@@ -269,7 +276,7 @@ $('btn-locate').addEventListener('click', async () => {
 async function goTo(lat: number, lon: number, label: string) {
   const mv = await ensureMapView();
   mv.flyTo(lon, lat, label, 15.5);
-  mv.setBBox(mapViewModule!.bboxAround(lon, lat, DEFAULT_AREA_HALF_M));
+  mv.setBBox(bboxAround(lon, lat, DEFAULT_AREA_HALF_M));
 }
 
 let locationNotice = '';
@@ -538,13 +545,12 @@ async function loadData(b: BBox, signal: AbortSignal): Promise<CityData> {
 }
 
 async function build(source: 'osm' | 'demo' | 'snapshot', snapshot?: SnapshotEntry) {
-  // The demo bench (?demo&bench, CI) builds at boot, before the
-  // lazy MapView has loaded: its bbox must be awaited, or the
-  // build silently returns and the bench never starts. The
-  // pre-split code had the map synchronously; keep that
-  // guarantee for the demo path only (world boots stay lazy).
-  if (source === 'demo' && !mapView) await ensureMapView();
-  const b = snapshot?.bbox ?? mapView?.bbox ?? (source === 'demo' ? mapView?.bboxAroundCenter() ?? null : null);
+  // The demo bench uses the default map center directly so it does not
+  // initialize MapLibre just to calculate a bounding box.
+  if (source === 'demo' && !mapView && !BENCH) await ensureMapView();
+  const b = snapshot?.bbox ?? mapView?.bbox ?? (source === 'demo'
+    ? mapView?.bboxAroundCenter() ?? (BENCH ? bboxAround(DEFAULT_LOCATION.lon, DEFAULT_LOCATION.lat, 400) : null)
+    : null);
   if (!b || busy) return;
   busy = true;
   $<HTMLButtonElement>('btn-build').disabled = true;
@@ -576,6 +582,7 @@ async function build(source: 'osm' | 'demo' | 'snapshot', snapshot?: SnapshotEnt
       const { CityScene } = await import('./scene/CityScene');
       city = new CityScene($('canvas'), $('labels'));
       city.controls.mouseButtons.LEFT = dragRotate ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
+      city.setPerformanceMonitorEnabled(performanceHudEnabled);
       applyPlayerPrefs();
     }
     setLayout(layout);
@@ -740,7 +747,7 @@ $('off-pick').addEventListener('click', () => {
   const b = offWard.bbox;
   // A buildable area: the whole ward when small enough, else 800 m around its centre.
   void ensureMapView().then((mv) => {
-    const sel = bboxAreaKm2(b) <= MAX_KM2 ? b : mapViewModule!.bboxAround((b.west + b.east) / 2, (b.south + b.north) / 2, DEFAULT_AREA_HALF_M);
+    const sel = bboxAreaKm2(b) <= MAX_KM2 ? b : bboxAround((b.west + b.east) / 2, (b.south + b.north) / 2, DEFAULT_AREA_HALF_M);
     mv.setBBox(sel);
     mv.fitBBox(sel);
   });
@@ -1295,8 +1302,9 @@ function updateHud() {
   if (!city) return;
   const player = city.playerLocation;
   const location = travelFocus ?? player;
+  if (worldHashTracking && player) writeWorldLocationHash(player);
   if(destination && player){const a=worldProjection.project([player.lon,player.lat]),b=worldProjection.project([destination.lon,destination.lat]);const metres=Math.hypot(a[0]-b[0],a[1]-b[1]);$('destination-distance').textContent=metres<1000?`${Math.round(metres)} m away · pinned destination`:`${(metres/1000).toFixed(1)} km away · pinned destination`;}
-  if(worldStreamer && location && performance.now()-worldLastUpdate>500){
+  if(worldStreamer && worldHashTracking && location && performance.now()-worldLastUpdate>500){
     worldLastUpdate=performance.now();worldStreamer.update(location.lon,location.lat);
     const point=worldMapPoint(location.lon,location.lat);
     $('world-player').setAttribute('cx',String(point[0]));$('world-player').setAttribute('cy',String(point[1]));
@@ -1316,6 +1324,82 @@ function updateHud() {
 }
 
 let dragRotate = false;
+function writeWorldLocationHash(position: WorldLocation, force = false) {
+  const hash = worldLocationHash(position);
+  if (hash === worldHashPosition) return;
+  const now = performance.now();
+  if (!force && now - worldHashUpdatedAt < 1000) return;
+  history.replaceState(null, '', `${window.location.pathname}${window.location.search}${hash}`);
+  worldHashPosition = hash;
+  worldHashUpdatedAt = now;
+}
+
+$<HTMLButtonElement>('btn-performance').addEventListener('click', () => setPerformanceHudEnabled(!performanceHudEnabled));
+
+function setPerformanceHudEnabled(enabled: boolean) {
+  if (performanceHudEnabled === enabled) return;
+  performanceHudEnabled = enabled;
+  const button = $<HTMLButtonElement>('btn-performance');
+  button.classList.toggle('on', enabled);
+  button.setAttribute('aria-expanded', String(enabled));
+  $('performance-panel').hidden = !enabled;
+  city?.setPerformanceMonitorEnabled(enabled);
+
+  if (!enabled) {
+    window.clearInterval(performanceTimer);
+    performanceObserver?.disconnect();
+    performanceObserver = null;
+    performanceLongTasks = [];
+    longTaskObserverAvailable = false;
+    return;
+  }
+
+  performanceLongTasks = [];
+  longTaskObserverAvailable = typeof PerformanceObserver !== 'undefined'
+    && PerformanceObserver.supportedEntryTypes.includes('longtask');
+  if (longTaskObserverAvailable) {
+    try {
+      performanceObserver = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) performanceLongTasks.push({ startTime: entry.startTime, duration: entry.duration });
+      });
+      performanceObserver.observe({ type: 'longtask', buffered: false });
+    } catch (error) {
+      console.warn('Performance HUD long-task observer unavailable', error);
+      performanceObserver = null;
+      longTaskObserverAvailable = false;
+    }
+  }
+
+  renderPerformanceHud();
+  performanceTimer = window.setInterval(renderPerformanceHud, 500);
+}
+
+function renderPerformanceHud() {
+  if (!performanceHudEnabled) return;
+  const fps = city?.fps ?? 0;
+  $('perf-fps').textContent = fps > 0 ? `${fps.toFixed(1)} FPS` : 'Warming up…';
+  $('perf-frame-time').textContent = fps > 0 ? `${(1000 / fps).toFixed(1)} ms` : '—';
+
+  const cutoff = performance.now() - 10_000;
+  performanceLongTasks = performanceLongTasks.filter((task) => task.startTime >= cutoff);
+  const maxLongTask = Math.max(0, ...performanceLongTasks.map((task) => task.duration));
+  $('perf-long-tasks').textContent = longTaskObserverAvailable
+    ? `${performanceLongTasks.length} in 10 s${maxLongTask ? ` · max ${maxLongTask.toFixed(0)} ms` : ''}`
+    : 'Unavailable';
+
+  const stats = city?.performanceStats;
+  $('perf-renderer').textContent = stats
+    ? `${fmt(stats.calls)} calls · ${fmt(stats.triangles)} triangles`
+    : 'Unavailable';
+  $('perf-resources').textContent = stats
+    ? `${fmt(stats.geometries)} geometries · ${fmt(stats.textures)} textures`
+    : 'Unavailable';
+
+  const usedHeapBytes = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize;
+  $('perf-memory').textContent = typeof usedHeapBytes === 'number'
+    ? `${(usedHeapBytes / (1024 * 1024)).toFixed(1)} MB JS heap estimate`
+    : 'Unavailable in this browser';
+}
 document.querySelectorAll<HTMLButtonElement>('[data-cam]').forEach((btn) =>
   btn.addEventListener('click', () => {
     if (!city) return;
@@ -1417,11 +1501,14 @@ function startBench(scene: CityScene) {
     const render = scene.measureRender();
     scene.paused = false;
     await new Promise((r) => setTimeout(r, 4500));
+    const usedHeapBytes = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize;
     (window as unknown as { __bench: unknown }).__bench = {
       buildMs: Math.round(buildSeconds * 1000),
       // Longest synchronous step of our own build code on the main thread.
       mainThreadMaxMs: Math.round(Math.max(0, ...Object.values(scene.mainThreadSlices))),
       mainThreadSlices: scene.mainThreadSlices,
+      trafficInitMs: Number((scene.mainThreadSlices.traffic ?? 0).toFixed(1)),
+      jsHeapUsedMB: typeof usedHeapBytes === 'number' ? Number((usedHeapBytes / (1024 * 1024)).toFixed(1)) : null,
       // All long tasks in the window (includes MapLibre etc.); informational only.
       longTasks: longTasks.map(Math.round),
       drawCalls: render.calls,
@@ -1442,18 +1529,20 @@ function worldMapPoint(lon:number,lat:number):[number,number] {
 
 async function boot() {
   if (/[?&]demo\b/.test(location.search)) {
-    await ensureMapView();
+    if (!BENCH) await ensureMapView();
     await build('demo');
     return;
   }
   document.body.classList.add('game-world');
-  history.replaceState(null,'','#world=kanchanpur');
   showCity();showArenaLoad('Kanchanpur · entering the world');
   try {
     const response=await fetch(new URL('world/kanchanpur.geojson',APP_ROOT));
     if(!response.ok)throw new Error('District boundary could not load');
     const district=await response.json() as DistrictFeature;
     worldDistrict=district;
+    const sharedLocation=parseWorldLocationHash(location.hash);
+    const restoreLocation=sharedLocation!==null&&districtContains(district,sharedLocation.lon,sharedLocation.lat);
+    const initialLocation=restoreLocation?sharedLocation:WORLD_SPAWN;
     const polygons=district.geometry.type==='Polygon'?[district.geometry.coordinates]:district.geometry.coordinates;
     $('world-shape').setAttribute('d',polygons.flatMap(rings=>rings.map(r=>r.map((p,i)=>`${i?'L':'M'}${worldMapPoint(p[0],p[1]).join(',')}`).join(' ')+' Z')).join(' '));
     const list=await fetchSnapshotList();
@@ -1503,8 +1592,21 @@ async function boot() {
     $('i-stats').textContent='Start in Bhimdatta. Nearby district sections load as you travel.';
     // A playable daylight start; the time controls remain available from overview.
     slider.value='720';applyTime();
-    worldStreamer.update(WORLD_SPAWN.lon,WORLD_SPAWN.lat);
-    scene.exploration.start('walk',scene.worldData??seed,scene.worldRoadPaths);
+    worldStreamer.update(initialLocation.lon,initialLocation.lat);
+    if(restoreLocation&&!worldLocationLoaded(initialLocation)){
+      showArenaLoad('Loading shared location');
+      const deadline=performance.now()+45000;
+      while(!worldLocationLoaded(initialLocation)){
+        if(performance.now()>deadline)throw new Error('Shared location streets could not load. Check the connection and retry.');
+        await new Promise(resolve=>setTimeout(resolve,150));
+      }
+    }
+    const preferred=scene.worldCoordinate(initialLocation.lon,initialLocation.lat);
+    scene.exploration.start('walk',scene.worldData??seed,scene.worldRoadPaths,undefined,restoreLocation?{x:preferred.x,z:preferred.z}:undefined);
+    if(scene.exploration.mode==='walk'&&scene.playerLocation){
+      worldHashTracking=true;
+      writeWorldLocationHash(scene.playerLocation,true);
+    }
     hideArenaLoad();
     window.addEventListener('pagehide',()=>worldStreamer?.dispose(),{once:true});
   } catch(error) {

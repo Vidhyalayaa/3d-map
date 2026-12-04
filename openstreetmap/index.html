@@ -175,7 +175,20 @@
           <button id="btn-shot" title="Save PNG screenshot"><svg class="ui-icon ui-icon-camera" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 7h4l2-3h6l2 3h4v13H3V7Z"/><circle cx="12" cy="13" r="4"/></svg></button>
           <button id="btn-glb" title="Download .glb model (using the selected colour mode)"><svg class="ui-icon ui-icon-download" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg></button>
           <button id="btn-back" title="Show or hide the map">⇆</button>
+          <button id="btn-performance" aria-controls="performance-panel" aria-expanded="false" title="Toggle browser performance monitor">Stats</button>
         </div>
+        <aside id="performance-panel" class="performance-panel card" hidden aria-label="Browser performance monitor">
+          <div class="strong">Performance · browser estimates</div>
+          <dl>
+            <dt>Frame rate</dt><dd id="perf-fps">—</dd>
+            <dt>Frame time (1/FPS)</dt><dd id="perf-frame-time">—</dd>
+            <dt>Long tasks (&gt;50 ms, last 10 s)</dt><dd id="perf-long-tasks">Unavailable</dd>
+            <dt>Renderer</dt><dd id="perf-renderer">—</dd>
+            <dt>GPU resources</dt><dd id="perf-resources">—</dd>
+            <dt>App memory</dt><dd id="perf-memory">Unavailable in this browser</dd>
+          </dl>
+          <p>These are app-level estimates, not device-wide CPU or RAM.</p>
+        </aside>
         <aside id="explore-panel" class="explore-panel card" hidden aria-label="Navigation controls">
           <div class="explore-heading"><b id="explore-status"></b><button id="helicopter-help" class="ghost" aria-label="Show helicopter controls" aria-expanded="false" title="Keyboard controls" hidden>Controls</button><button id="explore-restart" class="ghost">Restart</button><button id="explore-exit" class="ghost">Exit</button></div>
           <p id="explore-help">W/S move · A/D turn · Q/E altitude · Esc exit</p>

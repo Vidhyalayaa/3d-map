@@ -278,7 +278,7 @@ export class Explore {
 
   hold(code: string, pressed: boolean) { if (pressed) this.keys.add(code); else this.keys.delete(code); }
 
-  start(mode: Exclude<ExploreMode, 'map'>, data: CityData, paths: RoadPath[] = [], walkAt?: WalkSpawn) {
+  start(mode: Exclude<ExploreMode, 'map'>, data: CityData, paths: RoadPath[] = [], walkAt?: WalkSpawn, preferredWalkLocation?: { x: number; z: number }) {
     const entry = this.position?.clone() ?? this.controls.target.clone();
     this.stop();
     this.saved = { position: this.camera.position.clone(), target: this.controls.target.clone(), near: this.camera.near, fov: this.camera.fov };
@@ -302,9 +302,21 @@ export class Explore {
         groundPaths = built.paths;
         built.group.traverse(o => { const m=o as THREE.Mesh; m.geometry?.dispose(); if(m.material) (Array.isArray(m.material)?m.material:[m.material]).forEach(v=>v.dispose()); });
       }
-      const spawn = walkAt ?? findWalkSpawn(groundPaths,this.halfX,this.halfZ,(x,z)=>this.blocked(x,z,1.7,.32),this.worldInside?{x:entry.x,z:entry.z}:{x:0,z:0},this.worldInside?(x,z)=>this.worldInside!(x,z)&&(!this.worldReady||this.worldReady(x,z)):undefined);
+      const preferred = preferredWalkLocation ?? (this.worldInside ? { x: entry.x, z: entry.z } : { x: 0, z: 0 });
+      const within = this.worldInside
+        ? (x: number, z: number) => this.worldInside!(x, z) && (!this.worldReady || this.worldReady(x, z))
+        : undefined;
+      const findSpawn = (near: { x: number; z: number }) => findWalkSpawn(
+        groundPaths,
+        this.halfX,
+        this.halfZ,
+        (x, z) => this.blocked(x, z, 1.7, .32),
+        near,
+        within,
+      );
+      const spawn = walkAt ?? findSpawn(preferred);
       if (spawn) { this.camera.position.copy(spawn.position); this.yaw=spawn.yaw; }
-      else if (this.blocked(0,0)) {
+      else if (preferredWalkLocation || this.blocked(0,0)) {
         // No safe street: fail visibly rather than leaving the player inside a building.
         this.stop(); this.status='No clear walking street here. Select another area.'; return;
       }

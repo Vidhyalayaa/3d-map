@@ -324,6 +324,8 @@ export class CityScene {
   mainThreadSlices: Record<string, number> = {};
   /** Average FPS over the last 2 s window. */
   fps = 0;
+  performanceStats = { calls: 0, triangles: 0, geometries: 0, textures: 0 };
+  private performanceMonitorEnabled = false;
   private cloud = 0;
   private colorMode: ColorMode = 'color';
   private modeFrom = 0;
@@ -1251,11 +1253,38 @@ export class CityScene {
       p.needsUpdate = true;
     }
     if (this.paused) return;
-    this.composer.render();
+    if (this.performanceMonitorEnabled) {
+      const info = this.renderer.info;
+      const autoReset = info.autoReset;
+      info.autoReset = false;
+      info.reset();
+      try {
+        this.composer.render();
+      } finally {
+        this.performanceStats.calls = info.render.calls;
+        this.performanceStats.triangles = info.render.triangles;
+        this.performanceStats.geometries = info.memory.geometries;
+        this.performanceStats.textures = info.memory.textures;
+        info.reset();
+        info.autoReset = autoReset;
+      }
+    } else {
+      this.composer.render();
+    }
     this.adaptPixelRatio();
     this.updateLabels();
     this.onFrame?.();
   };
+
+  setPerformanceMonitorEnabled(enabled: boolean) {
+    this.performanceMonitorEnabled = enabled;
+    if (!enabled) {
+      this.performanceStats.calls = 0;
+      this.performanceStats.triangles = 0;
+      this.performanceStats.geometries = 0;
+      this.performanceStats.textures = 0;
+    }
+  }
 
   private recenterWorldLighting() {
     if (!this.worldChunks.size) return;
