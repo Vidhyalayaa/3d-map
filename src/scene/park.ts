@@ -1,3 +1,12 @@
+// RETIRED (Map Completion Round, user decision 2026-12-02): this hand-built
+// "Central Park" conflated two real parks (MAH-006 verification 2026-11-30:
+// no place called Central Park exists in Mahendranagar; the pool/star/temple
+// features match neither real park). The manual snapshot features that gated
+// this module (manual/star-plaza etc.) were removed from the data, so nothing
+// here renders anymore — the real triangular Campus Rd park is built from
+// data by mahendraParks.ts (MAH-006) in every mode. The code is retained
+// (inert) for reference; do not re-add manual park features to revive it.
+//
 // Central Park (Mahendranagar) — hand-built 3D dressing for the Bhimdatta
 // snapshot, from the owner's measured spec: satellite measurements (z20/z21),
 // Street View heights and ground photos (2026-11-29). Everything here is
@@ -14,6 +23,7 @@ import type { CityData } from '../data/types';
 import { pointInRing, type LocalProjection } from '../geo/projection';
 import { flatPolygon, MeshBuilder, sampleAlong, type XZ } from './geometry';
 import { buildParkDetails } from './parkDetails';
+import { patchGroundTone, patchParkStone, patchWaterGlint } from './visualPatches';
 
 type P = [number, number]; // lon, lat
 
@@ -22,6 +32,8 @@ const RAIL = '#1d1f24'; // black metal
 const GATE_BLUE = '#2470d8';
 const BOWL_BLUE = '#a8d4f0';
 const RIM = '#cfd4d6';
+const TILE_BLUE = '#3f7f9e'; // pool coping tiles
+const COPING = '#c4beb2'; // wall-top coping stones
 const POOL_DARK = '#2e4a55';
 const POOL_DISC = '#f4f6f6';
 const CREAM = '#ece5d3';
@@ -59,6 +71,34 @@ function centroid(xz: XZ[]): XZ {
   let x = 0, z = 0;
   for (const p of xz) { x += p[0]; z += p[1]; }
   return [x / xz.length, z / xz.length];
+}
+
+/**
+ * The Central Park boundary ring in world XZ, or null when this dataset is
+ * not the Bhimdatta snapshot (the hand-built park only exists there). Same
+ * identification as buildCentralPark: the park-kind area in data carrying
+ * the measured manual features. Defines the park's surroundings band for
+ * landscape.ts (mature street trees) and streetDetails.ts (park-edge
+ * benches/bins) — computed from the actual ring, never hardcoded coords.
+ */
+export function centralParkRing(data: CityData, proj: LocalProjection): XZ[] | null {
+  if (!data.areas.some((a) => a.id === 'manual/star-plaza')) return null;
+  return ringXZ(data, proj, (a) => a.kind === 'park');
+}
+
+/** Shortest distance from a point to a polygon ring's edges (metres), with the nearest point. */
+export function nearestOnRing(x: number, z: number, ring: XZ[]): { d: number; x: number; z: number } {
+  let best = Infinity, bx = ring[0][0], bz = ring[0][1];
+  for (let i = 0; i < ring.length; i++) {
+    const [ax, az] = ring[i];
+    const [cx, cz] = ring[(i + 1) % ring.length];
+    const dx = cx - ax, dz = cz - az;
+    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)));
+    const px = ax + dx * t, pz = az + dz * t;
+    const d = Math.hypot(x - px, z - pz);
+    if (d < best) { best = d; bx = px; bz = pz; }
+  }
+  return { d: best, x: bx, z: bz };
 }
 
 /** Axis box in the builder, rotated around Y by `rot` (radians). */
@@ -134,6 +174,7 @@ export function buildCentralPark(data: CityData, proj: LocalProjection): THREE.G
     solidProps.push({height,ring:[[-width/2,-depth/2],[width/2,-depth/2],[width/2,depth/2],[-width/2,depth/2]].map(([lx,lz])=>new THREE.Vector2(x+lx*c-lz*s,z+lx*s+lz*c))});
   };
   const b = new MeshBuilder();
+  const bb = new MeshBuilder(); // memorial bust, own polished-bronze material
   const centre = centroid(parkRing);
   const P2 = (p: P): XZ => proj.project(p);
   // Anchors handed to the Phase 4 dressing pass (parkDetails.ts).
@@ -178,6 +219,8 @@ export function buildCentralPark(data: CityData, proj: LocalProjection): THREE.G
       const rot = Math.atan2(dz, dx);
       b.setColor(WALL_BASE);
       box(b, x, 0.45, z, 2.5, 0.9, 0.28, rot);
+      b.setColor(COPING);
+      box(b, x, 0.945, z, 2.5, 0.09, 0.38, rot); // coping stones capping the wall
       b.setColor(RAIL);
       box(b, x, 1.13, z, 2.5, 0.05, 0.05, rot);
       box(b, x, 1.42, z, 2.5, 0.05, 0.05, rot);
@@ -191,7 +234,8 @@ export function buildCentralPark(data: CityData, proj: LocalProjection): THREE.G
   }
   // Gates: blue bowl pillars + open-bar leaves on pivots (animated by
   // updateParkGates); red marker pillar at the west gate.
-  const leafMat = new THREE.MeshStandardMaterial({ color: '#14161a', roughness: .55, metalness: .45 });
+  // Weathered gate iron: warm-dark with a rust tint, matte from years of sun and rain.
+  const leafMat = new THREE.MeshStandardMaterial({ color: '#201b16', roughness: .68, metalness: .35 });
   const gatesAnim: GateAnim[] = [];
   gateOnRing.forEach((g, gi) => {
     // Edge direction at the gate: use the nearest ring edge's direction.
@@ -247,6 +291,59 @@ export function buildCentralPark(data: CityData, proj: LocalProjection): THREE.G
     }
   });
 
+  // ---------- Gate aprons: paved entries from each gate to the street ----------
+  // The ground right outside the gates is worn bare by feet. A plaza-paved
+  // apron (plaza colour, so patchGroundTone gives it paver joints like the
+  // star plaza) runs from the gate opening out to the nearest drivable
+  // road's sidewalk edge. Gates that already open onto the street get none.
+  {
+    const drivable = data.roads
+      .filter((r) => r.cls !== 'path')
+      .map((r) => ({ w: r.width, pts: r.line.map((p) => proj.project(p)) }));
+    for (const f of gateFramesList) {
+      // Outward normal: perpendicular to the wall, away from the park centre.
+      let nx = -f.u[1], nz = f.u[0];
+      if (nx * (f.p[0] - centre[0]) + nz * (f.p[1] - centre[1]) < 0) { nx = -nx; nz = -nz; }
+      // Nearest point on a drivable road centreline.
+      let bd = Infinity, bw = 0, qx = 0, qz = 0;
+      for (const r of drivable) {
+        for (let i = 0; i + 1 < r.pts.length; i++) {
+          const a = r.pts[i], c = r.pts[i + 1];
+          const dx = c[0] - a[0], dz = c[1] - a[1];
+          const t = Math.max(0, Math.min(1, ((f.p[0] - a[0]) * dx + (f.p[1] - a[1]) * dz) / (dx * dx + dz * dz || 1)));
+          const px = a[0] + dx * t, pz = a[1] + dz * t;
+          const d = Math.hypot(f.p[0] - px, f.p[1] - pz);
+          if (d < bd) { bd = d; bw = r.w; qx = px; qz = pz; }
+        }
+      }
+      if (!Number.isFinite(bd) || bd < 0.01) continue;
+      // Apron direction: towards the road, but only when the road really is
+      // outside the gate (dot with the outward normal clearly positive).
+      const dirx = (qx - f.p[0]) / bd, dirz = (qz - f.p[1]) / bd;
+      if (dirx * nx + dirz * nz < 0.3) continue;
+      // Reach the sidewalk ribbon (2 m past the kerb) with a small overlap.
+      const len = bd - (bw / 2 + 2) + 0.6;
+      if (!(len > 1.2)) continue; // gate already opens onto the street
+      const hw = 2.7; // half width: gate opening + pillars
+      const quad: XZ[] = [
+        [f.p[0] - f.u[0] * hw, f.p[1] - f.u[1] * hw],
+        [f.p[0] + f.u[0] * hw, f.p[1] + f.u[1] * hw],
+        [f.p[0] + f.u[0] * hw + dirx * len, f.p[1] + f.u[1] * hw + dirz * len],
+        [f.p[0] - f.u[0] * hw + dirx * len, f.p[1] - f.u[1] * hw + dirz * len],
+      ];
+      const g = flatPolygon([quad], 0.03, '#e2d8c2');
+      if (g) {
+        const mat = new THREE.MeshLambertMaterial({ vertexColors: true, depthWrite: false });
+        patchGroundTone(mat); // paver joints, same as the star plaza
+        const mesh = new THREE.Mesh(g, mat);
+        mesh.renderOrder = -5;
+        mesh.receiveShadow = true;
+        mesh.name = 'park-gate-apron';
+        group.add(mesh);
+      }
+    }
+  }
+
   // ---------- Pool structure: rim, dark ring, raised white centre disc ----------
   const poolRing = ringXZ(data, proj, (a) => a.id === 'manual/park-pool');
   if (poolRing) {
@@ -254,10 +351,22 @@ export function buildCentralPark(data: CityData, proj: LocalProjection): THREE.G
     poolA = { c: [cx, cz], r: Math.max(4.1, ...poolRing.map((p) => Math.hypot(p[0] - cx, p[1] - cz))) };
     b.setColor(RIM);
     prism(b, cx, cz, 4.1, 0, 0.34, 28);
+    // Blue tile band on the rim's top edge (tiled pool coping).
+    b.setColor(TILE_BLUE);
+    prism(b, cx, cz, 4.1, 0.34, 0.38, 28);
     b.setColor(POOL_DARK);
-    prism(b, cx, cz, 3.35, 0.34, 0.4, 28);
+    prism(b, cx, cz, 3.35, 0.38, 0.42, 28);
     b.setColor(POOL_DISC);
     prism(b, cx, cz, 1.75, 0, 0.62, 24);
+    // Animated water surface over the dark pool floor, glinting like the
+    // city water (shared patch; uTime already drives it).
+    const waterMat = new THREE.MeshStandardMaterial({ color: '#3d8ab5', roughness: 0.12, metalness: 0.05 });
+    patchWaterGlint(waterMat);
+    const waterDisc = new THREE.Mesh(new THREE.CircleGeometry(3.32, 28).rotateX(-Math.PI / 2), waterMat);
+    waterDisc.position.set(cx, 0.425, cz);
+    waterDisc.receiveShadow = true;
+    waterDisc.name = 'park-pool-water';
+    group.add(waterDisc);
   }
 
   // ---------- Obelisk on its stepped platform ----------
@@ -328,9 +437,9 @@ export function buildCentralPark(data: CityData, proj: LocalProjection): THREE.G
     box(b, cx, 1.85, cz, 0.58, 1.7, 0.58); // tall pedestal above the base block
     b.setColor(PLAQUE);
     box(b, cx, 2.0, cz + 0.31, 0.44, 0.6, 0.04); // white plaque, front
-    b.setColor(BRONZE);
-    box(b, cx, 2.85, cz, 0.72, 0.32, 0.42); // shoulders
-    prism(b, cx, cz, 0.27, 3.0, 3.55, 10); // head
+    bb.setColor(BRONZE);
+    box(bb, cx, 2.85, cz, 0.72, 0.32, 0.42); // shoulders
+    prism(bb, cx, cz, 0.27, 3.0, 3.55, 10); // head
     b.setColor(GARLAND);
     prism(b, cx, cz, 0.34, 2.68, 2.8, 10); // marigold garland ring
   }
@@ -520,11 +629,18 @@ export function buildCentralPark(data: CityData, proj: LocalProjection): THREE.G
   }
 
   const staticGeo = b.build();
-  const staticMesh = new THREE.Mesh(staticGeo, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  const staticMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  patchParkStone(staticMat); // stone/plaster grain, ground grime, rain streaks
+  const staticMesh = new THREE.Mesh(staticGeo, staticMat);
   staticMesh.castShadow = true;
   staticMesh.receiveShadow = true;
   staticMesh.name = 'park-static';
   group.add(staticMesh);
+  // The bust gets polished bronze: a touch of metalness so the sun catches it.
+  const bustMesh = new THREE.Mesh(bb.build(), new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.3, roughness: 0.42 }));
+  bustMesh.castShadow = true;
+  bustMesh.name = 'park-bust';
+  group.add(bustMesh);
   group.userData.gates = gatesAnim;
   // Phase 4 dressing: benches, lamps, flower beds, signs, bike stands and
   // gate bunting (parkDetails.ts). Visual only; no colliders registered.

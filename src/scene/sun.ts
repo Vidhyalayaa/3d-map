@@ -11,6 +11,14 @@ export interface SunState {
   night: number;
   /** Compass label of the sun bearing, e.g. "Southeast". */
   compass: string;
+  /**
+   * Realism Round 5: unit vector towards the moon (same scene space) and
+   * its illuminated fraction (0 = new, 1 = full). Computed astronomy, the
+   * same class as the sun position — the night key light and the sky's
+   * moon disc now share one real direction instead of a fixed vector.
+   */
+  moonDirection: THREE.Vector3;
+  moonIllumination: number;
 }
 
 const smooth = (a: number, b: number, x: number) => {
@@ -47,26 +55,67 @@ export function sunState(date: Date, lat: number, lon: number): SunState {
   const ch = Math.cos(alt);
   const direction = new THREE.Vector3(-Math.sin(az) * ch, Math.sin(alt), Math.cos(az) * ch).normalize();
   const bearing = ((az * 180) / Math.PI + 180 + 360) % 360; // from north, clockwise
+  const moon = moonPosition(date, lat, lon);
+  const mch = Math.cos(moon.altitude);
   return {
     direction,
     altitudeDeg: (alt * 180) / Math.PI,
     azimuthDeg: bearing,
     night: 1 - smooth(-0.1, 0.12, Math.sin(alt)),
     compass: compassLabel(bearing),
+    moonDirection: new THREE.Vector3(-Math.sin(moon.azimuth) * mch, Math.sin(moon.altitude), Math.cos(moon.azimuth) * mch).normalize(),
+    moonIllumination: moonIllumination(date),
   };
 }
 
+/**
+ * Moon position (same algorithm family as SunCalc, after
+ * https://aa.quae.nl/en/reken/hemelpositie.html): geocentric ecliptic
+ * coordinates → equatorial → horizontal. Azimuth/altitude conventions
+ * match sunPosition above. Accuracy ~0.3° — plenty for a sky disc and a
+ * key-light direction; no parallax correction (recorded in the QC note).
+ */
+export function moonPosition(date: Date, lat: number, lon: number): { azimuth: number; altitude: number } {
+  const d = date.getTime() / 86_400_000 - 0.5 + 2_440_588 - 2_451_545;
+  const L = RAD * (218.316 + 13.176396 * d); // mean longitude
+  const M = RAD * (134.963 + 13.064993 * d); // mean anomaly
+  const F = RAD * (93.272 + 13.22935 * d); // mean distance from ascending node
+  const lonE = L + RAD * 6.289 * Math.sin(M); // ecliptic longitude
+  const latE = RAD * 5.128 * Math.sin(F); // ecliptic latitude
+  const e = RAD * 23.4397;
+  const ra = Math.atan2(Math.sin(lonE) * Math.cos(e) - Math.tan(latE) * Math.sin(e), Math.cos(lonE));
+  const dec = Math.asin(Math.sin(latE) * Math.cos(e) + Math.cos(latE) * Math.sin(e) * Math.sin(lonE));
+  const lw = -lon * RAD;
+  const phi = lat * RAD;
+  const H = RAD * (280.16 + 360.9856235 * d) - lw - ra;
+  return {
+    azimuth: Math.atan2(Math.sin(H), Math.cos(H) * Math.sin(phi) - Math.tan(dec) * Math.cos(phi)),
+    altitude: Math.asin(Math.sin(phi) * Math.sin(dec) + Math.cos(phi) * Math.cos(dec) * Math.cos(H)),
+  };
+}
+
+/** Illuminated fraction of the moon's disc (0 = new, 1 = full), from the sun–moon elongation. */
+export function moonIllumination(date: Date): number {
+  const d = date.getTime() / 86_400_000 - 0.5 + 2_440_588 - 2_451_545;
+  const sM = RAD * (357.5291 + 0.98560028 * d);
+  const sL = sM + RAD * (1.9148 * Math.sin(sM) + 0.02 * Math.sin(2 * sM) + 0.0003 * Math.sin(3 * sM)) + RAD * 102.9372 + Math.PI;
+  const mL = RAD * (218.316 + 13.176396 * d) + RAD * 6.289 * Math.sin(RAD * (134.963 + 13.064993 * d));
+  const mB = RAD * 5.128 * Math.sin(RAD * (93.272 + 13.22935 * d));
+  const elong = Math.acos(Math.max(-1, Math.min(1, Math.sin(0) * Math.sin(mB) + Math.cos(0) * Math.cos(mB) * Math.cos(sL - mL))));
+  return (1 - Math.cos(elong)) / 2;
+}
+
 const DAY_SKY = new THREE.Color('#9fd3f2');
-const DUSK_SKY = new THREE.Color('#f2a96b');
+const DUSK_SKY = new THREE.Color('#f59a52');
 const NIGHT_SKY = new THREE.Color('#101a3d');
 const DAY_SUN = new THREE.Color('#ffedd0');
-const LOW_SUN = new THREE.Color('#ffb070');
+const LOW_SUN = new THREE.Color('#ff9d5c');
 
 /** Sky / fog colour, sun light colour and intensities for a sun state and cloud cover (0..1). */
 export function lighting(s: SunState, cloud = 0) {
   const elev = Math.sin((s.altitudeDeg * Math.PI) / 180);
-  const dusk = Math.exp(-((elev - 0.02) ** 2) / 0.006);
-  const sky = NIGHT_SKY.clone().lerp(DAY_SKY, 1 - s.night).lerp(DUSK_SKY, dusk * 0.55);
+  const dusk = Math.exp(-((elev - 0.02) ** 2) / 0.009);
+  const sky = NIGHT_SKY.clone().lerp(DAY_SKY, 1 - s.night).lerp(DUSK_SKY, dusk * 0.62);
   sky.lerp(new THREE.Color('#9aa3ad'), cloud * 0.45 * (1 - s.night));
   const sunColor = LOW_SUN.clone().lerp(DAY_SUN, smooth(0.05, 0.45, elev));
   return {
@@ -74,7 +123,7 @@ export function lighting(s: SunState, cloud = 0) {
     sunColor,
     sunIntensity: Math.max(0, smooth(-0.02, 0.2, elev)) * 2.7 * (1 - cloud * 0.6),
     hemiIntensity: 1.15 + (1 - s.night) * 0.42,
-    hemiSky: new THREE.Color('#bcd8ff').lerp(new THREE.Color('#4b5bb0'), s.night),
+    hemiSky: new THREE.Color('#bcd8ff').lerp(new THREE.Color('#4b5bb0'), s.night).lerp(new THREE.Color('#f2c9a0'), dusk * 0.3 * (1 - s.night)),
     hemiGround: new THREE.Color('#dcc7a0').lerp(new THREE.Color('#2b2540'), s.night),
   };
 }

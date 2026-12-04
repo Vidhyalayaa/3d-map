@@ -1,7 +1,7 @@
 import { PMTiles } from 'pmtiles';
 import { VectorTile } from '@mapbox/vector-tile';
 import { PbfReader as Pbf } from 'pbf';
-const url = 'https://tiles.overturemaps.org/2026-10-21.0/buildings.pmtiles';
+const url = 'https://tiles.overturemaps.org/2026-11-18.0/buildings.pmtiles';
 const p = new PMTiles(url);
 const h = await p.getHeader();
 console.log('zoom', h.minZoom, h.maxZoom, 'tileType', h.tileType, 'compression', h.tileCompression);

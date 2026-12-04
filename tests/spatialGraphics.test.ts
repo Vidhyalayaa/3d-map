@@ -59,7 +59,7 @@ describe('spatial graphics',()=>{
   });
   it('limits decorative details more tightly and respects explicit visibility changes',async()=>{
     const root=new THREE.Group();const m=merged();m.name='balcony';root.add(m);const manager=await prepareSpatialGraphics(root),camera=new THREE.PerspectiveCamera();
-    camera.position.set(150,0,0);expect(manager.update(camera,true).visible).toBe(0);
+    camera.position.set(800,0,0);expect(manager.update(camera,true).visible).toBe(0); // QR2: detail radius 80→220 m (slices at x=0/500, both >220 m away)
     manager.update(camera,false);manager.meshes[0].visible=false;expect(manager.update(camera,false).visible).toBe(1);
     manager.dispose();expect(manager.update(camera,false)).toEqual({visible:0,total:0});
   });

@@ -10,7 +10,7 @@ import { fetchOverpassText, linkedAbort, parseOverpass, slimOverpass, type Overp
 import type { BBox, CityData } from './types';
 
 /** Bump when the Overpass query or the slimmed format changes, to invalidate cached entries. */
-export const OSM_QUERY_VERSION = 3;
+export const OSM_QUERY_VERSION = 4;
 const OSM_TTL = 7 * 24 * 3600 * 1000;
 /** Overall OSM budget; Overpass usually answers a ~1 km² query in 2–10 s when healthy. */
 export const OSM_BUDGET_MS = 20_000;

@@ -66,6 +66,18 @@ describe('free arcade car physics', () => {
     expect(car.velocity.z).toBeGreaterThan(0);
   });
 
+  it('ramps acceleration from rest but brakes instantly', () => {
+    const car = new CarPhysics();
+    run(car, .1, { ...idle, throttle: 1 });
+    expect(car.speed).toBeGreaterThan(.05);
+    expect(car.speed).toBeLessThan(.5); // an unsmoothed throttle would already be ~0.83
+    run(car, 3, { ...idle, throttle: 1 });
+    expect(car.speed).toBeGreaterThan(15);
+    const before = car.speed;
+    run(car, .3, { ...idle, throttle: -1 });
+    expect(before - car.speed).toBeGreaterThan(3); // braking is not smoothed
+  });
+
   it('limits fast and reverse travel, and drops a long-stall catch-up', () => {
     const car = new CarPhysics();
     run(car, 20, { ...idle, throttle: 1 });

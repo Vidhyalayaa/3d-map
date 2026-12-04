@@ -2,12 +2,28 @@ import * as THREE from 'three';
 import type { CityData } from '../data/types';
 import { pointInRing, type LocalProjection } from '../geo/projection';
 import { createCharacterBody, charactersReady, type CharacterBody, type CharacterModel } from './humanModel';
+import { headYawFor } from './traffic';
 import { centralParkColliders } from './park';
+import { BAZAAR_RADIUS, bazaarCentre } from './bazaar';
+import { inMarketLanes, marketLanesZone } from './marketLanes';
+import { busParkCentre, busParkYaw } from './busPark';
+import { busStationLayout, busStationZone, inBusStation } from './busStation';
+import { cityHallLayout, executiveLayout, inMunicipal, municipalAnchors, municipalYaw, municipalZone, multipurposeLayout } from './municipal';
+import { cdoQuarterLayout, districtAdminAnchors, districtAdminLayout, districtAdminYaw, districtAdminZone, inDistrictAdmin, trafficOfficeLayout } from './districtAdmin';
+import { inStatuePark, mahendraParkAnchors, mahendraParksZone, statueParkLayout, triangularParkLayout } from './mahendraParks';
+import { inMadannChowk, madannChowkAnchors, madannChowkLayout, madannChowkZone } from './madannChowk';
+import { eyeHospitalAnchors, eyeHospitalLayout, eyeHospitalZone, inEyeHospital } from './eyeHospital';
+import { highwayAnchors, highwayLayout, highwayZone, inHighwayFrontage } from './highwayFrontage';
+import { airportRoadAnchors, airportRoadLayout, airportRoadZone, inAirportRoad } from './airportRoad';
+import { hospitalRoadAnchors, hospitalRoadLayout, hospitalRoadZone, inHospitalRoad } from './hospitalRoad';
+import { inUniversityRoad, universityRoadAnchors, universityRoadLayout, universityRoadZone } from './universityRoad';
+import { inResidentialBlocks, residentialBlockAnchors, residentialBlockLayout, residentialBlockZone } from './residentialBlocks';
+import { inWesternFrontage, westernFrontageAnchors, westernFrontageLayout, westernFrontageZone } from './westernFrontage';
 
 /**
  * Ambient people: locals who live in the scene — walking
- * the park paths and a few bazaar streets, standing at the
- * plaza, the pool and the memorial.
+ * the park avenue and a few bazaar streets, standing at the
+ * pavilion, the basin and the memorial.
  *
  * The manager drives BODIES through a small facade
  * ({ root, update(dt, speed) }). The bodies are the rigged
@@ -31,9 +47,43 @@ function makeBody(spec: CastSpec, tint?: { top?: string; trousers?: string }): B
   return createCharacterBody(spec.model, spec.height, tint);
 }
 
-/** Everyday clothing colours for the cast (deterministic per person at spawn). */
-const TOP_TINTS = ['#b03a5b', '#1abc9c', '#e67e22', '#34495e', '#c2185b', '#f5f6fa', '#2e86de', '#27ae60', '#8e6e53', '#fdcb6e', '#7d3c98', '#c0392b'];
-const TROUSER_TINTS = ['#2d3138', '#3d3428', '#1f3a5f', '#4a4a4a', '#5d4037'];
+/** Everyday clothing colours for the cast (deterministic per person at spawn).
+ *  Detail Round 4 widens both palettes to local everyday wear (kurta/sari/
+ *  shirt blocks, school-day brights, work clothes). The spawn stream draws
+ *  the same number of rnd() values as before — only the colour lookup
+ *  changes, so every existing person's route, speed and start is untouched. */
+const TOP_TINTS = ['#b03a5b', '#1abc9c', '#e67e22', '#34495e', '#c2185b', '#f5f6fa', '#2e86de', '#27ae60', '#8e6e53', '#fdcb6e', '#7d3c98', '#c0392b', '#7b2d26', '#d9a441', '#7fb3d5', '#efe6d0', '#1e6b52', '#e5989b', '#3d348b', '#b5542c', '#606c38', '#f4f1de', '#283618', '#dda15e'];
+const TROUSER_TINTS = ['#2d3138', '#3d3428', '#1f3a5f', '#4a4a4a', '#5d4037', '#23272e', '#4a3728', '#2f3e46', '#6b705c', '#3a2e2a'];
+
+/**
+ * Detail Round 4 per-person variety, derived from the person's
+ * existing seed (already drawn from the spawn stream — these
+ * helpers consume NO new rnd() draws, so the cast's routes,
+ * speeds, starts and tints are exactly as before).
+ *
+ * Skin tones multiply the model's own skin colour (warm local
+ * range, lightest first). Hair colours run black/brown with a
+ * grey tail for older reads (biased dark). Phase desyncs the
+ * walk/idle cycles so the cast does not move in lock-step.
+ * Body scale is a ±5% height / ±6% width jitter around the
+ * cast spec — build variety, feet stay on the ground.
+ */
+export const SKIN_TONES = ['#ffffff', '#f0d7b8', '#e3bc8f', '#cb9a68', '#a9764a'];
+export const HAIR_COLOURS = ['#17120e', '#241a12', '#33241a', '#4a3826', '#7d7468', '#a49a8c'];
+const frac = (x: number) => x - Math.floor(x);
+export function skinToneFor(seed: number): string {
+  return SKIN_TONES[Math.min(SKIN_TONES.length - 1, Math.floor(frac(seed) * SKIN_TONES.length))];
+}
+export function hairColourFor(seed: number): string {
+  return HAIR_COLOURS[Math.min(HAIR_COLOURS.length - 1, Math.floor(Math.pow(frac(seed * 3.7), 1.8) * HAIR_COLOURS.length))];
+}
+export function phaseFor(seed: number): number {
+  return frac(seed * 7.3) * 1.33;
+}
+/** [width, height] scale jitter around the cast spec. */
+export function bodyScaleFor(seed: number): [number, number] {
+  return [0.94 + frac(seed * 9.7) * 0.12, 0.95 + frac(seed * 5.1) * 0.1];
+}
 
 type XZ = [number, number];
 
@@ -46,8 +96,19 @@ interface Person {
   dist: number; // metres along the route from its start
   dir: 1 | -1;
   speed: number;
+  /** Animation Round 1: eased current pace (m/s). Movement and the body's
+   *  clip rate both use this, so feet match the ground through starts,
+   *  stops and turns. Starts at cruise (the cast is already walking). */
+  curSpeed: number;
+  /** Animation Round 2: damped head-lead yaw (radians) toward the route
+   *  direction, so walkers look into corners ahead of their bodies. */
+  headYaw: number;
   blend: number;
   offset: number; // lateral offset from the route line, metres
+  /** Animation Round 3: eased sidestep added to `offset` while passing
+   *  another person, so cast members step around each other instead of
+   *  walking through. */
+  avoidOff: number;
   yaw: number;
   baseYaw: number;
   seed: number;
@@ -67,6 +128,123 @@ const STREET_CAST: CastSpec[] = [
 const IDLE_CAST: CastSpec[] = [
   { model: 'farmer', height: 1.74 }, { model: 'anne', height: 1.66 }, { model: 'casual', height: 1.80 },
 ];
+// MAH-003: passengers standing at the bus station — under the northern
+// shelter, at the ticket counter, and by the waiting benches. Appended
+// after every existing cast member so the shared rnd() stream (and
+// therefore every existing person's tints/starts) is unchanged.
+const STATION_IDLE_CAST: CastSpec[] = [
+  { model: 'worker', height: 1.76 }, { model: 'woman-casual', height: 1.63 }, { model: 'farmer', height: 1.71 },
+];
+// MAH-004: visitors standing at the municipal buildings — at the
+// compound gateway, the west-block portico, and the City Hall foyer.
+// Appended after the station cast so the rnd() stream for every
+// existing person is unchanged. Fictional background characters —
+// no real person's identity is modelled (user directive 2026-11-30).
+const MUNICIPAL_IDLE_CAST: CastSpec[] = [
+  { model: 'businessman', height: 1.78 }, { model: 'woman-casual', height: 1.65 }, { model: 'casual', height: 1.73 },
+];
+// MAH-005: visitors standing at the District Admin compound gate +
+// portico, the CDO Quarter gate, and the Traffic Office yard.
+// Appended after the municipal cast so the rnd() stream for every
+// existing person is unchanged. Fictional background characters —
+// no real person's identity is modelled (user directive 2026-11-30).
+const DISTRICT_ADMIN_IDLE_CAST: CastSpec[] = [
+  { model: 'casual', height: 1.74 }, { model: 'woman-casual', height: 1.66 }, { model: 'businessman', height: 1.77 },
+  { model: 'worker', height: 1.72 }, { model: 'casual', height: 1.7 },
+];
+// MAH-006: visitors at the two parks — by the statue park's
+// platform and gate, and the triangular park's pavilion, basin
+// and play area. Appended after the district-admin cast so the
+// rnd() stream for every existing person is unchanged. Fictional
+// background characters — no real person's identity is modelled.
+const MAH_PARKS_IDLE_CAST: CastSpec[] = [
+  { model: 'casual', height: 1.74 }, { model: 'woman-casual', height: 1.66 }, { model: 'worker', height: 1.78 },
+  { model: 'woman-casual', height: 1.64 }, { model: 'casual', height: 1.72 }, { model: 'businessman', height: 1.76 },
+];
+// MAH-007: people at Madann Chowk — by the island, the Khula
+// Manch field corner and the SE shopfront corner. Appended
+// after the parks cast so the rnd() stream for every existing
+// person is unchanged. Fictional background characters — no
+// real person's identity is modelled.
+const CHOWK_IDLE_CAST: CastSpec[] = [
+  { model: 'casual', height: 1.73 }, { model: 'woman-casual', height: 1.65 }, { model: 'worker', height: 1.77 },
+];
+// MAH-008: people at the Eye Hospital — on the veranda, at
+// the entrance and on the footpath (ordinary public activity
+// only: visitors and staff standing/waiting — no patients, no
+// medical activity). Appended after the chowk cast so the
+// rnd() stream for every existing person is unchanged.
+// Fictional background characters — no real person's identity
+// is modelled.
+const EYE_IDLE_CAST: CastSpec[] = [
+  { model: 'woman-casual', height: 1.64 }, { model: 'casual', height: 1.72 }, { model: 'businessman', height: 1.75 },
+];
+// MAH-009: people along the Mahendra Highway — waiting at
+// the bus shelter, standing at the spillover apron, and at
+// the Hospital Link junction corner (ordinary public
+// activity only). Appended after the eye cast so the rnd()
+// stream for every existing person is unchanged. Fictional
+// background characters only — no real person's identity
+// is modelled.
+const HIGHWAY_IDLE_CAST: CastSpec[] = [
+  { model: 'casual', height: 1.71 }, { model: 'woman-casual', height: 1.63 }, { model: 'worker', height: 1.76 },
+];
+// MAH-010: people along Airport Road — sitting at the
+// Governments Parking forecourt, at the Hospital Link
+// crossroads corner, and outside the bazaar shopfronts
+// (ordinary public activity only). Appended after the
+// highway cast so the rnd() stream for every existing
+// person is unchanged. Fictional background characters
+// only — no real person's identity is modelled.
+const AIRPORT_IDLE_CAST: CastSpec[] = [
+  { model: 'woman-casual', height: 1.62 }, { model: 'casual', height: 1.74 }, { model: 'worker', height: 1.7 },
+];
+// MAH-011: people along Hospital Road + Eye Marg — at the
+// Hospital Chowk corner, at the hospital forecourt mouth,
+// and outside the pharmacy frontages (ordinary public
+// activity only — no patients, no medical activity).
+// Appended after the airport cast so the rnd() stream for
+// every existing person is unchanged. Fictional background
+// characters only — no real person's identity is modelled.
+const HOSPITAL_ROAD_IDLE_CAST: CastSpec[] = [
+  { model: 'casual', height: 1.73 }, { model: 'woman-casual', height: 1.65 }, { model: 'businessman', height: 1.77 },
+];
+// MAH-012: people along University Road + Science Campus
+// Road — at the Pusplal Chowk corner, at the maidan edge,
+// and outside the school frontages (ordinary public
+// activity only — generic adult-proportioned figures in
+// everyday clothing; no school uniforms invented, no
+// identifiable children, no real student identities).
+// Appended after the hospital-road cast so the rnd()
+// stream for every existing person is unchanged. Fictional
+// background characters only — no real person's identity
+// is modelled.
+const UNIVERSITY_IDLE_CAST: CastSpec[] = [
+  { model: 'casual', height: 1.7 }, { model: 'woman-casual', height: 1.64 }, { model: 'worker', height: 1.72 },
+];
+// MAH-013: residents in the central residential blocks —
+// at a west-block lane corner, at a south-block lane
+// corner, and outside a main-road corner shop (ordinary
+// everyday activity only — fictional residents with the
+// real-human treatment; no real identities, no household
+// details, no exaggerated crowds). Appended after the
+// university cast so the rnd() stream for every existing
+// person is unchanged. Fictional background characters
+// only — no real person's identity is modelled.
+const RESIDENTIAL_IDLE_CAST: CastSpec[] = [
+  { model: 'woman-casual', height: 1.63 }, { model: 'casual', height: 1.71 }, { model: 'worker', height: 1.74 },
+];
+// MAH-014: people on the western frontage — at a ribbon
+// shop front on Airport Rd, at an institution gate, and at
+// the cricket ground edge (ordinary everyday activity
+// only — fictional people with the real-human treatment;
+// no real identities, no exaggerated crowds). Appended
+// after the residential cast so the rnd() stream for every
+// existing person is unchanged. Fictional background
+// characters only — no real person's identity is modelled.
+const WESTERN_IDLE_CAST: CastSpec[] = [
+  { model: 'casual', height: 1.72 }, { model: 'woman-casual', height: 1.65 }, { model: 'worker', height: 1.73 },
+];
 
 interface Collider { ring: XZ[]; height: number; minX: number; maxX: number; minZ: number; maxZ: number }
 const COLLIDER_CELL = 40;
@@ -77,6 +255,14 @@ export class PeopleManager {
   /** Colliders binned by 40 m cell so blocked() tests a handful, not every building. */
   private colliderGrid = new Map<string, Collider[]>();
   private group = new THREE.Group();
+  private scratch = new THREE.Vector3();
+  /**
+   * Animation Round 3: optional traffic check (world coords) — a walker
+   * whose next step would enter a moving vehicle's space waits instead
+   * of stepping into it. Wired by CityScene to Traffic.blocksCircle;
+   * null (default) keeps the old behaviour exactly.
+   */
+  trafficBlocks: ((x: number, z: number, r: number) => boolean) | null = null;
 
   private addCollider(ring: XZ[], height: number): void {
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
@@ -98,7 +284,15 @@ export class PeopleManager {
   private constructor() { /* use spawn() */ }
 
   static spawn(scene: THREE.Scene, data: CityData, proj: LocalProjection): PeopleManager | null {
-    if (!data.areas.some((a) => a.id === 'manual/star-plaza')) return null;
+    // Map Completion Round (2026-12-02): the cast used to gate on park.ts's manual
+    // "Central Park" features (manual/star-plaza). Those were invented (MAH-006
+    // verification: no Central Park exists) and are removed; the cast now anchors on
+    // the real triangular Campus Rd park derived from data by mahendraParks.ts.
+    // The demo city is excluded (its park anchors are synthetic; the cast is
+    // Bhimdatta's) — same net behaviour as the old manual-feature gate.
+    if (data.source === 'Demo (offline)') return null;
+    const mahAnchors = mahendraParkAnchors(data, proj);
+    if (!mahAnchors.triangularRing || !mahAnchors.triangularCentre) return null;
     if (!charactersReady()) return null;
     const m = new PeopleManager();
 
@@ -112,41 +306,311 @@ export class PeopleManager {
       m.addCollider(c.ring.map((v) => [v.x, v.y] as XZ), c.height);
     }
 
-    const plaza = data.areas.find((a) => a.id === 'manual/star-plaza');
-    const centre = proj.project(plaza!.polygon[0][0]);
-    // The park is the LARGEST park-kind area containing the
-    // plaza (smaller green patches can contain the point too).
-    const ringArea = (ring: XZ[]) => Math.abs(ring.reduce((acc, pt, i) => {
-      const q = ring[(i + 1) % ring.length];
-      return acc + pt[0] * q[1] - q[0] * pt[1];
-    }, 0)) / 2;
-    const parkRing = data.areas
-      .filter((a) => a.kind === 'park')
-      .map((a) => a.polygon[0].map((pt) => proj.project(pt)) as XZ[])
-      .filter((ring) => pointInRing(centre[0], centre[1], ring))
-      .sort((a, b) => ringArea(b) - ringArea(a))[0] ?? null;
+    // The park centre/ring come from the MAH-006 data-derived anchors
+    // (the mapped triangular park polygon), replacing the removed
+    // manual star-plaza anchor.
+    const centre = mahAnchors.triangularCentre;
+    const parkRing = mahAnchors.triangularRing;
 
     const routeOf = (line: [number, number][]): XZ[] => line.map((pt) => proj.project(pt));
     const lengthOf = (r: XZ[]) => r.reduce((acc, pt, i) => (i ? acc + Math.hypot(pt[0] - r[i - 1][0], pt[1] - r[i - 1][1]) : 0), 0);
 
-    // Park routes: the park's OWN traced paths (manual ids),
-    // or any path lying wholly inside the park ring. Generic
-    // 'path'-class roads elsewhere in town are NOT park paths.
+    // Park routes: any path lying wholly inside the park ring.
+    // Generic 'path'-class roads elsewhere in town are NOT park
+    // paths. (The hand-traced manual park paths were removed
+    // with the invented Central Park, 2026-12-02; datasets with
+    // no mapped interior paths simply have no park routes and
+    // the park cast stands at the MAH-006 layout spots instead.)
     const parkRoutes = data.roads
       .filter((r) => r.cls === 'path')
-      .map((r) => ({ id: r.id, route: routeOf(r.line) }))
-      .filter(({ id, route }) => lengthOf(route) >= 25 && (id.startsWith('manual/park-path') || (parkRing ? route.every((pt) => pointInRing(pt[0], pt[1], parkRing)) : false)))
-      .map(({ route }) => route);
+      .map((r) => routeOf(r.line))
+      .filter((route) => lengthOf(route) >= 25 && route.every((pt) => pointInRing(pt[0], pt[1], parkRing)));
+    // No mapped interior paths (the Bhimdatta snapshot after the
+    // manual-path removal): the park cast walks the MAH-006
+    // avenue instead — the same E–W avenue the geometry builds
+    // (triangularParkLayout), endpoints pulled inside the ring.
+    if (!parkRoutes.length) {
+      const av = triangularParkLayout(parkRing, 0x6006).avenue;
+      const dx = Math.cos(av.yaw), dz = -Math.sin(av.yaw);
+      const clamp = (x: number, z: number): XZ => {
+        let px = x, pz = z;
+        for (let i = 0; i < 8 && !pointInRing(px, pz, parkRing); i++) {
+          px = centre[0] + (px - centre[0]) * 0.8;
+          pz = centre[1] + (pz - centre[1]) * 0.8;
+        }
+        return [px, pz];
+      };
+      const a = clamp(av.x - dx * av.w * 0.45, av.z - dz * av.w * 0.45);
+      const b = clamp(av.x + dx * av.w * 0.45, av.z + dz * av.w * 0.45);
+      if (Math.hypot(b[0] - a[0], b[1] - a[1]) >= 25) parkRoutes.push([a, [av.x, av.z], b]);
+    }
+    // MAH-001 deep pass: when the dataset has a bazaar band, street routes
+    // that pass through it come first so the rigged cast actually walks the
+    // bazaar streets (previously the first four routes in data order never
+    // touched the band). Same eligibility, same cap of four; without a
+    // bazaar centre the order is exactly as before.
+    const bz = bazaarCentre(data, proj);
+    const touchesBazaar = (route: XZ[]): boolean => {
+      if (!bz) return false;
+      for (let i = 0; i < route.length; i++) {
+        if (Math.hypot(route[i][0] - bz[0], route[i][1] - bz[1]) <= BAZAAR_RADIUS) return true;
+        if (i > 0) {
+          const mx = (route[i - 1][0] + route[i][0]) / 2, mz = (route[i - 1][1] + route[i][1]) / 2;
+          if (Math.hypot(mx - bz[0], mz - bz[1]) <= BAZAAR_RADIUS) return true;
+        }
+      }
+      return false;
+    };
+    // MAH-002: routes through the planned market lanes (outside the
+    // disc) rank second — bazaar routes keep absolute priority, so the
+    // MAH-001 cast routes are unchanged whenever four bazaar routes
+    // exist; lanes routes only fill slots the bazaar cannot.
+    const lanes = marketLanesZone(data, proj, bz);
+    const touchesLanes = (route: XZ[]): boolean => {
+      if (!lanes) return false;
+      for (let i = 0; i < route.length; i++) {
+        if (inMarketLanes(route[i][0], route[i][1], lanes, bz)) return true;
+        if (i > 0) {
+          const mx = (route[i - 1][0] + route[i][0]) / 2, mz = (route[i - 1][1] + route[i][1]) / 2;
+          if (inMarketLanes(mx, mz, lanes, bz)) return true;
+        }
+      }
+      return false;
+    };
+    // MAH-003: routes through the bus-station rectangle (Campus Rd,
+    // Adarsh road, the highway frontage) rank third — below bazaar and
+    // lanes routes — and are exempt from the 320 m park-centre filter
+    // (the station sits ~600 m north of the park; without the
+    // exemption no station route could ever be picked). Bazaar/lanes
+    // priority is untouched: station routes only fill free slots.
+    const stationCentre = busParkCentre(data, proj);
+    const station = busStationZone(data, proj, stationCentre);
+    const touchesStation = (route: XZ[]): boolean => {
+      if (!station) return false;
+      for (let i = 0; i < route.length; i++) {
+        if (inBusStation(route[i][0], route[i][1], station)) return true;
+        if (i > 0) {
+          const mx = (route[i - 1][0] + route[i][0]) / 2, mz = (route[i - 1][1] + route[i][1]) / 2;
+          if (inBusStation(mx, mz, station)) return true;
+        }
+      }
+      return false;
+    };
+    // MAH-004: routes through the municipal zone (Airport Rd,
+    // Street-1, Hospital Link, City Hall Road) rank fourth — below
+    // bazaar, lanes and station routes — and are exempt from the
+    // 320 m park-centre filter (City Hall sits ~555 m from the
+    // executive office). Earlier priorities are untouched: municipal
+    // routes only fill free slots.
+    const muAnchors = municipalAnchors(data, proj);
+    const muZone = municipalZone(data, proj, muAnchors);
+    const touchesMunicipal = (route: XZ[]): boolean => {
+      if (!muZone) return false;
+      for (let i = 0; i < route.length; i++) {
+        if (inMunicipal(route[i][0], route[i][1], muZone)) return true;
+        if (i > 0) {
+          const mx = (route[i - 1][0] + route[i][0]) / 2, mz = (route[i - 1][1] + route[i][1]) / 2;
+          if (inMunicipal(mx, mz, muZone)) return true;
+        }
+      }
+      return false;
+    };
+    // MAH-005: routes through the government cluster (NH01, Hospital
+    // Link, City Hall Road, the junction road) rank fifth — below
+    // bazaar, lanes, station and municipal routes — and are exempt
+    // from the 320 m park-centre filter. Earlier priorities are
+    // untouched: district-admin routes only fill free slots.
+    const daAnchors = districtAdminAnchors(data, proj);
+    const daZone = districtAdminZone(data, proj, daAnchors);
+    const touchesDistrictAdmin = (route: XZ[]): boolean => {
+      if (!daZone) return false;
+      for (let i = 0; i < route.length; i++) {
+        if (inDistrictAdmin(route[i][0], route[i][1], daZone)) return true;
+        if (i > 0) {
+          const mx = (route[i - 1][0] + route[i][0]) / 2, mz = (route[i - 1][1] + route[i][1]) / 2;
+          if (inDistrictAdmin(mx, mz, daZone)) return true;
+        }
+      }
+      return false;
+    };
+    // MAH-006: routes through the Mahendra Statue Park's rectangle
+    // rank sixth — below every earlier tier — and are exempt from
+    // the 320 m park-centre filter. Triangular-park interior
+    // routes are already excluded by the parkRing filter in the
+    // snapshot (the ring IS the park there); the park idlers
+    // appended at the end cover the interior.
+    const mahZone = mahendraParksZone(data, proj, mahAnchors);
+    const touchesMahParks = (route: XZ[]): boolean => {
+      if (!mahZone) return false;
+      for (let i = 0; i < route.length; i++) {
+        if (inStatuePark(route[i][0], route[i][1], mahZone)) return true;
+        if (i > 0) {
+          const mx = (route[i - 1][0] + route[i][0]) / 2, mz = (route[i - 1][1] + route[i][1]) / 2;
+          if (inStatuePark(mx, mz, mahZone)) return true;
+        }
+      }
+      return false;
+    };
+    // MAH-007: routes touching the Madann Chowk junction disc
+    // rank seventh — below every earlier tier — and are exempt
+    // from the 320 m park-centre filter. The junction idlers
+    // appended at the end populate the island and corners.
+    const chowkZone = madannChowkZone(data, proj, madannChowkAnchors(data, proj));
+    const touchesChowk = (route: XZ[]): boolean => {
+      if (!chowkZone) return false;
+      for (let i = 0; i < route.length; i++) {
+        if (inMadannChowk(route[i][0], route[i][1], chowkZone)) return true;
+        if (i > 0) {
+          const mx = (route[i - 1][0] + route[i][0]) / 2, mz = (route[i - 1][1] + route[i][1]) / 2;
+          if (inMadannChowk(mx, mz, chowkZone)) return true;
+        }
+      }
+      return false;
+    };
+    // MAH-008: routes touching the Eye Hospital disc rank
+    // eighth — below every earlier tier — and are exempt from
+    // the 320 m park-centre filter. The compound idlers
+    // appended at the end populate the veranda and entrance.
+    const eyeZone = eyeHospitalZone(data, proj, eyeHospitalAnchors(data, proj));
+    const touchesEye = (route: XZ[]): boolean => {
+      if (!eyeZone) return false;
+      for (let i = 0; i < route.length; i++) {
+        if (inEyeHospital(route[i][0], route[i][1], eyeZone)) return true;
+        if (i > 0) {
+          const mx = (route[i - 1][0] + route[i][0]) / 2, mz = (route[i - 1][1] + route[i][1]) / 2;
+          if (inEyeHospital(mx, mz, eyeZone)) return true;
+        }
+      }
+      return false;
+    };
+    // MAH-009: routes touching the Mahendra Highway corridor
+    // rank ninth — below every earlier tier — and are exempt
+    // from the 320 m park-centre filter. The corridor idlers
+    // appended at the end populate the shelter and apron.
+    const hwZone = highwayZone(data, proj, highwayAnchors(data, proj));
+    const touchesHighway = (route: XZ[]): boolean => {
+      if (!hwZone) return false;
+      for (let i = 0; i < route.length; i++) {
+        if (inHighwayFrontage(route[i][0], route[i][1], hwZone)) return true;
+        if (i > 0) {
+          const mx = (route[i - 1][0] + route[i][0]) / 2, mz = (route[i - 1][1] + route[i][1]) / 2;
+          if (inHighwayFrontage(mx, mz, hwZone)) return true;
+        }
+      }
+      return false;
+    };
+    // MAH-010: routes touching the Airport Road corridor
+    // rank tenth — below every earlier tier — and are exempt
+    // from the 320 m park-centre filter. The corridor idlers
+    // appended at the end populate the forecourt and the
+    // shopfronts.
+    const arZone = airportRoadZone(data, proj, airportRoadAnchors(data, proj));
+    const touchesAirport = (route: XZ[]): boolean => {
+      if (!arZone) return false;
+      for (let i = 0; i < route.length; i++) {
+        if (inAirportRoad(route[i][0], route[i][1], arZone)) return true;
+        if (i > 0) {
+          const mx = (route[i - 1][0] + route[i][0]) / 2, mz = (route[i - 1][1] + route[i][1]) / 2;
+          if (inAirportRoad(mx, mz, arZone)) return true;
+        }
+      }
+      return false;
+    };
+    // MAH-011: routes touching either medical corridor
+    // (Hospital Road / Eye Marg) rank eleventh — below every
+    // earlier tier — and are exempt from the 320 m
+    // park-centre filter. The corridor idlers appended at
+    // the end populate the chowk corner and the pharmacy
+    // frontages.
+    const hrZone = hospitalRoadZone(data, proj, hospitalRoadAnchors(data, proj));
+    const touchesHospitalRoad = (route: XZ[]): boolean => {
+      if (!hrZone) return false;
+      for (let i = 0; i < route.length; i++) {
+        if (inHospitalRoad(route[i][0], route[i][1], hrZone)) return true;
+        if (i > 0) {
+          const mx = (route[i - 1][0] + route[i][0]) / 2, mz = (route[i - 1][1] + route[i][1]) / 2;
+          if (inHospitalRoad(mx, mz, hrZone)) return true;
+        }
+      }
+      return false;
+    };
+    // MAH-012: routes touching either education corridor
+    // (University Road / Science Campus Road) rank twelfth
+    // — below every earlier tier — and are exempt from the
+    // 320 m park-centre filter. The corridor idlers
+    // appended at the end populate the Pusplal corner, the
+    // maidan edge and the school frontages.
+    const urZone = universityRoadZone(data, proj, universityRoadAnchors(data, proj));
+    const touchesUniversity = (route: XZ[]): boolean => {
+      if (!urZone) return false;
+      for (let i = 0; i < route.length; i++) {
+        if (inUniversityRoad(route[i][0], route[i][1], urZone)) return true;
+        if (i > 0) {
+          const mx = (route[i - 1][0] + route[i][0]) / 2, mz = (route[i - 1][1] + route[i][1]) / 2;
+          if (inUniversityRoad(mx, mz, urZone)) return true;
+        }
+      }
+      return false;
+    };
+    // MAH-013: routes touching either residential block
+    // (west Janaki Tol side / south unnamed lanes) rank
+    // thirteenth — below every earlier tier — and are
+    // exempt from the 320 m park-centre filter. The block
+    // idlers appended at the end populate the lane corners
+    // and the corner-shop front.
+    const rbZone = residentialBlockZone(data, proj, residentialBlockAnchors(data, proj));
+    const touchesResidential = (route: XZ[]): boolean => {
+      if (!rbZone) return false;
+      for (let i = 0; i < route.length; i++) {
+        if (inResidentialBlocks(route[i][0], route[i][1], rbZone)) return true;
+        if (i > 0) {
+          const mx = (route[i - 1][0] + route[i][0]) / 2, mz = (route[i - 1][1] + route[i][1]) / 2;
+          if (inResidentialBlocks(mx, mz, rbZone)) return true;
+        }
+      }
+      return false;
+    };
+    // MAH-014: routes touching either western-frontage
+    // sub-zone (Airport Rd north strip / Gobralya-18 north
+    // frontage) rank fourteenth — below every earlier
+    // tier — and are exempt from the 320 m park-centre
+    // filter. The frontage idlers appended at the end
+    // populate the shop front, the institution gate and
+    // the cricket edge.
+    const wfZone = westernFrontageZone(data, proj, westernFrontageAnchors(data, proj));
+    const touchesWestern = (route: XZ[]): boolean => {
+      if (!wfZone) return false;
+      for (let i = 0; i < route.length; i++) {
+        if (inWesternFrontage(route[i][0], route[i][1], wfZone)) return true;
+        if (i > 0) {
+          const mx = (route[i - 1][0] + route[i][0]) / 2, mz = (route[i - 1][1] + route[i][1]) / 2;
+          if (inWesternFrontage(mx, mz, wfZone)) return true;
+        }
+      }
+      return false;
+    };
+    const routeScore = (route: XZ[]) => (touchesBazaar(route) ? 2 : touchesLanes(route) ? 1 : touchesStation(route) ? 0.5 : touchesMunicipal(route) ? 0.25 : touchesDistrictAdmin(route) ? 0.125 : touchesMahParks(route) ? 0.0625 : touchesChowk(route) ? 0.03125 : touchesEye(route) ? 0.015625 : touchesHighway(route) ? 0.0078125 : touchesAirport(route) ? 0.00390625 : touchesHospitalRoad(route) ? 0.001953125 : touchesUniversity(route) ? 0.0009765625 : touchesResidential(route) ? 0.00048828125 : touchesWestern(route) ? 0.000244140625 : 0);
     const streetRoutes = data.roads
       .filter((r) => r.cls !== 'path')
       .map((r) => routeOf(r.line))
       .filter((r) => lengthOf(r) >= 120)
       .filter((r) => parkRing ? r.every((pt) => !pointInRing(pt[0], pt[1], parkRing)) : true)
-      .filter((r) => Math.hypot(r[Math.floor(r.length / 2)][0] - centre[0], r[Math.floor(r.length / 2)][1] - centre[1]) < 320)
+      .filter((r) => touchesStation(r) || touchesMunicipal(r) || touchesDistrictAdmin(r) || touchesMahParks(r) || touchesChowk(r) || touchesEye(r) || touchesHighway(r) || touchesAirport(r) || touchesHospitalRoad(r) || touchesUniversity(r) || touchesResidential(r) || touchesWestern(r) || Math.hypot(r[Math.floor(r.length / 2)][0] - centre[0], r[Math.floor(r.length / 2)][1] - centre[1]) < 320)
+      .sort((r1, r2) => routeScore(r2) - routeScore(r1))
       .slice(0, 4);
 
     let seed = 7;
     const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    // Detail Round 4: per-person skin tone, hair colour, animation
+    // phase and build scale from the person's existing seed — no
+    // new rnd() draws, so the cast stream is unchanged.
+    const dress = (person: Person) => {
+      person.body.setSkinTone(skinToneFor(person.seed));
+      person.body.setHairColour(hairColourFor(person.seed));
+      person.body.setPhase(phaseFor(person.seed));
+      const [w, h] = bodyScaleFor(person.seed);
+      person.body.root.scale.set(w, h, w);
+    };
     const addWalker = (spec: CastSpec, route: XZ[], speed: number) => {
       if (route.length < 2) return;
       const body = makeBody(spec, { top: TOP_TINTS[Math.floor(rnd() * TOP_TINTS.length)], trousers: TROUSER_TINTS[Math.floor(rnd() * TROUSER_TINTS.length)] });
@@ -154,7 +618,7 @@ export class PeopleManager {
       for (let i = 1; i < route.length; i++) cum.push(cum[i - 1] + Math.hypot(route[i][0] - route[i - 1][0], route[i][1] - route[i - 1][1]));
       const person: Person = {
         body, mode: 'walk', route, cum, total: cum[cum.length - 1], dist: 0, dir: rnd() > .5 ? 1 : -1,
-        speed, blend: 0, offset: (rnd() - .5) * 1.1,
+        speed, curSpeed: speed, headYaw: 0, blend: 0, offset: (rnd() - .5) * 1.1, avoidOff: 0,
         yaw: 0, baseYaw: 0, seed: rnd() * 10, pos: new THREE.Vector3(),
       };
       person.dist = rnd() * person.total;
@@ -164,6 +628,7 @@ export class PeopleManager {
       body.root.position.copy(person.pos);
       body.root.rotation.y = person.yaw;
       m.people.push(person);
+      dress(person);
       m.group.add(body.root);
     };
     const addIdler = (spec: CastSpec, at: XZ, face: XZ) => {
@@ -171,38 +636,236 @@ export class PeopleManager {
       const yaw = Math.atan2(-(face[0] - at[0]), -(face[1] - at[1]));
       body.root.position.set(at[0], 0, at[1]);
       body.root.rotation.y = yaw;
-      m.people.push({
-        body, mode: 'idle', route: [], cum: [0], total: 0, dist: 0, dir: 1, speed: 0, blend: 0,
+      const person: Person = {
+        body, mode: 'idle', route: [], cum: [0], total: 0, dist: 0, dir: 1, speed: 0, curSpeed: 0, headYaw: 0, blend: 0, avoidOff: 0,
         offset: 0, yaw, baseYaw: yaw, seed: rnd() * 10, pos: new THREE.Vector3(at[0], 0, at[1]),
-      });
+      };
+      m.people.push(person);
+      dress(person);
       m.group.add(body.root);
     };
 
     PARK_CAST.forEach((spec, i) => {
-      addWalker(spec, parkRoutes[i % parkRoutes.length], spec.speed ?? .95 + rnd() * .35);
+      if (parkRoutes.length) addWalker(spec, parkRoutes[i % parkRoutes.length], spec.speed ?? .95 + rnd() * .35);
     });
     STREET_CAST.forEach((spec, i) => {
       if (streetRoutes.length) addWalker(spec, streetRoutes[i % streetRoutes.length], spec.speed ?? 1.0 + rnd() * .35);
     });
-    // Idlers: one at the plaza facing the star, one by the
-    // pool, one at the memorial — all facing the park centre.
-    const memorial = data.buildings.find((b) => b.id === 'manual/memorial');
-    // Memorial idler stands EAST of the memorial's centroid,
-    // clear of its railing square (bands reach ±2.5 m).
-    const memorialSpot: XZ = memorial
-      ? (() => {
-          const pts = memorial.polygon[0].map((pt) => proj.project(pt));
-          const cx = pts.reduce((a, p) => a + p[0], 0) / pts.length;
-          const cz = pts.reduce((a, p) => a + p[1], 0) / pts.length;
-          return [cx + 4.2, cz];
-        })()
-      : [centre[0] - 6, centre[1] - 5];
-    const idleSpots: XZ[] = [
-      [centre[0] + 6, centre[1] + 4],
-      proj.project([80.178395, 28.963315]).map((v, i) => i === 0 ? v + 5.5 : v + 1) as XZ,
-      memorialSpot,
-    ];
-    IDLE_CAST.forEach((spec, i) => addIdler(spec, idleSpots[i], centre));
+    // Idlers at the real park's features (MAH-006 layout spots:
+    // memorial, play area, avenue centre — the pavilion/obelisk/
+    // basin spots are used by the MAH-006 idler block below).
+    // Replaces the removed manual memorial building + hardcoded
+    // pool coordinate (Map Completion Round, 2026-12-02).
+    const layoutSpots = triangularParkLayout(parkRing, 0x6006).idlerSpots;
+    const idleSpots = [layoutSpots[3], layoutSpots[4], layoutSpots[5]].filter(Boolean);
+    IDLE_CAST.forEach((spec, i) => {
+      const s = idleSpots[i % idleSpots.length];
+      if (s) addIdler(spec, s.at, s.face);
+    });
+
+    // MAH-003 station idlers: passengers waiting at the terminus —
+    // under the northern shelter, at the ticket counter, by the
+    // waiting benches (spots from the same layout the geometry uses,
+    // busStation.ts). Appended last so the rnd() stream for every
+    // existing person is unchanged.
+    if (station && stationCentre) {
+      const lay = busStationLayout(stationCentre, busParkYaw(data, proj, stationCentre), station, 0x3b57a);
+      STATION_IDLE_CAST.forEach((spec, i) => {
+        const spot = lay.idlerSpots[i];
+        if (spot) addIdler(spec, spot.at, spot.face);
+      });
+    }
+
+    // MAH-004 municipal idlers: visitors at the executive compound
+    // gateway + west-block portico, and at the City Hall foyer
+    // (spots from the same layouts the geometry uses, municipal.ts).
+    // Appended after the station idlers so the rnd() stream for
+    // every existing person is unchanged. Fictional background
+    // characters only.
+    {
+      const spots: { at: XZ; face: XZ }[] = [];
+      if (muZone) spots.push(...executiveLayout(muZone, 0x4d75a).idlerSpots.slice(0, 2));
+      if (muAnchors.cityHall) spots.push(...cityHallLayout(muAnchors.cityHall, municipalYaw(data, proj, muAnchors.cityHall)).idlerSpots.slice(0, 1));
+      else if (muAnchors.multipurpose) spots.push(...multipurposeLayout(muAnchors.multipurpose, municipalYaw(data, proj, muAnchors.multipurpose)).idlerSpots);
+      MUNICIPAL_IDLE_CAST.forEach((spec, i) => {
+        const spot = spots[i];
+        if (spot) addIdler(spec, spot.at, spot.face);
+      });
+    }
+
+    // MAH-005 District Admin idlers: visitors at the compound gate
+    // + portico + forecourt, the CDO Quarter gate, and the Traffic
+    // Office yard (spots from the same layouts the geometry uses,
+    // districtAdmin.ts). Appended after the municipal idlers so the
+    // rnd() stream for every existing person is unchanged.
+    // Fictional background characters only.
+    {
+      const spots: { at: XZ; face: XZ }[] = [];
+      if (daZone) {
+        const lay = districtAdminLayout(daZone, 0xda11);
+        if (lay) spots.push(...lay.idlerSpots);
+      }
+      if (daAnchors.cdoQuarter) spots.push(...cdoQuarterLayout(daAnchors.cdoQuarter, districtAdminYaw(data, proj, daAnchors.cdoQuarter)).idlerSpots);
+      if (daAnchors.trafficOffice) spots.push(...trafficOfficeLayout(daAnchors.trafficOffice, districtAdminYaw(data, proj, daAnchors.trafficOffice)).idlerSpots);
+      DISTRICT_ADMIN_IDLE_CAST.forEach((spec, i) => {
+        const spot = spots[i];
+        if (spot) addIdler(spec, spot.at, spot.face);
+      });
+    }
+
+    // MAH-006 park idlers: visitors at the statue park's platform
+    // and gate, and the triangular park's pavilion, basin and
+    // play area (spots from the same layouts the geometry uses,
+    // mahendraParks.ts). Appended after the district-admin idlers
+    // so the rnd() stream for every existing person is unchanged.
+    // In the bundled snapshot the statue park still has no
+    // anchor (no POI/polygon in OSM-derived data), but the
+    // triangular layout now builds there too (the invented
+    // park.ts park was removed 2026-12-02), so its three
+    // visitors appear. Fictional background characters only.
+    {
+      const spots: { at: XZ; face: XZ }[] = [];
+      if (mahZone) {
+        const lay = statueParkLayout(mahZone, 0x6006);
+        if (lay) spots.push(...lay.idlerSpots);
+        if (mahZone.triangularLayout && mahZone.triangularRing) {
+          spots.push(...triangularParkLayout(mahZone.triangularRing, 0x6006).idlerSpots.slice(0, 3));
+        }
+      }
+      MAH_PARKS_IDLE_CAST.forEach((spec, i) => {
+        const spot = spots[i];
+        if (spot) addIdler(spec, spot.at, spot.face);
+      });
+    }
+
+    // MAH-007 Madann Chowk idlers: at the island edge, the
+    // Khula Manch field corner and the SE shopfront corner
+    // (spots from the same layout the geometry uses,
+    // madannChowk.ts). Appended after the park idlers so the
+    // rnd() stream for every existing person is unchanged.
+    // Fictional background characters only.
+    if (chowkZone) {
+      const spots = madannChowkLayout(chowkZone, 0x7007).idlerSpots;
+      CHOWK_IDLE_CAST.forEach((spec, i) => {
+        const spot = spots[i];
+        if (spot) addIdler(spec, spot.at, spot.face);
+      });
+    }
+
+    // MAH-008 Eye Hospital idlers: on the veranda, at the
+    // entrance and on the footpath (spots from the same layout
+    // the geometry uses, eyeHospital.ts). Ordinary public
+    // activity only — visitors/staff standing or waiting, no
+    // patients and no medical activity. Appended after the
+    // chowk idlers so the rnd() stream for every existing
+    // person is unchanged. Fictional background characters
+    // only.
+    if (eyeZone) {
+      const spots = eyeHospitalLayout(eyeZone, 0x8008).idlerSpots;
+      EYE_IDLE_CAST.forEach((spec, i) => {
+        const spot = spots[i];
+        if (spot) addIdler(spec, spot.at, spot.face);
+      });
+    }
+
+    // MAH-009 Mahendra Highway idlers: waiting at the bus
+    // shelter, standing at the spillover apron, and at the
+    // Hospital Link junction corner (spots from the same
+    // layout the geometry uses, highwayFrontage.ts).
+    // Ordinary public activity only. Appended after the eye
+    // idlers so the rnd() stream for every existing person
+    // is unchanged. Fictional background characters only.
+    if (hwZone) {
+      const spots = highwayLayout(hwZone, stationCentre, 0x9009).idlerSpots;
+      HIGHWAY_IDLE_CAST.forEach((spec, i) => {
+        const spot = spots[i];
+        if (spot) addIdler(spec, spot.at, spot.face);
+      });
+    }
+
+    // MAH-010 Airport Road idlers: at the Governments
+    // Parking forecourt, at the Hospital Link crossroads
+    // corner, and outside the bazaar shopfronts (spots from
+    // the same layout the geometry uses, airportRoad.ts).
+    // Ordinary public activity only. Appended after the
+    // highway idlers so the rnd() stream for every existing
+    // person is unchanged. Fictional background characters
+    // only.
+    if (arZone) {
+      const spots = airportRoadLayout(arZone).idlerSpots;
+      AIRPORT_IDLE_CAST.forEach((spec, i) => {
+        const spot = spots[i];
+        if (spot) addIdler(spec, spot.at, spot.face);
+      });
+    }
+
+    // MAH-011 Hospital Road + Eye Marg idlers: at the
+    // Hospital Chowk corner, at the hospital forecourt
+    // mouth, and outside the pharmacy frontages (spots from
+    // the same layout the geometry uses, hospitalRoad.ts).
+    // Ordinary public activity only — no patients and no
+    // medical activity. Appended after the airport idlers
+    // so the rnd() stream for every existing person is
+    // unchanged. Fictional background characters only.
+    if (hrZone) {
+      const spots = hospitalRoadLayout(hrZone).idlerSpots;
+      HOSPITAL_ROAD_IDLE_CAST.forEach((spec, i) => {
+        const spot = spots[i];
+        if (spot) addIdler(spec, spot.at, spot.face);
+      });
+    }
+
+    // MAH-012 University Road + Science Campus Road idlers:
+    // at the Pusplal Chowk corner, at the maidan edge, and
+    // outside the school frontages (spots from the same
+    // layout the geometry uses, universityRoad.ts).
+    // Ordinary public activity only — generic adult-
+    // proportioned figures in everyday clothing; no school
+    // uniforms invented, no identifiable children, no real
+    // student identities. Appended after the hospital-road
+    // idlers so the rnd() stream for every existing person
+    // is unchanged. Fictional background characters only.
+    if (urZone) {
+      const spots = universityRoadLayout(urZone).idlerSpots;
+      UNIVERSITY_IDLE_CAST.forEach((spec, i) => {
+        const spot = spots[i];
+        if (spot) addIdler(spec, spot.at, spot.face);
+      });
+    }
+
+    // MAH-013 residential-block idlers: at a west-block
+    // lane corner, at a south-block lane corner, and
+    // outside a main-road corner shop (spots from the same
+    // layout the geometry uses, residentialBlocks.ts).
+    // Ordinary everyday activity only — fictional residents
+    // with the real-human treatment; no real identities, no
+    // household details. Appended after the university
+    // idlers so the rnd() stream for every existing person
+    // is unchanged. Fictional background characters only.
+    if (rbZone) {
+      const spots = residentialBlockLayout(rbZone).idlerSpots;
+      RESIDENTIAL_IDLE_CAST.forEach((spec, i) => {
+        const spot = spots[i];
+        if (spot) addIdler(spec, spot.at, spot.face);
+      });
+    }
+
+    // MAH-014 western-frontage idlers: at an Airport Rd
+    // ribbon shop front, at an institution gate, and at
+    // the cricket ground edge (spots from the same layout
+    // the geometry uses, westernFrontage.ts). Ordinary
+    // everyday activity only — fictional people with the
+    // real-human treatment; no real identities, no
+    // exaggerated crowds. Appended after the residential
+    // idlers so the rnd() stream for every existing person
+    // is unchanged. Fictional background characters only.
+    if (wfZone) {
+      const spots = westernFrontageLayout(wfZone).idlerSpots;
+      WESTERN_IDLE_CAST.forEach((spec, i) => {
+        const spot = spots[i];
+        if (spot) addIdler(spec, spot.at, spot.face);
+      });
+    }
 
     scene.add(m.group);
     return m;
@@ -235,12 +898,26 @@ export class PeopleManager {
       if (person.mode === 'idle') {
         person.blend = Math.max(0, person.blend - step * 3);
         root.rotation.y = person.baseYaw + Math.sin(now * .3 + person.seed) * .05;
+        // Animation Round 1: subtle weight shift — a slow sway perpendicular
+        // to facing plus a hint of roll, so idlers stand like people, not statues.
+        const sway = Math.sin(now * .45 + person.seed * 1.7) * .022;
+        root.position.set(
+          person.pos.x + Math.cos(person.baseYaw) * sway,
+          0,
+          person.pos.z - Math.sin(person.baseYaw) * sway,
+        );
+        root.rotation.z = Math.sin(now * .45 + person.seed * 1.7) * .012;
         // Skip the skeletal animation while off-screen; it resumes on return.
-        if (visible) person.body.update(step, 0);
+        // PEOPLE REALISM ROUND: idlers slowly look around (wandering
+        // gaze, per-person phase) instead of staring dead ahead.
+        if (visible) person.body.update(step, 0, Math.sin(now * .23 + person.seed * 2.7) * .4 * (.5 + .5 * Math.sin(now * .061 + person.seed)));
       } else {
         person.blend = Math.min(1, person.blend + step * 3);
         this.advance(person, step);
-        if (visible) person.body.update(step, person.speed * person.blend);
+        // The clip rate follows the ACTUAL eased pace, so feet stay planted
+        // through starts, stops and turns. Animation Round 2: the head
+        // leads into turns (damped in advance()).
+        if (visible) person.body.update(step, person.curSpeed, person.headYaw);
         root.position.copy(person.pos);
         root.rotation.y = person.yaw;
       }
@@ -257,22 +934,63 @@ export class PeopleManager {
     const f = THREE.MathUtils.clamp((dist - cum[i]) / segLen, 0, 1);
     const ux = (route[i + 1][0] - route[i][0]) / segLen;
     const uz = (route[i + 1][1] - route[i][1]) / segLen;
+    const off = person.offset + person.avoidOff;
     return {
-      x: route[i][0] + ux * segLen * f - uz * person.offset,
-      z: route[i][1] + uz * segLen * f + ux * person.offset,
+      x: route[i][0] + ux * segLen * f - uz * off,
+      z: route[i][1] + uz * segLen * f + ux * off,
       ux, uz,
     };
   }
 
   private advance(person: Person, dt: number): void {
-    let next = person.dist + person.dir * person.speed * dt;
+    // Animation Round 1: ease the pace (gentle accel/brake) and slow down
+    // while the heading is far from the route direction, so corners and
+    // U-turns at route ends read as slow-turn-walk instead of a snap-reverse.
+    const probe = this.sample(person, person.dist);
+    const probeYaw = Math.atan2(-probe.ux * person.dir, -probe.uz * person.dir);
+    // Animation Round 2: head looks toward the route direction ahead of
+    // the (rate-limited) body turn.
+    person.headYaw = THREE.MathUtils.damp(person.headYaw, headYawFor(person.yaw, probeYaw), 6, dt);
+    let dy0 = probeYaw - person.yaw;
+    while (dy0 > Math.PI) dy0 -= Math.PI * 2;
+    while (dy0 < -Math.PI) dy0 += Math.PI * 2;
+    const turnFactor = Math.max(0.25, 1 - (Math.abs(dy0) / Math.PI) * 1.1);
+    let target = person.speed * turnFactor;
+    // Animation Round 3: step around other people instead of through
+    // them — slow down behind someone close ahead and sidestep (to the
+    // right when head-on, so both parties pass cleanly).
+    const tx = probe.ux * person.dir, tz = probe.uz * person.dir;
+    let avoidTarget = 0;
+    for (const other of this.people) {
+      if (other === person) continue;
+      const rx = other.pos.x - person.pos.x, rz = other.pos.z - person.pos.z;
+      const ahead = rx * tx + rz * tz;
+      if (ahead <= 0.1 || ahead > 1.3) continue;
+      const latComp = rx * -probe.uz + rz * probe.ux;
+      if (Math.abs(latComp) >= 0.6) continue;
+      target *= Math.max(0.15, ahead / 1.3);
+      avoidTarget = Math.abs(latComp) > 0.1 ? -Math.sign(latComp) * 0.5 : -person.dir * 0.5;
+    }
+    const avoidStep = 1.2 * dt;
+    person.avoidOff += Math.max(-avoidStep, Math.min(avoidStep, avoidTarget - person.avoidOff));
+    const limit = (target > person.curSpeed ? 1.1 : 1.8) * dt;
+    person.curSpeed += Math.max(-limit, Math.min(limit, target - person.curSpeed));
+    let next = person.dist + person.dir * person.curSpeed * dt;
     if (next >= person.total) { next = person.total; person.dir = -1; }
     else if (next <= 0) { next = 0; person.dir = 1; }
     const cand = this.sample(person, next);
+    // Animation Round 3: don't step into a moving vehicle's space — wait.
+    if (this.trafficBlocks) {
+      this.scratch.set(cand.x, 0, cand.z).applyMatrix4(this.group.matrixWorld);
+      if (this.trafficBlocks(this.scratch.x, this.scratch.z, 0.45)) {
+        person.curSpeed = Math.max(0, person.curSpeed - 1.8 * dt);
+        return;
+      }
+    }
     if (this.blocked(cand.x, cand.z)) {
       // Blocked: try the route line without the lateral
       // offset; if that is blocked too, turn around.
-      const noOffset = { ...person, offset: 0 };
+      const noOffset = { ...person, offset: 0, avoidOff: 0 };
       const line = this.sample(noOffset as Person, next);
       if (!this.blocked(line.x, line.z)) {
         person.pos.set(line.x, 0, line.z);
@@ -289,7 +1007,8 @@ export class PeopleManager {
     let dy = targetYaw - person.yaw;
     while (dy > Math.PI) dy -= Math.PI * 2;
     while (dy < -Math.PI) dy += Math.PI * 2;
-    person.yaw += dy * Math.min(1, dt * 6);
+    // Rate-limited turn (~2.6 rad/s): a person turns their body, they do not snap.
+    person.yaw += Math.max(-2.6 * dt, Math.min(2.6 * dt, dy));
   }
 
   dispose(): void {

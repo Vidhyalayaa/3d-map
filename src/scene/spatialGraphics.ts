@@ -49,24 +49,52 @@ function copyObject(source: RenderMesh, target: RenderMesh) {
   target.frustumCulled = true;
 }
 
-function triangleChunks(source: RenderMesh): RenderMesh[] {
+async function triangleChunks(source: RenderMesh, slicer?: TimeSlicer): Promise<RenderMesh[]> {
   const g = source.geometry;
   const position = g.getAttribute('position');
   if (!position || Object.values(g.attributes).some(a => (a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute) || Object.keys(g.morphAttributes).length) return [source];
   const count = g.index?.count ?? position.count;
-  const buckets = new Map<string, { vertices: number[]; materials: number[] }>();
-  const point = new THREE.Vector3();
+  const buckets = new Map<number, { vertices: number[]; materials: number[] }>();
+  // Groups are walked once with a moving pointer (offsets increase
+  // monotonically); the old per-triangle groups.find() was quadratic on
+  // grouped geometries and could freeze loading for minutes.
+  const groups = [...g.groups].sort((a, b) => a.start - b.start);
+  let gi = 0;
+  // Raw-array fast path: merged city meshes sit at the origin with an
+  // identity world matrix, so centroids need no matrix math; positions and
+  // indices are read straight from their typed arrays, and cells are
+  // numeric keys. This keeps million-triangle walks in the seconds range.
+  const pos = position.array as ArrayLike<number>;
+  const idx = g.index ? (g.index.array as ArrayLike<number>) : null;
+  const e = source.matrixWorld.elements;
+  const identity = e[0] === 1 && e[5] === 1 && e[10] === 1 && e[15] === 1
+    && e[1] === 0 && e[2] === 0 && e[3] === 0 && e[4] === 0 && e[6] === 0 && e[7] === 0
+    && e[8] === 0 && e[9] === 0 && e[11] === 0 && e[12] === 0 && e[13] === 0 && e[14] === 0;
+  const point = new THREE.Vector3(), tmp = new THREE.Vector3();
   for (let offset = 0; offset + 2 < count; offset += 3) {
-    const vertices = [0, 1, 2].map(n => g.index ? g.index.getX(offset + n) : offset + n);
-    point.set(0, 0, 0);
-    for (const vertex of vertices) point.add(new THREE.Vector3().fromBufferAttribute(position, vertex));
-    point.multiplyScalar(1 / 3).applyMatrix4(source.matrixWorld);
-    const key = cell(point.x, point.z);
+    const v0 = idx ? idx[offset] : offset;
+    const v1 = idx ? idx[offset + 1] : offset + 1;
+    const v2 = idx ? idx[offset + 2] : offset + 2;
+    let cx: number, cz: number;
+    if (identity) {
+      cx = Math.floor(((pos[v0 * 3] + pos[v1 * 3] + pos[v2 * 3]) / 3) / CELL);
+      cz = Math.floor(((pos[v0 * 3 + 2] + pos[v1 * 3 + 2] + pos[v2 * 3 + 2]) / 3) / CELL);
+    } else {
+      point.set(0, 0, 0)
+        .add(tmp.fromBufferAttribute(position, v0))
+        .add(tmp.fromBufferAttribute(position, v1))
+        .add(tmp.fromBufferAttribute(position, v2));
+      point.multiplyScalar(1 / 3).applyMatrix4(source.matrixWorld);
+      cx = Math.floor(point.x / CELL); cz = Math.floor(point.z / CELL);
+    }
+    const key = (cx + 4096) * 8192 + (cz + 4096);
     let bucket = buckets.get(key);
     if (!bucket) buckets.set(key, bucket = { vertices: [], materials: [] });
-    bucket.vertices.push(...vertices);
-    const group = g.groups.find(gr => offset >= gr.start && offset < gr.start + gr.count);
+    bucket.vertices.push(v0, v1, v2);
+    while (gi < groups.length && offset >= groups[gi].start + groups[gi].count) gi++;
+    const group = gi < groups.length && offset >= groups[gi].start ? groups[gi] : undefined;
     bucket.materials.push(group?.materialIndex ?? 0);
+    if (slicer && (offset & 0x3fff) === 0) await slicer.maybeYield();
   }
   if (buckets.size <= 1) return [source];
   return [...buckets.values()].map(bucket => {
@@ -88,7 +116,7 @@ function triangleChunks(source: RenderMesh): RenderMesh[] {
   });
 }
 
-function instanceChunks(source: THREE.InstancedMesh): RenderMesh[] {
+async function instanceChunks(source: THREE.InstancedMesh, slicer?: TimeSlicer): Promise<RenderMesh[]> {
   if (Object.values(source.geometry.attributes).some(attr => (attr as THREE.InstancedBufferAttribute).isInstancedBufferAttribute && (attr as THREE.InstancedBufferAttribute).meshPerAttribute !== 1)) return [source];
   const groups = new Map<string, number[]>();
   const matrix = new THREE.Matrix4(), point = new THREE.Vector3();
@@ -99,6 +127,7 @@ function instanceChunks(source: THREE.InstancedMesh): RenderMesh[] {
     let group = groups.get(key);
     if (!group) groups.set(key, group = []);
     group.push(i);
+    if (slicer && (i & 0x3ff) === 0) await slicer.maybeYield();
   }
   if (groups.size <= 1) return [source];
   return [...groups.values()].map(indices => {
@@ -179,7 +208,10 @@ export class SpatialGraphics {
     }
     for (const c of this.chunks) {
       if (c.mesh.visible !== c.managedVisible) c.enabled = c.mesh.visible;
-      const radius = c.detail ? 80 : Math.max(viewDistance, Math.abs(camera.position.y) * 1.5);
+      // QUALITY ROUND 2: detail radius 80 → 220 m. At 80 m, benches/poles/
+      // parked vehicles popped out mid-street in walk mode; 220 m keeps the
+      // visible street dressed while still culling the far town.
+      const radius = c.detail ? 220 : Math.max(viewDistance, Math.abs(camera.position.y) * 1.5);
       // Box distance keeps broad ground/water primitives visible when they extend near the player.
       // Sliced cells render only in near mode (their far twin covers far mode);
       // unsliced originals render in both modes, as before.
@@ -203,18 +235,50 @@ export class SpatialGraphics {
   dispose() { this.disposed = true; this.chunks = []; this.far = []; this.meshes.length = 0; }
 }
 
-export async function prepareSpatialGraphics(root: THREE.Object3D, onYield: () => Promise<void> = async () => {}): Promise<SpatialGraphics> {
+/** True when the mesh's world bounds fit inside one CELL — chunking would
+ * produce a single bucket and return the source unchanged, so skip the
+ * per-triangle walk entirely (the common case for props and detail meshes). */
+function fitsSingleCell(source: RenderMesh): boolean {
+  const inst = source as THREE.InstancedMesh;
+  if (inst.isInstancedMesh) inst.computeBoundingBox();
+  else if (!source.geometry.boundingBox) source.geometry.computeBoundingBox();
+  const box = (inst.isInstancedMesh ? inst.boundingBox : source.geometry.boundingBox)?.clone();
+  if (!box) return false;
+  box.applyMatrix4(source.matrixWorld);
+  return Math.floor(box.min.x / CELL) === Math.floor(box.max.x / CELL)
+    && Math.floor(box.min.z / CELL) === Math.floor(box.max.z / CELL);
+}
+
+/** Yields whenever a time slice is exhausted, so chunking a huge streamed
+ * world never freezes the page (or the loading bar). The yield races the
+ * caller's frame callback against a zero timer: waiting a whole frame per
+ * slice made loading take minutes on slow frame rates, while a timer yield
+ * still lets the browser repaint the progress bar between slices. */
+export class TimeSlicer {
+  private deadline = 0;
+  constructor(private yieldFn: () => Promise<void>, private budgetMs = 40) {}
+  async maybeYield(): Promise<void> {
+    const now = performance.now();
+    if (now < this.deadline) return;
+    await Promise.race([this.yieldFn(), new Promise<void>((r) => setTimeout(r, 0))]);
+    this.deadline = performance.now() + this.budgetMs;
+  }
+}
+
+export async function prepareSpatialGraphics(root: THREE.Object3D, onYield: () => Promise<void> = async () => {}, onProgress?: (fraction: number) => void): Promise<SpatialGraphics> {
   root.updateWorldMatrix(true, true);
   const originals: RenderMesh[] = [];
   root.traverse(o => { if ((o as THREE.Mesh).isMesh) originals.push(o as RenderMesh); });
   const meshes: RenderMesh[] = [], enabled: boolean[] = [], sliced: boolean[] = [];
   const farMeshes: RenderMesh[] = [], farEnabled: boolean[] = [];
+  const slicer = new TimeSlicer(onYield);
+  let done = 0;
   for (const source of originals) {
     const parent = source.parent;
-    if (!parent) continue;
+    if (!parent) { done++; continue; }
     let visible = source.visible;
     for (let p = source.parent; p && p !== root.parent; p = p.parent) visible &&= p.visible;
-    const chunks = dynamicLamp(source.name) ? [source] : (source as THREE.InstancedMesh).isInstancedMesh ? instanceChunks(source as THREE.InstancedMesh) : triangleChunks(source);
+    const chunks = dynamicLamp(source.name) || fitsSingleCell(source) ? [source] : (source as THREE.InstancedMesh).isInstancedMesh ? await instanceChunks(source as THREE.InstancedMesh, slicer) : await triangleChunks(source, slicer);
     const wasSliced = chunks.length > 0 && chunks[0] !== source;
     if (wasSliced) {
       // Keep the source in the graph as the far twin; the slices join it under
@@ -226,7 +290,9 @@ export async function prepareSpatialGraphics(root: THREE.Object3D, onYield: () =
     }
     const actual = chunks.length ? chunks : [source];
     meshes.push(...actual); enabled.push(...actual.map(() => visible)); sliced.push(...actual.map(() => wasSliced));
-    await onYield();
+    done++;
+    onProgress?.(originals.length ? done / originals.length : 1);
+    await slicer.maybeYield();
   }
   root.updateWorldMatrix(true, true);
   return new SpatialGraphics(meshes, enabled, farMeshes, farEnabled, sliced);

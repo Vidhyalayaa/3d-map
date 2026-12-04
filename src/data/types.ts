@@ -77,8 +77,15 @@ export interface Rail {
 export interface AreaFeature {
   id: string;
   polygon: Polygon;
-  kind: 'water' | 'park' | 'grass' | 'forest' | 'plaza' | 'parking' | 'field';
-  /** Finer source class kept when it drives detail (e.g. 'pitch' for a sports pitch). */
+  kind: 'water' | 'park' | 'grass' | 'forest' | 'plaza' | 'parking' | 'field' | 'sand';
+  /**
+   * Finer source class kept when it drives detail (Realism Round 4): 'pitch'
+   * (sports pitch), 'orchard' / 'vineyard' (plantations, no paddy bunds),
+   * 'cemetery', 'scrub', 'wetland', 'meadow', 'quarry', and satellite
+   * land-cover tints 'cover-forest' / 'cover-barren' / 'cover-crop' /
+   * 'cover-shrub' / 'cover-grass' / 'cover-urban' (Overture land_cover layer,
+   * ground palette only — never bunds or tree scatter).
+   */
   sub?: string;
 }
 
@@ -86,6 +93,8 @@ export interface Waterway {
   id: string;
   line: LngLat[];
   width: number;
+  /** Seasonal/intermittent channel (OSM intermittent=yes, Overture is_intermittent): dry bed most of the year. */
+  intermittent?: boolean;
 }
 
 export interface PointOfInterest {
@@ -93,6 +102,24 @@ export interface PointOfInterest {
   pos: LngLat;
   name: string;
   kind: string;
+}
+
+/**
+ * A mapped linear barrier (Realism Round 5): OSM barrier=wall/fence ways and
+ * Overture infrastructure barrier features. Compound walls and fences are
+ * real, visible street furniture in this town; until now only hand-built
+ * MAH-zone walls rendered.
+ */
+export interface Barrier {
+  id: string;
+  line: LngLat[];
+  kind: 'wall' | 'fence';
+}
+
+/** A mapped transmission line (OSM power=line / Overture power_line). */
+export interface PowerLine {
+  id: string;
+  line: LngLat[];
 }
 
 export interface CityStats {
@@ -112,6 +139,14 @@ export interface CityData {
   waterways: Waterway[];
   trees: LngLat[];
   pois: PointOfInterest[];
+  /**
+   * Realism Round 5: mapped infrastructure the pipelines used to drop —
+   * compound walls/fences, transmission towers and lines. Optional:
+   * frozen snapshots and older fixtures simply have none.
+   */
+  barriers?: Barrier[];
+  powerTowers?: LngLat[];
+  powerLines?: PowerLine[];
   source: string;
 }
 

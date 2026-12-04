@@ -1,7 +1,11 @@
 import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { applyTint } from './traffic';
+import { BAZAAR_RADIUS } from './bazaar';
+import { applyLimbMotion, applyTint, applyVehicleDetail, BICYCLE_LIMBS, WALKER_LIMBS } from './traffic';
+import type { VehicleKind } from './trafficModel';
+import { lin3, patchCrownSway } from './visualPatches';
+import { GROUND_AO_DECLS, groundAOSampleGLSL, type GroundAOUniforms } from './groundAO';
 
 /**
  * "Siêu thực" view (#19): swaps every material of the built city for a physically based one
@@ -16,6 +20,9 @@ export const realUniforms = {
   uTime: { value: 0 },
   /** 0 dry … 1 soaked (rain): roads get darker and glossy. */
   uWet: { value: 0 },
+  /** REALISM ROUND 6: water-glitter light (sun by day, moon by night). */
+  uGlitterDir: { value: new THREE.Vector3(0, 1, 0) },
+  uGlitterAmt: { value: 0 },
   /** Sky colours mirrored by window glass (cheap planar reflection). */
   uSkyTop: { value: new THREE.Color('#5b8fd0') },
   uSkyHorizon: { value: new THREE.Color('#cfe0f0') },
@@ -24,6 +31,9 @@ export const realUniforms = {
 const NOISE = /* glsl */ `
 uniform float uTime;
 uniform float uWet;
+uniform vec3 uGlitterDir;
+uniform float uGlitterAmt;
+float rGlitter = 0.0;
 varying vec3 vWPos;
 varying vec3 vWNormal;
 float rHash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -32,9 +42,17 @@ float rNoise(vec2 p) {
   vec2 u = f * f * (3.0 - 2.0 * f);
   return mix(mix(rHash(i), rHash(i + vec2(1.0, 0.0)), u.x), mix(rHash(i + vec2(0.0, 1.0)), rHash(i + vec2(1.0, 1.0)), u.x), u.y);
 }
+// QUALITY ROUND 2: band-limited FBM — octaves fade to their mean (0.5) as
+// their screen period approaches a pixel, so distant surfaces stay clean
+// instead of aliasing into speckle/mud. Close up every octave is full.
 float rFbm(vec2 p) {
-  float a = 0.5, s = 0.0;
-  for (int i = 0; i < 4; i++) { s += a * rNoise(p); p = p * 2.03 + 17.1; a *= 0.5; }
+  float fw = max(fwidth(p.x), fwidth(p.y));
+  float a = 0.5, s = 0.0, f = 1.0;
+  for (int i = 0; i < 4; i++) {
+    float w = clamp(1.0 - fw * f * 1.6, 0.0, 1.0);
+    s += a * mix(0.5, rNoise(p), w);
+    p = p * 2.03 + 17.1; a *= 0.5; f *= 2.03;
+  }
   return s;
 }
 // Bump mapping from a procedural height (screen-space derivatives, no tangents needed).
@@ -65,6 +83,7 @@ float rRough; float rMetal; float rH;
 const VERT_DECL = /* glsl */ `
 varying vec3 vWPos;
 varying vec3 vWNormal;
+varying vec2 vLocal;
 `;
 const VERT_BODY = /* glsl */ `
 {
@@ -76,22 +95,256 @@ const VERT_BODY = /* glsl */ `
   #endif
   vWPos = (modelMatrix * rwp).xyz;
   vWNormal = normalize(mat3(modelMatrix) * rwn);
+  vLocal = transformed.xz;
 }
+`;
+
+/**
+ * Bazaar-core branches for the realistic surfaces (appended when the source
+ * material carries the bazaar userData from the stylised patches — see
+ * visualPatches.ts / roads.ts). Band distance uses object-space position
+ * (build-time coords), noise uses world position.
+ */
+const BAZAAR_ASPHALT = /* glsl */ `
+  {
+    float bzD = distance(vLocal, uBazaarCentre);
+    float bzM = 1.0 - smoothstep(uBazaarRadius - 35.0, uBazaarRadius, bzD);
+    if (bzM > 0.001) {
+      float crackN = abs(rFbm(p * 0.9 + 61.0) - 0.5);
+      float crack = (1.0 - smoothstep(0.0, 0.045, crackN)) * smoothstep(0.35, 0.65, rFbm(p * 0.05 + 67.0));
+      diffuseColor.rgb *= 1.0 - 0.3 * crack * bzM;
+      rH -= crack * 0.02 * bzM;
+      float pot = smoothstep(0.68, 0.74, rFbm(p * 0.55 + 71.0)) * smoothstep(0.4, 0.7, rFbm(p * 0.04 + 73.0));
+      diffuseColor.rgb *= 1.0 - 0.24 * pot * bzM;
+      rH -= pot * 0.03 * bzM;
+    }
+  }
+`;
+const BAZAAR_SOIL = /* glsl */ `
+  {
+    float bzD = distance(vLocal, uBazaarCentre);
+    float bzM = 1.0 - smoothstep(uBazaarRadius - 35.0, uBazaarRadius, bzD);
+    if (bzM > 0.001) {
+      float damp = smoothstep(0.5, 0.8, rFbm(p * 0.035 + 31.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.78, 0.74, 0.70), damp * bzM * 0.55);
+      float gravel = step(0.82, rHash(floor(p * 14.0)));
+      diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.16 * bzM * rFade();
+      rH += gravel * 0.02 * bzM;
+      float weed = step(0.93, rHash(floor(p * 7.0) + 29.0)) * smoothstep(0.4, 0.7, rFbm(p * 0.08 + 53.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.26, 0.09), weed * bzM * rFade() * 0.5);
+    }
+  }
+`;
+
+/**
+ * MAH-002 market-lanes branches: the bazaar recipe over the planned-grid
+ * rectangle, fading at the rectangle edge and excluded from the MAH-001
+ * disc (the bazaar branches above own the disc). Appended when the
+ * source material carries the lanes userData (lanesRoad / lanesGround).
+ */
+const LANES_MASK = /* glsl */ `
+    float mlEdge = min(min(vLocal.x - uLanesMin.x, uLanesMax.x - vLocal.x), min(vLocal.y - uLanesMin.y, uLanesMax.y - vLocal.y));
+    float mlM = smoothstep(-8.0, 22.0, mlEdge) * smoothstep(uBazaarRadius - 5.0, uBazaarRadius + 20.0, distance(vLocal, uBazaarCentre));`;
+const LANES_ASPHALT = /* glsl */ `
+  {${LANES_MASK}
+    if (mlM > 0.001) {
+      float crackN = abs(rFbm(p * 0.9 + 257.0) - 0.5);
+      float crack = (1.0 - smoothstep(0.0, 0.045, crackN)) * smoothstep(0.35, 0.65, rFbm(p * 0.05 + 263.0));
+      diffuseColor.rgb *= 1.0 - 0.3 * crack * mlM;
+      rH -= crack * 0.02 * mlM;
+      float pot = smoothstep(0.68, 0.74, rFbm(p * 0.55 + 269.0)) * smoothstep(0.4, 0.7, rFbm(p * 0.04 + 271.0));
+      diffuseColor.rgb *= 1.0 - 0.24 * pot * mlM;
+      rH -= pot * 0.03 * mlM;
+    }
+  }
+`;
+const LANES_SOIL = /* glsl */ `
+  {${LANES_MASK}
+    if (mlM > 0.001) {
+      float damp = smoothstep(0.5, 0.8, rFbm(p * 0.035 + 223.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.78, 0.74, 0.70), damp * mlM * 0.55);
+      float gravel = step(0.82, rHash(floor(p * 14.0) + 233.0));
+      diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.16 * mlM * rFade();
+      rH += gravel * 0.02 * mlM;
+      float weed = step(0.93, rHash(floor(p * 7.0) + 241.0)) * smoothstep(0.4, 0.7, rFbm(p * 0.08 + 251.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.26, 0.09), weed * mlM * rFade() * 0.5);
+    }
+  }
+`;
+
+/**
+ * MAH-003 bus-station branches: the station's two surface reads over
+ * its rectangle — concrete north strip + mud/puddle dirt on soil,
+ * gravel drag + oil on asphalt. Appended when the source material
+ * carries the station userData (busStationRoad / busStationGround).
+ */
+const BS_MASK = /* glsl */ `
+    float bsEdge = min(min(vLocal.x - uBsMin.x, uBsMax.x - vLocal.x), min(vLocal.y - uBsMin.y, uBsMax.y - vLocal.y));
+    float bsM = smoothstep(-8.0, 22.0, bsEdge);`;
+const BS_ASPHALT = /* glsl */ `
+  {${BS_MASK}
+    if (bsM > 0.001) {
+      float gravel = step(0.8, rHash(floor(p * 14.0) + 367.0));
+      diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.16 * bsM * rFade();
+      rH += gravel * 0.015 * bsM;
+      float oil = smoothstep(0.6, 0.8, rFbm(p * 0.12 + 359.0));
+      diffuseColor.rgb *= 1.0 - 0.22 * oil * bsM;
+      rRough = mix(rRough, 0.45, oil * bsM * 0.5);
+      float mud = smoothstep(0.55, 0.85, rFbm(p * 0.04 + 353.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.78, 0.72, 0.62), mud * bsM * 0.35);
+    }
+  }
+`;
+const BS_SOIL = /* glsl */ `
+  {${BS_MASK}
+    if (bsM > 0.001) {
+      float conc = (1.0 - smoothstep(26.0, 44.0, vLocal.y - uBsMin.y)) * bsM;
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.40, 0.36), conc * 0.55);
+      float mud = smoothstep(0.48, 0.8, rFbm(p * 0.028 + 307.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.66, 0.62, 0.58), mud * bsM * (1.0 - conc) * 0.6);
+      float puddle = smoothstep(0.68, 0.78, rFbm(p * 0.045 + 311.0)) * smoothstep(0.45, 0.7, rFbm(p * 0.02 + 313.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05, 0.055, 0.06), puddle * bsM * (1.0 - conc) * 0.7);
+      rRough = mix(rRough, 0.08, puddle * bsM * (1.0 - conc) * 0.8);
+      float gravel = step(0.78, rHash(floor(p * 16.0) + 337.0));
+      diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.18 * bsM * rFade();
+      rH += gravel * 0.02 * bsM;
+    }
+  }
+`;
+
+/**
+ * MAH-004 municipal branches: the compound's swept institutional
+ * ground (dust, fine gravel, damp patches) on soil and kept-frontage
+ * wear on asphalt, over the compound rectangle + satellite discs.
+ * Appended when the source material carries the municipal userData
+ * (municipalRoad / municipalGround).
+ */
+const MU_MASK = /* glsl */ `
+    float muEdge = min(min(vLocal.x - uMuMin.x, uMuMax.x - vLocal.x), min(vLocal.y - uMuMin.y, uMuMax.y - vLocal.y));
+    float muM = smoothstep(-8.0, 22.0, muEdge);
+    float muCityM = uMuCity.z > 0.5 ? 1.0 - smoothstep(uMuCity.z - 30.0, uMuCity.z, distance(vLocal, uMuCity.xy)) : 0.0;
+    float muMultiM = uMuMulti.z > 0.5 ? 1.0 - smoothstep(uMuMulti.z - 25.0, uMuMulti.z, distance(vLocal, uMuMulti.xy)) : 0.0;
+    muM = max(muM, max(muCityM, muMultiM));`;
+const MU_ASPHALT = /* glsl */ `
+  {${MU_MASK}
+    if (muM > 0.001) {
+      float gravel = step(0.86, rHash(floor(p * 12.0) + 433.0));
+      diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.12 * muM * rFade();
+      rH += gravel * 0.012 * muM;
+      float dust = smoothstep(0.5, 0.85, rFbm(p * 0.06 + 439.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.08, 1.04, 0.94), dust * muM * 0.35);
+    }
+  }
+`;
+const MU_SOIL = /* glsl */ `
+  {${MU_MASK}
+    if (muM > 0.001) {
+      float dust = smoothstep(0.5, 0.85, rFbm(p * 0.05 + 379.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.09, 1.05, 0.94), dust * muM * 0.45);
+      float damp = smoothstep(0.55, 0.85, rFbm(p * 0.04 + 383.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.80, 0.77, 0.73), damp * muM * 0.5);
+      rRough = mix(rRough, 0.55, damp * muM * 0.4);
+      float gravel = step(0.8, rHash(floor(p * 15.0) + 389.0));
+      diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.16 * muM * rFade();
+      rH += gravel * 0.02 * muM;
+      float worn = smoothstep(0.55, 0.85, rFbm(p * 0.045 + 419.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.14, 1.04, 0.76), worn * muCityM * 0.5);
+    }
+  }
+`;
+
+/**
+ * MAH-005 District Admin branches: swept institutional ground
+ * (dust, fine gravel, damp patches) on soil and kept-frontage wear
+ * on asphalt, over the government-cluster rectangle. Appended when
+ * the source material carries the district-admin userData
+ * (districtAdminRoad / districtAdminGround). Like the earlier
+ * realistic branches, later code paints over earlier in overlaps
+ * (the stylised shaders carry the strict yield semantics).
+ */
+const DA_MASK = /* glsl */ `
+    float daEdge = min(min(vLocal.x - uDaMin.x, uDaMax.x - vLocal.x), min(vLocal.y - uDaMin.y, uDaMax.y - vLocal.y));
+    float daM = smoothstep(-8.0, 22.0, daEdge);`;
+const DA_ASPHALT = /* glsl */ `
+  {${DA_MASK}
+    if (daM > 0.001) {
+      float gravel = step(0.86, rHash(floor(p * 12.0) + 521.0));
+      diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.12 * daM * rFade();
+      rH += gravel * 0.012 * daM;
+      float dust = smoothstep(0.5, 0.85, rFbm(p * 0.06 + 523.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.08, 1.04, 0.94), dust * daM * 0.35);
+    }
+  }
+`;
+const DA_SOIL = /* glsl */ `
+  {${DA_MASK}
+    if (daM > 0.001) {
+      float dust = smoothstep(0.5, 0.85, rFbm(p * 0.05 + 541.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.09, 1.05, 0.94), dust * daM * 0.45);
+      float damp = smoothstep(0.55, 0.85, rFbm(p * 0.04 + 547.0));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.80, 0.77, 0.73), damp * daM * 0.5);
+      rRough = mix(rRough, 0.55, damp * daM * 0.4);
+      float gravel = step(0.8, rHash(floor(p * 15.0) + 557.0));
+      diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.16 * daM * rFade();
+      rH += gravel * 0.02 * daM;
+    }
+  }
 `;
 
 /** Fragment code run right after the base colour is known. Sets rRough, rMetal and rH. */
 const SURFACES = {
   asphalt: /* glsl */ `
     vec2 p = vWPos.xz;
+    vec3 surfBase = diffuseColor.rgb;
     float n = rFbm(p * 0.25);
-    float grain = rNoise(p * 7.0);
+    float grain = mix(0.5, rNoise(p * 7.0), rAA(p.x * 7.0));
     diffuseColor.rgb *= 0.74 + 0.32 * n + 0.1 * grain;
     // Patched repairs and oil stains along the lanes.
-    float patchM = smoothstep(0.6, 0.64, rFbm(p * 0.045 + 3.0));
+    float patchF = rFbm(p * 0.045 + 3.0);
+    float patchM = smoothstep(0.6, 0.64, patchF);
     diffuseColor.rgb *= 1.0 - 0.14 * patchM;
     diffuseColor.rgb *= 1.0 - 0.35 * uWet;
     rRough = mix(0.93, 0.22 + 0.2 * n, uWet);
     rH = grain * 0.025;
+    // DETAIL ROUND 6: tar seam around each repair patch, a fine
+    // aggregate speckle, oil drip spots (darker + glossier), and a
+    // crack network in worn stretches. All screen-faded via rAA.
+    float seam = smoothstep(0.585, 0.6, patchF) * (1.0 - smoothstep(0.6, 0.615, patchF));
+    diffuseColor.rgb *= 1.0 - 0.25 * seam;
+    rH -= seam * 0.01;
+    diffuseColor.rgb *= 1.0 + (rNoise(p * 22.0) - 0.5) * 0.10 * rAA(p.x * 22.0);
+    float oil = smoothstep(0.72, 0.85, rFbm(p * 0.3 + 41.0));
+    diffuseColor.rgb *= 1.0 - 0.2 * oil;
+    rRough = mix(rRough, 0.35, oil * 0.6);
+    float crackN = abs(rFbm(p * 0.9 + 61.0) - 0.5);
+    float crack = (1.0 - smoothstep(0.0, 0.04, crackN)) * smoothstep(0.4, 0.7, rFbm(p * 0.05 + 67.0));
+    diffuseColor.rgb *= 1.0 - 0.3 * crack * rAA(p.x * 0.9);
+    rH -= crack * 0.015;
+    // DETAIL ROUND 6: concrete-surface lanes (surface=concrete colour,
+    // tight band so tinted asphalt service roads stay clear) get laid
+    // panel joints + per-panel tone, as in the stylised view.
+    float concM = 1.0 - smoothstep(0.015, 0.03, distance(surfBase, ${lin3('#7d828c')}));
+    if (concM > 0.001) {
+      vec2 cc = p / 2.5;
+      vec2 cf = fract(cc);
+      float cJoint = smoothstep(0.0, 0.04, min(min(cf.x, 1.0 - cf.x), min(cf.y, 1.0 - cf.y)));
+      float panelTone = 0.92 + 0.14 * rHash(floor(cc));
+      diffuseColor.rgb *= mix(1.0, mix(0.78, panelTone, cJoint), concM);
+      rH -= (1.0 - cJoint) * concM * 0.012;
+    }
+    // DETAIL ROUND 2 — dirt/gravel lanes share the roads mesh (their vertex
+    // colour is pale tan, not asphalt grey): pale dust drift across the lane
+    // and darker damp patches with a wet sheen. Luminance-gated, so asphalt
+    // vertices keep exactly the treatment above.
+    float baseLum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+    float dirtM = smoothstep(0.20, 0.30, baseLum);
+    if (dirtM > 0.001) {
+      float dust = rFbm(p * 0.35 + 2.0);
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.08, 1.01, 0.88), dirtM * dust * 0.5);
+      float damp = smoothstep(0.55, 0.75, rFbm(p * 0.09 + 17.0));
+      diffuseColor.rgb *= 1.0 - 0.16 * damp * dirtM;
+      rRough = mix(rRough, 0.55, damp * dirtM * 0.6);
+    }
   `,
   pavers: /* glsl */ `
     vec2 p = vWPos.xz / 0.42;
@@ -108,14 +361,49 @@ const SURFACES = {
   greens: /* glsl */ `
     vec2 p = vWPos.xz;
     float greenness = diffuseColor.g - max(diffuseColor.r, diffuseColor.b);
+    // Park lawns (exact park area colour) get mow stripes, as in the stylised view.
+    float parkMask = 1.0 - smoothstep(0.04, 0.09, distance(diffuseColor.rgb, ${lin3('#82bf5f')}));
+    // Vegetation Round 1: scrub/forest floor (exact forest area
+    // colour) separates from lawn and field — deeper shade, coarser
+    // mottle, leaf-litter speckle. Field season tints stay clear of
+    // this mask (pinned by test), as in the stylised ground shader.
+    float scrubMask = 1.0 - smoothstep(0.015, 0.05, distance(diffuseColor.rgb, ${lin3('#639f4b')}));
+    // REALISM ROUND 4: mapped orchards/vineyards (exact sub colours) get
+    // planted rows, as in the stylised ground shader.
+    float plantMask = 1.0 - smoothstep(0.015, 0.05, min(distance(diffuseColor.rgb, ${lin3('#7da653')}), distance(diffuseColor.rgb, ${lin3('#8aa84b')})));
     if (greenness > 0.05) {
       // Lawn: two scales of colour variation, dry patches, blade grain.
       float n = rFbm(p * 0.12);
       vec3 lush = vec3(0.13, 0.25, 0.05), dry = vec3(0.32, 0.33, 0.13);
       vec3 grass = mix(lush, dry, smoothstep(0.45, 0.8, rFbm(p * 0.035 + 7.0)) * 0.7);
       grass *= 0.75 + 0.5 * n;
+      // Fields (non-park, non-scrub green): a touch drier in patches
+      // than kept lawn (parametric season character, not crop state).
+      float fieldM = (1.0 - parkMask) * (1.0 - scrubMask);
+      grass = mix(grass, grass * vec3(1.10, 1.0, 0.78), fieldM * smoothstep(0.5, 0.85, rFbm(p * 0.05 + 43.0)) * 0.5);
+      // Scrub/forest floor: deep shade green, coarse mottle.
+      vec3 scrub = vec3(0.07, 0.15, 0.04) * (0.7 + 0.6 * rFbm(p * 0.22 + 31.0));
+      grass = mix(grass, scrub, scrubMask * 0.85);
       float blade = mix(0.5, rNoise(p * 16.0), rAA(p.x * 16.0));
+      grass *= 1.0 + (rNoise(p * 42.0) - 0.5) * 0.12 * rAA(p.x * 42.0);
       diffuseColor.rgb = mix(diffuseColor.rgb * 0.45, grass, 0.75) * (0.85 + 0.3 * blade);
+      float litter = step(0.86, rHash(floor(p * 6.0) + 37.0));
+      diffuseColor.rgb *= 1.0 - litter * 0.14 * scrubMask * rAA(p.x * 6.0);
+      // DETAIL ROUND 6: worn desire-path streaks across green ground
+      // (pale, foot-worn lines) and leaf litter clustered where the
+      // ground stays damp — not only in scrub.
+      float dampG = smoothstep(0.58, 0.88, rFbm(p * 0.055 + 41.0));
+      float litterG = step(0.88, rHash(floor(p * 6.0) + 109.0)) * dampG;
+      diffuseColor.rgb *= 1.0 - litterG * 0.10 * rAA(p.x * 6.0);
+      vec2 pd1 = vec2(dot(p, vec2(0.83, 0.55)), dot(p, vec2(-0.55, 0.83)));
+      vec2 pd2 = vec2(dot(p, vec2(0.55, -0.83)), dot(p, vec2(0.83, 0.55)));
+      float pathStreak = max(smoothstep(0.62, 0.86, rNoise(vec2(pd1.x * 0.05, pd1.y * 0.9) + 103.0)), smoothstep(0.62, 0.86, rNoise(vec2(pd2.x * 0.05, pd2.y * 0.9) + 107.0)));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.14, 1.05, 0.80), pathStreak * 0.30);
+      diffuseColor.rgb *= mix(1.0, 0.93 + 0.12 * (0.5 + 0.5 * sin(p.x * 2.62)), parkMask);
+      // REALISM ROUND 4: plantation rows (~4 m spacing, AA-faded).
+      float rowCoord = p.x * 0.25;
+      float rows = mix(0.5, 0.5 + 0.5 * sin(rowCoord * 6.2831), rAA(rowCoord));
+      diffuseColor.rgb *= mix(1.0, 0.90 + 0.16 * rows, plantMask);
       rRough = 0.97;
       rH = blade * 0.04;
     } else {
@@ -132,6 +420,13 @@ const SURFACES = {
     float n = rFbm(p * 0.08);
     diffuseColor.rgb *= 0.7 + 0.45 * n;
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.36, 0.33, 0.27), 0.35 * rFbm(p * 0.5 + 9.0));
+    // DETAIL ROUND 6: stones showing through bare earth + dry dust
+    // drift, so the earth slab never reads as one flat tone.
+    float stone = step(0.85, rHash(floor(p * 11.0) + 5.0));
+    diffuseColor.rgb *= 1.0 + (stone - 0.5) * 0.14 * rAA(p.x * 11.0);
+    rH += stone * 0.015;
+    float dustDrift = smoothstep(0.55, 0.85, rFbm(p * 0.06 + 47.0));
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.10, 1.05, 0.94), dustDrift * 0.35);
     rRough = 0.97;
     rH = rNoise(p * 5.0) * 0.03;
   `,
@@ -146,19 +441,40 @@ const SURFACES = {
   `,
   foliage: /* glsl */ `
     vec2 p = vWPos.xz * 2.6 + vWPos.y * 1.9;
-    float leaf = rNoise(p) * 0.6 + rNoise(p * 2.7) * 0.4;
-    diffuseColor.rgb *= 0.7 + 0.55 * leaf;
+    // Vegetation Round 1: three leaf-cluster octaves + a fine sparkle
+    // octave (screen-faded), per-tree hue drift from the instance
+    // hash, and sun-warmed up-facing leaves over cool shaded
+    // undersides (fake translucency feel). Parametric variation,
+    // never a per-tree species claim.
+    float leaf = rNoise(p) * 0.45 + rNoise(p * 2.7) * 0.35 + rNoise(p * 6.1) * 0.2;
+    float sparkle = rNoise(p * 13.0);
+    diffuseColor.rgb *= 0.66 + 0.6 * leaf;
+    diffuseColor.rgb *= 1.0 + (sparkle - 0.5) * 0.18 * rAA(p.x * 13.0);
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.12, 1.03, 0.74), smoothstep(0.62, 0.95, vFolHash) * 0.4);
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.84, 0.95, 0.80), (1.0 - smoothstep(0.05, 0.38, vFolHash)) * 0.4);
+    // REALISM ROUND 3: dry condition — a per-instance hash subset of
+    // trees carries straw-brown dry patches (mirrors the stylised
+    // foliage patch; parametric, never a per-tree species claim).
+    float dryH = fract(vFolHash * 7.31 + 0.173);
+    float dry = smoothstep(0.80, 0.93, dryH) * smoothstep(0.45, 0.8, rNoise(p * 0.42 + dryH * 31.0));
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.22, 1.02, 0.55), dry * 0.55);
+    float upW = smoothstep(-0.7, 0.9, vWNormal.y);
+    diffuseColor.rgb *= mix(vec3(0.88, 0.94, 1.0), vec3(1.08, 1.04, 0.90), upW);
     rRough = 0.85;
-    rH = leaf * 0.35;
+    rH = leaf * 0.35 + sparkle * 0.12;
   `,
   bark: /* glsl */ `
-    float n = rNoise(vec2((vWPos.x + vWPos.z) * 9.0, vWPos.y * 6.0));
-    diffuseColor.rgb *= 0.7 + 0.4 * n;
+    // Vegetation Round 1: elongated vertical fissures + fine grain,
+    // ground grime near the soil line.
+    float fiss = rNoise(vec2((vWPos.x + vWPos.z) * 9.0, vWPos.y * 1.1));
+    float grain = mix(0.5, rNoise(vec2((vWPos.x - vWPos.z) * 14.0, vWPos.y * 7.0)), rAA((vWPos.x - vWPos.z) * 14.0));
+    diffuseColor.rgb *= 0.62 + 0.45 * fiss + 0.18 * grain;
+    diffuseColor.rgb *= mix(0.72, 1.0, smoothstep(0.0, 0.7, vWPos.y));
     rRough = 0.95;
-    rH = n * 0.05;
+    rH = fiss * 0.08;
   `,
   paint: /* glsl */ `
-    rRough = 0.32; rMetal = 0.45;
+    rRough = 0.28; rMetal = 0.45;
   `,
   plain: '',
 };
@@ -171,7 +487,7 @@ interface SurfaceOptions {
 }
 
 /** A MeshStandardMaterial that mirrors `orig`'s parameters and adds the given procedural surface. */
-function surfaceMaterial(orig: THREE.Material, surface: Surface, o: SurfaceOptions = {}): THREE.MeshStandardMaterial {
+export function surfaceMaterial(orig: THREE.Material, surface: Surface, o: SurfaceOptions = {}): THREE.MeshStandardMaterial {
   const src = orig as THREE.MeshLambertMaterial;
   const mat = new THREE.MeshStandardMaterial({
     color: src.color?.clone() ?? new THREE.Color(1, 1, 1),
@@ -188,20 +504,87 @@ function surfaceMaterial(orig: THREE.Material, surface: Surface, o: SurfaceOptio
     envMapIntensity: o.envMapIntensity ?? 1,
   });
   Object.assign(mat.userData, orig.userData);
-  const code = SURFACES[surface];
+  // The copied boolean would make patchCrownSway no-op on this fresh
+  // material (the numeric sway params ride along for re-application).
+  delete mat.userData.crownSwayPatched;
+  // Bazaar-core band (centre rides in the source material's userData from
+  // the stylised patches): asphalt gets cracks/potholes, soil gets the
+  // micro-detail treatment, inside the band only.
+  const bzRoad = surface === 'asphalt' && !!orig.userData.bazaarRoad;
+  const bzSoil = surface === 'soil' && !!orig.userData.bazaarGround;
+  const bz = bzRoad || bzSoil;
+  const mlRoad = surface === 'asphalt' && !!orig.userData.lanesRoad;
+  const mlSoil = surface === 'soil' && !!orig.userData.lanesGround;
+  const ml = mlRoad || mlSoil;
+  const bsRoad = surface === 'asphalt' && !!orig.userData.busStationRoad;
+  const bsSoil = surface === 'soil' && !!orig.userData.busStationGround;
+  const bs = bsRoad || bsSoil;
+  const muRoad = surface === 'asphalt' && !!orig.userData.municipalRoad;
+  const muSoil = surface === 'soil' && !!orig.userData.municipalGround;
+  const mu = muRoad || muSoil;
+  const daRoad = surface === 'asphalt' && !!orig.userData.districtAdminRoad;
+  const daSoil = surface === 'soil' && !!orig.userData.districtAdminGround;
+  const da = daRoad || daSoil;
+  // REALISM ROUND 3: contact AO (groundAO.ts) — ground/road surfaces
+  // whose stylised source carries the AO uniforms sample the same
+  // footprint distance field (the uniform objects are shared through
+  // the copied userData, so CityScene sets them once for both modes).
+  const aoU = (surface === 'soil' || surface === 'greens' || surface === 'asphalt' || surface === 'pavers')
+    ? (orig.userData.groundAOUniforms as GroundAOUniforms | undefined)
+    : undefined;
+  const code = SURFACES[surface] + (bzRoad ? BAZAAR_ASPHALT : bzSoil ? BAZAAR_SOIL : '') + (mlRoad ? LANES_ASPHALT : mlSoil ? LANES_SOIL : '') + (bsRoad ? BS_ASPHALT : bsSoil ? BS_SOIL : '') + (muRoad ? MU_ASPHALT : muSoil ? MU_SOIL : '') + (daRoad ? DA_ASPHALT : daSoil ? DA_SOIL : '') + (aoU ? groundAOSampleGLSL('vWPos.xz') : '');
   if (code) {
     mat.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, realUniforms);
+      if (aoU) Object.assign(shader.uniforms, aoU);
+      if (bz || ml) {
+        shader.uniforms.uBazaarCentre = { value: new THREE.Vector2(orig.userData.bazaarX as number, orig.userData.bazaarZ as number) };
+        shader.uniforms.uBazaarRadius = { value: BAZAAR_RADIUS };
+      }
+      if (ml) {
+        shader.uniforms.uLanesMin = { value: new THREE.Vector2(orig.userData.lanesMinX as number, orig.userData.lanesMinZ as number) };
+        shader.uniforms.uLanesMax = { value: new THREE.Vector2(orig.userData.lanesMaxX as number, orig.userData.lanesMaxZ as number) };
+      }
+      if (bs) {
+        shader.uniforms.uBsMin = { value: new THREE.Vector2(orig.userData.bsMinX as number, orig.userData.bsMinZ as number) };
+        shader.uniforms.uBsMax = { value: new THREE.Vector2(orig.userData.bsMaxX as number, orig.userData.bsMaxZ as number) };
+      }
+      if (mu) {
+        shader.uniforms.uMuMin = { value: new THREE.Vector2(orig.userData.muMinX as number, orig.userData.muMinZ as number) };
+        shader.uniforms.uMuMax = { value: new THREE.Vector2(orig.userData.muMaxX as number, orig.userData.muMaxZ as number) };
+        shader.uniforms.uMuCity = { value: new THREE.Vector3(orig.userData.muCityX as number, orig.userData.muCityZ as number, orig.userData.muCityR as number) };
+        shader.uniforms.uMuMulti = { value: new THREE.Vector3(orig.userData.muMultiX as number, orig.userData.muMultiZ as number, orig.userData.muMultiR as number) };
+      }
+      if (da) {
+        shader.uniforms.uDaMin = { value: new THREE.Vector2(orig.userData.daMinX as number, orig.userData.daMinZ as number) };
+        shader.uniforms.uDaMax = { value: new THREE.Vector2(orig.userData.daMaxX as number, orig.userData.daMaxZ as number) };
+      }
       injectVertex(shader);
+      // Vegetation Round 1: foliage gets a per-instance hash varying
+      // (instance-origin hash, deterministic) for per-tree hue drift.
+      if (surface === 'foliage') {
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', '#include <common>\nvarying float vFolHash;')
+          .replace('#include <project_vertex>', `#include <project_vertex>
+      {
+        float folHash = 0.5;
+        #ifdef USE_INSTANCING
+          vec2 folHp = fract(instanceMatrix[3].xz * vec2(0.1234, 0.0456) + 0.731);
+          folHp += dot(folHp, folHp + 45.32);
+          folHash = fract(folHp.x * folHp.y);
+        #endif
+        vFolHash = folHash;
+      }`);
+      }
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>\n${NOISE}`)
+        .replace('#include <common>', `#include <common>\n${NOISE}${aoU ? `\n${GROUND_AO_DECLS}` : ''}${surface === 'foliage' ? '\nvarying float vFolHash;' : ''}${bz || ml || bs || mu || da ? '\nvarying vec2 vLocal;' : ''}${bz || ml ? '\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${ml ? '\nuniform vec2 uLanesMin;\nuniform vec2 uLanesMax;' : ''}${bs ? '\nuniform vec2 uBsMin;\nuniform vec2 uBsMax;' : ''}${mu ? '\nuniform vec2 uMuMin;\nuniform vec2 uMuMax;\nuniform vec3 uMuCity;\nuniform vec3 uMuMulti;' : ''}${da ? '\nuniform vec2 uDaMin;\nuniform vec2 uDaMax;' : ''}`)
         .replace('#include <color_fragment>', `#include <color_fragment>\nrRough = roughness; rMetal = metalness; rH = 0.0;\n{${code}}`)
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = rRough;')
         .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = rMetal;')
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\nnormal = rBump(-vViewPosition, normal, rH * rFade());`);
       addFade(shader);
     };
-    mat.customProgramCacheKey = () => `real-${surface}`;
+    mat.customProgramCacheKey = () => `real-${surface}${bz ? 'Bz' : ''}${ml ? 'Ml' : ''}${bs ? 'Bs' : ''}${mu ? 'Mu' : ''}${da ? 'Da' : ''}${aoU ? 'AO' : ''}`;
   }
   return mat;
 }
@@ -220,7 +603,7 @@ const FADE = /* glsl */ `float rFade() { return clamp(1.0 - length(vViewPosition
  * scrolling noise layers, sky reflections tinted blue (a grey sky alone made it look like
  * concrete), sun glints.
  */
-function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
+export function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color: '#ffffff',
     vertexColors: false,
@@ -230,13 +613,47 @@ function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
     envMapIntensity: 2.4,
     depthWrite: (orig as THREE.MeshStandardMaterial).depthWrite,
   });
+  // Animation Round 2: flowing water (aFlow attribute from the waterway
+  // data) scrolls its wave pattern downstream; still water keeps the
+  // original shimmer. Only the landscape water carries the flag/geometry.
+  // Animation Round 3: cross-channel speed profile (aLat), eddy breakup,
+  // bank/pier foam (aFoam baked at data bridge crossings) and drifting
+  // depth-tint bands — the same treatment as the stylised water.
+  const flow = orig.userData.waterFlow === 1;
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, realUniforms);
     injectVertex(shader);
+    if (flow) {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute vec2 aFlow;\nvarying vec2 vFlow;\nattribute float aLat;\nvarying float vLat;\nattribute float aFoam;\nvarying float vFoam;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvFlow = aFlow;\nvLat = aLat;\nvFoam = aFoam;');
+    }
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${NOISE}
+      .replace('#include <common>', `#include <common>\n${NOISE}${flow ? '\nvarying vec2 vFlow;\nvarying float vLat;\nvarying float vFoam;' : ''}
         float waveH(vec2 p) {
           float t = uTime;
+          ${flow ? `
+          float fAmt = length(vFlow);
+          if (fAmt > 0.01) {
+            vec2 fd = vFlow / fAmt;
+            vec2 fp = vec2(dot(p, fd), dot(p, vec2(-fd.y, fd.x)));
+            // Cross-channel profile (geometry.ts flowProfileFor): fastest
+            // mid-channel, slowest at the banks.
+            float prof = 1.0 - 0.55 * vLat * vLat;
+            // Slow eddies break up the scroll into patchy current.
+            float eddy = 0.7 + 0.6 * rNoise(vec2(fp.x * 0.05 - t * 0.2 * fAmt, fp.y * 0.3));
+            float flowH = rFbm(vec2(fp.x * 0.09 - t * 0.35 * fAmt * prof, fp.y * 0.3)) * 0.9
+              + rNoise(vec2(fp.x * 0.55 - t * 1.1 * fAmt * prof, fp.y * 1.8)) * 0.25
+              + rNoise(vec2(fp.x * 2.1 - t * 2.4 * fAmt * prof, fp.y * 6.0)) * 0.07;
+            flowH *= eddy;
+            // Churn at banks and bridge piers.
+            float churn = smoothstep(0.68, 0.97, abs(vLat)) + vFoam;
+            flowH += churn * rNoise(vec2(fp.x * 1.8 - t * 2.8 * fAmt * prof, fp.y * 7.0)) * 0.3;
+            float stillH = rFbm(p * 0.09 + vec2(t * 0.03, t * 0.018)) * 0.9
+              + rNoise(p * 0.55 + vec2(-t * 0.22, t * 0.15)) * 0.25
+              + rNoise(p * 2.1 + vec2(t * 0.5, -t * 0.35)) * 0.07;
+            return mix(stillH, flowH, clamp(fAmt, 0.0, 1.0));
+          }` : ''}
           return rFbm(p * 0.09 + vec2(t * 0.03, t * 0.018)) * 0.9
             + rNoise(p * 0.55 + vec2(-t * 0.22, t * 0.15)) * 0.25
             + rNoise(p * 2.1 + vec2(t * 0.5, -t * 0.35)) * 0.07;
@@ -248,6 +665,31 @@ function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
           vec2 p = vWPos.xz;
           float silt = rFbm(p * 0.01 + 5.0);
           diffuseColor.rgb = mix(vec3(0.03, 0.16, 0.26), vec3(0.07, 0.2, 0.2), silt);
+          // REALISM ROUND 3: sun sparkle — small bright glints on the
+          // ripple facets, distance-faded (mirrors the stylised water).
+          float sparkle = smoothstep(0.8, 0.96, rNoise(p * 5.0 + vec2(uTime * 0.6, -uTime * 0.45))) * clamp(1.0 - length(vViewPosition) / 600.0, 0.0, 1.0);
+          diffuseColor.rgb += vec3(0.4, 0.5, 0.55) * sparkle * 0.18;
+          ${flow ? `
+          // REALISM ROUND 6: shallow wet margin — darkens toward the
+          // banks where the water runs thin over wet earth (foam below
+          // still mixes over it). Mirrors the stylised water.
+          diffuseColor.rgb *= 1.0 - 0.38 * smoothstep(0.78, 1.0, abs(vLat));
+          // Animation Round 3: drifting depth-tint bands + foam streaks
+          // along banks and around bridge piers (distance-faded).
+          float fAmtC = length(vFlow);
+          if (fAmtC > 0.01) {
+            vec2 fdC = vFlow / fAmtC;
+            vec2 fpC = vec2(dot(p, fdC), dot(p, vec2(-fdC.y, fdC.x)));
+            float profC = 1.0 - 0.55 * vLat * vLat;
+            float lvl = rNoise(vec2(fpC.x * 0.04 - uTime * 0.15 * fAmtC, fpC.y * 0.14));
+            diffuseColor.rgb *= 0.88 + 0.24 * lvl;
+            float foamFade = clamp(1.0 - length(vViewPosition) / 700.0, 0.0, 1.0);
+            float foamN = rNoise(vec2(fpC.x * 1.2 - uTime * 2.2 * fAmtC * profC, fpC.y * 6.0)) * 0.6
+              + rNoise(vec2(fpC.x * 3.0 - uTime * 3.8 * fAmtC * profC, fpC.y * 12.0)) * 0.4;
+            float bankF = smoothstep(0.68, 0.97, abs(vLat));
+            float foam = clamp(bankF * smoothstep(0.42, 0.72, foamN) * 0.8 + vFoam * smoothstep(0.3, 0.65, foamN), 0.0, 1.0) * foamFade;
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.85, 0.9, 0.9), foam * 0.8);
+          }` : ''}
         }`,
       )
       .replace(
@@ -261,16 +703,23 @@ function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
           float k = 1.4 * clamp(1.0 - length(vViewPosition) / 2500.0, 0.25, 1.0);
           vec3 nW = normalize(vec3(-hx * k, 1.0, -hz * k));
           normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);
+          // REALISM ROUND 6: sun/moon glitter from the perturbed normal
+          // (added to outgoingLight after the lighting pass).
+          vec3 vDirW = normalize(cameraPosition - vWPos);
+          vec3 hv = normalize(vDirW + uGlitterDir);
+          rGlitter = pow(max(dot(nW, hv), 0.0), 180.0) * uGlitterAmt * clamp(1.0 - length(vViewPosition) / 900.0, 0.0, 1.0);
         }`,
       )
-      .replace('#include <opaque_fragment>', 'outgoingLight *= vec3(0.72, 0.92, 1.12);\n#include <opaque_fragment>');
+      // outgoingLight is declared after lights_fragment_end in this
+      // three version, so the glitter lands just before opaque_fragment.
+      .replace('#include <opaque_fragment>', 'outgoingLight += vec3(0.85, 0.92, 1.0) * rGlitter * 1.5;\noutgoingLight *= vec3(0.72, 0.92, 1.12);\n#include <opaque_fragment>');
   };
   const prev = mat.onBeforeCompile;
   mat.onBeforeCompile = (shader, r) => {
     prev(shader, r);
     addFade(shader);
   };
-  mat.customProgramCacheKey = () => 'real-water';
+  mat.customProgramCacheKey = () => (flow ? 'real-waterF' : 'real-water');
   return mat;
 }
 
@@ -281,7 +730,7 @@ function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
  * tôn (with rust) or clay tile on pitched roofs. Shares uNight/uSourceView/uSelected with the
  * stylised material so the rest of the app drives both the same way.
  */
-function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
+export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
   const uniforms = orig.userData.uniforms as { uNight: { value: number }; uSourceView: { value: number }; uSelected: { value: number }; uLit: { value: number } };
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0, flatShading: (orig as THREE.MeshLambertMaterial).flatShading });
   mat.userData.uniforms = uniforms;
@@ -331,10 +780,20 @@ function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
         `#include <color_fragment>
         // Geometric normal from derivatives (prototype instances are scaled non-uniformly, #22).
         vec3 bN = normalize(cross(dFdx(vWPos), dFdy(vWPos)));
+        // QUALITY ROUND 2: stable interpolated normal for tangents (see
+        // buildings.ts — derivative normals jitter at world scale and
+        // speckle every world-space pattern). bN remains for branch tests.
+        vec3 sN = normalize(vWNormal);
         float code = floor(vSeed + 0.001);
         float src = mod(code, 4.0);
-        float matCode = floor(code / 4.0 + 0.001);
-        float rnd = fract(vSeed);
+        float matCode = mod(floor(code / 4.0 + 0.001), 4.0);
+        // DETAIL ROUND 1: archetype code (0 generic, 1 tube, 2 shophouse, 3 villa,
+        // 4 apartment, 5 office, 6 civic, 7 industrial, 8 temple, 9 church).
+        float archCode = floor(code / 16.0 + 0.001);
+        // QUALITY ROUND 2: snap the seed fraction to a 1/32 grid before
+        // hashing (see buildings.ts — interpolated vSeed error otherwise
+        // decorrelates every rHash per pixel).
+        float rnd = fract(floor(fract(vSeed) * 32.0 + 0.5) / 32.0);
         rRough = 0.9; rMetal = 0.0; rH = 0.0;
         winMask = 0.0; winLit = 0.0; winColor = vec3(0.0); winBright = 0.3 + 0.7 * rHash(vWPos.xz * 0.37 + floor(vWPos.y / 3.3));
         vec3 base = diffuseColor.rgb;
@@ -343,31 +802,50 @@ function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
         }
         if (abs(bN.y) < 0.3) {
           // ---- Walls ----
-          vec2 t = normalize(vec2(-bN.z, bN.x));
+          vec2 t = normalize(vec2(-sN.z, sN.x));
           float u = dot(vWPos.xz, t);
           float y = vWPos.y;
-          float cellW = 3.2, cellH = 3.3;
+          // DETAIL ROUND 1: per-building window grid (same variation as the
+          // stylised shader) so facades do not repeat one rhythm city-wide.
+          float cellW = 2.7 + 1.3 * rHash(vec2(rnd * 7.0, 2.3)), cellH = 3.3;
           vec2 cell = vec2(floor(u / cellW), floor(y / cellH));
           vec2 f = vec2(fract(u / cellW), fract(y / cellH));
           float aa = clamp(fwidth(u / cellW) * 1.2, 0.002, 0.2);
           float r = rHash(cell + rnd * 97.0);
           bool glassWall = matCode > 0.5 && matCode < 1.5;
           bool ground = cell.y < 0.5 && !glassWall;
+          // Archetype-aware ground floor: shophouses (and a hash share of tube
+          // houses — the bazaar frontages) keep shopfronts; houses get a door
+          // and windows; industrial sheds get a wide shutter door.
+          bool shopFront = archCode > 1.5 && archCode < 2.5
+            || (archCode > 0.5 && archCode < 1.5 && rHash(vec2(rnd * 31.0, 4.7)) < 0.4);
+          bool shedDoor = archCode > 6.5 && archCode < 7.5;
+          float doorCell = (ground && !shopFront) ? step(0.3, rHash(vec2(cell.x * 5.0, rnd * 19.0))) : 0.0;
           // Plaster: large blotches, fine grain, rain streaks under every slab, splash zone.
           float blot = rFbm(vec2(u, y) * 0.3 + rnd * 50.0);
-          float grain = rNoise(vec2(u, y) * 11.0);
+          float grain = mix(0.5, rNoise(vec2(u, y) * 11.0), rAA(u * 11.0));
           base *= 0.84 + 0.24 * blot;
           float streak = smoothstep(0.55, 0.92, rNoise(vec2(u * 1.3, cell.y + rnd * 7.0))) * (1.0 - f.y);
           base *= 1.0 - 0.2 * streak;
           base *= mix(0.72, 1.0, smoothstep(0.0, 1.4, y));
           rH += grain * 0.012;
+          // DETAIL ROUND 6: plinth — darker base band with a raised lip
+          // (windows/doors drawn below paint over it where they sit).
+          float plinth = 1.0 - smoothstep(0.42, 0.5, y);
+          base *= 1.0 - 0.24 * plinth;
+          float plinthLip = smoothstep(0.48, 0.52, y) * (1.0 - smoothstep(0.52, 0.58, y));
+          base *= 1.0 + 0.06 * plinthLip;
+          rH += plinthLip * 0.02;
           if (matCode > 1.5 && matCode < 2.5) {
-            // Exposed brick with mortar joints.
+            // Exposed brick with mortar joints. QUALITY ROUND 2: fade the
+            // per-brick hash to its mean with the same AA factor as the
+            // mortar, so courses don't alias into dots at mid-distance.
             vec2 bp = vec2(u / 0.25, y / 0.075);
             bp.x += mod(floor(bp.y), 2.0) * 0.5;
             vec2 bf = fract(bp);
-            float mortar = mix(0.85, smoothstep(0.0, 0.08, min(min(bf.x, 1.0 - bf.x), min(bf.y, 1.0 - bf.y) * 3.0)), rAA(bp.y));
-            base = mix(vec3(0.55, 0.53, 0.5), mix(vec3(0.42, 0.14, 0.07), vec3(0.55, 0.22, 0.12), rHash(floor(bp))), mortar);
+            float bAA2 = rAA(bp.y) * rAA(bp.x);
+            float mortar = mix(0.85, smoothstep(0.0, 0.08, min(min(bf.x, 1.0 - bf.x), min(bf.y, 1.0 - bf.y) * 3.0)), bAA2);
+            base = mix(vec3(0.55, 0.53, 0.5), mix(vec3(0.42, 0.14, 0.07), vec3(0.55, 0.22, 0.12), mix(0.5, rHash(floor(bp)), bAA2)), mortar);
             rH += mortar * 0.03;
           } else if (matCode > 2.5) {
             // Metal cladding panels with vertical seams.
@@ -389,7 +867,7 @@ function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
             winMask = isGlass;
             winLit = step(r, uLit * 1.25) * (1.0 - step(0.82, rHash(vec2(cell.y, rnd * 31.0))));
             winColor = mix(vec3(1.0, 0.85, 0.6), vec3(0.9, 0.95, 1.0), step(0.5, rHash(cell.yx)));
-          } else if (ground) {
+          } else if (ground && shopFront) {
             // Ground floor: open shop fronts and rolling shutters (cửa cuốn).
             float m = box(f, vec2(0.05, 0.0), vec2(0.95, 0.82), aa);
             if (r < 0.45) {
@@ -412,14 +890,22 @@ function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
             base = mix(base, signCol * 0.8 + 0.1, sign);
             rH += sign * 0.06;
           } else {
-            // Upper floors: slab ledge, recessed framed windows with reflective glass, AC units.
+            // Upper floors (and house ground floors): slab ledge, recessed framed
+            // windows with reflective glass, AC units.
             float ledge = 1.0 - smoothstep(0.05, 0.075, f.y);
             base *= 1.0 + 0.08 * ledge;
             rH += ledge * 0.05;
             float hw = mix(0.2, 0.32, rHash(vec2(rnd, 1.7)));
-            vec2 a0 = vec2(0.5 - hw, 0.3), a1 = vec2(0.5 + hw, 0.85);
+            float winTop = archCode > 5.5 && archCode < 6.5 ? 0.9 : 0.78 + 0.1 * rHash(vec2(rnd * 13.0, 6.7));
+            vec2 a0 = vec2(0.5 - hw, 0.3), a1 = vec2(0.5 + hw, winTop);
             float frame = box(f, a0 - vec2(0.035, 0.03), a1 + vec2(0.035, 0.03), aa);
             float win = box(f, a0, a1, aa);
+            // DETAIL ROUND 1: blank wall cells (stairwells, party walls); sheds
+            // are mostly blank. House ground-floor door cells draw a door below.
+            float blankP = shedDoor ? 0.55 : 0.10;
+            float hasWin = step(blankP, rHash(cell * 1.3 + rnd * 23.0));
+            win *= hasWin * (1.0 - doorCell);
+            frame *= hasWin * (1.0 - doorCell);
             float sill = box(f, vec2(a0.x - 0.05, a0.y - 0.06), vec2(a1.x + 0.05, a0.y - 0.03), aa);
             vec3 frameCol = mix(vec3(0.85, 0.85, 0.82), vec3(0.2, 0.2, 0.22), step(0.6, rHash(vec2(rnd, 9.0))));
             base = mix(base, frameCol, (frame - win) * 0.9);
@@ -428,16 +914,83 @@ function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
             vec3 curtain = mix(vec3(0.55, 0.5, 0.42), vec3(0.3, 0.38, 0.45), rHash(cell + 7.0));
             vec3 glass = mix(vec3(0.05, 0.06, 0.07), curtain * 0.35, step(0.55, rHash(cell + 5.0)) * smoothstep(0.6, 0.9, f.y));
             glass = mix(rGlass(glass), glass, uNight);
+            // DETAIL ROUND 6: glass gradient (sky at the top of the pane,
+            // interior shadow at the bottom) and shaded side reveals.
+            float gy = clamp((f.y - a0.y) / max(a1.y - a0.y, 0.01), 0.0, 1.0);
+            glass *= 0.82 + 0.36 * gy;
+            // REALISM ROUND 3: open windows — a hash subset of panes read
+            // as swung open: dark flat interior, no sky mirror, rough
+            // (no gloss), never lit at night.
+            float openWin = step(0.92, rHash(cell * 2.9 + rnd * 61.0));
+            glass = mix(glass, vec3(0.03, 0.03, 0.04), openWin * 0.85);
             base = mix(base, glass, win);
-            rRough = mix(rRough, 0.12, win);
+            float sideRev = (1.0 - smoothstep(0.0, 0.05, min(f.x - a0.x, a1.x - f.x))) * win;
+            base *= 1.0 - 0.2 * sideRev;
+            rH -= sideRev * 0.01;
+            rRough = mix(rRough, mix(0.12, 0.9, openWin), win);
             rH += (frame - win) * 0.015 + sill * 0.02;
             winMask = win;
-            winLit = step(r, uLit) * (1.0 - step(0.82, rHash(vec2(cell.y, rnd * 31.0))));
+            winLit = step(r, uLit) * (1.0 - step(0.82, rHash(vec2(cell.y, rnd * 31.0)))) * (1.0 - openWin);
             winColor = mix(vec3(1.0, 0.72, 0.42), vec3(0.9, 0.93, 1.0), step(0.8, rHash(cell.yx + rnd)));
+            // DETAIL ROUND 1: iron window grills on a hash subset of buildings.
+            float grillOn = step(0.45, rHash(vec2(rnd * 17.0, 8.9)));
+            float lx = (f.x - a0.x) / max(a1.x - a0.x, 0.01);
+            float ly = (f.y - a0.y) / max(a1.y - a0.y, 0.01);
+            float bars = max(smoothstep(0.78, 0.92, fract(lx * 5.0)), (1.0 - smoothstep(0.03, 0.09, abs(ly - 0.5))) * 0.9);
+            base = mix(base, vec3(0.10, 0.10, 0.11), bars * win * grillOn * 0.9);
+            rH += bars * win * grillOn * 0.02;
+            winBright *= 1.0 - 0.35 * bars * grillOn;
+            // DETAIL ROUND 6: window joinery — centre mullion + transom
+            // bar in the frame colour (thirds on a per-building hash).
+            float mullV = (1.0 - smoothstep(0.015, 0.045, abs(lx - 0.5)))
+              + step(0.6, rHash(vec2(rnd * 43.0, 5.1))) * (1.0 - smoothstep(0.015, 0.045, min(abs(lx - 0.33), abs(lx - 0.67))));
+            float mullH = 1.0 - smoothstep(0.02, 0.05, abs(ly - 0.58));
+            float mull = clamp(max(mullV, mullH), 0.0, 1.0) * win;
+            base = mix(base, frameCol * 0.92, mull * 0.9);
+            rH += mull * 0.012;
+            winBright *= 1.0 - 0.25 * mull;
             // Air-conditioner boxes beside some windows.
             float ac = box(f, vec2(0.84, 0.32), vec2(0.97, 0.5), aa) * step(0.7, rHash(cell + 11.0));
             base = mix(base, vec3(0.82, 0.82, 0.8), ac);
             rH += ac * 0.08;
+            // DETAIL ROUND 1: house ground-floor door (framed, panelled; colour
+            // per building) and the industrial wide shutter door.
+            if (ground && doorCell > 0.5 && !shedDoor) {
+              float dFrame = box(f, vec2(0.33, 0.0), vec2(0.67, 0.78), aa);
+              float dLeaf = box(f, vec2(0.38, 0.0), vec2(0.62, 0.74), aa);
+              float dPick = rHash(vec2(rnd * 29.0, 1.9));
+              vec3 doorCol = dPick < 0.45 ? vec3(0.20, 0.13, 0.08) : dPick < 0.65 ? vec3(0.10, 0.22, 0.45) : dPick < 0.85 ? vec3(0.10, 0.30, 0.18) : vec3(0.35, 0.10, 0.12);
+              base = mix(base, vec3(0.78, 0.75, 0.68), dFrame * 0.9);
+              base = mix(base, doorCol, dLeaf * 0.95);
+              float seam = (1.0 - smoothstep(0.0, 0.02, abs(f.x - 0.5))) * dLeaf;
+              base *= 1.0 - 0.25 * seam;
+              rH += dFrame * 0.03 - dLeaf * 0.02;
+              rRough = mix(rRough, 0.6, dLeaf);
+            }
+            if (ground && shedDoor) {
+              float m = box(f, vec2(0.08, 0.0), vec2(0.92, 0.8), aa);
+              float ribs = 0.5 + 0.5 * sin(y * 6.2831 / 0.09) * rAA(y / 0.09);
+              base = mix(base, vec3(0.45, 0.47, 0.5) * (0.85 + 0.15 * ribs), m);
+              rMetal = mix(rMetal, 0.6, m); rRough = mix(rRough, 0.5, m);
+              rH += m * ribs * 0.008 - m * 0.04;
+            }
+          }
+          // DETAIL ROUND 1: peeling paint — coat failed to bare plaster in
+          // patches (never over glass, never on brick/glass walls).
+          if (matCode < 1.5 || matCode > 2.5) {
+            if (!glassWall) {
+              float peelAmt = 0.55 * rHash(vec2(rnd * 23.0, 9.4));
+              float peel = smoothstep(0.66, 0.82, rFbm(vec2(u, y) * 0.45 + rnd * 41.0)) * peelAmt;
+              base = mix(base, vec3(0.60, 0.57, 0.50), peel * (1.0 - winMask));
+              rH -= peel * 0.01;
+              // DETAIL ROUND 6: algae/moss low on damp walls and pale
+              // efflorescence (salt bloom) patches — never over glass.
+              float algae = (1.0 - smoothstep(0.0, 1.1, y)) * smoothstep(0.55, 0.8, rFbm(vec2(u, y) * 0.5 + rnd * 77.0));
+              base = mix(base, base * vec3(0.72, 0.86, 0.66), algae * 0.5 * (1.0 - winMask));
+              rRough = mix(rRough, 0.98, algae * 0.5);
+              float effl = smoothstep(0.68, 0.85, rFbm(vec2(u, y) * 0.28 + rnd * 91.0));
+              base = mix(base, vec3(0.55, 0.54, 0.50), effl * 0.3 * (1.0 - winMask));
+            }
           }
         } else if (bN.y > 0.97) {
           // ---- Flat roofs: weathered concrete, damp stains, waterproofing patches ----
@@ -448,11 +1001,24 @@ function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
           base = mix(base, base * vec3(0.55, 0.58, 0.5), stain * 0.7);
           float membrane = smoothstep(0.7, 0.72, rFbm(p * 0.05 + 21.0)) * step(0.5, rnd);
           base = mix(base, vec3(0.35, 0.36, 0.38), membrane);
+          // DETAIL ROUND 1: weathered black-grey flat roofs (very common in the
+          // catalogue) — per-building dark variant.
+          float darkRoof = step(0.55, rHash(vec2(floor(vSeed * 3.0), 5.9)));
+          base = mix(base, base * 0.55 + vec3(0.05), darkRoof * 0.6);
+          // DETAIL ROUND 6: expansion joints + per-building roof tint
+          // variety (warm grey / cool grey / faint red-oxide wash).
+          vec2 rj = fract(p / 3.0);
+          float rJoint = smoothstep(0.0, 0.03, min(min(rj.x, 1.0 - rj.x), min(rj.y, 1.0 - rj.y)));
+          base *= mix(0.78, 1.0, rJoint);
+          rH -= (1.0 - rJoint) * 0.015;
+          float roofTint = rHash(vec2(floor(vSeed * 5.0), 7.7));
+          base = mix(base, base * vec3(1.07, 0.98, 0.86), step(0.62, roofTint) * 0.5);
+          base = mix(base, base * vec3(0.91, 0.97, 1.06), (1.0 - step(0.30, roofTint)) * 0.5);
           rRough = mix(0.95, 0.3, uWet);
           rH = rNoise(p * 6.0) * 0.03;
         } else {
           // ---- Pitched roofs ----
-          vec2 d = normalize(bN.xz);
+          vec2 d = normalize(sN.xz);
           vec2 across = vec2(-d.y, d.x);
           float a = dot(vWPos.xz, across);
           float s = dot(vWPos.xz, d);
@@ -466,6 +1032,10 @@ function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
             float tileAA = rAA(tp.y);
             base *= mix(0.83, mix(0.65, 1.0, tf.y) * mix(0.85, 1.0, smoothstep(0.0, 0.15, min(tf.x, 1.0 - tf.x))), tileAA);
             base *= 0.8 + 0.3 * rFbm(vWPos.xz * 0.2);
+            // DETAIL ROUND 6: moss patches on clay tiles (monsoon
+            // character, hash subset of buildings).
+            float moss = smoothstep(0.62, 0.85, rFbm(vWPos.xz * 0.35 + rnd * 53.0)) * step(0.5, rHash(vec2(rnd * 37.0, 2.9)));
+            base = mix(base, vec3(0.14, 0.19, 0.08), moss * 0.4);
             rRough = 0.8;
             rH = tf.y * 0.05 * tileAA;
           } else {
@@ -492,7 +1062,7 @@ function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMaterial {
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-        totalEmissiveRadiance += winColor * winMask * winLit * winBright * uNight * 0.75;
+        totalEmissiveRadiance += winColor * winMask * winLit * winBright * uNight * 0.9;
         totalEmissiveRadiance += vec3(0.55, 0.14, 0.0) * vSelected;`,
       );
     addFade(shader);
@@ -509,8 +1079,14 @@ function addFade(shader: THREE.WebGLProgramParametersWithUniforms) {
     .replace('#include <dithering_fragment>', '#include <dithering_fragment>\nif (any(isnan(gl_FragColor))) gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);');
 }
 
-/** Leafy crown made of a few lumpy blobs, darker at the bottom (self-shadowing), soft normals. */
-function crownGeometry(): THREE.BufferGeometry {
+/** Leafy crown made of a few lumpy blobs, darker at the bottom (self-shadowing), soft normals.
+ *  Detail Round 5 trim: the main blob keeps detail 1; the five satellite
+ *  blobs (mostly occluded by it) drop to detail 0 — 480 → 180 tris per
+ *  crown. Same blob layout, lumps, colours and blended normals; this was
+ *  the whole of the real-mode triangle excess (measured: real mode
+ *  1,164,737 rendered tris vs 229,807 in colour mode on the demo, the
+ *  delta matching 2,107 crowns × 444 extra tris). */
+export function crownGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const blobs: [number, number, number, number][] = [
     [0, 4.6, 0, 1.45], [0.9, 4.0, 0.3, 1.1], [-0.8, 4.1, 0.5, 1.05], [0.2, 3.9, -0.95, 1.1], [-0.3, 5.3, -0.2, 0.95], [0.5, 4.9, 0.8, 0.85],
@@ -519,7 +1095,7 @@ function crownGeometry(): THREE.BufferGeometry {
   const v = new THREE.Vector3();
   const n = new THREE.Vector3();
   blobs.forEach(([x, y, z, r], bi) => {
-    const g = new THREE.IcosahedronGeometry(r, 1);
+    const g = new THREE.IcosahedronGeometry(r, bi === 0 ? 1 : 0);
     const pos = g.getAttribute('position') as THREE.BufferAttribute;
     const colors = new Float32Array(pos.count * 3);
     for (let i = 0; i < pos.count; i++) {
@@ -553,6 +1129,30 @@ interface Saved {
   geometry?: THREE.BufferGeometry;
 }
 
+/**
+ * REALISM ROUND 5: night treatment for the scattering Sky — the same hash
+ * star field as the stylised dome (R3 left real mode starless) plus a moon
+ * disc at the computed moon position. Stars/moon ride on top of the faded
+ * background colour (uBg), so the mesh stays visible at night instead of
+ * hiding to a flat background. Exported for tests.
+ */
+export function applyNightSkyPatch(sky: Sky) {
+  const u = sky.material.uniforms;
+  u.uStars = { value: 0 };
+  u.uMoonDir = { value: new THREE.Vector3(0, -1, 0) };
+  u.uMoonAmt = { value: 0 };
+  sky.material.fragmentShader = 'uniform float uStars;\nuniform vec3 uMoonDir;\nuniform float uMoonAmt;\nfloat starHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }\n' + sky.material.fragmentShader;
+  sky.material.fragmentShader = sky.material.fragmentShader.replace('#include <tonemapping_fragment>', `vec3 skyCol = mix(uBg, min(gl_FragColor.rgb * 0.2, vec3(1.1)), uFade);
+        vec3 sp = direction * 160.0;
+        float sh = starHash(floor(sp));
+        float star = smoothstep(0.45, 0.0, length(fract(sp) - 0.5)) * step(0.992, sh) * (0.5 + 0.5 * fract(sh * 57.0));
+        skyCol += vec3(0.9, 0.95, 1.0) * star * uStars * smoothstep(0.02, 0.25, direction.y) * 0.8;
+        float md = max(dot(direction, uMoonDir), 0.0);
+        skyCol += vec3(0.92, 0.95, 1.0) * (smoothstep(0.9993, 0.9997, md) * 0.85 + pow(md, 350.0) * 0.25) * uMoonAmt;
+        gl_FragColor = vec4(skyCol, 1.0);
+#include <tonemapping_fragment>`);
+}
+
 export class Realism {
   readonly sky = new Sky();
   private envScene = new THREE.Scene();
@@ -582,7 +1182,8 @@ export class Realism {
       u.uFade = { value: 1 };
       u.uBg = { value: new THREE.Color() };
       s.material.fragmentShader = 'uniform float uFade;\nuniform vec3 uBg;\n' + s.material.fragmentShader;
-      s.material.fragmentShader = s.material.fragmentShader.replace('#include <tonemapping_fragment>', 'gl_FragColor = vec4(mix(uBg, min(gl_FragColor.rgb * 0.2, vec3(1.1)), uFade), 1.0);\n#include <tonemapping_fragment>');
+      // REALISM ROUND 5: stars + moon for the real-mode night sky.
+      applyNightSkyPatch(s);
     }
     this.sky.scale.setScalar(9000);
     this.sky.name = 'sky';
@@ -679,18 +1280,44 @@ export class Realism {
         case 'pillars':
         case 'rails':
           return surfaceMaterial(m, 'concrete');
-        case 'crowns':
-          return surfaceMaterial(m, 'foliage', { envMapIntensity: 0.6 });
+        case 'crowns': {
+          // Same gentle wind sway as the stylised crowns (visualPatches.ts).
+          const fol = surfaceMaterial(m, 'foliage', { envMapIntensity: 0.6 });
+          patchCrownSway(fol);
+          return fol;
+        }
         case 'trunks':
           return surfaceMaterial(m, 'bark');
         case 'vehicles':
-        case 'pedestrians':
+        case 'pedestrians': {
           // Keep painted / fixed parts apart (tint attribute, #28).
-          return applyTint(surfaceMaterial(m, mesh.name === 'vehicles' ? 'paint' : 'plain'));
+          // Animation Round 1: keep the limb swing in real mode too (only
+          // bicycle legs / pedestrian limbs are tagged; other kinds no-op).
+          // Vehicle Round 1: vehicles also get the fragment detail shader
+          // (glass/interiors/seams/lamps/rims); the kind rides in userData
+          // (set by the Traffic constructor) since every body mesh shares
+          // the name 'vehicles'.
+          const base = applyLimbMotion(applyTint(surfaceMaterial(m, mesh.name === 'vehicles' ? 'paint' : 'plain'), mesh.name !== 'vehicles'), mesh.name === 'vehicles' ? BICYCLE_LIMBS : WALKER_LIMBS);
+          return mesh.name === 'vehicles' ? applyVehicleDetail(base, (mesh.userData.vehicleKind as VehicleKind) ?? 'car', true, (mesh.userData.carVariant as number) ?? 0) : base;
+        }
         case 'trains':
           return surfaceMaterial(m, 'paint');
         case 'lamps':
           return surfaceMaterial(m, 'plain', { roughness: 0.4, metalness: 0.7 });
+        case 'detail-bushes':
+        case 'detail-plot-shrubs':
+        case 'detail-lane-tufts': {
+          // Vegetation Round 1: shrubs/tufts are foliage, not concrete
+          // (they fell into the detail-* default before); keep their
+          // stylised-view wind sway (params ride in the source userData).
+          const fol = surfaceMaterial(m, 'foliage', { envMapIntensity: 0.6 });
+          patchCrownSway(fol, (m.userData.crownSwayBase as number) ?? 2.2, (m.userData.crownSwaySpan as number) ?? 3.5, (m.userData.crownSwayAmp as number) ?? 0.07);
+          return fol;
+        }
+        case 'detail-grass-patches':
+          return surfaceMaterial(m, 'greens');
+        case 'detail-plot-soil':
+          return surfaceMaterial(m, 'soil');
         case 'detail-tanks':
           return surfaceMaterial(m, 'plain', { roughness: 0.18, metalness: 0.9 });
         case 'detail-railings':
@@ -706,13 +1333,23 @@ export class Realism {
   }
 
   /** Updates the sky and, when the light changed noticeably, the environment map. */
-  update(scene: THREE.Scene, sunDir: THREE.Vector3, night: number, cloud: number, light: { sky: THREE.Color; hemiSky: THREE.Color; hemiGround: THREE.Color; sunColor: THREE.Color }) {
+  update(scene: THREE.Scene, sunDir: THREE.Vector3, night: number, cloud: number, light: { sky: THREE.Color; hemiSky: THREE.Color; hemiGround: THREE.Color; sunColor: THREE.Color }, moonDir?: THREE.Vector3, moonIllum = 0) {
     const u = this.sky.material.uniforms;
     u.sunPosition.value.copy(sunDir);
     u.cloudCoverage.value = 0.25 + cloud * 0.6;
     u.turbidity.value = 4 + cloud * 8;
     realUniforms.uSkyTop.value.copy(light.hemiSky).multiplyScalar(0.7);
     realUniforms.uSkyHorizon.value.copy(light.sky);
+    // REALISM ROUND 6: water glitter follows the sun, then the moon.
+    if (sunDir.y > -0.02) {
+      realUniforms.uGlitterDir.value.copy(sunDir);
+      realUniforms.uGlitterAmt.value = THREE.MathUtils.smoothstep(sunDir.y, -0.02, 0.08) * (1 - cloud * 0.8);
+    } else if (moonDir) {
+      realUniforms.uGlitterDir.value.copy(moonDir);
+      realUniforms.uGlitterAmt.value = moonIllum * 0.4 * THREE.MathUtils.smoothstep(moonDir.y, -0.02, 0.08) * (1 - cloud * 0.8);
+    } else {
+      realUniforms.uGlitterAmt.value = 0;
+    }
     const d = this.envDome.uniforms;
     d.uZenith.value.copy(light.hemiSky).multiplyScalar(0.9);
     d.uHorizon.value.copy(light.sky).lerp(light.hemiSky, 0.3);
@@ -735,7 +1372,13 @@ export class Realism {
     // app's own sky colour before it turns dark at sunset.
     u.uFade.value = THREE.MathUtils.smoothstep(sunDir.y, 0.02, 0.2);
     u.uBg.value.copy(light.sky);
-    this.sky.visible = u.uFade.value > 0.001;
+    // REALISM ROUND 5: stars + moon keep the mesh alive at night (it used
+    // to hide entirely, leaving a flat background colour). Both fade with
+    // cloud cover; the moon also scales with its illuminated fraction.
+    u.uStars.value = night * (1 - cloud * 0.8);
+    if (moonDir) (u.uMoonDir.value as THREE.Vector3).copy(moonDir);
+    u.uMoonAmt.value = moonDir ? night * moonIllum * THREE.MathUtils.smoothstep(moonDir.y, -0.02, 0.08) * (1 - cloud * 0.85) : 0;
+    this.sky.visible = u.uFade.value > 0.001 || u.uStars.value > 0.001 || u.uMoonAmt.value > 0.001;
   }
 
   dispose() {

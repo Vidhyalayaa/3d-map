@@ -45,7 +45,7 @@ export function createCockpitTelemetry(): THREE.Mesh {
       const texture = new THREE.CanvasTexture(canvas);
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.minFilter = THREE.LinearMipmapLinearFilter;
-      texture.magFilter = THREE.LinearFilter;texture.generateMipmaps=true;texture.anisotropy=4;
+      texture.magFilter = THREE.LinearFilter;texture.generateMipmaps=true;texture.anisotropy=8;
       material.color.set('#ffffff'); material.map = texture;
       mesh.userData.telemetryDisplay = { canvas, context, texture, lastDraw: -Infinity, lastKey: '' } satisfies Display;
       mesh.userData.dispose = () => texture.dispose();

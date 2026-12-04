@@ -1,7 +1,20 @@
 import type { BBox, LngLat } from '../data/types';
 
-const M_PER_DEG_LAT = 110_574;
-const M_PER_DEG_LON_EQ = 111_320;
+/**
+ * WGS84 metres per degree at a latitude (standard series expansions, accurate
+ * to ~0.01%). The previous fixed constants (110,574 / 111,320·cos) are the
+ * equatorial values: at Mahendranagar's 29°N they compressed north–south
+ * distances by ~0.24% (≈55 m at the district's far edge).
+ */
+export function metersPerDegLat(lat: number): number {
+  const phi = (lat * Math.PI) / 180;
+  return 111132.92 - 559.82 * Math.cos(2 * phi) + 1.175 * Math.cos(4 * phi) - 0.0023 * Math.cos(6 * phi);
+}
+
+export function metersPerDegLon(lat: number): number {
+  const phi = (lat * Math.PI) / 180;
+  return 111412.84 * Math.cos(phi) - 93.5 * Math.cos(3 * phi) + 0.118 * Math.cos(5 * phi);
+}
 
 /**
  * Local equirectangular projection centred on the bbox. Good enough for the
@@ -10,29 +23,32 @@ const M_PER_DEG_LON_EQ = 111_320;
 export class LocalProjection {
   readonly lon0: number;
   readonly lat0: number;
-  private readonly kx: number;
+  /** Metres per degree of longitude/latitude at the centre latitude. */
+  readonly kx: number;
+  readonly ky: number;
 
   constructor(bbox: BBox) {
     this.lon0 = (bbox.west + bbox.east) / 2;
     this.lat0 = (bbox.south + bbox.north) / 2;
-    this.kx = M_PER_DEG_LON_EQ * Math.cos((this.lat0 * Math.PI) / 180);
+    this.kx = metersPerDegLon(this.lat0);
+    this.ky = metersPerDegLat(this.lat0);
   }
 
   /** Returns [x, z] in meters. */
   project([lon, lat]: LngLat): [number, number] {
-    return [(lon - this.lon0) * this.kx, -(lat - this.lat0) * M_PER_DEG_LAT];
+    return [(lon - this.lon0) * this.kx, -(lat - this.lat0) * this.ky];
   }
 
   unproject(x: number, z: number): LngLat {
-    return [x / this.kx + this.lon0, -z / M_PER_DEG_LAT + this.lat0];
+    return [x / this.kx + this.lon0, -z / this.ky + this.lat0];
   }
 }
 
 export function bboxSizeMeters(b: BBox): { width: number; depth: number } {
   const lat0 = (b.south + b.north) / 2;
   return {
-    width: (b.east - b.west) * M_PER_DEG_LON_EQ * Math.cos((lat0 * Math.PI) / 180),
-    depth: (b.north - b.south) * M_PER_DEG_LAT,
+    width: (b.east - b.west) * metersPerDegLon(lat0),
+    depth: (b.north - b.south) * metersPerDegLat(lat0),
   };
 }
 
@@ -42,8 +58,8 @@ export function bboxAreaKm2(b: BBox): number {
 }
 
 export function bboxAround(lon: number, lat: number, halfMeters = 400): BBox {
-  const dLat = halfMeters / M_PER_DEG_LAT;
-  const dLon = halfMeters / (M_PER_DEG_LON_EQ * Math.cos((lat * Math.PI) / 180));
+  const dLat = halfMeters / metersPerDegLat(lat);
+  const dLon = halfMeters / metersPerDegLon(lat);
   return { south: lat - dLat, north: lat + dLat, west: lon - dLon, east: lon + dLon };
 }
 

@@ -5,7 +5,11 @@ import { cacheGet, cacheSet } from './cache';
 import type { BBox, LngLat, Polygon } from './types';
 
 /** Overture Maps buildings as PMTiles (release listed in https://stac.overturemaps.org/catalog.json). */
-export const OVERTURE_RELEASE = '2026-10-21.0';
+// Map Completion Round (2026-12-02): bumped 2026-10-21.0 → 2026-11-18.0 (newest on the
+// Overture STAC catalog). Footprints stay as current as open data gets (OSM + Microsoft ML
+// 2025/26 refreshes + Google Open Buildings); the height raster remains GOB 2023 (no newer
+// open height source exists — see MAP-COMPLETION-QC.md).
+export const OVERTURE_RELEASE = '2026-11-18.0';
 export const overtureUrl = (theme: 'buildings' | 'transportation' | 'base') => `https://tiles.overturemaps.org/${OVERTURE_RELEASE}/${theme}.pmtiles`;
 export const OVERTURE_BUILDINGS_URL = overtureUrl('buildings');
 const ZOOM = 14;

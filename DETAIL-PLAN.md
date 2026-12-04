@@ -1,0 +1,1415 @@
+# DETAIL PASS — Plan (2026-11-30)
+
+User directive (2026-11-30): *"make everything real and details one by one"*. This document
+starts a cross-cutting detail series for the Mahendranagar 3D map: push every element of the
+scene to the maximum realistic detail this engine allows, **one element at a time**, each round
+verified and pushed as its own commit. Round 1 (buildings & facades) is built with this plan;
+Rounds 2–5 follow one by one.
+
+## Engine honesty (binding, restated)
+
+This is a stylized Three.js map inside a fixed performance budget. **Photo-true per-building
+facades and realistic human faces are beyond reach.** "Real" in this series means: maximum
+data-driven detail — real footprints, positions, heights (heuristic where the data has none),
+roof shapes and colours from the data, individually varied per building/plot by deterministic
+hash (never one generic design repeated), and character verified against real Mahendranagar
+imagery (MAH verification notes + Google Earth catalogue). Parametric placements (a balcony
+here, a tank there) are flagged as parametric in each round's QC note. Nothing is invented:
+no readable fake text, no storeys beyond data, no household details.
+
+## Budget — measured, not assumed
+
+Demo bench (`?demo&bench`, 800×800 m, 1,141 buildings), measured 2026-11-30 on this VM:
+
+| Metric | Measured (before) | Budget |
+|---|---|---|
+| Draw calls | **35** | ≤ 40 |
+| Triangles (rendered, one frame) | **293,459 – 294,735** (two runs) | ≤ 300,000 |
+| buildMs | 3,659–3,743 | 1,500 (pre-existing SwiftShader/VM artefact) |
+| mainThreadMaxMs | 88–92 | 60 (pre-existing SwiftShader/VM artefact) |
+
+The recorded MAH-013 figure (265,331 tris) does not reproduce on this VM today; the two fresh
+runs agree with each other (±1.3k from animated people/traffic). **Real headroom is only
+~5–7k rendered triangles and ~5 draw calls.** The bench script's CI gate is budget × 1.2, but
+this series holds the strict ≤300k line.
+
+Unculled geometry audit (buildCity output, same demo): 554,911 tris total. Biggest consumers:
+
+| Mesh | Tris (unculled) | Instances | Notes |
+|---|---|---|---|
+| `detail-boxes` | 113,868 | 9,489 | Shared unit-box instancing for ALL facade detail (parapets 3,048, balconies 2,880, canopies+steps 2,370, …) |
+| `crowns` | 75,852 | 2,107 | Tree crowns, 36 tris each |
+| `detail-power-poles-bazaar` | 45,474 | 429 | 106 tris/pole — Round 5 optimization candidate |
+| `detail-parked-cars` | 22,380 | 746 | 30 tris each |
+| `detail-dustbins` | 18,536 | 331 | 56 tris each |
+| `buildings` (exact) | 13,540 | 1 | Demo is exact-only (≤2,500 buildings); streamed world uses prototypes |
+| `detail-black-tanks` | 12,128 | 379 | 32 tris each (8-sided cylinder) |
+| `detail-walls-bazaar` + `detail-walls` | 25,080 | 2,090 | Compound walls + coping |
+
+### How detail fits (strategy for all rounds)
+
+1. **Shader first (zero triangles).** Both building shaders (stylised Lambert in
+   `buildings.ts`, PBR in `realistic.ts`) already draw windows from world position. Facade
+   richness — frames, grills, doors, brick joints, peeling paint, per-building variation —
+   goes in the shader wherever possible. This is the only way to add detail city-wide
+   without touching the triangle budget.
+2. **Merged/instanced geometry only.** New 3D detail rides in existing instanced meshes
+   (`detail-boxes`, tanks, walls…) or at most one new instanced mesh per round (draw calls
+   35/40). No per-building meshes.
+3. **Density trims to fund additions.** Round 1 trims rooftop geometry segment counts
+   (tanks/dishes) to pay for new house-frontage geometry. Later rounds should do the same
+   (power poles at 106 tris are the biggest single trim candidate).
+4. **Hard caps + hash gates.** Every new placement is deterministic (building-id hash),
+   data-gated (archetype/roof/road proximity), and capped, so counts are testable and
+   earlier areas' derivations never shift.
+
+## Audit — current vs target per element
+
+### Buildings & facades (Round 1 — this round)
+
+**Now:** Two procedural shaders (stylised + real) draw window grids from world position:
+fixed 3.2×3.3 m cells for every building; stylised has plain glass rectangles (recess/sill/
+grime, crude dark doorway, no frames, no grills, brick = colour mix only); real mode has
+framed windows, brick joints, shopfront ground floors on *every* building, AC boxes. Geometry
+detail (`details.ts`): balconies, AC units, shopfronts (awning/signboard/shutter/display
+window), canopies+steps, parapets, rooftop huts/tanks/panels/antennas/dishes — **but only for
+`tube`/`shophouse` archetypes** (plus civic hardware in MAH-004/005 zones). `villa` (258 of
+1,825 snapshot buildings) and most `generic` houses get **no street-level geometry at all**.
+Colours come from Mahendranagar palettes in `data/buildings.ts` (plaster whites/creams,
+exposed brick, blue tin dominant) — good. Per-building paint jitter exists only inside
+MAH-001/002/004/005 bands (shader adds mild variance everywhere).
+
+**Missing vs verified character:** window grills; window frames (stylised); per-building
+window size/placement variety; real doors (framed, panelled); house porches/veranda pillars
+(catalogue: veranda pillars, tiled overhangs); balconies on detached 2-storey houses
+(Street View verified, west block); lattice balcony railings painted blue/green/white
+(catalogue); external staircases (catalogue, bazaar); potted plants on balconies
+(catalogue); peeling paint; weathered black-grey flat roofs (catalogue: very common);
+downpipes on houses (now bazaar/civic only).
+
+**Round 1 targets:** see "Round 1 build" below.
+
+### Roofs (Round 1, with facades)
+
+**Now:** Flat caps + parapets (tube/generic-small only); gabled/hipped/pyramidal/dome/pagoda
+geometry in `roofs.ts`; corrugated wave + rust in both shaders (real also has clay tiles +
+sheet seams); flat-roof stains. Rooftop clutter via `details.rooftop()` (stair hut, black/
+stainless tanks, solar panel/heater, antenna, dish, clotheslines in bazaar).
+
+**Missing:** ridge caps on pitched roofs; parapets/rooftop on more archetypes; weathered
+black-grey flat-roof variant; sheet seams in stylised shader.
+
+### Roads & lanes (Round 2)
+
+**Now:** Ribbon geometry with kerbs (black-white stripe shader), wear/cracks/pothole patches
+in bands, zebra crossings, speed breakers, manholes, markings mesh, dirt shoulders via
+ground tone patch; widths from data (EST where imagery-derived).
+
+**Targets:** lane-level realism — dirt/gravel lane surfaces from `surface` tags where present,
+open drains along residential lanes (verified character; unverified network — parametric,
+flagged), culvert slabs at lane crossings, footpath slabs/overgrowth edges, road-edge gravel
+already partial, puddle/damp darkening in real mode, junction aprons. Verify per-lane widths
+stay data-governed.
+
+### Vegetation & ground (Round 3)
+
+**Now:** Two crown shapes (plain + mango, 35% mango), slim row near Eye Marg, trunks, bushes,
+grass patches, flower dots, leaf litter, rocks, riverbank boulders; ground tone shader
+(soil/dust variation), park greens.
+
+**Targets:** crown variety (neem/peepal silhouettes), plot-tree density matched to verified
+blocks (west denser than south — already data-driven via OSM trees; add garden shrubs inside
+walled plots where data allows), soil/gravel plot surfaces, drainage-aware ground darkening,
+grass texture variation in real mode. Keep crown cost ≤36 tris/tree.
+
+### People & vehicles (Round 4)
+
+**Now:** GLB character models (9 variants) with clothing tints, walkers/idlers with
+hour profiles; vehicles moto/car/bus/truck/bicycle/tempu with riders, parked cars/bikes,
+vendor carts. User rule: people stay as real humans as far as the engine allows (proportions,
+skin tones, varied clothing, feet on ground).
+
+**Targets:** clothing colour variety per person (already tinted — widen palette to local
+everyday wear), cyclist posture, tempu/bus interior hints, parked-vehicle variety (scooters
+vs motorcycles), crowd density matched to verified activity (no exaggerated traffic).
+Realistic faces remain beyond the engine — recorded, not claimed.
+
+### Street furniture, materials & lighting (Round 5)
+
+**Now:** Power poles + tangled wires (powerDetails), lamps + night pools, benches, dustbins,
+billboards, bus shelters, hand pumps (kept per user rule), gates/walls, transformers;
+sun/sky/time-of-day, night lit windows, mono/real/pixel modes.
+
+**Targets:** pole geometry trim (106→~40 tris) to fund wire sag variety + service drops to
+houses; meter boxes on house fronts (exists for shops); lamp variety (double-arm verified);
+material weathering pass on walls/furniture (rust, dust) via shared patches; shadow/AO
+consistency check across modes.
+
+## Round 1 build — Buildings & Facades (this round)
+
+All changes additive/append-last in the shared detail systems. No MAH zone module, no
+`hospital.ts`/`park.ts`/`explore.ts` touched. Hand pumps untouched.
+
+### 1a. Archetype-aware seed (enables data-driven facades in shader)
+
+`aSeed` currently packs height-source (2 bits) + material (2 bits) + random fraction.
+Round 1 extends the integer code with the building archetype (×16), decoded in both shaders
+(`mat = mod(floor(code/4),4)`, `arch = floor(code/16)`). The random fraction is unchanged, so
+existing hash patterns (lit windows, paint variance) are preserved. This lets the shaders
+treat houses, shops, civic and industrial buildings differently instead of one generic facade.
+
+### 1b. Shader facade upgrades (both building shaders, zero triangles)
+
+- **Per-building window grid**: cell width 2.7–4.0 m and window proportions vary by building
+  seed; window presence per cell hash-varied (some blank wall cells).
+- **Window frames**: frame border around glass; frame colour per building (white / dark wood
+  brown / grey — catalogue: dark wood windows).
+- **Window grills**: iron bars (verticals + mid-rail) over glass on a hash-chosen subset of
+  windows/buildings; never on glass curtain walls.
+- **Doors**: framed, panelled door with lintel at ground floor (stylised); in real mode the
+  ground floor becomes archetype-aware — tube/shophouse keep shopfronts/shutters, houses
+  (villa/generic/tube-residential mix by hash) get door + windows, industrial gets a wide
+  shutter door and few windows, civic gets taller openings.
+- **Brick joints** in the stylised shader (real mode already has them).
+- **Peeling paint**: noise patches where paint has failed to plaster grey (a hint of brick on
+  some), intensity per building.
+- **Flat-roof weathered variant**: per-building mix toward weathered black-grey (catalogue:
+  very common) in both shaders; sheet seams added to stylised pitched roofs.
+
+### 1c. Geometry upgrades (merged into existing instanced meshes)
+
+- **Detached-house frontage** (`villa` + `generic`, new `DetailCollector.houseFront`):
+  entrance steps, porch canopy on two slim pillars (veranda pillars — verified), balcony +
+  lattice-coloured railing for ≥2 storeys on a hash subset (Street View verified), downpipe
+  and AC unit on hash subsets. Front edge = road-facing side (same rule as tube houses).
+  Hard cap so the streamed world stays bounded.
+- **External staircase** (new `DetailCollector.externalStair`): sloped flight + landing to
+  the first-floor balcony on a hash subset of bazaar-band tube houses (catalogue character),
+  capped.
+- **Balcony potted plants**: small green box on a hash subset of balcony slabs (catalogue),
+  capped.
+- **Lattice railing colours**: rail palette gains painted blue/green (catalogue).
+- **Ridge caps** on pitched roofs (`roofs.ts pitched()`): two thin quads along the ridge.
+- **Rooftop/parapet extension**: flat-roof `villa`/`generic` houses join the existing
+  rooftop()+parapet treatment (previously generic-small only).
+
+### 1d. Budget funding (geometry density trims, counts unchanged)
+
+- Black tanks 8→6 radial segments; stainless tanks 8→6; satellite dishes 8×4→6×3 sphere.
+  Instance counts identical; ~8–9k tris freed (unculled, demo) to fund 1c.
+
+### 1e. Tests
+
+New `tests/detailRound1.test.ts`: seed encode/decode round-trip (archetype + material +
+source preserved); houseFront determinism + cap + archetype gating (tube never double-treated);
+externalStair determinism + cap; villa fixture gains frontage detail; ridge-cap triangle
+count + upward normals; tank/dish geometry triangle budgets; balcony pot cap.
+
+## Rounds 2–5 checklist (later, one by one)
+
+- [x] **Round 2 — Roads & lanes:** surface-tag-driven lane materials; open drains (parametric,
+      flagged); culvert slabs; footpath slabs; junction aprons; real-mode damp/puddle
+      darkening; width fidelity re-check vs MAH notes. (Done 2026-11-30; QC note at end.)
+- [x] **Round 3 — Vegetation & ground:** neem/peepal crown variants; in-plot garden shrubs;
+      soil/gravel plot surfaces; ground moisture variation; crown cost held ≤36 tris.
+      (Done 2026-11-30; QC note at end.)
+- [x] **Round 4 — People & vehicles:** clothing palette widening; cyclist/rider variety;
+      scooter vs motorcycle parked variety; density matched to verified activity; faces
+      remain beyond engine (recorded). (Done 2026-11-30; QC note at end.)
+- [x] **Round 5 — Furniture, materials & lighting:** pole trim 106→~40 tris; wire sag +
+      service drops; double-arm lamps; house meter boxes; shared weathering pass; cross-mode
+      lighting/AO consistency. (Done 2026-11-30; QC note at end.)
+
+Each round: audit delta → build → typecheck/tests/build → bench before/after → GLSL 0 errors
+in color/mono/real/pixel → untouched-evidence → QC note appended here → parent pushes as its
+own commit.
+
+---
+
+## DETAIL ROUND 1 — QC note (appended at build completion, 2026-11-30)
+
+12-point inspection, same style as the MAH rounds. Status: **QUALITY INSPECTION complete;
+FULLY COMPLETED not claimed** (engine/data limits below). No photorealism is claimed —
+this is engine-ceiling detail from real data.
+
+1. **Scope held.** Round 1 only (buildings & facades + roofs). Rounds 2–5 not started.
+   No MAH zone module, `hospital.ts`, `park.ts`, or `explore.ts` (controls) modified —
+   mtime evidence: all 16 protected files last modified 2026-11-29 15:09 → 2026-11-30
+   10:17 UTC, before this session (~11:08 UTC); this round's edits are confined to
+   `src/scene/buildings.ts`, `src/scene/details.ts`, `src/scene/roofs.ts`,
+   `src/scene/realistic.ts`, new `tests/detailRound1.test.ts`, and this file.
+   Hand pumps (`groundDetails.ts`) untouched, per user rule.
+2. **Audit + plan.** Per-element current-vs-target audit above, grounded in the MAH
+   verification notes and the Google Earth catalogue (lattice railings painted
+   blue/green/white, external staircases, veranda pillars, potted plants, weathered
+   black-grey flat roofs, black rooftop tanks).
+3. **Archetype-aware seed.** `aSeed` now packs height-source (2 bits) + material
+   (2 bits) + archetype (×16) + fraction. The fraction formula is unchanged, so all
+   established hash patterns (lit windows, paint variance, detail placements) are
+   preserved. `ARCHETYPE_CODE` + `seedParts()` exported from `buildings.ts`; both
+   shaders decode identically. No tests pinned seed values before; new tests pin the
+   round-trip.
+4. **Stylised shader facade upgrade (zero triangles).** Per-building window cell
+   width 2.7–4.0 m, varied window proportions, blank wall cells (10%; industrial 55%),
+   window frames (white / dark wood / grey per building), iron grills on ~55% of
+   buildings, framed panelled doors with lintel (wood/blue/green/maroon), brick joints
+   for brick material, peeling paint (masked off windows), weathered black-grey
+   flat-roof variant, sheet seams on pitched roofs, civic taller openings.
+5. **Real-mode shader facade upgrade (zero triangles).** Same seed decode; archetype-
+   aware ground floors — shopfronts for shophouse (and 40% of tube by hash), wide
+   shutter door for industrial, house doors for villa/generic/residential tube;
+   blank cells, grills, peeling paint (non-brick, non-glass), dark flat-roof variant.
+   Houses no longer get shopfronts by default.
+6. **Geometry upgrades (merged into existing instanced meshes, 0 new draw calls).**
+   `DetailCollector.houseFront` (cap 600): porch canopy on two pillars + entrance
+   steps for villa/generic houses (previously no street-level detail at all — 258 of
+   1,825 snapshot buildings), balcony + lattice-coloured railing on a hash subset of
+   2–4 storey houses, downpipe/AC on hash subsets. `externalStair` (cap 300, ~28% of
+   eligible bazaar-band fronts): sloped flight + landing. Balcony pots (cap 250).
+   Ridge caps on pitched roofs (`roofs.ts`). Flat-roof villa houses join the existing
+   rooftop + parapet treatment. Demo effect: +883 `detail-boxes` instances.
+7. **Budget funding.** Black tanks 8→6 radial segments (32→24 tris), stainless tanks
+   8→6, satellite dishes 8×4→6×3 (56→30 tris). Instance counts identical.
+8. **Tests.** `npm test`: **430/430 pass** (420 pre-existing + 10 new in
+   `tests/detailRound1.test.ts` — seed round-trip, houseFront determinism/cap/gates,
+   externalStair rate/cap, villa frontage through `buildBuildings`, ridge-cap
+   triangles + underside invariant, tank/dish triangle budgets, pot cap).
+   `npm run typecheck` clean; `npm run build` clean.
+9. **Bench (demo, budget ≤40 calls / ≤300k tris).** Before (session start,
+   pre-existing dist): 35 calls / 293,459–294,735 tris. After (fresh build): **35
+   calls / 275,099 tris, two identical runs.** Unculled geometry accounting (same
+   pipeline): 554,911 → 559,933 tris (+5,022 net: +13.5k additions, −8.5k trims).
+   buildMs ~3.6k / mainThreadMaxMs 82–115 remain over their timing budgets —
+   pre-existing SwiftShader/VM artefacts, unchanged in character. Real mode measured
+   34 calls / 1,198,339 tris on the demo; Round 1's total geometry delta is +5k
+   unculled, so this is not attributable to Round 1 — flagged for the Round 5
+   materials/lighting pass.
+10. **GLSL.** 0 shader errors in all 4 colour modes (color / mono / real / pixel),
+    verified by loading the demo city in each mode and collecting shader/program
+    console errors.
+11. **Honest limits.** No photo-true per-building facades (impossible in this engine —
+    recorded in the plan). Building heights remain heuristic where data has none.
+    Parametric placements flagged: house balconies, external stairs, balcony pots,
+    AC units, downpipes, rooftop clutter (incl. solar panels/heaters) are
+    hash-gated parametric placements matching verified character as a class — they
+    are NOT per-building surveyed facts. No readable invented text anywhere (signs
+    remain blank/colour only). No storeys beyond data. Earlier areas' derivations
+    and asserted counts unchanged (all 420 prior tests pass unmodified).
+12. **Remaining (Rounds 2–5, one by one, each verified + pushed as its own commit):**
+    Round 2 roads/lanes (surface-tag materials, parametric open drains flagged,
+    culvert slabs, junction aprons); Round 3 vegetation/ground (neem/peepal crowns,
+    in-plot shrubs, soil/gravel plots); Round 4 people/vehicles (clothing palette,
+    cyclist variety, verified densities — faces beyond engine, recorded); Round 5
+    furniture/materials/lighting (power-pole trim 106→~40 tris, wire sag + service
+    drops, double-arm lamps, house meter boxes, real-mode triangle investigation).
+    MAH-014 still waits until the user names it.
+
+---
+
+## DETAIL ROUND 2 — QC note (appended at build completion, 2026-11-30)
+
+12-point inspection, same style as Round 1. Status: **QUALITY INSPECTION complete;
+FULLY COMPLETED not claimed** (engine/data limits below). No photorealism is claimed —
+this is engine-ceiling detail from real data. Round 2 ran after MAH-014 (579bfdd);
+bench baseline below is the post-MAH-014 demo.
+
+1. **Scope held.** Round 2 only (roads & lanes). Rounds 3–5 not started. Files
+   changed this session (mtime evidence, session start epoch 1796040904):
+   `src/scene/roads.ts`, `src/scene/buildCity.ts` (one append-last argument),
+   `src/scene/realistic.ts` (append-last dirt branch in the asphalt fragment
+   only — facade systems untouched), new `tests/detailRound2.test.ts`, and this
+   file. Protected-file mtime diff vs pre-session snapshot: identical for all
+   13 MAH modules + `hospital.ts` + `park.ts` + `explore.ts` (controls) +
+   `buildings.ts`/`details.ts`/`roofs.ts` (Round 1 systems); `realistic.ts` is
+   the single intentional change. Hand pumps (`groundDetails.ts`) untouched,
+   per user rule. `streetDetails.ts` untouched (manholes unchanged — see 6).
+2. **Audit delta.** Already present before this round: surface-tag colours
+   (two buckets: paved class greys / one dirt tan), black-white kerb stones,
+   open drain ribbons, edge lines + centre dashes, zebra crossings at
+   junctions, wear shader (tonal drift, repairs, dust edges, wheel tracks,
+   band cracks/potholes), speed breakers, manholes (primary only). Added by
+   this round: seven surface kinds, dirt shoulders, grass verges, drain-cover
+   slabs, culvert slabs, junction aprons, dirt-rut shader treatment, global
+   wet-drain darkening, real-mode dirt branch, marking tint jitter.
+3. **Surface kinds (data-driven).** `roadSurfaceKind()` maps the OSM `surface`
+   tag to asphalt / concrete / paving / dirt / gravel / sand / grass, each
+   with its own colour (`SURFACE_COLORS`); asphalt keeps the per-class greys.
+   Compound tags take the first value. No tag → the pre-existing class
+   inference (service + narrow residential = dirt), so **untagged roads render
+   exactly as before** (pinned by test). Gobralya-18 honesty: its surface is
+   UNVERIFIED in imagery; the data tag governs (OSM tags the north segment
+   `unpaved` → dirt; untagged segments fall to plain inference) — never
+   presented as definitively paved (pinned by test). New colours are pinned
+   to the correct side of the wear shader's dirt-luminance branch and clear
+   of the path/sidewalk/drain colour masks (numeric test).
+4. **Dirt shoulders + grass verges.** Unpaved lanes sit in a wider pale dust
+   apron (width + 2.2 m, per-kind shoulder colour, merged into the roads
+   mesh, 0 new draw calls). Paved residential/tertiary lanes get grass
+   verges outside the drain on a hash-gated ~55% of roads (Street View
+   verified as a class — concrete curb/drain + grass verge, MAH-013 west
+   point; which lanes carry them is **parametric, flagged**), capped at
+   4,000 segments.
+5. **Drains.** The wear shader now darkens the drain colour globally (wet
+   channel) instead of only inside the MAH bands (bands add their stronger
+   darkening on top). Concrete drain-cover slabs at ~15 m intervals on paved
+   residential/tertiary/secondary lanes, hash-gated ~40%, capped at 1,500 —
+   **parametric, flagged**. The drainage *network* remains UNVERIFIED
+   (MAH-013/014 notes): no topology, flow or connectivity is invented;
+   covers are surface dressing only. Manholes were left as-is (primary
+   roads, `streetDetails.ts` untouched) to avoid shifting established
+   placement streams.
+6. **Culvert slabs (data-gated).** Where a ground-level, non-bridge road
+   crosses a narrow data waterway (width < 8 m — the same threshold
+   `landscape.ts` uses for river banks), a concrete slab + two headwall
+   beams are emitted along the waterway line (capped at 300). Rivers/canals
+   keep their bridge treatment; tunnels/elevated ways excluded. Honest
+   limit: the OSM query fetches `waterway=river|canal|stream|drain` but not
+   `waterway=ditch`, so culverts derive at stream/drain crossings only —
+   the ditch west of Janaki Tol (OSM way 256949097) is not in the fetched
+   data and gets no slab. Recorded, not forced.
+7. **Junction aprons.** A flat disc of the higher-class road's asphalt at
+   every data-derived junction — shared graph vertices (degree ≥ 3, the
+   kerb cut-back nodes) plus geometric segment crossings (demo grid and
+   some streamed ways cross without a shared vertex) — radius from the
+   widest arm, deduped on a 2 m grid, capped at 500, merged into the roads
+   mesh (0 new draw calls). Pure helpers `collectJunctions()` /
+   `culvertCrossings()` / `segmentCrossing()` exported and unit-tested.
+8. **Markings.** Per-road paint tint jitter only (worn lines, zero
+   triangles). Edge lines + centre dashes already existed on main roads.
+   **No zebra crossings were added** — the ones in the scene pre-date this
+   round (junction arms in `roads.ts`); imagery shows no zebras in
+   satellite (MAH notes), so they remain pre-existing parametric dressing,
+   recorded here rather than extended. No readable text anywhere.
+9. **Width fidelity re-check.** Rendered carriageway width equals the data
+   width exactly (pinned by test: 6.6 m fixture → 3.3 m half-extent).
+   The known discrepancy is data-side, not rendering: untagged residential
+   lanes derive `lanes × 2.8 + 1 = 6.6 m` in `osm.ts` (width tag honoured
+   when present), vs imagery EST 3–6 m (MAH-013: south lanes 5±1 m, west
+   N–S 3–5 m; MAH-014: Gobralya-18 5–7 m, Harit Tole 3–5 m, Kiran Tol
+   3–4 m). The derivation was **not** changed: it feeds traffic offsets,
+   parked-car placement, lamp spots and zone bands city-wide, so retuning
+   it inside a detail round would shift completed areas' derivations.
+   Recorded honestly, not forced.
+10. **Tests.** `npm test`: **463/463 pass** (445 pre-existing + 18 new in
+    `tests/detailRound2.test.ts` — tag→kind mapping, inference preservation,
+    Gobralya data-governs rule, legacy colour pinning, shader-mask colour
+    distances, segment crossing, junction collection incl. 576-crossing
+    grid + cap, culvert gating incl. river/bridge/tunnel exclusions,
+    shoulder/verge/cover presence + determinism, apron triangles, width
+    fidelity). `npm run typecheck` clean; `npm run build` clean.
+11. **Bench (demo, budget ≤40 calls / ≤300k tris).** Before (post-MAH-014
+    dist): 35 calls / 207,275 tris. After (fresh build): **35 calls /
+    209,497 tris** (+2,222 rendered, 0 new draw calls; ±1–2k run variance
+    from animated people/traffic as in Round 1). buildMs ~4.3k /
+    mainThreadMaxMs ~143 remain over timing budgets — pre-existing
+    SwiftShader/VM artefacts, unchanged in character.
+12. **GLSL.** 0 shader compile/link errors in all 4 modes (color / mono /
+    real / pixel), verified by loading the demo city in each mode and
+    collecting console errors. The single recurring message in every mode
+    is the pre-existing `PCFSoftShadowMap` deprecation warning
+    (`CityScene.ts:326`, three r186) — not a shader error, unrelated to
+    this round. The real-mode dirt branch is luminance-gated so asphalt
+    vertices keep exactly their previous treatment.
+
+**Honest limits.** No drainage network (unverified — covers are parametric
+surface dressing); no zebra crossings added (pre-existing ones recorded, not
+extended); Gobralya-18 surface stays data-governed, never asserted paved;
+lane widths stay data-governed with the 6.6 m default discrepancy recorded
+(not forced); ditch-tagged waterways are outside the fetched data, so
+culverts derive at stream/drain crossings only; grass verges and drain
+covers are hash-gated parametric placements matching verified character as
+a class, not per-lane surveyed facts. Earlier areas' derivations and
+asserted counts unchanged (all 445 prior tests pass unmodified).
+
+**Remaining (Rounds 3–5, one by one, each verified + pushed as its own
+commit):** Round 3 vegetation/ground (neem/peepal crowns, in-plot shrubs,
+soil/gravel plots); Round 4 people/vehicles (clothing palette, cyclist
+variety, verified densities — faces beyond engine, recorded); Round 5
+furniture/materials/lighting (power-pole trim 106→~40 tris, wire sag +
+service drops, double-arm lamps, house meter boxes, real-mode triangle
+investigation). MAH-015 waits until the user names it.
+
+---
+
+## DETAIL ROUND 3 — QC note (appended at build completion, 2026-11-30)
+
+12-point inspection, same style as Rounds 1–2. Status: **QUALITY INSPECTION
+complete; FULLY COMPLETED not claimed** (engine/data limits below). No
+photorealism is claimed — this is engine-ceiling detail from real data.
+Round 3 ran after Round 2 (b5c7dee); bench baseline below is the
+post-Round-2 demo.
+
+1. **Scope held.** Round 3 only (vegetation & ground). Rounds 4–5 not
+   started. Files changed this session (mtime evidence, session start
+   epoch 1796042183): `src/scene/landscape.ts`, `src/scene/visualPatches.ts`
+   (append-last shader lines only), `src/scene/groundDetails.ts`
+   (append-last plot-greenery pass only — walls/gates/hand-pump code
+   untouched), `src/scene/CityScene.ts` (four names appended to the
+   `SMALL_DETAILS` distance-hide set), new `tests/detailRound3.test.ts`,
+   and this file. Protected-file mtime diff vs pre-session snapshot:
+   identical for all 14 MAH modules + `hospital.ts` + `park.ts` +
+   `explore.ts` (controls) + `buildings.ts`/`details.ts`/`roofs.ts`/
+   `realistic.ts` (Round 1 systems) + `roads.ts` (Round 2 system) +
+   `parkDetails.ts`/`geometry.ts`/`buildCity.ts`. Hand pumps
+   (`detail-hand-pumps`, 31 instances on the demo) untouched, per user
+   rule. `park.ts` untouched — the "Central Park" discrepancy stands.
+2. **Audit delta.** Already present before this round: one 36-tri crown +
+   trunk instancing with per-tree hash variation (lean, yaw, scale, tint),
+   mango/slim special trees, park/roadside tree scatter, bushes, grass
+   patches, flat per-kind ground colours, field bund lines, river banks.
+   Added by this round: three crown archetypes (scale profiles),
+   forest-landuse canopy infill, stream tree-lines + damp bank ribbons,
+   per-field season tint + per-field bund tint, lane-edge grass tufts,
+   in-plot soil/gravel yards + shrubs + hedge rows + gate flower pots,
+   ground-moisture shader mottle.
+3. **Crown archetypes (character, not species).** `crownArchetype(x, z)`
+   assigns spreading (neem/peepal-type character) / round / slender from
+   a position hash — **no rng draws**, so every established per-tree draw
+   (yaw, lean, height factor, tint) is preserved exactly. The archetype
+   is a scale profile on the single shared 36-tri crown geometry
+   (`CROWN_ARCHETYPE_SCALE`: spreading 1.35×/0.8×, round 0.95×/1.0×,
+   slender 0.72×/1.35×), keeping ONE `crowns` InstancedMesh (real mode
+   swaps crown geometry by name — multiple meshes would have cost +2
+   draw calls). Round crowns get a darker tint clone (×0.85). Trunks take
+   the height factor only. Crown cost held at exactly 36 tris (pinned
+   by test). Honest limit: archetypes are scale profiles on one geometry,
+   not distinct crown meshes; in real mode the swapped geometry means
+   archetype variety is scale-only. No per-tree species is claimed.
+4. **Forest infill (data-gated).** `forest` landuse polygons (e.g.
+   Salghadi Jungle E of Shalghadi Rd) get a denser-canopy infill pass on
+   their own rng stream (density area/55, cap 500/ring + 1,200 total,
+   scale 1.0–1.5) appended after the established park scatter, with the
+   same free/off-road clearance. Placements are **parametric within the
+   data polygon, flagged** — the polygon is real, individual tree
+   positions inside it are hash-scattered, matching verified dense-canopy
+   character as a class.
+5. **Stream tree-lines + damp banks (no water surfaces).** Narrow data
+   waterways (width < 8 m — the same threshold Round 2 used for culverts)
+   gain a tree-line on both banks (own rng stream, 6 m sampling, ~55%
+   gate, cap 500, scale 0.9–1.4) and a damp bank ribbon in the greens
+   mesh (`#8a7a5c`, width + 3 m, cap 2,000 segments). **Stream water
+   surfaces are NOT modelled** (water UNVERIFIED per MAH-013/014 notes) —
+   the pre-existing narrow-waterway water ribbons in `landscape.ts` were
+   left untouched (not added by this round). Wide waterways get neither
+   (pinned by test).
+6. **Field season tint (parametric, recorded).** `fieldTint(id)` ramps
+   deep green `#74984a` → base `#a2ba6c` → dry `#b3a06d` by area-id hash;
+   other area kinds keep their exact base colours (pinned by test).
+   Bunds take a per-field `bundTint(id)`. This is a **parametric season
+   tint, not surveyed crop state** — no per-plot crop is claimed. Tint
+   colours are pinned >0.095 (linear space) from the ground-tone shader's
+   park-green/plaza-cream colour masks so fields never enter those
+   branches (numeric test over 500 ids).
+7. **Lane-edge tufts (parametric, flagged).** Grass tufts along
+   residential/tertiary lane edges (own rng stream, 7 m sampling, offset
+   just past the carriageway edge, ~35% gate, cap 1,200, ground-level
+   only, sway material) as mesh `detail-lane-tufts`. Complements Round
+   2's grass verges without duplicating them (verges are flat ribbons;
+   tufts are small 3D clumps). Paths/service lanes get none (pinned).
+8. **In-plot greenery (data-gated subset, parametric placement).** A new
+   appended pass in `groundDetails.ts` targets exactly the wall-eligible
+   building subset (same first hash draw as the walls pass, replicated —
+   that pass is untouched), with its own per-building rng and caps
+   (`MAX_PLOT_SOIL` 900, `MAX_PLOT_SHRUBS` 900, `MAX_PLOT_POTS` 400):
+   soil/gravel yard slabs in the ring between house and wall
+   (`detail-plot-soil`), shrubs just inside the wall ring + hedge rows
+   along the longest edge on a hash subset (`detail-plot-shrubs`), and
+   terracotta flower pots flanking the gate gap (`detail-plot-pots`).
+   Clearance mirrors the walls/pumps: inside the wall ring, outside the
+   house footprint, off carriageways, in bounds (pinned by test). Demo
+   counts: soil 533/900, shrubs 900/900, pots 400/400. Placements match
+   verified walled-plot character as a class (MAH-013 notes); which plot
+   gets what is hash-chosen — **parametric, flagged**. No readable text.
+9. **Ground moisture (shader only).** `patchGroundTone` gains an appended
+   moisture mottle: low-frequency fbm darkens greenish ground toward a
+   damp tone (≤45% mix). No new uniforms (serialize-safe, pinned by
+   test); park/plaza branches unchanged.
+10. **Tests.** `npm test`: **482/482 pass** (463 pre-existing + 19 new in
+    `tests/detailRound3.test.ts` — crown 36-tri budget, archetype
+    determinism/distribution/profile ordering, existing OSM-tree spots
+    preserved exactly, crown determinism, forest-vs-park infill + caps,
+    stream tree-line gating (narrow vs wide), damp-bank presence,
+    fieldTint determinism/mask-distance/bund range/render application,
+    tuft gating + determinism, plot greenery counts/caps/clearance/
+    determinism, tall-building exclusion, hand pumps still build,
+    moisture-shader append). `npm run typecheck` clean; `npm run build`
+    clean.
+11. **Bench (demo, budget ≤40 calls / ≤300k tris).** Before (post-Round-2
+    dist): 35 calls / 209,077 tris. After (fresh build): **35 calls /
+    208,927 tris** — the four new meshes are small-detail distance-hidden
+    at the bench camera and crown archetypes are scale-only, so the
+    rendered count is unchanged within run variance. Unculled geometry
+    accounting (same pipeline): 1,783,183 → 1,814,379 tris (+31,196),
+    meshes 101 → 105. Demo tree count unchanged at 7,329 (the demo has
+    no forest polygons or narrow waterways — forest infill and stream
+    tree-lines derive in the streamed world; pinned by fixture tests).
+    buildMs ~4.2k / mainThreadMaxMs ~102 remain over timing budgets —
+    pre-existing SwiftShader/VM artefacts, unchanged in character.
+12. **GLSL.** 0 shader compile/link errors in all 4 modes (color / mono /
+    real / pixel), verified by loading the demo city in each mode and
+    collecting console errors. The single recurring message in every
+    mode is the pre-existing `PCFSoftShadowMap` deprecation warning
+    (three r186) — not a shader error, unrelated to this round.
+
+**Honest limits.** Crown archetypes are scale profiles on one 36-tri
+geometry (real mode: scale-only variety); no per-tree species claimed.
+Forest infill, stream tree-lines, lane tufts and plot greenery are
+hash-scattered parametric placements inside real data areas, flagged —
+not surveyed per-tree/per-plot facts. Field tint is a parametric season
+tint, not surveyed crop state. Stream water surfaces NOT modelled (water
+UNVERIFIED); pre-existing narrow-waterway water ribbons untouched.
+Moisture mottle is shader variation only. Earlier areas' derivations and
+asserted counts unchanged (all 463 prior tests pass unmodified).
+
+**Remaining (Rounds 4–5, one by one, each verified + pushed as its own
+commit):** Round 4 people/vehicles (clothing palette, cyclist variety,
+verified densities — faces beyond engine, recorded); Round 5
+furniture/materials/lighting (power-pole trim 106→~40 tris, wire sag +
+service drops, double-arm lamps, house meter boxes, real-mode triangle
+investigation). MAH-015 waits until the user names it.
+
+---
+
+## DETAIL ROUND 4 — QC note (appended at build completion, 2026-11-30)
+
+12-point inspection, same style as Rounds 1–3. Status: **QUALITY INSPECTION
+complete; FULLY COMPLETED not claimed** (engine/data limits below). No
+photorealism is claimed — people read as real humans as far as this engine
+allows (user rule 2026-11-30), faces remain beyond it. Round 4 ran after
+Round 3 (1653ecc); bench baseline below is the post-Round-3 demo.
+
+1. **Scope held.** Round 4 only (people & vehicles). Round 5 not started.
+   Files changed this session (mtime evidence, session start epoch
+   1796043060): `src/scene/humanModel.ts` (append-last body API +
+   skin/hair material recording), `src/scene/people.ts` (palette widening
+   + seed-derived variety), `src/scene/traffic.ts` (tint=2 shader branch,
+   walker/vehicle geometry, palette appends), `src/scene/streetDetails.ts`
+   (scooter variant + parked-car scale post-passes, palette appends), new
+   `tests/detailRound4.test.ts`, and this file. Protected-file mtime diff
+   vs pre-session snapshot: identical for all 14 MAH modules +
+   `hospital.ts` + `park.ts` + `explore.ts` (controls) +
+   `buildings.ts`/`details.ts`/`roofs.ts`/`realistic.ts` (Round 1) +
+   `roads.ts` (Round 2) + `landscape.ts`/`visualPatches.ts` (Round 3).
+   `groundDetails.ts` untouched — hand pumps stay, per user rule.
+   `trafficModel.ts` untouched (mixes/densities unchanged).
+2. **Audit delta.** Already present before this round: 9 rigged GLTF
+   characters with clothing tints (walkers + per-area idlers), low-poly
+   instanced pedestrians (2 skin tones, shirt colour, fixed trousers),
+   6 vehicle kinds with riders (moto helmet, bicycle/tempu skin-tone
+   heads), parked cars/bikes, vendor carts. Added by this round: GLTF
+   skin-tone/hair-colour/phase/build variety, wider clothing palettes
+   everywhere, pedestrian arms + trouser variety + backpacks, rider legs
+   (moto/bicycle), tempu rear passengers, blank red car plates, bus
+   underbody + blank destination box, truck cargo in cab colour, parked
+   scooter variant, parked-car build variety.
+3. **GLTF cast variety (seed-derived, zero new draws).** `humanModel.ts`
+   now records skin/hair material names at load (`classifyParts` also
+   returns them; clothing classification unchanged) and each body gains
+   `setSkinTone` (warm multiply over the model's own skin), `setHairColour`
+   (black→grey, biased dark) and `setPhase` (one mixer advance so the cast
+   does not walk in lock-step). `people.ts` derives all four (plus a
+   ±5% height / ±6% width build jitter, feet on the ground) from the
+   person's existing seed via pure helpers (`skinToneFor`,
+   `hairColourFor`, `phaseFor`, `bodyScaleFor`) — **no new rnd() draws**,
+   so every existing person's route, speed, start and tint draws are
+   byte-identical. `TOP_TINTS` 12→24 and `TROUSER_TINTS` 5→10 (lookup
+   only). Honest limits: Anne's texture-atlas materials cannot take
+   skin/hair tints (no-op there); heights stay adult-proportioned (a
+   scaled adult is not a child — no child depictions, per MAH-012);
+   bags/hats on GLTF bodies would need bone attachment the facade does
+   not expose — bags went to the instanced pedestrians instead;
+   sitting poses skipped (only the two women models carry a Sitting
+   clip and seat positions are not exposed to the people system).
+   **Faces remain beyond the engine — recorded, not claimed** (heads
+   keep the models' own clean treatment; no fake facial features added).
+4. **Instanced pedestrians.** `walkerGeometry(skin, bag)` (exported):
+   trousers now tint=2, shirt + new arms tint=1, skin-tone head, optional
+   dark backpack — 50 tris plain / 60 with bag (was 30). The `applyTint`
+   shader gains the tint=2 branch (dark desaturated derivative of the
+   instance colour); tint 0/1 output is unchanged (clamp + same mix,
+   pinned by test). Backpack carriers (~25%) come from a spawn-index
+   hash, not the RNG stream. Walkers split skin × bag = 4 meshes
+   (+2 draw calls); `walkers[skin*2 + bag]`. Speed/stride variety already
+   existed (per-person speed + height/width scale) and is untouched.
+5. **Riders & passengers.** Moto riders gain legs angled to the pegs;
+   cyclists gain legs frozen mid-pedal (one forward, one back — static
+   instanced geometry cannot articulate, recorded). Tempus gain two rear
+   passengers (tint=2 clothing, skin-tone heads, seated under the
+   canopy). Helmet colour variety was **not** split into extra meshes
+   (draw-call budget; the white helmet stays — recorded). Riders remain
+   seated on their vehicles exactly as before (geometry-only additions,
+   no placement changes).
+6. **Vehicles.** Cars gain blank red plates front/rear (Nepal plates are
+   red; **no readable text or numbers invented**). Buses gain a dark
+   underbody slab + blank pale destination box (no text). Truck cargo
+   boxes take the cab colour at shade 0.82 (painted cargo bodies are the
+   local norm) instead of one fixed pale. Headlights remain night-only
+   quads (off in day, as before). Per-kind triangles: moto 60, car 60,
+   bus 50, truck 40, bicycle 50, tempu 160 (pinned by test). Parked-car
+   geometry deliberately unchanged (30 tris — it funded the Round 1
+   crowns; plates at kerb distance are low-value, recorded).
+7. **Parked two-wheelers & cars.** ~40% of parked bikes become scooters
+   (step-through: floorboard, front shield, seat — 60 tris) as
+   `detail-parked-scooters` (+1 draw call), split by **position hash in
+   a post-pass** — the per-road RNG streams in `streetDetails.ts` are
+   untouched, so every established placement (benches, bins, cars,
+   carts…) is byte-identical (pinned by fixture: same counts, same first
+   positions, bikes+scooters = baseline total). Parked cars gain build
+   variety by the same post-pass (25% taller SUV-like, 15% lower
+   hatch-like via instance scale; no new mesh). `PARKED_COLORS` 8→12,
+   `BIKE_COLORS` 4→7 (lookup only).
+8. **Density honesty.** No densities changed: traffic mixes, hour
+   profiles, walker/vehicle caps and per-area boosts are untouched
+   (`trafficModel.ts` not modified). Demo accounting confirms identical
+   stats (vehicles 1,043 shown at hour 12, people 281, same per-kind
+   mix). Fixture counts equal the pre-round baseline exactly (pinned by
+   test). **No ambulances or emergency vehicles** — `VEHICLE_KINDS` is
+   pinned to the six verified kinds; no double-deckers/trams/other
+   unverified types. No exaggerated traffic or artificial crowds
+   (user spec, MAH-013).
+9. **Palettes.** Traffic `PALETTE`/`CLOTHES`/`BAZAAR_CLOTHES` widened by
+   appends only (same r() draw counts; only colour mapping shifts — no
+   test pinned colours, all 482 prior tests pass unmodified).
+10. **Tests.** `npm test`: **500/500 pass** (482 pre-existing + 18 new in
+    `tests/detailRound4.test.ts` — per-kind geometry budgets, blank-plate
+    colour, tempu passenger tint/skin, walker arms/tint channels,
+    applyTint shader branch, fixture counts = baseline, backpack share,
+    construction determinism, spawn caps, no-emergency-kinds, scooter
+    geometry + hash helpers + fixture split with positions preserved,
+    GLTF helper ranges/distribution, classifyParts skin/hair bands).
+    `npm run typecheck` clean; `npm run build` clean.
+11. **Bench (demo, budget ≤40 calls / ≤300k tris).** Before (post-Round-3
+    dist): 35 calls / 208,387 tris. After (fresh build): **37 calls /
+    231,487 tris, two identical runs** (+2 calls: the two backpack walker
+    meshes; +23,100 rendered tris from arms/legs/passengers/plates).
+    Unculled geometry accounting (same pipeline as the session baseline):
+    723,997 → 794,973 tris (+70,976), meshes 114 → 117 (traffic vehicles
+    132,470 → 188,690; pedestrians 13,320 → 23,320; parked cars
+    unchanged 22,350). buildMs ~3.8–4.2k / mainThreadMaxMs ~113 remain
+    over timing budgets — pre-existing SwiftShader/VM artefacts,
+    unchanged in character.
+12. **GLSL.** 0 shader compile/link errors in all 4 modes (color / mono /
+    real / pixel), verified by loading the demo city in each mode and
+    collecting console errors. The single recurring message in every
+    mode is the pre-existing `PCFSoftShadowMap` deprecation warning
+    (three r186) — not a shader error, unrelated to this round.
+
+**Honest limits.** Realistic faces remain beyond the engine (recorded —
+no facial features claimed or faked). Anne (atlas model) takes no
+skin/hair tints. Cyclist legs are a frozen mid-pedal pose (instanced
+geometry cannot articulate). Helmet colours stay single (white) to hold
+the draw-call budget. Sitting poses not added (only 2 of 9 models carry
+a Sitting clip; seat positions are not exposed to the people system).
+GLTF bags/hats not added (no bone-attachment facade). Child proportions
+not depicted (adult cast scaled ±5% only; MAH-012 no-child-depictions
+rule stands). Parked cars keep the 30-tri geometry (no plates). All
+variation is hash/seed-derived parametric dressing on verified character
+— no per-person identities, no readable invented text, no new vehicle
+types, densities unchanged. Earlier areas' derivations and asserted
+counts unchanged (all 482 prior tests pass unmodified).
+
+**Remaining (Round 5, verified + pushed as its own commit):** Round 5
+furniture/materials/lighting (power-pole trim 106→~40 tris, wire sag +
+service drops, double-arm lamps, house meter boxes, real-mode triangle
+investigation). MAH-015 waits until the user names it.
+
+---
+
+## DETAIL ROUND 5 — QC note (appended at build completion, 2026-11-30)
+
+12-point inspection, same style as Rounds 1–4. Status: **QUALITY INSPECTION
+complete; FULLY COMPLETED not claimed** (engine/data limits below). No
+photorealism is claimed — this is engine-ceiling detail from real data.
+Round 5 ran after Round 4 (486ecf1); bench baselines below are the
+post-Round-4 demo. This round closes the detail series (R1–R5).
+
+1. **Scope held.** Round 5 only (street furniture, materials & lighting).
+   Files changed this session (mtime diff vs pre-session snapshot,
+   session start epoch 1796044208): `src/scene/powerDetails.ts` (pole
+   trim/variation, telecom boxes, wire sag variety, service drops),
+   `src/scene/buildCity.ts` (one append-last argument — house anchors),
+   `src/scene/landscape.ts` (lamp section only: double-arm variant +
+   arm trim; crown/vegetation systems untouched — diff hunks confined
+   to lines 76–92 helpers and 792–839 lamp section),
+   `src/scene/streetDetails.ts` (dustbin geometry trim + bin colours
+   only — Round 4 parked cars/scooters untouched),
+   `src/scene/groundDetails.ts` (appended meter-box pass only — walls,
+   gates, Round 3 plot greenery and hand-pump code untouched),
+   `src/scene/CityScene.ts` (two `SMALL_DETAILS` names + lamp-bulb
+   warm-up), `src/scene/propColliders.ts` (`lamps-double` post-base
+   collider), `src/scene/realistic.ts` (real-mode crown tessellation
+   only — facade systems untouched), new `tests/detailRound5.test.ts`,
+   and this file. Protected-file mtime diff vs pre-session snapshot:
+   identical for all 14 MAH modules + `hospital.ts` + `park.ts` +
+   `explore.ts` (controls) + `buildings.ts`/`details.ts`/`roofs.ts`
+   (Round 1) + `roads.ts` (Round 2) + `visualPatches.ts` (Round 3) +
+   `humanModel.ts`/`people.ts`/`traffic.ts` (Round 4). Hand pumps
+   (`detail-hand-pumps`, 31 instances on the demo) untouched, per user
+   rule (also test-asserted).
+2. **Audit delta.** Already present before this round: poles + wires +
+   transformers (powerDetails), single-arm lamps + bulbs + solar panels
+   (landscape), benches/dustbins/billboards/bus shelters/direction
+   signs (streetDetails), gates/walls/hand pumps (groundDetails), shop
+   utility boxes (details.ts), lamp light pools + night windows
+   (nightLights/CityScene). Added by this round: pole geometry trim +
+   per-pole variation, pole telecom boxes, per-span sag variety,
+   pole→house service drops, double-arm lamps, house meter boxes,
+   dustbin trim + weathering colours, pole/transformer weathering
+   tints, lamp-bulb dusk warm-up, real-mode crown trim.
+3. **Pole trim (the funding saver).** Bazaar pole 106 → **44 tris**
+   (crossarm/telecom boxes → square tubes 8 tris each, foundation box
+   → capped square tube, insulator bumps dropped — 9 cm boxes at
+   8.6 m are sub-pixel from the street; wires still land on the
+   crossarm ends). Standard pole 34 → 26 tris. Transformer 56 → 48
+   tris (7 → 6 segments). Silhouettes pinned by test (9 m height,
+   1.7 m crossarm span). Demo effect: `detail-power-poles-bazaar`
+   45,474 → 18,876 tris, `detail-power-poles` 8,806 → 6,734,
+   `detail-transformers` 6,104 → 5,232 (unculled).
+4. **Per-pole variation (zero RNG draws).** `poleVariation(x, z)` —
+   height 0.92–1.08×, crossarm length 0.88–1.12×, shaft thickness
+   0.92–1.08×, lean ±0.6° — pure position hash, so every established
+   per-road draw (side, transformer rolls) is preserved. Wire attach
+   heights/offsets follow each pole's scale (`span` now takes per-end
+   heights); transformer height follows. Crossarm *count* stays two
+   on every pole (a single-arm variant would cost a draw call; length
+   variation covers the read) — recorded. Per-span sag varies ±35%
+   around base (`sagFor`, midpoint hash). Parametric, flagged: which
+   pole leans how is hash-chosen, matching verified character as a
+   class (concrete poles ~every 30–40 m on lanes, MAH-013 notes;
+   dense poles + wire bundles, MAH-014 notes) — positions remain the
+   established data-anchored spacing, never surveyed.
+5. **Telecom boxes + service drops.** Telecom/junction cabinets
+   (0.5×0.7 m + conduit stub, 24 tris) on a ~15% hash subset of poles
+   at ~3.1 m facing the road, capped at 200 (`detail-telecom-boxes`,
+   demo 102) — SV2 character (MAH-013 notes), parametric, flagged.
+   Service drops: from pole (~6.4 m) to the nearest house wall within
+   18 m on a ~55% hash subset, capped at 400, merged into the existing
+   wires mesh (0 new draw calls; demo +1,776 wire tris ≈ 296 drops).
+   House anchors are real building rings + heights passed append-last
+   from buildCity (capped 6,000). Topology is pole-to-house only — no
+   wire network beyond road-following spans is invented; without
+   anchors, drops never derive (test-pinned).
+6. **Double-arm lamps.** ~35% of lamp posts (index hash, own salt) get
+   a second arm on the far side — verified character (Street View SV1
+   double-arm solar lamps, MAH-013; Airport Rd lamps mostly
+   double-arm, MAH-014). Lamp spots carry no road class, so which
+   posts are double is parametric, flagged. Arms trimmed to square
+   tubes (single 22 → 18 tris, double 26). Double posts ride
+   `lamps-double` (+1 draw call); bulbs gain a second instance per
+   double post (demo 732 → 986 bulbs) so night light pools follow
+   automatically. Solar-panel index rule unchanged (test-pinned).
+   Double-arm post colliders follow the 0.2 m post base via the
+   trunk-bounds path (`propColliders.ts`), not the 2.7 m arm span.
+   Demo: 478 single + 254 double posts.
+7. **House meter boxes.** Appended pass in `groundDetails.ts` on
+   exactly the wall-eligible subset (same first hash draw replicated;
+   walls/Round 3 passes untouched): grey cabinet (0.42×0.58 m) +
+   conduit stub on the house wall beside the gate edge at ~1.1 m, on
+   a ~70% hash subset, capped at 700 houses (`detail-meter-boxes`,
+   demo 224 houses / 448 instances). Clearance: centre outside the
+   footprint (back face 2 cm clear of the wall — no overlap into
+   buildings), off carriageways, in bounds (test-pinned). Shops keep
+   their existing utility boxes (details.ts); no double-treatment.
+   Parametric, flagged; no readable text.
+8. **Dustbins + weathering.** Bin geometry 56 → 36 tris (7 → 6
+   segments, open rim band over the closed body cap; demo
+   19,768 → 12,708 tris). Placements byte-identical (geometry-only
+   change; test-pinned determinism). Per-bin weathering colours by
+   position-hash post-pass (faded greens/greys/rust-browns) — no RNG
+   draws, placement streams untouched. Poles/transformers/telecom
+   boxes gain per-instance weathering tints (0.82–1.06 grey
+   multiplier, position hash). Boundary pillars already exist
+   (landmarkDetails Phase 4 + gate pillar caps) — not duplicated.
+   Pole-mounted signs not added: existing blank direction signs +
+   billboards already carry that character; no readable invented
+   text anywhere. No zebra crossings added, no street clocks
+   (verified absent), no fences beyond compounds.
+9. **Lighting polish.** Lamp bulbs now warm up with dusk
+   (smoothstep ramp on bulb colour alongside the existing pool
+   intensity ramp) instead of snapping to full brightness at
+   night > 0.35. New geometry casts/receives shadows via the
+   existing instancing helpers; meter-box wall offset (2 cm) and
+   plinth cap avoid coplanar z-fighting. Cross-mode check: GLSL 0
+   errors in color/mono/real/pixel (see 12); mono patching applies
+   to the new Lambert materials automatically (instance colours
+   multiply through).
+10. **Real-mode triangle investigation (measured).** Before this
+    round: real mode **36 calls / 1,164,737 rendered tris** vs colour
+    mode 37 / 229,807 on the same demo. Attribution: the entire
+    delta (+934,930) is the real-mode crown geometry swap —
+    2,107 demo crowns × (480 − 36) tris = 935,508 (run variance
+    accounts for the difference). **Pre-existing, not Round 1 or
+    Round 5 related** (the swap predates the detail series; Round
+    1's +5k unculled delta was never the cause). Fix applied within
+    scope: satellite crown blobs detail 1 → 0 (main blob keeps
+    detail 1), 480 → 180 tris/crown, same layout/lumps/colours/
+    blended normals. After: real mode **37 calls / 536,429 tris**
+    (−54%). The remaining excess over the 300k line is the
+    deliberate real-mode fidelity choice (main-blob tessellation +
+    PBR); hitting ≤300k in real mode would require gutting the
+    crown design to ≤~69 tris/tree, recorded rather than forced.
+    The 40/300k budget gates the default colour mode (bench), which
+    this round holds (see 11).
+11. **Tests + bench.** `npm test`: **516/516 pass** (500 pre-existing
+    + 16 new in `tests/detailRound5.test.ts` — geometry budgets,
+    silhouette pins, variation ranges/distribution, sag range,
+    build determinism + applied variation, telecom share/cap,
+    service-drop derivation/cap/reach + pole-placement invariance,
+    lamp budgets/share/split/bulb doubling/solar-rule preservation,
+    bin budget/determinism/colour variety, meter-box
+    cap/clearance/determinism/tall-exclusion + hand pumps still
+    build, real crown 180 tris). `npm run typecheck` clean;
+    `npm run build` clean. **Bench (demo, budget ≤40 / ≤300k):**
+    before 37 calls / 229,807 tris → after **38 calls / 233,599
+    tris** (two runs 233,719/233,599; +1 call = double-arm posts;
+    telecom/meter meshes are small-detail distance-hidden at the
+    bench camera). Unculled accounting (same pipeline): 611,945 →
+    **589,127 tris (−22,818)**, meshes 102 → 105 — the round funded
+    itself from the pole/bin trims; rendered count rises slightly
+    because service-drop wires and double-arm posts render at the
+    bench camera while many trimmed poles sit outside the frustum.
+    buildMs ~4.1k / mainThreadMaxMs ~76–115 remain over timing
+    budgets — pre-existing SwiftShader/VM artefacts, unchanged in
+    character.
+12. **GLSL.** 0 shader compile/link errors in all 4 modes (color /
+    mono / real / pixel), verified by loading the demo city in each
+    mode (pixel via its toggle) and collecting console errors. The
+    single recurring message in every mode is the pre-existing
+    `PCFSoftShadowMap` deprecation warning (three r186) — not a
+    shader error, unrelated to this round.
+
+**Honest limits.** Pole positions remain data-anchored spacing (pole
+positions outside Street View frames are UNVERIFIED per MAH-013/014
+notes); per-pole variation, telecom-box and meter-box placement,
+double-arm share, sag variety and service-drop targets are
+hash-chosen parametric dressing on verified character as a class —
+not surveyed per-pole/per-house facts. Insulator bumps dropped as
+sub-pixel (recorded). Crossarm count stays two per pole. Service
+drops attach at the nearest wall point with a generic height rule —
+individual house wiring is not surveyed. Real mode remains over the
+300k line by deliberate fidelity choice (see 10). Earlier areas'
+derivations and asserted counts unchanged (all 500 prior tests pass
+unmodified).
+
+**DETAIL SERIES CLOSE-OUT (Rounds 1–5, all complete):** R1 buildings
+& facades (8487946), R2 roads & lanes (b5c7dee), R3 vegetation &
+ground (1653ecc), R4 people & vehicles (486ecf1), R5 furniture,
+materials & lighting (this round). Every element of the scene has
+been pushed to the engine's data-driven ceiling one by one, each
+round verified (typecheck/tests/build/bench/GLSL/untouched-evidence)
+and pushed as its own commit. Standing limits, recorded across the
+series: no photo-true facades or faces (engine ceiling), heights
+heuristic where data has none, parametric placements flagged per
+round, stream water/drainage networks unverified and unmodelled,
+real-mode triangles over the default-mode budget by fidelity
+choice. MAH-015 waits until the user names it.
+
+## DETAIL ROUND 6 — QC note (appended at build completion, 2026-12-02)
+
+User directive (2026-12-02): "continue to make 15% more better more
+detailed and push in github". Status: **QUALITY INSPECTION complete;
+FULLY COMPLETED not claimed** (engine/data limits below). Full QC at
+`~/workspace/goals/vidhyalayaa-3d-map-development/hidden_files/DETAIL-R6-QC.md`.
+
+Shader-first uplift, **+0 triangles, +0 draw calls** (bench identical
+before/after: 35 calls / 289,539 tris; unculled pins 424,147 /
+669,811 unchanged). Files changed (mtime diff): `buildings.ts`,
+`realistic.ts`, `roads.ts`, `visualPatches.ts`, `traffic.ts`,
+`streetDetails.ts` + new `tests/detailRound6.test.ts` (639/639 tests;
+9 new). GLSL 0 shader errors in color/mono/real/pixel.
+
+- **Facades (both shaders):** plinth band + sunlit lip, window
+  joinery (centre mullion + transom, thirds on a hash subset), side
+  reveals, glass vertical gradient, algae/moss low on damp walls,
+  efflorescence patches, deeper under-slab shadow (stylised),
+  flat-roof expansion joints + 3-way roof tint variety, moss on
+  pitched/tile roofs (hash subset), wider per-sheet tin tint range.
+- **Roads (both shaders):** city-wide asphalt crack network (worn
+  stretches, distance-faded), concrete panel joints (tight colour
+  band — surface truth preserved), stone-sett paving pattern,
+  stones through dirt lanes, crumbling edges; real mode adds tar
+  seams around repair patches, oil drip spots, aggregate speckle.
+- **Ground (both shaders):** worn desire-path streaks on green
+  ground, leaf litter clustered in damp patches, mid-scale clump
+  octave; real soil gains stones + dust drift.
+- **Vehicles/people (shader only):** per-instance condition fade
+  (sun-faded paint / worn cloth, `gl_InstanceID` hash — stable per
+  slot, no flicker) and glass tint variety in `applyTint`; tint
+  0/1/2 semantics unchanged (R4 test passes unmodified).
+- **Props:** benches, bus stops, manholes gain per-instance
+  weathering colours (position-hash post-pass, no RNG draws,
+  placements byte-identical) joining R5's bins/poles/transformers.
+
+Honest limits: variation is parametric character (hash/noise), never
+per-building surveyed fact; concrete-joint mask is deliberately tight
+(catches only near-untinted concrete lanes — tinted ones keep the
+plain read rather than risk joints on asphalt); no manhole/shader
+placement invented (manholes already exist as geometry); contact
+darkening beyond the existing building-base AO needs wall-position
+data the ground shader cannot see — not faked; shadow softness is
+already PCFSoft (radius is a no-op there) — left alone; clothing
+pattern breakup beyond per-instance fade needs fragment work in the
+limb materials — deferred, recorded. Update-path JS untouched
+(applyTint change is shader-string only); bench buildMs within noise
+(4,098 vs 4,188 baseline, SwiftShader artefact band).
+
+## VEHICLE ROUND 1 — QC note (appended at build completion, 2026-12-02)
+
+User directive (2026-12-02, master prompt): ultra-realistic vehicles —
+detailed bodies, real glass + interiors, proper wheels, front-wheel
+steering, natural driving/stopped/parked mix, Nepalese kinds, blank
+plates. Status: **QUALITY INSPECTION complete; FULLY COMPLETED not
+claimed** (engine limits below). Full QC at
+`~/workspace/goals/vidhyalayaa-3d-map-development/hidden_files/VEHICLE-R1-QC.md`.
+
+Shader-first with targeted geometry, tri budget freed by optimizing
+wheels (side wheels keep only the outer cap: 24 tris vs 32; plates are
+2-tri quads vs 10-tri boxes). Bench 35 calls / 294,425 tris (baseline
+291,199; +1.0k–3.2k rendered across runs, VM variance; budget
+≤40/300k). Tests 654/654 (15 new in `tests/vehicleRound1.test.ts`;
+re-pins in detailRound4/animationRound1/vegetationRound1, documented,
+no assertion weakened). GLSL 0 shader errors in color/mono/real/pixel.
+Update cost 0.64–0.74 ms/frame fixture (R3 ~1.0) — no regression.
+Files changed (mtime diff): `traffic.ts`, `realistic.ts`,
+`streetDetails.ts`, `poiDetails.ts` + 4 test files. Snapshot, MAH
+zones, people, densities, hand pumps untouched.
+
+- **Body geometry:** bumpers (car/bus/truck/tempu), mirrors
+  (car/bus/truck), moto headlight lens, bus destination board seated
+  on glass, truck rear underrun bar. Per-kind dimensions audited in
+  real ranges (car 4.40×1.98×1.57, bus 11.10×2.72×3.05, truck
+  7.63×2.55×3.15, moto 1.88, bicycle 1.78, tempu 2.49×1.42×1.95);
+  all kinds minY = 0.
+- **Detail shader (`applyVehicleDetail`, after applyTint, all modes
+  incl. parked):** glass sky-gradient + frame edges + tint variety +
+  interior silhouettes (dashboard/seat backs/headrests; bus pillars
+  every 1.15 m), paint lower-dust + scratches, door seams/handles/
+  sills, truck cargo joints every 1.3 m, headlight/grille/taillight
+  lenses, 5-spoke rims + hub + sidewall + tread grooves (rotate with
+  the wheel).
+- **Steering:** front wheels yaw in the limb shader by `aAnim.y`;
+  `steerFor` = clamp(atan(WHEELBASE·yawRate/max(speed,0.6)), ±0.55),
+  damped, held when stopped. Car wheels moved ±0.8→±0.78 (cap was
+  coplanar with the body face, z-fighting — caught in close-up
+  inspection, fixed, re-shot clean).
+- **Behaviour:** buses/trucks slow on narrow data roads
+  (`narrowFactor` 0.55/0.75/0.9) and take turns slower
+  (`turnSpeedFactor` = curvature²). Player-yield instant stop
+  contract untouched. Ride height 0.05→0.04.
+- **Parked:** two-wheelers grounded (wheel-line boxes; previously
+  floated 0.145–0.18 m) + stand lean ±0.09–0.16 rad (hash post-pass,
+  positions/RNG untouched); 8 poiDetails parked materials + street
+  parked cars gain the detail shader.
+
+Honest limits: shared instanced models per kind — no per-photograph
+vehicle reconstruction; side wheels keep only the outer cap (inner cap
+dropped for budget, invisible from outside); parked two-wheelers get
+wheel-line boxes, not full wheels; glass interiors are silhouettes
+behind opaque glass; no wheel-arch cutouts (pre-existing body shape);
+variation parametric (hash/noise), never surveyed fact; plates stay
+blank red quads (no invented registration numbers). Close-up
+inspection: headless render harness per kind (front ¾ / rear ¾ / side
+/ wheel) — all six kinds inspected, harness deleted after.
+
+## VEHICLE ROUND 2 — QC note (appended at build completion, 2026-12-02)
+
+User directive (2026-12-02, second master prompt): vehicles that look
+real at close range — curved panels, wheel arches, wipers, antennas,
+exhausts, badges, panel gaps; metallic paint / clearcoat / real rubber /
+environment-reflecting glass; visible interiors (seats, steering wheel,
+dashboard, driver); close-range inspection front/rear/side/aerial.
+Status: **QUALITY INSPECTION complete; FULLY COMPLETED not claimed.**
+**No photorealistic claim** (the user's own prompt requires this):
+shared instanced models per kind, no per-photograph reconstruction.
+Full QC at
+`~/workspace/goals/vidhyalayaa-3d-map-development/hidden_files/VEHICLE-R2-QC.md`.
+
+Shader-first; three small geometry additions funded by trimming tempu
+canopy posts to crossed-quad fins (40 → 16 tris). Bench 35 calls /
+289,873 tris (round-start baseline 35 / 291,345 on this VM; budget
+≤40/300k — net negative). Tests 679/679 (10 new in
+`tests/vehicleRound2.test.ts`; re-pins in detailRound4/vegetationRound1/
+qualityRound2/vehicleRound1, documented, no assertion weakened). GLSL 0
+shader errors in color/mono/real/pixel. No per-frame CPU changes
+(shader strings + static geometry only). Files changed (mtime diff):
+`traffic.ts` + 5 test files. Snapshot, MAH zones, people, densities,
+hand pumps, QR2 render settings untouched.
+
+- **Materials (`applyVehicleDetail`):** fresnel from an instance-aware
+  view normal (`vVehViewNormal`) — clearcoat-style sheen + fwidth-faded
+  metallic flake on paint (hash subset of vehicles), curved-panel
+  highlight rolloff, underbody contact darkening; glass = fresnel
+  environment reflection (sky top / ground bounce) over a lighter
+  interior base so silhouettes read; rubber grey variation + per-vehicle
+  wear, second sidewall ring, rim fresnel sheen.
+- **Body detail (shader, 0 tris):** wheel-arch recesses (dark well +
+  pressed lip highlight, fwidth band-limited, arch radius = wheelR×1.25
+  — test-pinned > tyre radius), mud spray behind rear wheels, hood/trunk
+  panel-gap lines (car), blank grille badge (shape only, no logo/text),
+  side indicators, fuel cap ring (car), exhaust outlet + soot streak
+  (car/bus/truck/tempu), wipers + rearview mirror on windscreens.
+- **Interiors:** steering-wheel ring + driver head/shoulders (Nepal
+  right-hand drive; moving traffic only — parked vehicles stay empty,
+  test-pinned), rear headrests, bus passenger heads at hash-occupied
+  seats. Silhouettes behind opaque glass, close-range gated (`micro`).
+- **Wheels:** brake disc in spoke gaps, lug nuts on the hub circle,
+  contact-patch darkening (position-based, stays at the bottom while
+  spinning), sidewall scuff.
+- **Moto:** exhaust pipe + muffler and engine cooling fins drawn on the
+  engine slab (shader). Bicycle geometry unchanged (rider-dominated).
+- **Geometry:** car shark-fin antenna (4 tris), truck exhaust stack +
+  antenna fin (14), bus roof AC pod (10) — funded by tempu canopy posts
+  becoming fins (−24/tempu). Shown-traffic net −3,862 tris; unculled
+  demo +348 (parked/detail sets only).
+
+Honest limits: shared instanced models per kind — no per-photograph
+vehicle reconstruction, no photogrammetry; arch recesses are painted
+shading, not cut-out geometry (the real wheel sits behind the body
+face inside the painted arch — verified at close range, no clipping);
+interiors are silhouettes behind opaque glass, not modelled cabins;
+parked cars (separate 30-tri geometry with a TYRE slab) get only
+partial arch paint above the slab; variation parametric (hash/noise),
+never surveyed fact; plates and badges stay blank (no readable text).
+Close-range inspection: headless render harness per kind (front ¾ /
+rear ¾ / side / wheel / interior) — all six kinds inspected, glass
+contrast tuned once from the shots, harness deleted after.
+
+## VEHICLE COMPLETION ROUND — QC note (appended at build completion, 2026-12-02)
+
+QUALITY INSPECTION complete; FULLY COMPLETED not claimed (data/engine
+limits below). Directed 2026-12-02 ("dont miss anything... fix them
+all") against the vehicle missing-list. All seven items addressed:
+
+- **Body variants (car kind):** four hash-selected bodies — sedan/hatch
+  (208 tris), pickup with open bed walls + tailgate (248), boxy tall
+  SUV with roof rails (234), cab-forward microvan (214) — real Nepalese
+  class dimensions (Bolero/Scorpio classes), each with its own shader
+  detail parameters (glass band, arches, seams). Mix ≈ 40/20/25/15
+  (parametric, spawn-index hash). +3 draw calls (one mesh per variant).
+- **Turn indicators:** front/side/rear amber lenses blink while turning
+  (steering signal), approaching a signed bend, pulling over (kerb
+  side) or rejoining (traffic side); parked/stopped-straight dark.
+  Blink phase per vehicle (no unison flashing). Moto headlight-plate
+  strips included.
+- **Motorbike mirrors:** crossed-quad stalk+mirror fins (+8 tris/moto,
+  134 total), outboard of the bars.
+- **Tempu reshape:** Bajaj RE form — two-step front cowl, raked
+  windshield, roof on fin posts, open sides, rear bench, driver +
+  handlebar (204 tris, was 206).
+- **Real interior geometry:** dashboard, two front seat backs with
+  headrests, RHD steering fin, rearview mirror in every car variant;
+  rear bench in pickup/SUV/microvan; bus seat-row benches + driver
+  seat; truck cab interior. Glass is screen-door see-through at close
+  range in moving traffic only (parked glass stays opaque, R2
+  silhouettes kept as the far read).
+- **Night headlight beams:** additive light-pool quads ahead of moving
+  vehicles (merged into the existing lights mesh, gradient in shader,
+  intensity = night × fade; bicycles none), brighter lenses at night
+  via `uVehNight`. Fully off by day; no per-vehicle lights.
+- **Kerb-parking manoeuvres:** a hash subset (~25%) of cars on wide
+  two-way roads periodically indicates, pulls to the kerb, stops
+  18–43 s, indicates and rejoins. Car-following, the no-overlap clamp
+  and the instant player-yield stop are untouched (a parked car is a
+  stopped leader at the kerb lateral; mirror check guards both
+  lateral moves). No opening doors (out of scope).
+
+Budget: fixed-hour (12:00) settled bench 35/285,599 → **38 calls /
+291,229 tris** (budget 40/300k). Spent ≈ +6,756 (mirrors +3,592, car
+family +2,167, bus +224, truck +360, beams 0 by day); freed ≈ −1,126
+(bicycle 6-segment wheels −576, tempu reshape −286, bus/truck mirrors
+became fins −264); net +5,630 measured. Peak-hour (17:48) reads
+44/431k — over budget before this round too (traffic-density driven;
+this round's peak delta ≈ +12k, proportional). Tests 692/692
+(679 + 13 new in tests/vehicleCompletion.test.ts; 5 documented
+re-pins). GLSL 0 errors in colour/mono/real/pixel, day + night.
+Traffic.update 1.06 ms/frame fixture (R3 ≈ 1.0 — no regression).
+
+Honest limits: shared instanced models — variants are class-typical
+bodies, not per-photograph reconstructions; variant lengths (≤4.68 m)
+exceed the 4.3 m traffic spacing envelope (min visual queue gap
+≈0.8 m, documented); see-through glass is a screen-door dither at
+extreme close range; parked street cars keep the single 30-tri
+geometry (scale variety only, no parked variants) and the static
+parked set does not exchange with traffic (kerb cycle is within
+Traffic — the safe subset); bicycle/tempu-rear wheels are 6-segment
+(hexagonal at close zoom, grounded); bus interior harness framing
+missed (verified via front view + geometry tests instead); a
+pre-existing R3 two-wheeler filtering artefact (moto easing back
+alongside a tempu) was observed on the test fixture before parking
+is possible — not introduced by this round, parking-involved pairs
+hold the 1.2 m gap (measured min 1.204 m).
+
+## Completion Round 3 (2026-12-02) — "built them all"
+
+Every remaining fixable gap from the post-Vehicle/Map-Completion
+still-lacking list. QC: COMPLETION-R3-QC.md (hidden_files).
+
+- **Parked-car variants**: street-parked cars split into the four real
+  classes (sedan 30 / pickup 70 / SUV 40 / microvan 40 tris) by
+  position hash with per-variant detail shaders; fake scale variety
+  removed. Placements byte-identical.
+- **Rounder wheels**: caps scaled 1/cos(π/seg) + fragment circle-clip
+  (discard beyond r×1.002) — round silhouette, 0 extra tris, band
+  radius and ground contact unchanged.
+- **Wider offline coverage**: 8 neighbour snapshot tiles (3×3, ~5.8
+  km² vs 0.64) from one wide live fetch with centroid-ownership
+  splitting; runtime merge dedupes by id (centre authoritative, 721
+  trees byte-identical, centre file untouched by generation). 11,413
+  offline buildings.
+- **Finer near glass**: interleaved-gradient dither + fully clear pane
+  within ~8 m head-on; far behaviour unchanged.
+- **Graze fix**: lateral keep-out clamp + 4-pass spawn separation —
+  zero plan-view overlaps over 1,800 frames incl. spawn (was 43 cm).
+- **Opening doors**: kerb-side door panel per car variant (tag 7,
+  shader hinge), opens 1.5–6 s into the kerb stop; parked street cars
+  stay closed. Exchange + reverse-in NOT done (forward-only model;
+  static set stays separate — stated plainly).
+- **Peak tiering**: adaptive cull radius (220 m noon → ~160 m peak);
+  peak bench 44/405,925 → 44/330,627 (−18.6%, still ~10% over the
+  noon budget at peak by design choice — pop-in trade-off).
+- **Heights**: 0 of 464 heuristic resolved (no live source carries
+  them; pinned honestly).
+- **Park A**: MAH-006 verified pin now snapshot data; anchor derives,
+  rectangle still gated out (~12.8 m < 15 m gate on current road
+  data) — partial, nothing invented.
+- **CI tiles**: Kanchanpur budget 30 → 60 min, job timeout 180 min;
+  measured 53 s/tile single-stream from the agent VM.
+
+Budget: noon bench 38/291,229 → **38/291,339** (+110 door panels;
+parked variants culled at bench framing, +5,820 unculled). Tests
+**716/716** (705 + 11 new). GLSL 0 errors 4 modes. Honest limits:
+faces, photo-facades, post-2023 heights, surveyed outlines remain
+engine/data limits; peak hour ~10% over budget by choice; Park A
+rectangle + reverse-in/exchange not built (reasons in QC).
+
+## Realism Round 3 (2026-12-02) — "20 percent more realistic everything"
+
+Shader/material/lighting-first, +0 tris / +0 calls. QC:
+REALISM-R3-QC.md (hidden_files).
+
+- **Ground contact AO** (new `src/scene/groundAO.ts`): real building
+  footprints rasterized to a 1024² distance field (chamfer transform,
+  3.5 m falloff), sampled by stylised ground/road patches and realistic
+  ground surfaces (strengths 0.42/0.30). Applied in `build()` and per
+  streamed chunk; uniforms re-created on deserialize (test-pinned).
+- **Night stars** on the stylised sky dome (night × (1−sun), above
+  horizon). Real-mode Sky unchanged.
+- **Dry crowns**: ~13% hash subset of trees, straw-brown clump patches,
+  both modes.
+- **Water sun sparkle**: noise-threshold glints, fresnel-weighted,
+  distance/fwidth faded.
+- **People**: trouser woven check (tint=2) in the clothing shader;
+  `patchClothWeave()` UV weave on mapped cast clothing (top/trousers).
+- **Vehicles**: windscreen sun strip on a hash subset (audit found
+  R1/R2/QR2 already saturated the rest).
+- **Buildings**: ~8% hash-subset open windows (dark interior, no sheen,
+  never lit at night, never on glass-wall facades), both shaders.
+- **Props**: weathering colours extended to speed-breakers, milestones,
+  direction signs, lamp posts (bulbs untouched), dusty solar-panel subset.
+
+Budget: bench (plain harness) 43/304,129 → **43/304,009** (+0 calls,
+−120 tris = traffic variance; zero geometry added). Noon-settled
+recorded baseline 38/291,339 unchanged by design. Tests **732/732**
+(716 + 16 new; two "no uniforms" pins re-pinned to assert exactly the
+3 AO uniforms — documented, not weakened). GLSL 0 errors in
+color/mono/real/pixel. All hash variation is parametric character of
+existing things — nothing invented; hand pumps, helicopter, densities,
+MAH zones, snapshot (721 trees byte-identical) untouched. Honest
+limits: real-mode sky starless; AO texel ~0.8 m at demo scale (coarser
+on district tiles); faces/photo-facades remain engine limits.
+
+## Realism Round 4 (2026-12-02) — "looks same as exists" (data-driven fidelity)
+
+User directive: "need everything more real that looks same as exist".
+Theme: wire in real attributes the pipeline already carries but the
+renderers ignored or collapsed — audited against live Overpass counts,
+live Overture tiles and the bundled snapshot before building. Full audit
+with coverage numbers: `hidden_files/REALISM-R4-QC.md` in the goal
+workspace. Status: QUALITY INSPECTION complete, FULLY COMPLETED not
+claimed. Built in the agent clone only — uncommitted; parent handles
+laptop sync/commit/push.
+
+- **Overture `road_surface`** (was read by nobody): ranged paved/unpaved
+  values now reach `Road.surface` per piece in `roadsFromSegment`;
+  renderer kinds already map paved→asphalt, unpaved→dirt. Centre-tile
+  coverage 202/324 segments (126 unpaved, 76 paved). Surface truth now
+  reaches the default Overture path, not only Overpass loads.
+- **Lane dividers**: roads with 4+ lanes (OSM `lanes` tag where mapped,
+  else class default — heuristic flagged) get dashed dividers at ±¼
+  width in the existing markings mesh. +968 unculled demo tris.
+- **Finer landcover classes** (`AreaFeature.sub` from OSM + Overture):
+  orchard/vineyard (plantations — no paddy bunds, shader row stripes in
+  both ground shaders), meadow (grass, fixing the old agriculture→field
+  misroute with bunds), cemetery, scrub, wetland, quarry. Per-sub ground
+  colours pinned clear of the park/plaza/forest shader masks.
+- **Satellite land cover** (Overture `land_cover`, ESA WorldCover): was
+  never read. Now palette-only ground tints (cover-forest/barren/crop/
+  shrub/grass/urban) under mapped polygons; excluded from bunds and all
+  tree-scatter rings. Centre tile: 69 polygons.
+- **Intermittent waterways** (OSM tag + Overture `is_intermittent`):
+  dry gravel bed instead of a flowing water surface; road culvert/bridge
+  logic unchanged. Live: 5/137 waterways.
+- **Sun initial state**: legacy Vietnam coordinates replaced with the
+  active region's real location (28.964, 80.178); `setTime` already used
+  the projection centre.
+
+Audited and deliberately not wired (live counts in QC): building style
+tags (0–1 of 18,771 — plumbing already correct, town has none), building
+levels→window rows (GOB measured heights preferred; centre coverage 2),
+`lit` (0), `roof:material`/`roof:direction` (0, kept-unread), crossings
+(1 node), tree species (0), speed_limits (behaviour, out of scope),
+Overture `infrastructure` layer (61 centre-tile features — walls/fences/
+power towers; future geometry-round candidate), POI shop props
+(ground-truth rule).
+
+Budget: bench (plain harness) 43/303,759 → **43/304,935** (+0 calls;
++1,176 tris = 968 dividers + traffic variance). Noon-settled baseline
+38/291,339 rises by at most the 968 divider tris (≈292.3k < 300k).
+Tests **755/755** (732 + 23 new; two unculled-total pins re-pinned +968,
+documented). GLSL 0 errors in color/mono/real/pixel. Snapshot/public
+untouched (721 trees byte-identical); frozen data gains nothing —
+benefits land on streamed/live loads. Honest limits: facades stay
+palette-parametric over measured heights (no colour data exists for this
+town); lane defaults heuristic; plantation row direction parametric;
+land-cover edges coarse; faces/photo-facades remain engine limits.
+
+## Realism Round 5 (2026-12-03) — "10% better" (night sky + mapped infrastructure)
+
+User directive: "Make the map 10% better (realism round)". Map realism
+only — no game features (cancelled by the user the same day). Theme:
+close the two gaps R3/R4 left recorded — the starless real-mode night
+sky, and the unread Overture `infrastructure` layer — plus moonlight
+coherence. Full audit: `hidden_files/REALISM-R5-QC.md` in the goal
+workspace. Status: QUALITY INSPECTION complete, FULLY COMPLETED not
+claimed. Built in the agent clone only — uncommitted; parent handles
+laptop sync/commit/push.
+
+- **Real-mode stars**: the scattering Sky now carries the same hash
+  star field as the stylised dome (R3 left real mode starless), riding
+  on the faded background colour; the mesh stays visible at night
+  while stars/moon are non-zero. Cloud-dimmed like the dome. +0 tris.
+- **Moon**: computed moon position + illuminated fraction in `sun.ts`
+  (same astronomy family as the sun). Moon disc + halo in both skies;
+  the night key light now comes from the real moon direction when the
+  moon is up and scales with phase (fixed fallback angle kept for
+  moonless nights). Moonless-night shape unchanged.
+- **Mapped infrastructure** (Overture `infrastructure` + OSM
+  barrier/power — 61 centre-tile features live-counted): compound
+  walls and fences as extruded ribbons, transmission towers as
+  crossed-quad lattice pylons with sagging conductors between
+  same-line towers. One merged vertex-coloured mesh, null when the
+  dataset carries none. Bridges/ATM/bus stops/weirs deliberately not
+  wired (owned by other pipelines or not honestly renderable).
+- Demo fixture carries a small transmission line + compound walls so
+  the bench exercises the renderer honestly (+258 unculled tris).
+
+Budget: bench (plain harness, this VM) 38/293,953 → **39/294,461**
+(+1 call for the infrastructure mesh, present only when data carries
+it; +258 unculled demo tris). Within 40/300k; headroom now ~5.5k tris
+/ 1 call. Tests **775/775** (755 + 20 new; two unculled-total pins
+re-pinned +258, documented). GLSL 0 errors in color/mono/real/pixel.
+Snapshot untouched (721 trees byte-identical) — infrastructure lands
+on streamed/live loads and the demo. Honest limits: "10%" is not
+measurable — quantified as 3 systems improved at +258 tris/+1 call;
+moon disc slightly oversized vs the true 0.5° for legibility; tower
+lattice parametric; walls may overlap hand-placed MAH-zone walls
+where data duplicates them (no mitigation); faces/photo-facades
+remain engine limits.
+
+## Realism Round 6 (2026-12-03) — "20% better" (budget freeing + grounding)
+
+User directive: "i need 20% more better". Map realism only — no game
+features (cancelled by the user 2026-12-03). Two-part round: free
+bench headroom first, then spend part of it on the highest-value
+remaining gaps. Full audit: `hidden_files/REALISM-R6-QC.md` in the
+goal workspace. Status: QUALITY INSPECTION complete, FULLY COMPLETED
+not claimed. Built in the agent clone only — uncommitted; parent
+handles laptop sync/commit/push.
+
+- **Part A — freed 16,396 bench tris + 4 calls** (39/300,441 →
+  35/284,045, same-session baseline): ground slab rebuilt as a
+  2-group geometry (was 6 material groups = 6 calls for 12 tris);
+  trunks 4→3 sides; lamp posts/arms slimmer (18/26 → 14/20 tris);
+  moto wheels 8→6 segments + rider legs as crossed-quad fins;
+  tempu front wheel 8→6; sealed underbody top faces dropped; sky
+  dome 24×12 → 16×10 segments. Crowns deliberately untouched
+  (Quality R2 silhouette protection).
+- **Contact shadows** (Part B): flat ellipse-clipped quad merged
+  under every moving vehicle (detail shader clips + centre-darkens;
+  sized inside body bounding boxes so dimension tests still measure
+  bodywork) and a 4-tri disc under every pedestrian — moving things
+  cast no shadow-map shadow and previously floated. Parked vehicles
+  keep real shadows.
+- **Hair** (Part B): 8-tri caps (top/back/sides, forehead = hairline)
+  on walkers (head-yaw tagged), bicycle riders, tempu driver,
+  coloured per skin tone. Tempu passenger caps trimmed for budget.
+- **Water glitter + wet banks** (Part B, shader-only): view-dependent
+  sun/moon specular streak from the perturbed normal in both waters
+  (shared uniforms; sun by day, phase-scaled moon by night,
+  cloud-dimmed), and shallow-margin darkening toward the banks.
+  Audited-already-done and not rebuilt: sill streaks, wheel
+  tracks/ruts, parapets, lamp pools, sun-colour ramp, sky sun disc.
+
+Budget: bench (plain harness, this VM) 39/300,441 → Part A
+35/284,045 → final **35/295,001–295,155** (two settled runs). Within
+40/300k with more headroom than the round started (~5k tris / 5
+calls). Tests **788/788** (775 + 13 new; tri-count pins re-pinned
+with documented reasons). GLSL 0 errors in color/mono/real/pixel
+(capture caught + verified an `outgoingLight` injection-point fix).
+Snapshot untouched (721 trees byte-identical); densities, six
+vehicle kinds, MAH zones, helicopter, hand pumps untouched; no
+behaviour/update-path JS changed. Honest limits: "20%" is not
+measurable — quantified as 4 systems improved at net −5.4k bench
+tris / −4 calls vs baseline; contact shadows are opaque ellipses
+(no sun-angle stretch); hair is a two-colour parametric cap;
+glitter strength not visually tuned on this VM (shader-compile +
+unit-pin evidence); faces/photo-facades remain engine limits.
+
+## People Realism Round (2026-12-03) — "improve person character looks more real human improve 30 %"
+
+User directive: "improve person character looks more real human
+improve 30 %". People realism only — no game features (cancelled by
+the user 2026-12-03). Full audit: `hidden_files/PEOPLE-REALISM-QC.md`
+in the goal workspace. Status: QUALITY INSPECTION complete, FULLY
+COMPLETED not claimed. Built in the agent clone only — uncommitted;
+parent handles laptop sync/commit/push. Faces remain an engine
+limit (not claimed, not faked); "30%" is not measurable — quantified
+as 11 systems improved at net +796 bench tris / +0 calls.
+
+- **Instanced pedestrians** (shader-first): per-instance 5-step
+  skin-tone ramp over the 2 base tones (~10 effective tones);
+  wrap lighting (0.35) on walker materials in both stylised and
+  real modes; per-instance hair colour black→brown + ~8% grey;
+  hash-selected ponytail fin (~27%, tag 12, rides head yaw); arms
+  split at the elbow (sleeve fin tags 1/2 + bare forearm fin tags
+  10/11, shader elbow flex with resting bend); independent trouser
+  hue families (navy/brown/olive/charcoal); shoe/sandal hem band +
+  shirt hem/collar lines; head crown gradient + gait-scaled head
+  nod; idle weight-shift sway for standing walkers + stride yaw
+  wobble (visual only — paths/behaviour untouched).
+- **Riders**: bicycle rider gains arms to the handlebar (was
+  armless; pedalling legs became fins to fund them); tempu driver
+  gains arms to the bar; tempu passenger hair restored as fins
+  (R6-trimmed caps at half cost).
+- **Rigged cast**: skin material clones get wrap lighting +
+  roughness floor 0.6 (`patchSkinSoft`, player body included);
+  idlers slowly look around (wandering gaze via head-bone yaw).
+- **Budget trims** (visual-loss-free): sealed head/trouser top
+  faces dropped; sleeves + backpack as crossed fins; contact disc
+  4-tri fan → 2-tri diamond (same silhouette). Walker 72→66 tris
+  (82→70 bagged), bicycle 108→104, tempu 206→222.
+
+Budget: bench (plain harness, this VM) 35/297,373 → **35/298,169**
+(net +796 tris, +0 calls; budget 40/300k). Tests **799/799** (788 +
+11 new in `tests/peopleRealism.test.ts`; tri-count/tag pins re-pinned
+with documented reasons; densities and spawn RNG streams unchanged).
+GLSL 0 errors in color/mono/real/pixel (Playwright capture with
+camera movement; VM-proxy + PCFSoft warnings pre-existing). Snapshot
+untouched (721 trees byte-identical); MAH zones, helicopter, hand
+pumps, six vehicle kinds, all behaviour (avoidance, crossings,
+car-following, player-yield stop) untouched. Honest limits: faces
+remain an engine limit; hairstyles/clothing are parametric everyday
+ranges (no uniforms/logos/text/identifiable persons); ponytail
+hashes on instance id (can flip when the cull set reorders, same as
+the Quality R2 cloth pattern); forearms/sleeves are crossed fins,
+not volumetric limbs.

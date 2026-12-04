@@ -1,4 +1,5 @@
 import type { BBox, PointOfInterest } from '../data/types';
+import { metersPerDegLat, metersPerDegLon } from '../geo/projection';
 import type { Place } from '../services/geocode';
 
 export interface WorldPlaceSearchOptions {
@@ -34,7 +35,7 @@ function dedupe(places: Place[]): Place[] {
   const out: Place[] = [];
   for (const p of places) {
     const key = fold(p.name.split(',')[0]);
-    if (!out.some(q => fold(q.name.split(',')[0]) === key && Math.hypot((q.lon - p.lon) * 111320 * Math.cos(p.lat * Math.PI / 180), (q.lat - p.lat) * 110574) < 50)) out.push(p);
+    if (!out.some(q => fold(q.name.split(',')[0]) === key && Math.hypot((q.lon - p.lon) * metersPerDegLon(p.lat), (q.lat - p.lat) * metersPerDegLat(p.lat)) < 50)) out.push(p);
   }
   return out.slice(0, 20);
 }

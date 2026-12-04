@@ -16,6 +16,7 @@ import { buildRaceRoute } from './raceRoute';
 import { createWalker, animateWalker } from './walker';
 import { createCharacterBody, charactersReady, type CharacterBody, type CharacterModel, type ClothingPart, type ClothingTint } from './humanModel';
 import { findWalkSpawn, type WalkSpawn } from './walkSpawn';
+import { clampFov, clampPitch, clampZoom, closeScale, dampAngle, lookDelta, pinchFactor, wheelFactor, LOOK_DAMPING, WALK_FOV, ZOOM_DAMPING, ZOOM_MIN } from './lookMath';
 import { clipCityToBBox } from '../data/clip';
 import { buildRoads } from './roads';
 
@@ -29,6 +30,16 @@ export class Explore {
   private saved: { position: THREE.Vector3; target: THREE.Vector3; near: number; fov: number } | null = null;
   private yaw = 0;
   private pitch = 0;
+  /** Smoothed look: input moves these targets, update() damps yaw/pitch toward them. */
+  private lookYaw = 0;
+  private lookPitch = 0;
+  /** Chase-camera dolly (wheel/pinch): target from input, scale damped toward it. */
+  private zoomScale = 1;
+  private zoomTarget = 1;
+  /** First-person lens zoom target (narrower = closer inspection). */
+  private fovTarget = WALK_FOV;
+  /** Smoothed walking velocity (m/s, XZ): ramps toward the input so starts/stops glide. */
+  private walkMove = new THREE.Vector3();
   private halfX = 200;
   private halfZ = 200;
   private objects = new THREE.Group();
@@ -136,7 +147,7 @@ export class Explore {
   constructor(private camera: THREE.PerspectiveCamera, private controls: MapControls, private scene: THREE.Scene, canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     canvas.tabIndex = 0;
-    canvas.setAttribute('aria-label', '3D city. In walk mode click to look around, use WASD to walk, Escape to exit.');
+    canvas.setAttribute('aria-label', '3D city. In walk mode click to look around, use WASD to walk, scroll to zoom, Escape to exit.');
     const options = { signal: this.abort.signal };
     const editable = () => document.activeElement?.matches('input, textarea, select, [contenteditable="true"]') || !!document.querySelector('dialog[open]');
     document.addEventListener('pointerlockchange', () => {
@@ -164,33 +175,102 @@ export class Explore {
       if (['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyR','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','Space'].includes(e.code)) { e.preventDefault(); this.keys.add(e.code); }
     }, options);
     window.addEventListener('keyup', e => this.keys.delete(e.code), options);
-    window.addEventListener('blur', () => {this.keys.clear();this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);}, options);
-    document.addEventListener('visibilitychange', () => {this.keys.clear();this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);}, options);
-    let drag: { x: number; y: number } | null = null;
-    canvas.addEventListener('pointerdown', e => { if (this.mode === 'walk') { drag = { x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); } }, options);
+    window.addEventListener('blur', () => {this.keys.clear();this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);this.walkMove.set(0,0,0);}, options);
+    document.addEventListener('visibilitychange', () => {this.keys.clear();this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);this.walkMove.set(0,0,0);}, options);
+    // Look input feeds yaw/pitch targets through lookDelta (one
+    // sensitivity, per-event spike clamp); update() damps the
+    // applied angles toward them, so no single event — pointer
+    // lock engage jumps included — can slam the view around.
+    const pointers = new Map<number, { x: number; y: number }>();
+    let downAt: { x: number; y: number } | null = null;
+    let downTravel = 0;
+    let pinch = 0;
+    canvas.addEventListener('pointerdown', e => {
+      if (this.mode !== 'walk') return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      canvas.setPointerCapture(e.pointerId);
+      if (pointers.size === 1) { downAt = { x: e.clientX, y: e.clientY }; downTravel = 0; }
+      if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); }
+    }, options);
     canvas.addEventListener('pointermove', e => {
       if (this.mode === 'walk' && document.pointerLockElement === canvas) {
-        this.yaw -= e.movementX * .002;
-        this.pitch = THREE.MathUtils.clamp(this.pitch - e.movementY * .002, -.9, .9);
+        const d = lookDelta(e.movementX, e.movementY, this.lookScale());
+        this.lookYaw += d.dyaw;
+        this.lookPitch = clampPitch(this.lookPitch + d.dpitch);
         return;
       }
-      if (!(e.buttons & 1)) { drag = null; return; }
-      if (!drag || this.mode !== 'walk') return;
-      this.yaw -= (e.clientX - drag.x) * .004;
-      this.pitch = THREE.MathUtils.clamp(this.pitch - (e.clientY - drag.y) * .004, -1.2, 1.2);
-      drag = { x: e.clientX, y: e.clientY };
+      const prev = pointers.get(e.pointerId);
+      if (!prev || this.mode !== 'walk') return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 2) {
+        // Two fingers: pinch dollies the camera; look is suspended
+        // so the second finger cannot corrupt the drag anchor.
+        const [a, b] = [...pointers.values()];
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        if (pinch > 0) this.dollyBy(pinchFactor(pinch, dist));
+        pinch = dist;
+        return;
+      }
+      if (!(e.buttons & 1)) return;
+      const d = lookDelta(e.clientX - prev.x, e.clientY - prev.y, this.lookScale());
+      this.lookYaw += d.dyaw;
+      this.lookPitch = clampPitch(this.lookPitch + d.dpitch);
+      if (downAt) downTravel = Math.max(downTravel, Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y));
     }, options);
-    canvas.addEventListener('pointerup', () => { drag = null; }, options);
-    canvas.addEventListener('pointercancel', () => { drag = null; }, options);
-    canvas.addEventListener('click', () => {
+    const releasePointer = (e: PointerEvent) => {
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) pinch = 0;
+      if (!pointers.size) downAt = null;
+    };
+    canvas.addEventListener('pointerup', releasePointer, options);
+    canvas.addEventListener('pointercancel', releasePointer, options);
+    canvas.addEventListener('lostpointercapture', releasePointer, options);
+    canvas.addEventListener('wheel', e => {
+      if (this.mode === 'map') return; // MapControls owns the wheel in map mode.
+      e.preventDefault();
+      this.dollyBy(wheelFactor(e.deltaY, e.deltaMode));
+    }, { ...options, passive: false });
+    canvas.addEventListener('click', e => {
+      const travelled = downTravel; downTravel = 0;
       if (this.mode !== 'walk' || document.pointerLockElement === canvas) return;
       canvas.focus();
+      // A click that ends a look-drag must not capture the mouse:
+      // only a clean click asks for pointer lock.
+      if (travelled > 6 || (e as PointerEvent).pointerType === 'touch') return;
       try { const request = canvas.requestPointerLock?.(); request?.catch(() => {}); } catch { /* Drag-look remains available. */ }
     }, options);
     this.scene.add(this.objects);
   }
 
   hold(code: string, pressed: boolean) { if (pressed) this.keys.add(code); else this.keys.delete(code); }
+
+  /** How close the walk view is (1 = default framing): finer look and
+   * a slower pace when zoomed in on details. */
+  private lookScale(): number {
+    if (this.mode !== 'walk') return 1;
+    return closeScale(this.walkView === 'first' ? this.camera.fov / WALK_FOV : this.zoomScale);
+  }
+
+  /** Wheel/pinch dolly: factor >1 moves the camera farther, <1 closer.
+   * In walk first person it is a lens zoom (narrower field of view for
+   * close inspection); dollying out past the widest lens steps into
+   * third person at the closest framing, and dollying in past that
+   * steps back to first person. */
+  private dollyBy(factor: number) {
+    if (!Number.isFinite(factor) || factor === 1) return;
+    if (this.mode === 'walk') {
+      if (this.walkView === 'first') {
+        if (factor < 1 || this.fovTarget < WALK_FOV) { this.fovTarget = clampFov(this.fovTarget * factor); return; }
+        this.walkView = 'third'; this.walkSnap = true; this.zoomTarget = ZOOM_MIN;
+        return;
+      }
+      const next = this.zoomTarget * factor;
+      if (next < ZOOM_MIN) { this.walkView = 'first'; this.walkSnap = true; this.zoomTarget = ZOOM_MIN; return; }
+      this.zoomTarget = clampZoom(next);
+    } else if (this.mode !== 'map') {
+      this.zoomTarget = clampZoom(this.zoomTarget * factor);
+    }
+  }
 
   start(mode: Exclude<ExploreMode, 'map'>, data: CityData, paths: RoadPath[] = [], walkAt?: WalkSpawn, preferredWalkLocation?: { x: number; z: number }) {
     const entry = this.position?.clone() ?? this.controls.target.clone();
@@ -202,7 +282,7 @@ export class Explore {
     this.halfX = size.width / 2; this.halfZ = size.depth / 2;
     const proj = new LocalProjection(data.bbox);
     this.refreshWorld(data,paths);
-    this.yaw = 0; this.pitch = 0; this.elapsed = 0; this.finished = false; this.crashed = false;
+    this.yaw = 0; this.pitch = 0; this.lookYaw = 0; this.lookPitch = 0; this.zoomScale = 1; this.zoomTarget = 1; this.fovTarget = WALK_FOV; this.walkMove.set(0, 0, 0); this.elapsed = 0; this.finished = false; this.crashed = false;
     this.progress = 0; this.checkpointIndex=0; this.raceStarted=false;this.waitingForWorld=false;
 
     this.camera.near = .15; this.camera.fov = 65; this.camera.updateProjectionMatrix();
@@ -233,7 +313,7 @@ export class Explore {
         // No safe street: fail visibly rather than leaving the player inside a building.
         this.stop(); this.status='No clear walking street here. Select another area.'; return;
       }
-      this.pitch=-.06; this.walkPhase=0;
+      this.pitch=-.06; this.lookYaw=this.yaw; this.lookPitch=this.pitch; this.walkPhase=0;
       this.walkEye=this.camera.position.clone();
       // Use the rigged character when available; the procedural walker
       // is replaced if the background model load finishes during a walk.
@@ -349,6 +429,7 @@ export class Explore {
   }
 
   private chase(position: THREE.Vector3, yaw: number, distance: number, height: number, dt: number, snap=false) {
+    distance *= this.zoomScale; // wheel/pinch dolly, damped in update()
     const forward=new THREE.Vector3(-Math.sin(yaw),0,-Math.cos(yaw));
     const desired=position.clone().addScaledVector(forward,-distance).add(new THREE.Vector3(0,height,0));
     const anchor=position.clone().add(new THREE.Vector3(0,2,0));
@@ -435,7 +516,7 @@ export class Explore {
     });
     if(flight.kind==='jet') {
       const direction=new THREE.Vector3(-Math.sin(flight.yaw)*Math.cos(flight.pitch),Math.sin(flight.pitch),-Math.cos(flight.yaw)*Math.cos(flight.pitch));
-      const desired=flight.position.clone().addScaledVector(direction,-24).add(new THREE.Vector3(0,6,0));
+      const desired=flight.position.clone().addScaledVector(direction,-24*this.zoomScale).add(new THREE.Vector3(0,6,0));
       this.camera.position.lerp(desired,snap?1:1-Math.exp(-4*dt));
       this.controls.target.copy(flight.position).addScaledVector(direction,25);
       this.camera.lookAt(this.controls.target);
@@ -522,14 +603,17 @@ export class Explore {
   update(dt: number) {
     if(this.mode==='map')return;
     this.waitingForWorld=false;
-    if(document.querySelector('dialog[open]')||document.hidden){this.keys.clear();this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);return;}
+    if(document.querySelector('dialog[open]')||document.hidden){this.keys.clear();this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);this.walkMove.set(0,0,0);return;}
+    this.zoomScale=THREE.MathUtils.damp(this.zoomScale,this.zoomTarget,ZOOM_DAMPING,dt);
     const k=(...codes:string[])=>codes.some(c=>this.keys.has(c))?1:0;
     if(this.ride){this.updateRide(dt);return;}
     if(this.mode==='race'){this.updateCar(dt,k('KeyW','ArrowUp')-k('KeyS','ArrowDown'),k('KeyD','ArrowRight')-k('KeyA','ArrowLeft'),!!k('Space'));if(this.waitingForWorld)this.status+=' · Loading nearby streets…';return;}
     if(this.helicopter){this.updateHelicopter(dt);return;}
     if(this.flight){this.updateAircraft(dt,k('KeyW')-k('KeyS'),k('KeyA','ArrowLeft')-k('KeyD','ArrowRight'),k('ArrowUp')-k('ArrowDown'),k('KeyE')-k('KeyQ'),!!k('ShiftLeft','ShiftRight'));if(this.waitingForWorld)this.status+=' · Loading nearby world…';return;}
-    this.yaw+=(k('ArrowLeft')-k('ArrowRight'))*dt*1.3;
-    this.pitch=THREE.MathUtils.clamp(this.pitch+(k('ArrowUp')-k('ArrowDown'))*dt*.8,-1.2,1.2);
+    this.lookYaw+=(k('ArrowLeft')-k('ArrowRight'))*dt*1.3;
+    this.lookPitch=clampPitch(this.lookPitch+(k('ArrowUp')-k('ArrowDown'))*dt*.8);
+    this.yaw=dampAngle(this.yaw,this.lookYaw,LOOK_DAMPING,dt);
+    this.pitch=THREE.MathUtils.damp(this.pitch,this.lookPitch,LOOK_DAMPING,dt);
     const forward=new THREE.Vector3(-Math.sin(this.yaw),0,-Math.cos(this.yaw));
     const right=new THREE.Vector3(Math.cos(this.yaw),0,-Math.sin(this.yaw));
     const move=forward.multiplyScalar(THREE.MathUtils.clamp(this.walkAxes.forward+k('KeyW')-k('KeyS'),-1,1)).addScaledVector(right,THREE.MathUtils.clamp(this.walkAxes.lateral+k('KeyD')-k('KeyA'),-1,1));
@@ -539,8 +623,14 @@ export class Explore {
     // third person the chase camera is detached, so the eye is tracked.
     const base=this.walkView==='third'&&this.walkEye?this.walkEye:this.camera.position;
     const previous=base.clone();
-    const seconds=THREE.MathUtils.clamp(dt,0,.25),distance=(running?5:2)*seconds;
-    const result=moveWalking({x:previous.x,z:previous.z},{x:move.x*distance,z:move.z*distance},(x,z,radius)=>{
+    const seconds=THREE.MathUtils.clamp(dt,0,.25);
+    // Smooth starts/stops: velocity ramps toward the input instead of
+    // snapping, and slides along walls via moveWalking's axis split.
+    // Zoomed-in inspection also slows the pace (lookScale < 1 up close).
+    const pace=(running?5:2)*this.lookScale();
+    this.walkMove.x=THREE.MathUtils.damp(this.walkMove.x,move.x*pace,10,seconds);
+    this.walkMove.z=THREE.MathUtils.damp(this.walkMove.z,move.z*pace,10,seconds);
+    const result=moveWalking({x:previous.x,z:previous.z},{x:this.walkMove.x*seconds,z:this.walkMove.z*seconds},(x,z,radius)=>{
       if(this.worldInside?!this.worldInside(x,z):Math.abs(x)>this.halfX||Math.abs(z)>this.halfZ)return true;
       if(this.worldReady&&!this.worldReady(x,z)){this.waitingForWorld=true;return true;}
       return this.blocked(x,z,1.7,radius);
@@ -551,8 +641,9 @@ export class Explore {
     this.walkVelocity.copy(next).sub(previous).divideScalar(dt>0?dt:1);this.walkVelocity.y=0;
     (this.walkEye??(this.walkEye=new THREE.Vector3())).copy(next);
     const eye=this.walkEye;
-    const moving=move.lengthSq()>0 && next.distanceToSquared(previous)>.00001;
-    if(moving) this.walkPhase+=dt*(running?13:9)*Math.min(1,move.length());
+    const speedNow=Math.hypot(this.walkVelocity.x,this.walkVelocity.z);
+    const moving=speedNow>.05;
+    if(moving) this.walkPhase+=dt*(running?13:9)*Math.min(1,speedNow/Math.max(pace,.1));
     this.walkerBlend=THREE.MathUtils.damp(this.walkerBlend,moving?1:0,10,dt);
     if(this.walker){
       this.walker.position.set(eye.x,0,eye.z);
@@ -564,8 +655,13 @@ export class Explore {
     const snap=this.walkSnap;this.walkSnap=false;
     if(this.walkView==='third'&&this.walker){
       // Third-person follow, the same chase the helicopter's outside view uses.
-      this.chase(eye.clone().add(new THREE.Vector3(0,-0.5,0)),this.yaw,4.2,2.0,dt,snap);
+      // Pitch tilts the camera height so look input still answers here:
+      // mouse up lowers the camera (view tilts up), mouse down raises it.
+      if(Math.abs(this.camera.fov-WALK_FOV)>.01){this.camera.fov=THREE.MathUtils.damp(this.camera.fov,WALK_FOV,ZOOM_DAMPING,dt);this.camera.updateProjectionMatrix();}
+      this.chase(eye.clone().add(new THREE.Vector3(0,-0.5,0)),this.yaw,4.2,THREE.MathUtils.clamp(2.0-this.pitch*1.4,.5,4.2),dt,snap);
     } else {
+      // Lens zoom for close inspection, eased like the dolly.
+      if(Math.abs(this.camera.fov-this.fovTarget)>.01){this.camera.fov=THREE.MathUtils.damp(this.camera.fov,this.fovTarget,ZOOM_DAMPING,dt);this.camera.updateProjectionMatrix();}
       this.camera.position.copy(eye);
       // Subtle head movement gives walking a sense of motion without rotating the horizon.
       this.camera.position.y+=moving?Math.sin(this.walkPhase)*.025:0;

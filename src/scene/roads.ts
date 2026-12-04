@@ -1,7 +1,19 @@
 import * as THREE from 'three';
-import type { Rail, Road, RoadClass } from '../data/types';
-import type { LocalProjection } from '../geo/projection';
+import type { Rail, Road, RoadClass, Waterway } from '../data/types';
+import { hashString } from '../data/rand';
+import { pointInRing, type LocalProjection } from '../geo/projection';
+import { BAZAAR_RADIUS } from './bazaar';
+import { BUS_PARK_RADIUS } from './busPark';
+import { CAMPUS_RADIUS } from './campus';
+import { HOSPITAL_RADIUS } from './hospital';
+import type { MarketLanesZone } from './marketLanes';
+import type { BusStationZone } from './busStation';
+import { CITY_HALL_RADIUS, MULTIPURPOSE_RADIUS, type MunicipalZone } from './municipal';
+import type { DistrictAdminZone } from './districtAdmin';
+import { TEMPLE_RADIUS } from './temple';
 import { MeshBuilder, ribbon, sampleAlong, type XZ } from './geometry';
+import { lin3 } from './visualPatches';
+import { createGroundAOUniforms, GROUND_AO_DECLS, groundAOSampleGLSL } from './groundAO';
 
 export interface RoadPath {
   road: Road;
@@ -52,23 +64,63 @@ function tinted(hex: string, seedKey: string): THREE.Color {
 }
 /** Open drainage channels along the kerb. */
 const DRAIN = '#4a4a48';
-const PAVED_SURFACES = new Set(['asphalt', 'paved', 'concrete', 'paving_stones', 'sett', 'cobblestone', 'metal', 'wood', 'concrete:plates', 'concrete:lanes']);
-const UNPAVED_SURFACES = new Set(['unpaved', 'dirt', 'earth', 'ground', 'gravel', 'sand', 'mud', 'grass', 'compacted', 'fine_gravel', 'pebblestone', 'rock']);
 
 /**
- * Surface colour for a road. Uses the OSM `surface` tag when the data carries one; older
- * snapshots have none, so fall back to a conservative class inference: service lanes and
- * narrow residential lanes in Mahendranagar are usually unpaved dirt, everything else paved.
+ * DETAIL ROUND 2 — surface kinds. The OSM `surface` tag (when the data carries one)
+ * selects a material kind; each kind has its own colour so concrete lanes, stone
+ * paving, gravel tracks and sand read differently from asphalt and dirt instead of
+ * collapsing into two buckets. Colours are chosen to stay on the correct side of the
+ * wear shader's dirt-luminance branch (paved kinds dark, unpaved kinds pale) and clear
+ * of the path/sidewalk/drain colour masks — pinned by tests/detailRound2.test.ts.
  */
+export type RoadSurfaceKind = 'asphalt' | 'concrete' | 'paving' | 'dirt' | 'gravel' | 'sand' | 'grass';
+const SURFACE_KINDS: Record<string, RoadSurfaceKind> = {
+  asphalt: 'asphalt', paved: 'asphalt', metal: 'asphalt', wood: 'asphalt',
+  concrete: 'concrete', 'concrete:plates': 'concrete', 'concrete:lanes': 'concrete',
+  paving_stones: 'paving', sett: 'paving', cobblestone: 'paving',
+  unpaved: 'dirt', dirt: 'dirt', earth: 'dirt', ground: 'dirt', mud: 'dirt', rock: 'dirt',
+  gravel: 'gravel', fine_gravel: 'gravel', pebblestone: 'gravel', compacted: 'gravel',
+  sand: 'sand',
+  grass: 'grass',
+};
+/** Fixed colours per surface kind ('asphalt' keeps the per-class greys above). */
+export const SURFACE_COLORS: Record<Exclude<RoadSurfaceKind, 'asphalt'>, string> = {
+  concrete: '#7d828c',
+  paving: '#6f6a61',
+  dirt: DIRT,
+  gravel: '#b7a586',
+  sand: '#dec38a',
+  grass: '#a3a874',
+};
+/** Paler dust shoulder colour per unpaved kind (Round 2 dirt shoulders). */
+export const SHOULDER_COLORS: Partial<Record<RoadSurfaceKind, string>> = {
+  dirt: '#dcb87f', gravel: '#d2b183', sand: '#e8d3a4', grass: '#b5b98c',
+};
+export const UNPAVED_KINDS: ReadonlySet<RoadSurfaceKind> = new Set(['dirt', 'gravel', 'sand', 'grass']);
+
+/**
+ * Surface kind for a road. Uses the OSM `surface` tag when the data carries one
+ * (compound values like `asphalt;concrete` take the first); older snapshots have
+ * none, so fall back to the conservative class inference used since the first
+ * rounds: service lanes and narrow residential lanes in Mahendranagar are usually
+ * unpaved dirt, everything else paved. The inference is unchanged from the
+ * pre-Round-2 `roadColor`, so untagged roads render exactly as before. A road
+ * whose surface is unverified in imagery (e.g. Gobralya-18) is never forced:
+ * the data tag (or this inference) governs, and the derivation is recorded in
+ * DETAIL-PLAN.md.
+ */
+export function roadSurfaceKind(road: Road): RoadSurfaceKind {
+  const s = road.surface?.toLowerCase().split(';')[0].trim();
+  if (s && SURFACE_KINDS[s]) return SURFACE_KINDS[s];
+  if (road.cls === 'service') return 'dirt';
+  if (road.cls === 'residential' && (road.lanes <= 1 || road.width < 5.5)) return 'dirt';
+  return 'asphalt';
+}
+
+/** Surface colour for a road (see roadSurfaceKind). */
 export function roadColor(road: Road): string {
-  const s = road.surface?.toLowerCase();
-  if (s) {
-    if (UNPAVED_SURFACES.has(s)) return DIRT;
-    if (PAVED_SURFACES.has(s)) return ROAD_COLORS[road.cls];
-  }
-  if (road.cls === 'service') return DIRT;
-  if (road.cls === 'residential' && (road.lanes <= 1 || road.width < 5.5)) return DIRT;
-  return ROAD_COLORS[road.cls];
+  const kind = roadSurfaceKind(road);
+  return kind === 'asphalt' ? ROAD_COLORS[road.cls] : SURFACE_COLORS[kind];
 }
 const SIDEWALK = '#d9cfb8';
 const KERB = '#eeeae0';
@@ -107,18 +159,133 @@ export function patchKerbStripes(mat: THREE.Material) {
 /**
  * Road surface wear for the stylised view: patched repairs, tonal variation and
  * dusty light patches on dirt lanes, all from world position (no textures, no
- * extra triangles). The realistic view has its own asphalt shader.
+ * extra triangles). The per-vertex aLat (-1..1 across the carriageway) adds
+ * Terai dust bleeding in from the edges and faint polished wheel tracks.
+ * The realistic view has its own asphalt shader.
  */
-export function patchRoadWear(mat: THREE.Material) {
+export function patchRoadWear(mat: THREE.Material, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null, busStationZone: BusStationZone | null = null, municipalZone: MunicipalZone | null = null, districtAdminZone: DistrictAdminZone | null = null) {
+  // MAH-002 lanes branch needs the bazaar uniforms for its disc
+  // exclusion; the zone is only ever derived when a bazaar centre exists.
+  const lanes = marketLanesZone && bazaarCentre ? marketLanesZone : null;
+  if (bazaarCentre) {
+    mat.userData.bazaarRoad = 1;
+    mat.userData.bazaarX = bazaarCentre[0];
+    mat.userData.bazaarZ = bazaarCentre[1];
+    mat.userData.bazaarR = BAZAAR_RADIUS;
+  }
+  if (busParkCentre) {
+    mat.userData.busParkRoad = 1;
+    mat.userData.busParkX = busParkCentre[0];
+    mat.userData.busParkZ = busParkCentre[1];
+    mat.userData.busParkR = BUS_PARK_RADIUS;
+  }
+  if (hospitalCentre) {
+    mat.userData.hospitalRoad = 1;
+    mat.userData.hospitalX = hospitalCentre[0];
+    mat.userData.hospitalZ = hospitalCentre[1];
+    mat.userData.hospitalR = HOSPITAL_RADIUS;
+  }
+  if (templeCentre) {
+    mat.userData.templeRoad = 1;
+    mat.userData.templeX = templeCentre[0];
+    mat.userData.templeZ = templeCentre[1];
+    mat.userData.templeR = TEMPLE_RADIUS;
+  }
+  if (campusCentre) {
+    mat.userData.campusRoad = 1;
+    mat.userData.campusX = campusCentre[0];
+    mat.userData.campusZ = campusCentre[1];
+    mat.userData.campusR = CAMPUS_RADIUS;
+  }
+  if (lanes) {
+    mat.userData.lanesRoad = 1;
+    mat.userData.lanesMinX = lanes.minX;
+    mat.userData.lanesMaxX = lanes.maxX;
+    mat.userData.lanesMinZ = lanes.minZ;
+    mat.userData.lanesMaxZ = lanes.maxZ;
+  }
+  if (busStationZone) {
+    mat.userData.busStationRoad = 1;
+    mat.userData.bsMinX = busStationZone.minX;
+    mat.userData.bsMaxX = busStationZone.maxX;
+    mat.userData.bsMinZ = busStationZone.minZ;
+    mat.userData.bsMaxZ = busStationZone.maxZ;
+  }
+  if (municipalZone) {
+    mat.userData.municipalRoad = 1;
+    mat.userData.muMinX = municipalZone.minX;
+    mat.userData.muMaxX = municipalZone.maxX;
+    mat.userData.muMinZ = municipalZone.minZ;
+    mat.userData.muMaxZ = municipalZone.maxZ;
+    // Satellite discs ride along as centre + radius (radius 0 = absent).
+    mat.userData.muCityX = municipalZone.cityHall?.[0] ?? 0;
+    mat.userData.muCityZ = municipalZone.cityHall?.[1] ?? 0;
+    mat.userData.muCityR = municipalZone.cityHall ? CITY_HALL_RADIUS : 0;
+    mat.userData.muMultiX = municipalZone.multipurpose?.[0] ?? 0;
+    mat.userData.muMultiZ = municipalZone.multipurpose?.[1] ?? 0;
+    mat.userData.muMultiR = municipalZone.multipurpose ? MULTIPURPOSE_RADIUS : 0;
+  }
+  if (districtAdminZone) {
+    mat.userData.districtAdminRoad = 1;
+    mat.userData.daMinX = districtAdminZone.minX;
+    mat.userData.daMaxX = districtAdminZone.maxX;
+    mat.userData.daMinZ = districtAdminZone.minZ;
+    mat.userData.daMaxZ = districtAdminZone.maxZ;
+  }
+  // REALISM ROUND 3: per-material contact-AO uniforms (groundAO.ts) —
+  // carriageways darken where they run along a building wall.
+  const aoUniforms = createGroundAOUniforms();
+  mat.userData.groundAOUniforms = aoUniforms;
   mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, aoUniforms);
+    if (bazaarCentre) {
+      shader.uniforms.uBazaarCentre = { value: new THREE.Vector2(bazaarCentre[0], bazaarCentre[1]) };
+      shader.uniforms.uBazaarRadius = { value: BAZAAR_RADIUS };
+    }
+    if (busParkCentre) {
+      shader.uniforms.uBusParkCentre = { value: new THREE.Vector2(busParkCentre[0], busParkCentre[1]) };
+      shader.uniforms.uBusParkRadius = { value: BUS_PARK_RADIUS };
+    }
+    if (hospitalCentre) {
+      shader.uniforms.uHospitalCentre = { value: new THREE.Vector2(hospitalCentre[0], hospitalCentre[1]) };
+      shader.uniforms.uHospitalRadius = { value: HOSPITAL_RADIUS };
+    }
+    if (templeCentre) {
+      shader.uniforms.uTempleCentre = { value: new THREE.Vector2(templeCentre[0], templeCentre[1]) };
+      shader.uniforms.uTempleRadius = { value: TEMPLE_RADIUS };
+    }
+    if (campusCentre) {
+      shader.uniforms.uCampusCentre = { value: new THREE.Vector2(campusCentre[0], campusCentre[1]) };
+      shader.uniforms.uCampusRadius = { value: CAMPUS_RADIUS };
+    }
+    if (lanes) {
+      shader.uniforms.uLanesMin = { value: new THREE.Vector2(lanes.minX, lanes.minZ) };
+      shader.uniforms.uLanesMax = { value: new THREE.Vector2(lanes.maxX, lanes.maxZ) };
+    }
+    if (busStationZone) {
+      shader.uniforms.uBsMin = { value: new THREE.Vector2(busStationZone.minX, busStationZone.minZ) };
+      shader.uniforms.uBsMax = { value: new THREE.Vector2(busStationZone.maxX, busStationZone.maxZ) };
+    }
+    if (municipalZone) {
+      shader.uniforms.uMuMin = { value: new THREE.Vector2(municipalZone.minX, municipalZone.minZ) };
+      shader.uniforms.uMuMax = { value: new THREE.Vector2(municipalZone.maxX, municipalZone.maxZ) };
+      shader.uniforms.uMuCity = { value: new THREE.Vector3(municipalZone.cityHall?.[0] ?? 0, municipalZone.cityHall?.[1] ?? 0, municipalZone.cityHall ? CITY_HALL_RADIUS : 0) };
+      shader.uniforms.uMuMulti = { value: new THREE.Vector3(municipalZone.multipurpose?.[0] ?? 0, municipalZone.multipurpose?.[1] ?? 0, municipalZone.multipurpose ? MULTIPURPOSE_RADIUS : 0) };
+    }
+    if (districtAdminZone) {
+      shader.uniforms.uDaMin = { value: new THREE.Vector2(districtAdminZone.minX, districtAdminZone.minZ) };
+      shader.uniforms.uDaMax = { value: new THREE.Vector2(districtAdminZone.maxX, districtAdminZone.maxZ) };
+    }
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vRoadWPos;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvRoadWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      .replace('#include <common>', `#include <common>\nvarying vec3 vRoadWPos;\nattribute float aLat;\nvarying float vRoadLat;${bazaarCentre ? '\nvarying vec2 vBzLocal;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;' : ''}${lanes ? '\nvarying vec2 vMlLocal;' : ''}${busStationZone ? '\nvarying vec2 vBsLocal;' : ''}${municipalZone ? '\nvarying vec2 vMuLocal;' : ''}${districtAdminZone ? '\nvarying vec2 vDaLocal;' : ''}`)
+      .replace('#include <project_vertex>', `#include <project_vertex>\nvRoadWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvRoadLat = aLat;${bazaarCentre ? '\nvBzLocal = transformed.xz;' : ''}${busParkCentre ? '\nvBpLocal = transformed.xz;' : ''}${hospitalCentre ? '\nvHsLocal = transformed.xz;' : ''}${templeCentre ? '\nvTmLocal = transformed.xz;' : ''}${campusCentre ? '\nvCmLocal = transformed.xz;' : ''}${lanes ? '\nvMlLocal = transformed.xz;' : ''}${busStationZone ? '\nvBsLocal = transformed.xz;' : ''}${municipalZone ? '\nvMuLocal = transformed.xz;' : ''}${districtAdminZone ? '\nvDaLocal = transformed.xz;' : ''}`);
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
         varying vec3 vRoadWPos;
+        varying float vRoadLat;
+        ${GROUND_AO_DECLS}${bazaarCentre ? '\nvarying vec2 vBzLocal;\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;\nuniform vec2 uBusParkCentre;\nuniform float uBusParkRadius;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;\nuniform vec2 uHospitalCentre;\nuniform float uHospitalRadius;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;\nuniform vec2 uTempleCentre;\nuniform float uTempleRadius;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;\nuniform vec2 uCampusCentre;\nuniform float uCampusRadius;' : ''}${lanes ? '\nvarying vec2 vMlLocal;\nuniform vec2 uLanesMin;\nuniform vec2 uLanesMax;' : ''}${busStationZone ? '\nvarying vec2 vBsLocal;\nuniform vec2 uBsMin;\nuniform vec2 uBsMax;' : ''}${municipalZone ? '\nvarying vec2 vMuLocal;\nuniform vec2 uMuMin;\nuniform vec2 uMuMax;\nuniform vec3 uMuCity;\nuniform vec3 uMuMulti;' : ''}${districtAdminZone ? '\nvarying vec2 vDaLocal;\nuniform vec2 uDaMin;\nuniform vec2 uDaMax;' : ''}
         float roadHash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
         float roadNoise(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
           return mix(mix(roadHash(i), roadHash(i + vec2(1, 0)), u.x), mix(roadHash(i + vec2(0, 1)), roadHash(i + vec2(1, 1)), u.x), u.y); }
@@ -129,6 +296,7 @@ export function patchRoadWear(mat: THREE.Material) {
         `#include <color_fragment>
         {
           vec2 rp = vRoadWPos.xz;
+          vec3 baseCol = diffuseColor.rgb;
           // Large tonal drift so no two stretches of road match.
           diffuseColor.rgb *= 0.90 + 0.16 * roadFbm(rp * 0.06);
           // Darker repaired patches.
@@ -139,11 +307,571 @@ export function patchRoadWear(mat: THREE.Material) {
           // Dirt lanes (light surfaces): pale dust patches drifting across them.
           float dirt = smoothstep(0.28, 0.42, dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)));
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.07, 1.0, 0.87), dirt * roadFbm(rp * 0.35 + 2.0) * 0.55);
+          // Dust bleeding in from both edges (Terai roads are never swept clean):
+          // strongest right at the kerb line, patchy along the road.
+          float edge = smoothstep(0.55, 1.0, abs(vRoadLat));
+          float dustPatch = 0.55 + 0.45 * roadFbm(rp * 0.22 + 9.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.55, 0.47, 0.35), edge * dustPatch * 0.38);
+          // Faint polished wheel tracks where tyres run, either side of centre.
+          float track = smoothstep(0.22, 0.38, abs(vRoadLat)) * (1.0 - smoothstep(0.52, 0.68, abs(vRoadLat)));
+          diffuseColor.rgb *= 1.0 - 0.06 * track;
+          // DETAIL ROUND 2 — dirt lanes: twin wheel ruts worn darker than the
+          // lane, with a pale, sometimes grassy centre ridge between them
+          // (the classic unpaved Terai track profile). Keyed on the dirt
+          // luminance mask above, so paved carriageways are untouched.
+          float rut = smoothstep(0.25, 0.42, abs(vRoadLat)) * (1.0 - smoothstep(0.55, 0.72, abs(vRoadLat)));
+          diffuseColor.rgb *= 1.0 - 0.10 * rut * dirt;
+          float ridge = 1.0 - smoothstep(0.05, 0.22, abs(vRoadLat));
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.92, 1.02, 0.82), ridge * dirt * 0.35 * roadFbm(rp * 0.5 + 13.0));
+          // DETAIL ROUND 2 — open drains read wet everywhere, not only in
+          // the MAH bands (which add their own stronger darkening below):
+          // the channel colour darkens as if holding standing water.
+          float drainWet = 1.0 - smoothstep(0.04, 0.09, distance(baseCol, ${lin3(DRAIN)}));
+          diffuseColor.rgb *= 1.0 - 0.18 * drainWet;
+          // Footpaths (path class colour, ±6% per-road tint included in the
+          // band): stone pavers with joints, per-paver tone and a
+          // foot-polished worn centre line.
+          float pathMask = 1.0 - smoothstep(0.055, 0.10, distance(baseCol, ${lin3(ROAD_COLORS.path)}));
+          if (pathMask > 0.001) {
+            vec2 pc = rp / 0.42;
+            vec2 pf = fract(pc);
+            float joint = smoothstep(0.0, 0.07, min(min(pf.x, 1.0 - pf.x), min(pf.y, 1.0 - pf.y)));
+            float paverTone = 0.9 + 0.18 * roadHash(floor(pc));
+            diffuseColor.rgb *= mix(1.0, mix(0.76, paverTone, joint), pathMask);
+            float wornCentre = 1.0 - smoothstep(0.15, 0.5, abs(vRoadLat));
+            diffuseColor.rgb *= 1.0 - 0.09 * wornCentre * pathMask;
+          }
+          // Sidewalks (concrete slab colour): laid-slab joints and per-slab
+          // tone, so footpaths read as concrete slabs (the bazaar standard,
+          // and the surface that meets Central Park's gates) instead of
+          // one flat ribbon.
+          float walkMask = 1.0 - smoothstep(0.04, 0.08, distance(baseCol, ${lin3(SIDEWALK)}));
+          if (walkMask > 0.001) {
+            vec2 sc = rp / 1.1;
+            vec2 sf = fract(sc);
+            float sJoint = smoothstep(0.0, 0.05, min(min(sf.x, 1.0 - sf.x), min(sf.y, 1.0 - sf.y)));
+            float slabTone = 0.93 + 0.11 * roadHash(floor(sc));
+            diffuseColor.rgb *= mix(1.0, mix(0.80, slabTone, sJoint), walkMask);
+          }
+          // DETAIL ROUND 6 — concrete-surface lanes (surface=concrete,
+          // tight colour band so tinted asphalt service roads stay
+          // clear): laid panel joints + per-panel tone.
+          float concMask = 1.0 - smoothstep(0.015, 0.03, distance(baseCol, ${lin3(SURFACE_COLORS.concrete)}));
+          if (concMask > 0.001) {
+            vec2 cc = rp / 2.5;
+            vec2 cf = fract(cc);
+            float cJoint = smoothstep(0.0, 0.04, min(min(cf.x, 1.0 - cf.x), min(cf.y, 1.0 - cf.y)));
+            float panelTone = 0.92 + 0.14 * roadHash(floor(cc));
+            diffuseColor.rgb *= mix(1.0, mix(0.78, panelTone, cJoint), concMask);
+          }
+          // DETAIL ROUND 6 — stone-sett / cobble lanes (surface=paving,
+          // warm-toned colour): small setts with joints and per-sett tone.
+          float pavingMask = (1.0 - smoothstep(0.035, 0.065, distance(baseCol, ${lin3(SURFACE_COLORS.paving)}))) * smoothstep(0.0, 0.03, baseCol.r - baseCol.b);
+          if (pavingMask > 0.001) {
+            vec2 sc2 = rp / vec2(0.25, 0.18);
+            sc2.x += mod(floor(sc2.y), 2.0) * 0.5;
+            vec2 sf2 = fract(sc2);
+            float settJoint = smoothstep(0.0, 0.10, min(min(sf2.x, 1.0 - sf2.x), min(sf2.y, 1.0 - sf2.y)));
+            float settTone = 0.88 + 0.22 * roadHash(floor(sc2));
+            float settAA = clamp(1.0 - fwidth(sc2.x) * 1.5, 0.0, 1.0);
+            diffuseColor.rgb *= mix(1.0, mix(1.0, mix(0.72, settTone, settJoint), settAA), pavingMask);
+          }
+          // DETAIL ROUND 6 — city-wide asphalt crack network (the bazaar
+          // band below adds its own stronger version): thin dark lines
+          // in worn stretches, distance-faded, paved surfaces only.
+          float crackFade = clamp(1.0 - length(vViewPosition) / 350.0, 0.0, 1.0);
+          float pavedDark = (1.0 - dirt) * (1.0 - pathMask) * (1.0 - walkMask) * (1.0 - concMask) * (1.0 - pavingMask);
+          float crackN = abs(roadFbm(rp * 0.9 + 61.0) - 0.5);
+          float crack = (1.0 - smoothstep(0.0, 0.045, crackN)) * smoothstep(0.4, 0.7, roadFbm(rp * 0.05 + 67.0));
+          diffuseColor.rgb *= 1.0 - 0.26 * crack * pavedDark * crackFade;
+          // DETAIL ROUND 6 — stones showing through dirt/gravel/sand
+          // lanes, and crumbling carriageway edges.
+          float stone = step(0.85, roadHash(floor(rp * 11.0) + 5.0));
+          diffuseColor.rgb *= 1.0 + (stone - 0.5) * 0.14 * dirt * crackFade;
+          float crumble = smoothstep(0.85, 1.0, abs(vRoadLat)) * step(0.8, roadHash(floor(rp * 9.0) + 3.0));
+          diffuseColor.rgb *= 1.0 - 0.12 * crumble * crackFade;
+          ${bazaarCentre ? `
+          // Bazaar core streets: cracked and potholed carriageways, crumbling
+          // edges, weeds in the kerb line, wet open drains, dusty tyre tracks
+          // on the dirt lanes — the lived-in galli surface. Band distance uses
+          // object-space position (build-time coords); noise uses world pos.
+          float bzDist = distance(vBzLocal, uBazaarCentre);
+          float bzMask = 1.0 - smoothstep(uBazaarRadius - 35.0, uBazaarRadius, bzDist);
+          if (bzMask > 0.001) {
+            float bzFade = clamp(1.0 - length(vViewPosition) / 400.0, 0.0, 1.0);
+            float paved = (1.0 - pathMask) * (1.0 - walkMask);
+            // Crack network: thin dark lines where a ridged noise field
+            // crosses its midline, only in worn stretches.
+            float crackN = abs(roadFbm(rp * 0.9 + 61.0) - 0.5);
+            float crack = (1.0 - smoothstep(0.0, 0.045, crackN)) * smoothstep(0.35, 0.65, roadFbm(rp * 0.05 + 67.0));
+            diffuseColor.rgb *= 1.0 - 0.28 * crack * bzMask * paved * bzFade;
+            // Pothole wear spots: dark, rough-edged patches.
+            float pot = smoothstep(0.68, 0.74, roadFbm(rp * 0.55 + 71.0)) * smoothstep(0.4, 0.7, roadFbm(rp * 0.04 + 73.0));
+            diffuseColor.rgb *= 1.0 - 0.22 * pot * bzMask * paved;
+            // Stronger repair patches than the city-wide wear.
+            float repair2 = smoothstep(0.58, 0.66, roadFbm(rp * 0.09 + 79.0));
+            diffuseColor.rgb *= 1.0 - 0.10 * repair2 * bzMask * paved;
+            // Edge crumble: broken, darker, gravelly near the kerb line.
+            float crumble = smoothstep(0.8, 1.0, abs(vRoadLat)) * (0.5 + 0.5 * roadNoise(rp * 6.0));
+            diffuseColor.rgb *= 1.0 - 0.18 * crumble * bzMask;
+            // Weeds along the kerb/drain line: sparse green flecks at edges.
+            float weed = step(0.9, roadHash(floor(rp * 9.0) + 83.0)) * smoothstep(0.82, 0.98, abs(vRoadLat));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.28, 0.40, 0.19), weed * bzMask * bzFade * 0.55);
+            // Wet open drains (drain colour): darker, damper channels.
+            float drainMask = 1.0 - smoothstep(0.04, 0.09, distance(baseCol, ${lin3(DRAIN)}));
+            diffuseColor.rgb *= 1.0 - 0.25 * drainMask * bzMask;
+            // Dirt lanes: pale dusty tyre tracks where wheels run.
+            float dustTrack = smoothstep(0.22, 0.38, abs(vRoadLat)) * (1.0 - smoothstep(0.52, 0.68, abs(vRoadLat)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.12, 1.06, 0.92), dustTrack * dirt * bzMask * 0.5);
+          }` : ''}
+          ${busParkCentre ? `
+          // Bus park streets: the terminus apron meets the road — heavy
+          // dusty tyre tracks, gravel dragged onto the carriageway, oil
+          // stains where buses queue, wet drains along the frontage.
+          float bpDist = distance(vBpLocal, uBusParkCentre);
+          float bpMask = 1.0 - smoothstep(uBusParkRadius - 30.0, uBusParkRadius, bpDist);
+          if (bpMask > 0.001) {
+            float bpFade = clamp(1.0 - length(vViewPosition) / 400.0, 0.0, 1.0);
+            float paved = (1.0 - pathMask) * (1.0 - walkMask);
+            float dustTrack = smoothstep(0.22, 0.38, abs(vRoadLat)) * (1.0 - smoothstep(0.52, 0.68, abs(vRoadLat)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.12, 1.06, 0.92), dustTrack * dirt * bpMask * 0.6);
+            diffuseColor.rgb *= 1.0 - 0.08 * dustTrack * paved * bpMask;
+            float oil = smoothstep(0.6, 0.78, roadFbm(rp * 0.12 + 97.0)) * smoothstep(0.4, 0.7, roadFbm(rp * 0.03 + 101.0));
+            diffuseColor.rgb *= 1.0 - 0.20 * oil * bpMask * paved;
+            float gravel = step(0.84, roadHash(floor(rp * 13.0) + 103.0));
+            diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.14 * bpMask * bpFade;
+            float crumble = smoothstep(0.8, 1.0, abs(vRoadLat)) * (0.5 + 0.5 * roadNoise(rp * 6.0 + 107.0));
+            diffuseColor.rgb *= 1.0 - 0.16 * crumble * bpMask;
+            float drainMask = 1.0 - smoothstep(0.04, 0.09, distance(baseCol, ${lin3(DRAIN)}));
+            diffuseColor.rgb *= 1.0 - 0.25 * drainMask * bpMask;
+          }` : ''}
+          ${hospitalCentre ? `
+          // Hospital Link streets: a kept dual carriageway — swept centre,
+          // pale dust at the kerbs, gravel dragged in from the courtyard
+          // mouth, wet open drains along the frontage.
+          float hsDist = distance(vHsLocal, uHospitalCentre);
+          float hsMask = 1.0 - smoothstep(uHospitalRadius - 30.0, uHospitalRadius, hsDist);
+          if (hsMask > 0.001) {
+            float hsFade = clamp(1.0 - length(vViewPosition) / 400.0, 0.0, 1.0);
+            float paved = (1.0 - pathMask) * (1.0 - walkMask);
+            float dustTrack = smoothstep(0.22, 0.38, abs(vRoadLat)) * (1.0 - smoothstep(0.52, 0.68, abs(vRoadLat)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.10, 1.05, 0.93), dustTrack * dirt * hsMask * 0.5);
+            diffuseColor.rgb *= 1.0 - 0.06 * dustTrack * paved * hsMask;
+            float gravel = step(0.86, roadHash(floor(rp * 12.0) + 137.0)) * smoothstep(0.6, 1.0, abs(vRoadLat));
+            diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.12 * hsMask * hsFade;
+            float crumble = smoothstep(0.82, 1.0, abs(vRoadLat)) * (0.5 + 0.5 * roadNoise(rp * 6.0 + 139.0));
+            diffuseColor.rgb *= 1.0 - 0.12 * crumble * hsMask;
+            float drainMask = 1.0 - smoothstep(0.04, 0.09, distance(baseCol, ${lin3(DRAIN)}));
+            diffuseColor.rgb *= 1.0 - 0.25 * drainMask * hsMask;
+          }` : ''}
+          ${templeCentre ? `
+          // Temple approach streets: dusty approach tracks where devotees
+          // walk, kerb gravel dragged in from the courtyard mouth, wet
+          // open drains along the frontage.
+          float tmDist = distance(vTmLocal, uTempleCentre);
+          float tmMask = 1.0 - smoothstep(uTempleRadius - 25.0, uTempleRadius, tmDist);
+          if (tmMask > 0.001) {
+            float tmFade = clamp(1.0 - length(vViewPosition) / 400.0, 0.0, 1.0);
+            float paved = (1.0 - pathMask) * (1.0 - walkMask);
+            float dustTrack = smoothstep(0.22, 0.38, abs(vRoadLat)) * (1.0 - smoothstep(0.52, 0.68, abs(vRoadLat)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.10, 1.05, 0.93), dustTrack * dirt * tmMask * 0.5);
+            diffuseColor.rgb *= 1.0 - 0.06 * dustTrack * paved * tmMask;
+            float gravel = step(0.86, roadHash(floor(rp * 12.0) + 149.0)) * smoothstep(0.6, 1.0, abs(vRoadLat));
+            diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.12 * tmMask * tmFade;
+            float crumble = smoothstep(0.82, 1.0, abs(vRoadLat)) * (0.5 + 0.5 * roadNoise(rp * 6.0 + 151.0));
+            diffuseColor.rgb *= 1.0 - 0.12 * crumble * tmMask;
+            float drainMask = 1.0 - smoothstep(0.04, 0.09, distance(baseCol, ${lin3(DRAIN)}));
+            diffuseColor.rgb *= 1.0 - 0.25 * drainMask * tmMask;
+          }` : ''}
+          ${campusCentre ? `
+          // Campus Rd streets: dusty student tracks where cycles and
+          // motorbikes run, kerb gravel dragged in from the maidan mouth,
+          // wet open drains along the frontage.
+          float cmDist = distance(vCmLocal, uCampusCentre);
+          float cmMask = 1.0 - smoothstep(uCampusRadius - 30.0, uCampusRadius, cmDist);
+          if (cmMask > 0.001) {
+            float cmFade = clamp(1.0 - length(vViewPosition) / 400.0, 0.0, 1.0);
+            float paved = (1.0 - pathMask) * (1.0 - walkMask);
+            float dustTrack = smoothstep(0.22, 0.38, abs(vRoadLat)) * (1.0 - smoothstep(0.52, 0.68, abs(vRoadLat)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.10, 1.05, 0.93), dustTrack * dirt * cmMask * 0.5);
+            diffuseColor.rgb *= 1.0 - 0.06 * dustTrack * paved * cmMask;
+            float gravel = step(0.86, roadHash(floor(rp * 12.0) + 223.0)) * smoothstep(0.6, 1.0, abs(vRoadLat));
+            diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.12 * cmMask * cmFade;
+            float crumble = smoothstep(0.82, 1.0, abs(vRoadLat)) * (0.5 + 0.5 * roadNoise(rp * 6.0 + 227.0));
+            diffuseColor.rgb *= 1.0 - 0.12 * crumble * cmMask;
+            float drainMask = 1.0 - smoothstep(0.04, 0.09, distance(baseCol, ${lin3(DRAIN)}));
+            diffuseColor.rgb *= 1.0 - 0.25 * drainMask * cmMask;
+          }` : ''}
+          ${lanes ? `
+          // MAH-002 market-lanes streets: the bazaar wear recipe (cracks,
+          // potholes, repairs, edge crumble, kerb weeds, wet drains, dusty
+          // tracks) over the planned-grid rectangle, fading at the
+          // rectangle edge and excluded from the MAH-001 disc.
+          float mlEdge = min(min(vMlLocal.x - uLanesMin.x, uLanesMax.x - vMlLocal.x), min(vMlLocal.y - uLanesMin.y, uLanesMax.y - vMlLocal.y));
+          float mlMask = smoothstep(-8.0, 22.0, mlEdge) * smoothstep(uBazaarRadius - 5.0, uBazaarRadius + 20.0, distance(vMlLocal, uBazaarCentre));
+          if (mlMask > 0.001) {
+            float mlFade = clamp(1.0 - length(vViewPosition) / 400.0, 0.0, 1.0);
+            float paved = (1.0 - pathMask) * (1.0 - walkMask);
+            float crackN = abs(roadFbm(rp * 0.9 + 257.0) - 0.5);
+            float crack = (1.0 - smoothstep(0.0, 0.045, crackN)) * smoothstep(0.35, 0.65, roadFbm(rp * 0.05 + 263.0));
+            diffuseColor.rgb *= 1.0 - 0.28 * crack * mlMask * paved * mlFade;
+            float pot = smoothstep(0.68, 0.74, roadFbm(rp * 0.55 + 269.0)) * smoothstep(0.4, 0.7, roadFbm(rp * 0.04 + 271.0));
+            diffuseColor.rgb *= 1.0 - 0.22 * pot * mlMask * paved;
+            float repair2 = smoothstep(0.58, 0.66, roadFbm(rp * 0.09 + 277.0));
+            diffuseColor.rgb *= 1.0 - 0.10 * repair2 * mlMask * paved;
+            float crumble = smoothstep(0.8, 1.0, abs(vRoadLat)) * (0.5 + 0.5 * roadNoise(rp * 6.0 + 281.0));
+            diffuseColor.rgb *= 1.0 - 0.18 * crumble * mlMask;
+            float weed = step(0.9, roadHash(floor(rp * 9.0) + 283.0)) * smoothstep(0.82, 0.98, abs(vRoadLat));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.28, 0.40, 0.19), weed * mlMask * mlFade * 0.55);
+            float drainMask = 1.0 - smoothstep(0.04, 0.09, distance(baseCol, ${lin3(DRAIN)}));
+            diffuseColor.rgb *= 1.0 - 0.25 * drainMask * mlMask;
+            float dustTrack = smoothstep(0.22, 0.38, abs(vRoadLat)) * (1.0 - smoothstep(0.52, 0.68, abs(vRoadLat)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.12, 1.06, 0.92), dustTrack * dirt * mlMask * 0.5);
+          }` : ''}
+          ${busStationZone ? `
+          // MAH-003 station roads (NH01 frontage, Campus Rd, Adarsh
+          // road, west dirt track): gravel dragged onto the asphalt
+          // by turning buses, mud bleeding in from the edges, dark
+          // oil patches and dust — the terminus traffic signature.
+          float bsEdge = min(min(vBsLocal.x - uBsMin.x, uBsMax.x - vBsLocal.x), min(vBsLocal.y - uBsMin.y, uBsMax.y - vBsLocal.y));
+          float bsMask = smoothstep(-8.0, 22.0, bsEdge);
+          if (bsMask > 0.001) {
+            float bsFade = clamp(1.0 - length(vViewPosition) / 400.0, 0.0, 1.0);
+            float mudEdge = smoothstep(0.7, 1.0, abs(vRoadLat)) * (0.5 + 0.5 * roadNoise(rp * 3.0 + 353.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.72, 0.66, 0.56), mudEdge * bsMask * 0.5);
+            float oil = smoothstep(0.6, 0.8, roadFbm(rp * 0.12 + 359.0)) * (1.0 - smoothstep(0.5, 0.8, abs(vRoadLat)));
+            diffuseColor.rgb *= 1.0 - 0.22 * oil * bsMask;
+            float gravel = step(0.8, roadHash(floor(rp * 14.0) + 367.0));
+            diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.16 * bsMask * bsFade;
+            float dust = smoothstep(0.5, 0.85, roadFbm(rp * 0.06 + 373.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.12, 1.06, 0.92), dust * bsMask * 0.4);
+            float drainMask = 1.0 - smoothstep(0.04, 0.09, distance(baseCol, ${lin3(DRAIN)}));
+            diffuseColor.rgb *= 1.0 - 0.25 * drainMask * bsMask;
+          }` : ''}
+          ${municipalZone ? `
+          // MAH-004 municipal frontages (Airport Rd, Street-1,
+          // Hospital Link, City Hall Road): kept institutional
+          // streets — pale dust at the kerbs, gravel dragged in from
+          // the compound mouths, wet open drains along the frontage.
+          // Suppressed where the MAH-002 lanes / AREA-004 hospital
+          // masks apply (shared boundary strips).
+          float muEdge = min(min(vMuLocal.x - uMuMin.x, uMuMax.x - vMuLocal.x), min(vMuLocal.y - uMuMin.y, uMuMax.y - vMuLocal.y));
+          float muMask = smoothstep(-8.0, 22.0, muEdge);
+          float muCityMask = uMuCity.z > 0.5 ? 1.0 - smoothstep(uMuCity.z - 30.0, uMuCity.z, distance(vMuLocal, uMuCity.xy)) : 0.0;
+          float muMultiMask = uMuMulti.z > 0.5 ? 1.0 - smoothstep(uMuMulti.z - 25.0, uMuMulti.z, distance(vMuLocal, uMuMulti.xy)) : 0.0;
+          muMask = max(muMask, max(muCityMask, muMultiMask));
+          ${lanes ? 'muMask *= 1.0 - mlMask;' : ''}
+          ${hospitalCentre ? 'muMask *= 1.0 - hsMask;' : ''}
+          if (muMask > 0.001) {
+            float muFade = clamp(1.0 - length(vViewPosition) / 400.0, 0.0, 1.0);
+            float paved = (1.0 - pathMask) * (1.0 - walkMask);
+            float dustTrack = smoothstep(0.22, 0.38, abs(vRoadLat)) * (1.0 - smoothstep(0.52, 0.68, abs(vRoadLat)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.10, 1.05, 0.93), dustTrack * dirt * muMask * 0.5);
+            diffuseColor.rgb *= 1.0 - 0.06 * dustTrack * paved * muMask;
+            float gravel = step(0.86, roadHash(floor(rp * 12.0) + 433.0)) * smoothstep(0.6, 1.0, abs(vRoadLat));
+            diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.12 * muMask * muFade;
+            float crumble = smoothstep(0.82, 1.0, abs(vRoadLat)) * (0.5 + 0.5 * roadNoise(rp * 6.0 + 439.0));
+            diffuseColor.rgb *= 1.0 - 0.12 * crumble * muMask;
+            float drainMask = 1.0 - smoothstep(0.04, 0.09, distance(baseCol, ${lin3(DRAIN)}));
+            diffuseColor.rgb *= 1.0 - 0.25 * drainMask * muMask;
+          }` : ''}
+          ${districtAdminZone ? `
+          // MAH-005 government-cluster frontages (NH01, Hospital
+          // Link, City Hall Road, the junction road): kept
+          // institutional streets — pale dust at the kerbs, gravel
+          // dragged in from compound mouths, wet open drains.
+          // Suppressed where the MAH-002 lanes / AREA-004 hospital /
+          // MAH-003 station / MAH-004 municipal masks apply (shared
+          // boundary strips; MAH-005 yields to earlier areas).
+          float daEdge = min(min(vDaLocal.x - uDaMin.x, uDaMax.x - vDaLocal.x), min(vDaLocal.y - uDaMin.y, uDaMax.y - vDaLocal.y));
+          float daMask = smoothstep(-8.0, 22.0, daEdge);
+          ${lanes ? 'daMask *= 1.0 - mlMask;' : ''}
+          ${hospitalCentre ? 'daMask *= 1.0 - hsMask;' : ''}
+          ${busStationZone ? 'daMask *= 1.0 - bsMask;' : ''}
+          ${municipalZone ? 'daMask *= 1.0 - muMask;' : ''}
+          if (daMask > 0.001) {
+            float daFade = clamp(1.0 - length(vViewPosition) / 400.0, 0.0, 1.0);
+            float paved = (1.0 - pathMask) * (1.0 - walkMask);
+            float dustTrack = smoothstep(0.22, 0.38, abs(vRoadLat)) * (1.0 - smoothstep(0.52, 0.68, abs(vRoadLat)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.10, 1.05, 0.93), dustTrack * dirt * daMask * 0.5);
+            diffuseColor.rgb *= 1.0 - 0.06 * dustTrack * paved * daMask;
+            float gravel = step(0.86, roadHash(floor(rp * 12.0) + 521.0)) * smoothstep(0.6, 1.0, abs(vRoadLat));
+            diffuseColor.rgb *= 1.0 + (gravel - 0.5) * 0.12 * daMask * daFade;
+            float crumble = smoothstep(0.82, 1.0, abs(vRoadLat)) * (0.5 + 0.5 * roadNoise(rp * 6.0 + 523.0));
+            diffuseColor.rgb *= 1.0 - 0.12 * crumble * daMask;
+            float drainMask = 1.0 - smoothstep(0.04, 0.09, distance(baseCol, ${lin3(DRAIN)}));
+            diffuseColor.rgb *= 1.0 - 0.25 * drainMask * daMask;
+          }` : ''}
+          ${groundAOSampleGLSL('rp')}
         }`,
       );
   };
-  mat.customProgramCacheKey = () => 'roadWear';
+  mat.customProgramCacheKey = () => `roadWear${bazaarCentre ? 'Bz' : ''}${busParkCentre ? 'Bp' : ''}${hospitalCentre ? 'Hs' : ''}${templeCentre ? 'Tm' : ''}${campusCentre ? 'Cm' : ''}${lanes ? 'Ml' : ''}${busStationZone ? 'Bs' : ''}${municipalZone ? 'Mu' : ''}${districtAdminZone ? 'Da' : ''}`;
 }
+/** DETAIL ROUND 2 — grass verge tones (Street View verified as a class: concrete
+ *  curb/drain + grass verge on residential lanes; placement parametric, flagged). */
+export const VERGE_COLORS = ['#7fae56', '#74a34e', '#8ab864'] as const;
+/** DETAIL ROUND 2 — concrete drain-cover slab tone (parametric, flagged). */
+export const COVER_COLOR = '#b9b4a8';
+/** DETAIL ROUND 2 — culvert slab tone (data-gated on waterway crossings). */
+export const CULVERT_COLOR = '#a8a49a';
+/** DETAIL ROUND 2 caps: bounded streamed-world cost, deterministic order. */
+export const MAX_JUNCTION_APRONS = 500;
+export const MAX_CULVERTS = 300;
+export const MAX_DRAIN_COVERS = 1500;
+export const MAX_VERGE_SEGS = 4000;
+/** Waterways at/above this width are rivers/canals (bridges), not culverts —
+ *  the same threshold landscape.ts uses for sand banks. */
+export const CULVERT_MAX_WATER_WIDTH = 8;
+
+/** Proper segment intersection point, or null (parallel/collinear/no touch). */
+export function segmentCrossing(a: XZ, b: XZ, c: XZ, d: XZ): XZ | null {
+  const r: XZ = [b[0] - a[0], b[1] - a[1]];
+  const s: XZ = [d[0] - c[0], d[1] - c[1]];
+  const denom = r[0] * s[1] - r[1] * s[0];
+  if (Math.abs(denom) < 1e-12) return null;
+  const q: XZ = [c[0] - a[0], c[1] - a[1]];
+  const t = (q[0] * s[1] - q[1] * s[0]) / denom;
+  const u = (q[0] * r[1] - q[1] * r[0]) / denom;
+  if (t < -1e-9 || t > 1 + 1e-9 || u < -1e-9 || u > 1 + 1e-9) return null;
+  const tc = Math.min(1, Math.max(0, t));
+  return [a[0] + r[0] * tc, a[1] + r[1] * tc];
+}
+
+export interface JunctionApron { x: number; z: number; r: number; cls: RoadClass }
+
+/**
+ * DETAIL ROUND 2 — junction points for paved aprons: shared graph vertices
+ * (degree ≥ 3, the same nodes the kerb cut-backs use) plus geometric crossings
+ * between different ground-level roads (the demo grid and some streamed ways
+ * cross without a shared vertex). Radius follows the widest arm. Deterministic
+ * insertion order; deduped on a 2 m grid keeping the larger radius.
+ */
+export function collectJunctions(paths: RoadPath[]): JunctionApron[] {
+  const byKey = new Map<string, JunctionApron>();
+  const jkey = (x: number, z: number) => `${Math.round(x / 2)},${Math.round(z / 2)}`;
+  const add = (x: number, z: number, r: number, cls: RoadClass) => {
+    const k = jkey(x, z);
+    const e = byKey.get(k);
+    if (!e || r > e.r) byKey.set(k, { x, z, r, cls: e && ORDER.indexOf(e.cls) > ORDER.indexOf(cls) ? e.cls : cls });
+  };
+  const ground = paths.filter((p) => !p.road.tunnel && !p.heights.some((y) => y > 0.8) && p.road.cls !== 'path');
+  // Shared vertices.
+  const deg = new Map<string, { n: number; r: number; x: number; z: number; cls: RoadClass }>();
+  for (const { road, pts } of ground) {
+    pts.forEach((p, i) => {
+      const k = `${p[0].toFixed(1)},${p[1].toFixed(1)}`;
+      const e = deg.get(k) ?? { n: 0, r: 0, x: p[0], z: p[1], cls: road.cls };
+      e.n += i === 0 || i === pts.length - 1 ? 1 : 2;
+      e.r = Math.max(e.r, road.width / 2 + 2.5);
+      if (ORDER.indexOf(road.cls) > ORDER.indexOf(e.cls)) e.cls = road.cls;
+      deg.set(k, e);
+    });
+  }
+  for (const e of deg.values()) if (e.n >= 3) add(e.x, e.z, e.r, e.cls);
+  // Geometric crossings via a 40 m grid bucket over segments.
+  const CELL = 40;
+  const buckets = new Map<string, number[]>();
+  const segs: { a: XZ; b: XZ; path: number; w: number; cls: RoadClass }[] = [];
+  ground.forEach((p, pi) => {
+    for (let i = 0; i + 1 < p.pts.length; i++) segs.push({ a: p.pts[i], b: p.pts[i + 1], path: pi, w: p.road.width, cls: p.road.cls });
+  });
+  segs.forEach((s, si) => {
+    const minX = Math.min(s.a[0], s.b[0]), maxX = Math.max(s.a[0], s.b[0]);
+    const minZ = Math.min(s.a[1], s.b[1]), maxZ = Math.max(s.a[1], s.b[1]);
+    for (let cx = Math.floor(minX / CELL); cx <= Math.floor(maxX / CELL); cx++)
+      for (let cz = Math.floor(minZ / CELL); cz <= Math.floor(maxZ / CELL); cz++) {
+        const k = `${cx},${cz}`;
+        const arr = buckets.get(k) ?? [];
+        arr.push(si);
+        buckets.set(k, arr);
+      }
+  });
+  const tested = new Set<string>();
+  segs.forEach((s, si) => {
+    // Query every cell the segment's bbox overlaps (long grid roads cross
+    // far from their midpoint).
+    const cand = new Set<number>();
+    const minX = Math.min(s.a[0], s.b[0]), maxX = Math.max(s.a[0], s.b[0]);
+    const minZ = Math.min(s.a[1], s.b[1]), maxZ = Math.max(s.a[1], s.b[1]);
+    for (let cx = Math.floor(minX / CELL); cx <= Math.floor(maxX / CELL); cx++)
+      for (let cz = Math.floor(minZ / CELL); cz <= Math.floor(maxZ / CELL); cz++)
+        for (const sj of buckets.get(`${cx},${cz}`) ?? []) cand.add(sj);
+    for (const sj of cand) {
+      if (sj <= si) continue;
+      const o = segs[sj];
+      if (o.path === s.path) continue;
+      const pk = `${si}:${sj}`;
+      if (tested.has(pk)) continue;
+      tested.add(pk);
+      const hit = segmentCrossing(s.a, s.b, o.a, o.b);
+      if (!hit) continue;
+      // A crossing exactly at a shared vertex is already counted above.
+      const r = Math.max(s.w, o.w) / 2 + 1.0;
+      add(hit[0], hit[1], r, ORDER.indexOf(s.cls) > ORDER.indexOf(o.cls) ? s.cls : o.cls);
+    }
+  });
+  return [...byKey.values()];
+}
+
+export interface CulvertCrossing { x: number; z: number; dx: number; dz: number; roadWidth: number; waterWidth: number }
+
+/**
+ * DETAIL ROUND 2 — culvert crossings: ground-level, non-bridge roads crossing
+ * narrow data waterways (ditches/streams/drains, width < CULVERT_MAX_WATER_WIDTH;
+ * rivers/canals keep their bridge treatment). Pure geometry over projected
+ * points — data-gated, no invented drainage network.
+ */
+export function culvertCrossings(paths: RoadPath[], waterways: Waterway[], proj: LocalProjection): CulvertCrossing[] {
+  const out: CulvertCrossing[] = [];
+  const waters = waterways
+    .filter((w) => w.width < CULVERT_MAX_WATER_WIDTH && w.line.length >= 2)
+    .map((w) => ({ pts: w.line.map((p) => proj.project(p)), width: w.width }));
+  if (!waters.length) return out;
+  const CELL = 40;
+  const buckets = new Map<string, { a: XZ; b: XZ; w: number }[]>();
+  for (const w of waters) {
+    for (let i = 0; i + 1 < w.pts.length; i++) {
+      const a = w.pts[i], b = w.pts[i + 1];
+      const seg = { a, b, w: w.width };
+      const minX = Math.min(a[0], b[0]), maxX = Math.max(a[0], b[0]);
+      const minZ = Math.min(a[1], b[1]), maxZ = Math.max(a[1], b[1]);
+      for (let cx = Math.floor(minX / CELL); cx <= Math.floor(maxX / CELL); cx++)
+        for (let cz = Math.floor(minZ / CELL); cz <= Math.floor(maxZ / CELL); cz++) {
+          const k = `${cx},${cz}`;
+          const arr = buckets.get(k) ?? [];
+          arr.push(seg);
+          buckets.set(k, arr);
+        }
+    }
+  }
+  for (const p of paths) {
+    if (out.length >= MAX_CULVERTS) break;
+    if (p.road.tunnel || p.road.bridge || p.road.cls === 'path' || p.heights.some((y) => y > 0.8)) continue;
+    for (let i = 0; i + 1 < p.pts.length && out.length < MAX_CULVERTS; i++) {
+      const a = p.pts[i], b = p.pts[i + 1];
+      const seen = new Set<object>();
+      const minX = Math.min(a[0], b[0]), maxX = Math.max(a[0], b[0]);
+      const minZ = Math.min(a[1], b[1]), maxZ = Math.max(a[1], b[1]);
+      for (let cx = Math.floor(minX / CELL); cx <= Math.floor(maxX / CELL); cx++)
+        for (let cz = Math.floor(minZ / CELL); cz <= Math.floor(maxZ / CELL); cz++)
+          for (const ws of buckets.get(`${cx},${cz}`) ?? []) {
+            if (seen.has(ws) || out.length >= MAX_CULVERTS) continue;
+            seen.add(ws);
+            const hit = segmentCrossing(a, b, ws.a, ws.b);
+            if (!hit) continue;
+            const wl = Math.hypot(ws.b[0] - ws.a[0], ws.b[1] - ws.a[1]) || 1;
+            out.push({ x: hit[0], z: hit[1], dx: (ws.b[0] - ws.a[0]) / wl, dz: (ws.b[1] - ws.a[1]) / wl, roadWidth: p.road.width, waterWidth: ws.w });
+          }
+    }
+  }
+  return out;
+}
+
+export interface BridgeCrossing { x: number; z: number; dx: number; dz: number; roadWidth: number; span: number }
+
+/** Completeness Round cap: bounded streamed-world cost, deterministic order. */
+export const MAX_BRIDGE_CROSSINGS = 250;
+
+/**
+ * COMPLETENESS ROUND — untagged bridge crossings: ground-level, non-bridge
+ * roads that cross wide data water (rivers/canals ≥ CULVERT_MAX_WATER_WIDTH,
+ * or water polygons). In the data such a road must cross somehow; Overture
+ * flags most of them `is_bridge`, but the demo river and some OSM ways are
+ * unflagged and rendered as a flat ribbon over the water. Narrow water
+ * keeps the culvert treatment above. Pure geometry over projected points —
+ * data-gated, no invented bridges (a crossing exists only where a data
+ * road actually crosses data water).
+ */
+export function bridgeCrossings(paths: RoadPath[], waterways: Waterway[], waterRings: XZ[][], proj: LocalProjection): BridgeCrossing[] {
+  const out: BridgeCrossing[] = [];
+  const seen = new Set<string>();
+  const add = (c: BridgeCrossing) => {
+    if (out.length >= MAX_BRIDGE_CROSSINGS) return;
+    const k = `${Math.round(c.x / 10)},${Math.round(c.z / 10)}`;
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push(c);
+  };
+  const waters = waterways
+    .filter((w) => w.width >= CULVERT_MAX_WATER_WIDTH && w.line.length >= 2)
+    .map((w) => ({ pts: w.line.map((p) => proj.project(p)), width: w.width }));
+  const CELL = 40;
+  const buckets = new Map<string, { a: XZ; b: XZ; w: number }[]>();
+  const bucket = (a: XZ, b: XZ, seg: { a: XZ; b: XZ; w: number }) => {
+    const minX = Math.min(a[0], b[0]), maxX = Math.max(a[0], b[0]);
+    const minZ = Math.min(a[1], b[1]), maxZ = Math.max(a[1], b[1]);
+    for (let cx = Math.floor(minX / CELL); cx <= Math.floor(maxX / CELL); cx++)
+      for (let cz = Math.floor(minZ / CELL); cz <= Math.floor(maxZ / CELL); cz++) {
+        const k = `${cx},${cz}`;
+        const arr = buckets.get(k) ?? [];
+        arr.push(seg);
+        buckets.set(k, arr);
+      }
+  };
+  for (const w of waters) for (let i = 0; i + 1 < w.pts.length; i++) bucket(w.pts[i], w.pts[i + 1], { a: w.pts[i], b: w.pts[i + 1], w: w.width });
+  const ringBuckets = new Map<string, { ring: XZ[] }[]>();
+  for (const ring of waterRings) {
+    if (ring.length < 3) continue;
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const p of ring) { minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]); minZ = Math.min(minZ, p[1]); maxZ = Math.max(maxZ, p[1]); }
+    for (let cx = Math.floor(minX / CELL); cx <= Math.floor(maxX / CELL); cx++)
+      for (let cz = Math.floor(minZ / CELL); cz <= Math.floor(maxZ / CELL); cz++) {
+        const k = `${cx},${cz}`;
+        const arr = ringBuckets.get(k) ?? [];
+        arr.push({ ring });
+        ringBuckets.set(k, arr);
+      }
+  }
+  if (!buckets.size && !ringBuckets.size) return out;
+  for (const p of paths) {
+    if (out.length >= MAX_BRIDGE_CROSSINGS) break;
+    if (p.road.tunnel || p.road.bridge || p.heights.some((y) => y > 0.8)) continue;
+    for (let i = 0; i + 1 < p.pts.length && out.length < MAX_BRIDGE_CROSSINGS; i++) {
+      const a = p.pts[i], b = p.pts[i + 1];
+      const rl = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (!rl) continue;
+      const dx = (b[0] - a[0]) / rl, dz = (b[1] - a[1]) / rl;
+      const minX = Math.min(a[0], b[0]), maxX = Math.max(a[0], b[0]);
+      const minZ = Math.min(a[1], b[1]), maxZ = Math.max(a[1], b[1]);
+      const seenSeg = new Set<object>();
+      for (let cx = Math.floor(minX / CELL); cx <= Math.floor(maxX / CELL); cx++)
+        for (let cz = Math.floor(minZ / CELL); cz <= Math.floor(maxZ / CELL); cz++) {
+          for (const ws of buckets.get(`${cx},${cz}`) ?? []) {
+            if (seenSeg.has(ws)) continue;
+            seenSeg.add(ws);
+            const hit = segmentCrossing(a, b, ws.a, ws.b);
+            if (!hit) continue;
+            const wl = Math.hypot(ws.b[0] - ws.a[0], ws.b[1] - ws.a[1]) || 1;
+            const sin = Math.abs(dx * ((ws.b[1] - ws.a[1]) / wl) - dz * ((ws.b[0] - ws.a[0]) / wl)) || 0.25;
+            add({ x: hit[0], z: hit[1], dx, dz, roadWidth: p.road.width, span: Math.min(ws.w / sin, 160) });
+          }
+          for (const { ring } of ringBuckets.get(`${cx},${cz}`) ?? []) {
+            if (seenSeg.has(ring)) continue;
+            seenSeg.add(ring);
+            // Entry = the ring-edge crossing nearest the segment start
+            // along the road direction; span = march from the entry until
+            // outside the ring (2 m steps).
+            let entry: XZ | null = null;
+            let entryT = Infinity;
+            for (let j = 0; j < ring.length; j++) {
+              const hit = segmentCrossing(a, b, ring[j], ring[(j + 1) % ring.length]);
+              if (!hit) continue;
+              const t = (hit[0] - a[0]) * dx + (hit[1] - a[1]) * dz;
+              if (t < entryT) { entryT = t; entry = hit; }
+            }
+            if (!entry) continue;
+            let span = 0;
+            while (span < 320 && pointInRing(entry[0] + dx * span, entry[1] + dz * span, ring)) span += 2;
+            if (span < 4) continue;
+            add({ x: entry[0] + dx * (span / 2), z: entry[1] + dz * (span / 2), dx, dz, roadWidth: p.road.width, span });
+          }
+        }
+    }
+  }
+  return out;
+}
+
 const PARAPET = '#cfc9be';
 /** Depth of covered tunnels below the street (m). */
 export const TUNNEL_DEPTH = 6.5;
@@ -178,7 +906,7 @@ export function elevationOf(r: { bridge: boolean; layer: number }, length: numbe
   return length < 90 ? Math.min(h, 1 + length * 0.04) : h;
 }
 
-export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection): RoadsResult {
+export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null, busStationZone: BusStationZone | null = null, municipalZone: MunicipalZone | null = null, districtAdminZone: DistrictAdminZone | null = null, waterways: Waterway[] = [], waterRings: XZ[][] = []): RoadsResult {
   const group = new THREE.Group();
   group.name = 'roads';
   const paths: RoadPath[] = [];
@@ -194,6 +922,11 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection):
     let pts = road.line.map((p) => proj.project(p));
     // Tunnels change depth along their ramps, so they need vertices every few metres (#25).
     if (road.tunnel) pts = densify(pts, 4);
+    // COMPLETENESS ROUND: bridge height profiles (ramp/hump) are evaluated
+    // per vertex — a 2-point bridge way (the common Overture shape, e.g.
+    // the NH01 canal bridge at Madan Chowk) stayed flat with floating
+    // railings. Densify so the deck actually rises.
+    if (road.bridge) pts = densify(pts, 6);
     const dist = cumulative(pts);
     const h = elevationOf(road, dist[dist.length - 1]);
     const ends = road.tunnel ? tunnelEnds : h > 3 ? elevatedEnds : null;
@@ -202,13 +935,14 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection):
   });
 
   // Street junctions (graph degree ≥ 3): kerbs stop short of them so crossings stay open.
-  const degree = new Map<string, { n: number; r: number }>();
+  const degree = new Map<string, { n: number; r: number; x: number; z: number; cls: RoadClass }>();
   for (const { road, pts, h } of pre) {
     if (road.tunnel || h > 3 || road.cls === 'path') continue;
     pts.forEach((p, i) => {
-      const e = degree.get(key(p)) ?? { n: 0, r: 0 };
+      const e = degree.get(key(p)) ?? { n: 0, r: 0, x: p[0], z: p[1], cls: road.cls };
       e.n += i === 0 || i === pts.length - 1 ? 1 : 2;
       e.r = Math.max(e.r, road.width / 2 + 2.5);
+      if (ORDER.indexOf(road.cls) > ORDER.indexOf(e.cls)) e.cls = road.cls;
       degree.set(key(p), e);
     });
   }
@@ -226,6 +960,9 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection):
   const caps: [number, number, number, number, number][] = [];
   const tunnelCover = new MeshBuilder().setColor('#1d2027');
   const lampSpots: number[][] = [];
+  // DETAIL ROUND 2 counters/caps (deterministic path order; see DETAIL-PLAN.md).
+  let vergeSegs = 0;
+  let drainCovers = 0;
 
   for (const { road, pts, dist, h } of pre) {
     if (road.tunnel) {
@@ -270,6 +1007,40 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection):
       // Open drainage channels just outside the kerb, on the sidewalk ribbon (0 extra draw
       // calls: they ride in the merged ground mesh, drawn after the sidewalks).
       for (const side of [-1, 1]) ribbon(ground.setColor(DRAIN), pts, lift.map((y) => y + 0.005), 0.45, { offset: side * (road.width / 2 + 0.62) });
+      // DETAIL ROUND 2 — grass verges on paved residential/tertiary lanes
+      // (Street View verified as a class: concrete curb/drain + grass verge;
+      // which lanes carry them is parametric, hash-gated per road, flagged
+      // in DETAIL-PLAN.md). Rides in the sidewalks mesh outside the drain.
+      const kind = roadSurfaceKind(road);
+      if (!UNPAVED_KINDS.has(kind) && (road.cls === 'residential' || road.cls === 'tertiary') && hashString(road.id) % 100 < 55 && vergeSegs < MAX_VERGE_SEGS) {
+        const vc = VERGE_COLORS[hashString(road.id) % VERGE_COLORS.length];
+        for (const side of [-1, 1]) ribbon(sidewalks.setColor(tinted(vc, road.id)), pts, lift.map((y) => y + 0.004), 0.8, { offset: side * (road.width / 2 + 1.3) });
+        sidewalks.setColor(SIDEWALK);
+        vergeSegs += (pts.length - 1) * 2;
+      }
+      // DETAIL ROUND 2 — concrete drain-cover slabs over the open drain at
+      // intervals on paved lanes (parametric, flagged; the drainage network
+      // itself stays unverified — no topology is invented). Flat quads in
+      // the ground mesh, hash-gated per sample, capped.
+      if (!UNPAVED_KINDS.has(kind) && (road.cls === 'residential' || road.cls === 'tertiary' || road.cls === 'secondary') && drainCovers < MAX_DRAIN_COVERS) {
+        sampleAlong(pts, 15, (x, z, dx, dz, _i, d) => {
+          if (drainCovers >= MAX_DRAIN_COVERS) return;
+          const hsh = hashString(`${road.id}#${Math.round(d)}`);
+          if (hsh % 100 >= 40) return;
+          const side = (hsh >> 8) % 2 ? 1 : -1;
+          const off = side * (road.width / 2 + 0.62);
+          const cx = x - dz * off, cz = z + dx * off;
+          const hx = dx * 0.45, hz = dz * 0.45, nx = -dz * 0.275, nz = dx * 0.275;
+          ground.setColor(tinted(COVER_COLOR, road.id));
+          ground.quad(
+            { x: cx - hx - nx, y: 0.012, z: cz - hz - nz },
+            { x: cx - hx + nx, y: 0.012, z: cz - hz + nz },
+            { x: cx + hx + nx, y: 0.012, z: cz + hz + nz },
+            { x: cx + hx - nx, y: 0.012, z: cz + hz - nz },
+          );
+          drainCovers++;
+        });
+      }
     }
     if (isElevated) {
       ribbon(elevated.setColor(DECK), pts, lift.map((y) => y - 0.01), road.width + 1.2, { skirt: 1.3 });
@@ -285,8 +1056,46 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection):
           caps.push([x, z, y - 1.3, road.width + 1.2, Math.atan2(dx, dz)]);
         }
       });
+      if (!elevatedWay) {
+        // COMPLETENESS ROUND — small hump bridges (tagged, h ≤ 3) got a
+        // deck and parapets but floated: no supports under the span.
+        // Abutment walls where the deck leaves the ground, plus a mid
+        // pier on longer spans. Rides in the elevated mesh + the existing
+        // pillars instancing (0 new draw calls).
+        const tmpP = new THREE.Vector3(), tmpD = new THREE.Vector3();
+        const path = { pts, heights, dist };
+        pointAt(path, length / 2, 0, tmpP, tmpD);
+        const mid = { x: tmpP.x, y: 0, z: tmpP.z };
+        const hw = road.width / 2 + 0.6;
+        elevated.setColor(DECK);
+        for (const f of [0.15, 0.85]) {
+          pointAt(path, f * length, 0, tmpP, tmpD);
+          const nx = -tmpD.z, nz = tmpD.x;
+          const top = tmpP.y + 0.1;
+          elevated.triOut(
+            { x: tmpP.x - nx * hw, y: -0.2, z: tmpP.z - nz * hw },
+            { x: tmpP.x + nx * hw, y: -0.2, z: tmpP.z + nz * hw },
+            { x: tmpP.x + nx * hw, y: top, z: tmpP.z + nz * hw }, mid);
+          elevated.triOut(
+            { x: tmpP.x - nx * hw, y: -0.2, z: tmpP.z - nz * hw },
+            { x: tmpP.x + nx * hw, y: top, z: tmpP.z + nz * hw },
+            { x: tmpP.x - nx * hw, y: top, z: tmpP.z - nz * hw }, mid);
+        }
+        if (length > 28) {
+          pointAt(path, length / 2, 0, tmpP, tmpD);
+          pillars.push([tmpP.x, tmpP.z, Math.max(0.3, tmpP.y - 1.2), Math.max(1.2, road.width * 0.16)]);
+        }
+      }
     } else {
-      ribbon(ground.setColor(tinted(roadColor(road), road.id)), pts, lift, road.width);
+      // DETAIL ROUND 2 — dirt shoulders: unpaved lanes sit in a wider pale
+      // dust apron (the worn track edge where wheels and feet spill off the
+      // carriageway). Emitted first so the carriageway draws over it.
+      const kind = roadSurfaceKind(road);
+      if (UNPAVED_KINDS.has(kind) && !road.bridge) {
+        ribbon(ground.setColor(tinted(SHOULDER_COLORS[kind]!, road.id)), pts, lift.map((y) => y - 0.01), road.width + 2.2);
+      }
+      // aLat across the carriageway lets the wear shader bleed dust in from the edges.
+      ribbon(ground.setColor(tinted(roadColor(road), road.id)), pts, lift, road.width, { lat: true });
       if (road.bridge && h > 0) {
         // Small bridges over canals: low railings.
         for (const side of [-1, 1]) {
@@ -297,24 +1106,36 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection):
 
     if (road.lanes >= 2 && road.cls !== 'path' && road.cls !== 'service') {
       const mm = isElevated ? elevMarks : marks;
+      // DETAIL ROUND 2 — worn markings: per-road paint tint jitter so no two
+      // stretches of line are equally fresh (zero extra triangles).
+      mm.setColor(tinted('#faf8f1', road.id));
       // Solid edge lines on through roads, just inside the kerb.
       if (road.cls !== 'residential') {
         const edgeY = lift.map((y) => y + 0.04);
         for (const side of [-1, 1]) ribbon(mm, pts, edgeY, 0.12, { offset: side * (road.width / 2 - 0.35) });
       }
       const dash = road.cls === 'residential' ? 2 : 3;
+      // Realism Round 4: roads the data says carry 4+ lanes get dashed lane
+      // dividers at ±¼ width as well as the centre line (lanes come from the
+      // OSM `lanes` tag where mapped, else the class default — the divider
+      // read matches the real multi-lane carriageways, e.g. NH01).
+      const dividerOffsets = road.lanes >= 4 ? [0, -road.width / 4, road.width / 4] : [0];
       sampleAlong(pts, dash * 2.5, (x, z, dx, dz, i, d) => {
         const y = (isElevated ? interp(dist, heights, i, d) : 0) + 0.04;
         const hx = dx * dash * 0.5;
         const hz = dz * dash * 0.5;
         const nx = -dz * 0.09;
         const nz = dx * 0.09;
-        mm.quad(
-          { x: x - hx - nx, y, z: z - hz - nz },
-          { x: x - hx + nx, y, z: z - hz + nz },
-          { x: x + hx + nx, y, z: z + hz + nz },
-          { x: x + hx - nx, y, z: z + hz - nz },
-        );
+        for (const off of dividerOffsets) {
+          const ox = -dz * off;
+          const oz = dx * off;
+          mm.quad(
+            { x: x + ox - hx - nx, y, z: z + oz - hz - nz },
+            { x: x + ox - hx + nx, y, z: z + oz - hz + nz },
+            { x: x + ox + hx + nx, y, z: z + oz + hz + nz },
+            { x: x + ox + hx - nx, y, z: z + oz + hz - nz },
+          );
+        }
       });
     }
 
@@ -335,6 +1156,62 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection):
           lampSpots.push([x - dz * off, y, z + dx * off, dx * side, dz * side]);
         }
       });
+    }
+  }
+
+  // DETAIL ROUND 2 — paved junction aprons: a flat disc of the higher-class
+  // road's asphalt at every data-derived junction (shared vertices + geometric
+  // crossings), filling the corner gaps where ribbons meet. Rides in the
+  // ground mesh after the carriageways (buffer order = on top), capped.
+  for (const ap of collectJunctions(paths).slice(0, MAX_JUNCTION_APRONS)) {
+    ground.setColor(ROAD_COLORS[ap.cls]);
+    const SEG = 10;
+    const c = { x: ap.x, y: 0.002, z: ap.z };
+    for (let s = 0; s < SEG; s++) {
+      const a0 = (s / SEG) * Math.PI * 2, a1 = ((s + 1) / SEG) * Math.PI * 2;
+      ground.triUp(c, { x: ap.x + Math.cos(a0) * ap.r, y: 0.002, z: ap.z + Math.sin(a0) * ap.r }, { x: ap.x + Math.cos(a1) * ap.r, y: 0.002, z: ap.z + Math.sin(a1) * ap.r });
+    }
+  }
+
+  // DETAIL ROUND 2 — culvert slabs where ground roads cross narrow data
+  // waterways (ditches/streams/drains): a concrete slab across the
+  // carriageway along the waterway line, flanked by low headwall beams.
+  // Data-gated (see culvertCrossings); rides in the elevated mesh, capped.
+  for (const cv of culvertCrossings(paths, waterways, proj)) {
+    const half = cv.roadWidth / 2 + 0.7;
+    const hw = cv.waterWidth / 2 + 0.25;
+    const nx = -cv.dz, nz = cv.dx;
+    const corner = (along: number, across: number) => ({ x: cv.x + cv.dx * along + nx * across, y: 0.015, z: cv.z + cv.dz * along + nz * across });
+    elevated.setColor(CULVERT_COLOR);
+    elevated.triUp(corner(-half, -hw), corner(-half, hw), corner(half, hw));
+    elevated.triUp(corner(-half, -hw), corner(half, hw), corner(half, -hw));
+    const segPts: XZ[] = [[cv.x - cv.dx * half, cv.z - cv.dz * half], [cv.x + cv.dx * half, cv.z + cv.dz * half]];
+    for (const side of [-1, 1]) ribbon(elevated.setColor(PARAPET), segPts, [0.32, 0.32], 0.35, { offset: side * (hw + 0.18), skirt: 0.32 });
+  }
+
+  // COMPLETENESS ROUND — flat decks at untagged wide-water crossings
+  // (see bridgeCrossings): a deck slab just under the carriageway ribbon,
+  // parapets on both edges and abutment faces at the banks, so a road
+  // crossing a river/canal in the data reads as a bridge instead of a
+  // ribbon painted over water. Rides in the elevated mesh, capped.
+  for (const bc of bridgeCrossings(paths, waterways, waterRings, proj)) {
+    const half = bc.span / 2 + 1.5;
+    const segPts: XZ[] = [[bc.x - bc.dx * half, bc.z - bc.dz * half], [bc.x + bc.dx * half, bc.z + bc.dz * half]];
+    ribbon(elevated.setColor(DECK), segPts, [-0.02, -0.02], bc.roadWidth + 1.2, { skirt: 0.5 });
+    for (const side of [-1, 1]) ribbon(elevated.setColor(PARAPET), segPts, [0.95, 0.95], 0.35, { offset: side * (bc.roadWidth / 2 + 0.35), skirt: 0.95 });
+    const nx = -bc.dz, nz = bc.dx, hw = bc.roadWidth / 2 + 0.6;
+    const mid = { x: bc.x, y: 0, z: bc.z };
+    elevated.setColor(DECK);
+    for (const s of [-1, 1]) {
+      const cx = bc.x + bc.dx * half * s, cz = bc.z + bc.dz * half * s;
+      elevated.triOut(
+        { x: cx - nx * hw, y: -0.3, z: cz - nz * hw },
+        { x: cx + nx * hw, y: -0.3, z: cz + nz * hw },
+        { x: cx + nx * hw, y: 0.02, z: cz + nz * hw }, mid);
+      elevated.triOut(
+        { x: cx - nx * hw, y: -0.3, z: cz - nz * hw },
+        { x: cx + nx * hw, y: 0.02, z: cz + nz * hw },
+        { x: cx - nx * hw, y: 0.02, z: cz - nz * hw }, mid);
     }
   }
 
@@ -375,8 +1252,9 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection):
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true, depthWrite: false });
     mat.userData.streetGlow = glow;
     // Road wear shader (re-applied after the worker boundary via this flag).
-    if (name === 'roads') { mat.userData.roadWear = 1; patchRoadWear(mat); }
-    const m = new THREE.Mesh(mb.build(), mat);
+    // Sidewalks share it: the shader's slab branch keys on their colour.
+    if (name === 'roads' || name === 'sidewalks') { mat.userData.roadWear = 1; patchRoadWear(mat, bazaarCentre, busParkCentre, hospitalCentre, templeCentre, campusCentre, marketLanesZone, busStationZone, municipalZone, districtAdminZone); }
+    const m = new THREE.Mesh(mb.build(false, false, name === 'roads' || name === 'sidewalks'), mat);
     m.renderOrder = order;
     m.receiveShadow = true;
     m.name = name;

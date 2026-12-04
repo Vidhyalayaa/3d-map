@@ -11,6 +11,16 @@ export const colorModeUniforms = {
   uMonoTint: { value: MONO_TINT.clone() },
 };
 
+/** Shared clock for animated visual patches (tree sway, water glint); driven by CityScene. */
+export const visualUniforms = {
+  uTime: { value: 0 },
+  /** REALISM ROUND 6: direction toward the water-glitter light source
+   * (the sun while it is up, else the moon) + its strength; driven by
+   * CityScene per frame and read by patchWaterGlint. */
+  uGlitterDir: { value: new THREE.Vector3(0, 1, 0) },
+  uGlitterAmt: { value: 0 },
+};
+
 const LUMA = new THREE.Vector3(0.299, 0.587, 0.114);
 
 /** CPU version of the shader formula, used for GLB export. */

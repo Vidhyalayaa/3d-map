@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { type BuildingUniforms, createBuildingMaterial } from './buildings';
 import { patchKerbStripes, patchRoadWear } from './roads';
+import { patchBarkTone, patchCrownSway, patchFoliageTone, patchGroundTone, patchParkStone, patchWaterGlint } from './visualPatches';
 
 /**
  * Plain-data description of the meshes built in the worker. Typed arrays are transferred,
@@ -114,8 +115,54 @@ function createMaterial(d: MaterialDesc, shared: { buildings?: BuildingUniforms 
   Object.assign(m.userData, d.userData);
   // Black/white kerb striping shader (roads.ts) — re-applied after the worker boundary.
   if (d.userData.kerbStripes) patchKerbStripes(m);
-  // Road wear shader (roads.ts) — same treatment.
-  if (d.userData.roadWear) patchRoadWear(m);
+  // Road wear shader (roads.ts) — same treatment. The bazaar, bus-park,
+  // hospital, temple and campus band centres ride along as numeric userData
+  // (bazaarX/bazaarZ, busParkX/busParkZ, hospitalX/hospitalZ,
+  // templeX/templeZ, campusX/campusZ) when present.
+  if (d.userData.roadWear) patchRoadWear(
+    m,
+    d.userData.bazaarRoad ? [d.userData.bazaarX, d.userData.bazaarZ] : null,
+    d.userData.busParkRoad ? [d.userData.busParkX, d.userData.busParkZ] : null,
+    d.userData.hospitalRoad ? [d.userData.hospitalX, d.userData.hospitalZ] : null,
+    d.userData.templeRoad ? [d.userData.templeX, d.userData.templeZ] : null,
+    d.userData.campusRoad ? [d.userData.campusX, d.userData.campusZ] : null,
+    d.userData.lanesRoad ? { minX: d.userData.lanesMinX, maxX: d.userData.lanesMaxX, minZ: d.userData.lanesMinZ, maxZ: d.userData.lanesMaxZ } : null,
+    d.userData.busStationRoad ? { minX: d.userData.bsMinX, maxX: d.userData.bsMaxX, minZ: d.userData.bsMinZ, maxZ: d.userData.bsMaxZ } : null,
+    d.userData.municipalRoad ? {
+      minX: d.userData.muMinX, maxX: d.userData.muMaxX, minZ: d.userData.muMinZ, maxZ: d.userData.muMaxZ,
+      cityHall: d.userData.muCityR > 0 ? [d.userData.muCityX, d.userData.muCityZ] as [number, number] : null,
+      multipurpose: d.userData.muMultiR > 0 ? [d.userData.muMultiX, d.userData.muMultiZ] as [number, number] : null,
+    } : null,
+    d.userData.districtAdminRoad ? {
+      minX: d.userData.daMinX, maxX: d.userData.daMaxX, minZ: d.userData.daMinZ, maxZ: d.userData.daMaxZ,
+      compound: null, anchor: [0, 0] as [number, number],
+    } : null,
+  );
+  // Visual patches (visualPatches.ts) — same treatment.
+  if (d.userData.groundTone) patchGroundTone(
+    m,
+    d.userData.bazaarGround ? [d.userData.bazaarX, d.userData.bazaarZ] : null,
+    d.userData.busParkGround ? [d.userData.busParkX, d.userData.busParkZ] : null,
+    d.userData.hospitalGround ? [d.userData.hospitalX, d.userData.hospitalZ] : null,
+    d.userData.templeGround ? [d.userData.templeX, d.userData.templeZ] : null,
+    d.userData.campusGround ? [d.userData.campusX, d.userData.campusZ] : null,
+    d.userData.lanesGround ? { minX: d.userData.lanesMinX, maxX: d.userData.lanesMaxX, minZ: d.userData.lanesMinZ, maxZ: d.userData.lanesMaxZ } : null,
+    d.userData.busStationGround ? { minX: d.userData.bsMinX, maxX: d.userData.bsMaxX, minZ: d.userData.bsMinZ, maxZ: d.userData.bsMaxZ } : null,
+    d.userData.municipalGround ? {
+      minX: d.userData.muMinX, maxX: d.userData.muMaxX, minZ: d.userData.muMinZ, maxZ: d.userData.muMaxZ,
+      cityHall: d.userData.muCityR > 0 ? [d.userData.muCityX, d.userData.muCityZ] as [number, number] : null,
+      multipurpose: d.userData.muMultiR > 0 ? [d.userData.muMultiX, d.userData.muMultiZ] as [number, number] : null,
+    } : null,
+    d.userData.districtAdminGround ? {
+      minX: d.userData.daMinX, maxX: d.userData.daMaxX, minZ: d.userData.daMinZ, maxZ: d.userData.daMaxZ,
+      compound: null, anchor: [0, 0] as [number, number],
+    } : null,
+  );
+  if (d.userData.parkStone) patchParkStone(m);
+  if (d.userData.waterGlint) patchWaterGlint(m, !!d.userData.waterFlow);
+  if (d.userData.crownSway) patchCrownSway(m, d.userData.crownSwayBase ?? 2.2, d.userData.crownSwaySpan ?? 3.5, d.userData.crownSwayAmp ?? 0.07);
+  if (d.userData.foliageTone) patchFoliageTone(m, d.userData.foliageBase ?? 2.2, d.userData.foliageSpan ?? 3.5, d.userData.foliageStrength ?? 1, d.userData.foliageGrad ?? 0.35);
+  if (d.userData.barkTone) patchBarkTone(m);
   // Exact and prototype buildings share one set of uniforms (night, selection…).
   if (d.kind === 'buildings') shared.buildings = m.userData.uniforms;
   return m;

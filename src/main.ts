@@ -10,6 +10,7 @@ import { bboxAreaKm2, bboxAround, pointInRing, LocalProjection } from './geo/pro
 import type { CityScene } from './scene/CityScene';
 import { CHARACTER_MODELS, type CharacterModel } from './scene/characterModels';
 import type { ColorMode } from './scene/colorMode';
+import type { QualityMode } from './scene/CityScene';
 import { cardinalDirection } from './scene/navigation';
 import { compassLabel } from './scene/compass';
 import { reverseGeocode, searchPlaces, type Place } from './services/geocode';
@@ -37,6 +38,9 @@ interface SnapshotEntry {
   name: string;
   bbox: BBox;
   created: string;
+  /** Completion Round 3: neighbour snapshot tiles extending offline
+   *  coverage beyond the centre snapshot (merged at load, base wins). */
+  tiles?: { id: string; bbox: BBox }[];
 }
 
 let mapView: MapView | null = null;
@@ -131,7 +135,7 @@ function localWorldPlaces() {
   if(!data)return [];
   return [...data.pois,
     ...data.roads.filter(r=>r.name).map(r=>({id:'street/'+r.id,name:r.name!,kind:'street',pos:r.line[Math.floor(r.line.length/2)]})),
-    ...data.buildings.filter(b=>b.name).map(b=>({id:'building/'+b.id,name:b.name!,kind:b.kind,pos:b.polygon[0][0]}))];
+    ...data.buildings.filter(b=>b.name).map(b=>{const r=b.polygon[0];let x=0,y=0;for(const p of r){x+=p[0];y+=p[1];}return{id:'building/'+b.id,name:b.name!,kind:b.kind,pos:[x/r.length,y/r.length] as [number,number]};})];
 }
 function showPlaceResults(matches:Place[],message:string) {
   placeList.replaceChildren();
@@ -439,7 +443,9 @@ function hideArenaLoad() {
 
 const arenaProgress: typeof progress = (step, f, detail) => {
   progress(step, f, detail);
-  if (step === 'build') arenaStage(0.18 + Math.min(1, f / 0.9) * 0.62, detail);
+  // Full build range (incl. the graphics-prep tail past 0.9) so the bar
+  // keeps moving instead of plateauing at 80% for the whole chunking phase.
+  if (step === 'build') arenaStage(0.18 + Math.min(1, f) * 0.72, detail);
 };
 
 const arenaWait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -466,24 +472,29 @@ async function revealArena() {
     if (!grow.length) return;
     for (const o of [...grow, ...late]) o.visible = false;
     arenaStage(0.84, 'Roads & ground');
-    await arenaWait(350);
+    await arenaWait(200);
     for (const o of grow) o.visible = true;
     arenaStage(0.92, 'Buildings');
     const t0 = performance.now();
-    await new Promise<void>((done) => {
-      const tick = () => {
-        const t = Math.min(1, (performance.now() - t0) / 700);
-        const e = 1 - Math.pow(1 - t, 3);
-        for (const o of grow) o.scale.y = Math.max(0.02, e);
-        if (t < 1) requestAnimationFrame(tick);
-        else done();
-      };
-      requestAnimationFrame(tick);
-    });
+    // Cap the grow animation: on slow frame rates a single frame can take
+    // seconds, and the reveal must never hold the world hostage.
+    await Promise.race([
+      new Promise<void>((done) => {
+        const tick = () => {
+          const t = Math.min(1, (performance.now() - t0) / 700);
+          const e = 1 - Math.pow(1 - t, 3);
+          for (const o of grow) o.scale.y = Math.max(0.02, e);
+          if (t < 1) requestAnimationFrame(tick);
+          else done();
+        };
+        requestAnimationFrame(tick);
+      }),
+      arenaWait(1500),
+    ]);
     for (const o of grow) o.scale.y = 1;
     for (const o of late) o.visible = true;
     arenaStage(1, 'Trees & details');
-    await arenaWait(300);
+    await arenaWait(150);
   } catch {
     /* the reveal is cosmetic; a failure must never break the build */
   }
@@ -570,6 +581,21 @@ async function build(source: 'osm' | 'demo' | 'snapshot', snapshot?: SnapshotEnt
       const res = await fetch(new URL(`snapshots/${snapshot.id}.json`, APP_ROOT));
       if (!res.ok) throw new Error(`snapshot ${snapshot.id}: HTTP ${res.status}`);
       data = (await res.json()) as CityData;
+      // Completion Round 3: merge neighbour snapshot tiles for wider
+      // offline coverage (centre snapshot stays authoritative; a failed
+      // tile fetch degrades to centre-only). Skipped in game-world
+      // mode, where START_BBOX clips the build and the world streams
+      // live beyond it.
+      if (snapshot.tiles?.length && !document.body.classList.contains('game-world')) {
+        const { mergeSnapshotTiles } = await import('./data/snapshotMerge');
+        const tileData = await Promise.all(snapshot.tiles.map(async (t) => {
+          try {
+            const r = await fetch(new URL(`snapshots/${snapshot.id}-tiles/${t.id}.json`, APP_ROOT));
+            return r.ok ? (await r.json()) as CityData : null;
+          } catch { return null; }
+        }));
+        data = mergeSnapshotTiles(data, tileData.filter((t): t is CityData => t !== null));
+      }
       if(document.body.classList.contains('game-world')) data.bbox={...START_BBOX};
       arenaStage(0.18, 'Arena data ready');
     } else {
@@ -580,6 +606,9 @@ async function build(source: 'osm' | 'demo' | 'snapshot', snapshot?: SnapshotEnt
     if (!city) {
       const { CityScene } = await import('./scene/CityScene');
       city = new CityScene($('canvas'), $('labels'));
+      // QA hook (Quality Round 2): lets headless checks drive the camera and
+      // read render state, like __bench does for the benchmark.
+      (window as unknown as { __city: unknown }).__city = city;
       city.setPerformanceMonitorEnabled(performanceHudEnabled);
       applyPlayerPrefs();
     }
@@ -587,11 +616,15 @@ async function build(source: 'osm' | 'demo' | 'snapshot', snapshot?: SnapshotEnt
     city.onFrame = updateHud;
     city.onPick = showBuildingInfo;
     city.setColorMode(colorMode);
+    city.setQuality(quality);
     const bench = BENCH ? startBench(city) : null;
     const stats = await city.build(data, source === 'snapshot' ? arenaProgress : progress);
     if (source === 'snapshot') {
-      await revealArena();
+      // Fade the loading overlay FIRST so the staged reveal plays over the
+      // visible city (it used to run hidden behind the opaque overlay,
+      // adding its whole duration to the perceived loading time).
       hideArenaLoad();
+      await revealArena();
     }
     bench?.(stats.seconds, data);
     applyTime();
@@ -1186,7 +1219,7 @@ function tick(t: number) {
         const label=(mode==='jet'?jetLabels:mode==='helicopter'?heliLabels:defaultLabels)[code];
         if(label && b.dataset.controlLabel!==`${mode}:${label}`){b.dataset.controlLabel=`${mode}:${label}`;b.innerHTML=mode==='helicopter'?icon(heliIcons[code],16)+`<span>${label}</span>`:label;b.setAttribute('aria-label',label);}
       });
-      $('explore-help').textContent = riding?'Drag the circle: forward accelerates, back brakes/reverses, sideways steers · Space brake · WASD also works · Exit to walk':mode === 'race' ? 'W / ↑ accelerate · S / ↓ brake/reverse · A/D steer · Space handbrake · Drive through gates in order · Esc exit' : mode === 'walk' ? 'Drag the circle to walk · Release to stop · Drag the scene to look · WASD also works · Shift run · C switch view' : mode === 'jet' ? 'W/S set throttle · A/D bank · ↑/↓ nose up/down · Q/E rudder · Space airbrake · Shift afterburner · Hold R to level · Esc exit' : 'C / Helicopter switches camera · Lift first · W accelerate / S brake and reverse · A/D strafe · Q/E turn · ↑/↓ lift up/down · Release to coast and descend gently · Shift boost · Exit walks here · Land slowly and level · Esc exit';
+      $('explore-help').textContent = riding?'Drag the circle: forward accelerates, back brakes/reverses, sideways steers · Space brake · WASD also works · Scroll zooms camera · Exit to walk':mode === 'race' ? 'W / ↑ accelerate · S / ↓ brake/reverse · A/D steer · Space handbrake · Scroll zooms camera · Drive through gates in order · Esc exit' : mode === 'walk' ? 'Drag the circle to walk · Release to stop · Drag the scene to look · Scroll/pinch zooms (pace slows up close) · WASD also works · Shift run · C switch view' : mode === 'jet' ? 'W/S set throttle · A/D bank · ↑/↓ nose up/down · Q/E rudder · Space airbrake · Shift afterburner · Hold R to level · Scroll zooms camera · Esc exit' : 'C / Helicopter switches camera · Lift first · W accelerate / S brake and reverse · A/D strafe · Q/E turn · ↑/↓ lift up/down · Release to coast and descend gently · Shift boost · Exit walks here · Land slowly and level · Esc exit';
     }
     document.querySelectorAll<HTMLButtonElement>('[data-explore]').forEach(b => {
       const on = b.dataset.explore === city?.exploration.mode;
@@ -1440,6 +1473,40 @@ $('btn-mono').addEventListener('click', () => {
   applyColorMode();
 });
 applyColorMode();
+
+// Render quality (Quality Round 2): High (default) keeps full resolution and
+// only adapts down to 1.5× when struggling; Ultra never scales down; Auto is
+// the old free-scaling behaviour. Remembered per browser, ?quality= overrides.
+const QUALITY_KEY = 'tinymap:quality';
+const QUALITIES: QualityMode[] = ['high', 'ultra', 'auto'];
+const QUALITY_LABEL: Record<QualityMode, string> = { high: 'High', ultra: 'Ultra', auto: 'Auto' };
+function initialQuality(): QualityMode {
+  const q = /[?&]quality=(auto|high|ultra)\b/.exec(location.search)?.[1];
+  if (q) return q as QualityMode;
+  try {
+    const v = localStorage.getItem(QUALITY_KEY) as QualityMode | null;
+    return v && QUALITIES.includes(v) ? v : 'high';
+  } catch {
+    return 'high';
+  }
+}
+let quality = initialQuality();
+function applyQuality() {
+  city?.setQuality(quality);
+  const btn = $('btn-quality');
+  btn.classList.toggle('on', quality !== 'high');
+  btn.innerHTML = icon('sparkles') + `<span>${QUALITY_LABEL[quality]}</span>`;
+}
+$('btn-quality').addEventListener('click', () => {
+  quality = QUALITIES[(QUALITIES.indexOf(quality) + 1) % QUALITIES.length];
+  try {
+    localStorage.setItem(QUALITY_KEY, quality);
+  } catch {
+    /* ignore */
+  }
+  applyQuality();
+});
+applyQuality();
 
 let pixelOn = false;
 $('btn-pixel').addEventListener('click', () => {

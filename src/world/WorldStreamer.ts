@@ -1,4 +1,5 @@
 import type { BBox, CityData } from '../data/types';
+import { metersPerDegLat, metersPerDegLon } from '../geo/projection';
 
 export interface WorldStreamStatus { loaded: number; pending: number; error?: string }
 export interface WorldStreamerConfig {
@@ -22,6 +23,7 @@ export class WorldStreamer {
   private readonly radius: number;
   private readonly limit: number;
   private readonly lonScale: number;
+  private readonly latScale: number;
   private centre = { x: 0, z: 0 };
   private desired = new Map<string, Tile>();
   private resident = new Map<string, Resident>();
@@ -38,7 +40,8 @@ export class WorldStreamer {
     this.radius = config.radius ?? 1;
     this.limit = config.maxResident ?? 12;
     if (!(this.size > 0) || !Number.isFinite(this.size) || !Number.isInteger(this.radius) || this.radius < 0 || !Number.isInteger(this.limit) || this.limit < 1) throw new Error('Invalid world streaming size, radius, or resident limit');
-    this.lonScale = 111_320 * Math.cos(config.origin.lat * Math.PI / 180);
+    this.lonScale = metersPerDegLon(config.origin.lat);
+    this.latScale = metersPerDegLat(config.origin.lat);
     if (![config.origin.lat, config.origin.lon].every(Number.isFinite) || this.lonScale < 1) throw new Error('Invalid world streaming origin');
   }
 
@@ -48,7 +51,7 @@ export class WorldStreamer {
   private tile(x: number, z: number): Tile {
     const half = this.size / 2;
     const longitude = (metres: number) => this.config.origin.lon + metres / this.lonScale;
-    const latitude = (metres: number) => this.config.origin.lat - metres / 110_574;
+    const latitude = (metres: number) => this.config.origin.lat - metres / this.latScale;
     return { id: `tile/${x}/${z}`, x, z, bbox: {
       south: latitude(z * this.size + half), north: latitude(z * this.size - half),
       west: longitude(x * this.size - half), east: longitude(x * this.size + half),
@@ -65,7 +68,7 @@ export class WorldStreamer {
     if (this.disposed || !Number.isFinite(lon) || !Number.isFinite(lat)) return;
     this.centre = {
       x: Math.round((lon - this.config.origin.lon) * this.lonScale / this.size),
-      z: Math.round((this.config.origin.lat - lat) * 110_574 / this.size),
+      z: Math.round((this.config.origin.lat - lat) * this.latScale / this.size),
     };
     const candidates: Tile[] = [];
     for (let x = this.centre.x - this.radius; x <= this.centre.x + this.radius; x++)

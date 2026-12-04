@@ -1,5 +1,5 @@
 import type { BBox, CityData } from '../data/types';
-import { pointInRing } from '../geo/projection';
+import { metersPerDegLat, metersPerDegLon, pointInRing } from '../geo/projection';
 
 export const WORLD_ID = 'kanchanpur';
 export const WORLD_NAME = 'Kanchanpur';
@@ -7,9 +7,9 @@ export const WORLD_SPAWN = { lat: 28.964, lon: 80.178 };
 export const WORLD_TILE_METRES = 800;
 export const WORLD_BBOX: BBox = {south:28.5507237,west:80.0570812,north:29.1373657,east:80.5572489};
 export const START_BBOX: BBox = {
-  south:WORLD_SPAWN.lat-400/110574,north:WORLD_SPAWN.lat+400/110574,
-  west:WORLD_SPAWN.lon-400/(111320*Math.cos(WORLD_SPAWN.lat*Math.PI/180)),
-  east:WORLD_SPAWN.lon+400/(111320*Math.cos(WORLD_SPAWN.lat*Math.PI/180)),
+  south:WORLD_SPAWN.lat-400/metersPerDegLat(WORLD_SPAWN.lat),north:WORLD_SPAWN.lat+400/metersPerDegLat(WORLD_SPAWN.lat),
+  west:WORLD_SPAWN.lon-400/metersPerDegLon(WORLD_SPAWN.lat),
+  east:WORLD_SPAWN.lon+400/metersPerDegLon(WORLD_SPAWN.lat),
 };
 export interface WorldLocation { lat: number; lon: number }
 export type DistrictFeature = GeoJSON.Feature<GeoJSON.Polygon|GeoJSON.MultiPolygon>;

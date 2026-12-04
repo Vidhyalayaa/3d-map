@@ -13,6 +13,11 @@ export function clipCityToBBox(data: CityData): CityData {
     roads: clipLines(data.roads),
     rails: clipLines(data.rails),
     waterways: clipLines(data.waterways),
+    // Realism Round 5: infrastructure lines clip like other line features;
+    // tower points outside the slab are dropped.
+    barriers: data.barriers ? clipLines(data.barriers) : undefined,
+    powerLines: data.powerLines ? clipLines(data.powerLines) : undefined,
+    powerTowers: data.powerTowers?.filter(([lon, lat]) => lon >= b.west && lon <= b.east && lat >= b.south && lat <= b.north),
     areas: data.areas.flatMap((a) => {
       const polygon = clipPolygon(a.polygon, b);
       return polygon ? [{ ...a, polygon }] : [];

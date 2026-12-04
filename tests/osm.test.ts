@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildOverpassQuery, parseNumber, parseOverpass } from '../src/data/osm';
+import { buildOverpassQuery, centroid, parseNumber, parseOverpass } from '../src/data/osm';
 import { joinRings } from '../src/data/rings';
 
 const bbox = { south: 21, west: 105.8, north: 21.01, east: 105.81 };
@@ -31,6 +31,29 @@ describe('joinRings', () => {
     ]);
     expect(rings).toHaveLength(1);
     expect(rings[0]).toHaveLength(4);
+  });
+});
+
+describe('centroid', () => {
+  it('is exact for a square', () => {
+    const c = centroid([[0, 0], [2, 0], [2, 2], [0, 2], [0, 0]]);
+    expect(c[0]).toBeCloseTo(1, 12);
+    expect(c[1]).toBeCloseTo(1, 12);
+  });
+
+  it('is area-weighted, not a vertex average, for an L shape', () => {
+    // L: 3x1 bottom bar + 1x2 left column. Area centroid = (1.1, 1.1);
+    // the vertex average (1.5, 1.5) sits in the missing notch.
+    const ring: [number, number][] = [[0, 0], [3, 0], [3, 1], [1, 1], [1, 3], [0, 3], [0, 0]];
+    const c = centroid(ring);
+    expect(c[0]).toBeCloseTo(1.1, 10);
+    expect(c[1]).toBeCloseTo(1.1, 10);
+  });
+
+  it('falls back to the vertex average for a degenerate ring', () => {
+    const c = centroid([[0, 0], [2, 0], [1, 0]]);
+    expect(c[0]).toBeCloseTo(1, 12);
+    expect(c[1]).toBeCloseTo(0, 12);
   });
 });
 

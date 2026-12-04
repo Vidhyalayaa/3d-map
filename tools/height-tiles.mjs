@@ -5,6 +5,13 @@
 //
 //   node tools/height-tiles.mjs [--out public/heights/z14] [--cities hcm,hn] [--concurrency 6]
 //                               [--budget-min 45] [--limit 10] [--only 13046-7700,…]
+//   node tools/height-tiles.mjs --bbox s,w,n,e [--out public/heights/z14]   (Gap Fill Round 3:
+//                               every z14 tile intersecting the rectangle — used for the
+//                               Kanchanpur district, which has no ward polygons)
+//   --priority lat,lon          (Map Completion Round) generate pending tiles nearest-first
+//                               from this point, so populated corridors complete before
+//                               empty farmland when a run's budget runs out.
+//   --dry-run                   print the ordered todo list and exit (no fetching).
 //
 // Writes <out>/<x>-<y>.bin.gz (uint16le decimetres, 2 m cells, same layout as gob-heights) and
 // <out>/index.json. Existing tiles are kept, so an interrupted run resumes (CI caches <out>).
@@ -21,6 +28,9 @@ const CONCURRENCY = Number(args.concurrency ?? 6);
 const DEADLINE = Date.now() + Number(args['budget-min'] ?? 1e6) * 60_000;
 const LIMIT = Number(args.limit ?? Infinity);
 const ONLY = args.only ? new Set(args.only.split(',')) : null;
+const DRY_RUN = 'dry-run' in args;
+const PRIORITY = args.priority ? args.priority.split(',').map(Number) : null;
+if (PRIORITY && (PRIORITY.length !== 2 || PRIORITY.some((v) => !Number.isFinite(v)))) throw new Error('--priority needs lat,lon');
 const Z = 14;
 const CELL = 2;
 const N = 2 ** Z;
@@ -64,16 +74,45 @@ function tilesForWards() {
   return [...set].sort();
 }
 
+/** Every z14 tile intersecting the rectangle (Gap Fill Round 3 district mode). */
+function tilesForBBox([south, west, north, east]) {
+  const set = new Set();
+  for (let x = tx(west); x <= tx(east); x++) {
+    for (let y = ty(north); y <= ty(south); y++) set.add(`${x}-${y}`);
+  }
+  return [...set].sort();
+}
+
 mkdirSync(OUT, { recursive: true });
 const indexPath = `${OUT}/index.json`;
 const index = existsSync(indexPath)
   ? JSON.parse(readFileSync(indexPath, 'utf8'))
   : { z: Z, cell: CELL, encoding: 'uint16le-decimetres+gzip', source: 'Google Open Buildings 2.5D Temporal (2023), CC BY 4.0', tiles: {}, empty: [] };
 const empty = new Set(index.empty);
-const all = tilesForWards().filter((k) => !ONLY || ONLY.has(k));
+const BBOX = args.bbox ? args.bbox.split(',').map(Number) : null;
+if (BBOX && (BBOX.length !== 4 || BBOX.some((v) => !Number.isFinite(v)))) throw new Error('--bbox needs s,w,n,e');
+const all = (BBOX ? tilesForBBox(BBOX) : tilesForWards()).filter((k) => !ONLY || ONLY.has(k));
 const pending = all.filter((k) => !index.tiles[k] && !empty.has(k));
+// Map Completion Round: nearest-first from the priority point (equirectangular
+// distance from tile centre; key order breaks ties so runs stay deterministic).
+if (PRIORITY) {
+  const [plat, plon] = PRIORITY;
+  const kx = Math.cos((plat * Math.PI) / 180);
+  const dist2 = (key) => {
+    const [x, y] = key.split('-').map(Number);
+    const b = tileBBox(x, y);
+    const dx = ((b.west + b.east) / 2 - plon) * kx;
+    const dy = (b.south + b.north) / 2 - plat;
+    return dx * dx + dy * dy;
+  };
+  pending.sort((a, b) => dist2(a) - dist2(b) || (a < b ? -1 : 1));
+}
 const todo = pending.slice(0, LIMIT);
-console.log(`${all.length} tiles for ${CITIES.join('+')}, ${all.length - pending.length} done, ${todo.length} to go`);
+console.log(`${all.length} tiles for ${BBOX ? `bbox ${args.bbox}` : CITIES.join('+')}, ${all.length - pending.length} done, ${todo.length} to go`);
+if (DRY_RUN) {
+  for (const k of todo) console.log(k);
+  process.exit(0);
+}
 
 let done = 0;
 let next = 0;

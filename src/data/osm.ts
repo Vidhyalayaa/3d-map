@@ -32,8 +32,11 @@ export function buildOverpassQuery(b: BBox): string {
   way["railway"~"^(rail|subway|light_rail|tram|monorail|narrow_gauge)$"](${bb});
   way["natural"="water"](${bb});
   relation["natural"="water"](${bb});
-  way["waterway"~"^(river|canal|stream|drain|riverbank)$"](${bb});
+  way["waterway"~"^(river|canal|stream|drain|ditch|riverbank)$"](${bb});
   way["landuse"~"^(grass|forest|recreation_ground|meadow|village_green|cemetery)$"](${bb});
+  relation["landuse"="forest"](${bb});
+  way["natural"~"^(wood|scrub|sand|beach|wetland)$"](${bb});
+  relation["natural"="wood"](${bb});
   way["landuse"~"^(farmland|orchard|vineyard|plant_nursery|aquaculture)$"](${bb});
   way["aeroway"~"^(runway|airstrip|taxiway)$"](${bb});
   way["leisure"~"^(park|garden|pitch|playground)$"](${bb});
@@ -46,6 +49,9 @@ export function buildOverpassQuery(b: BBox): string {
   way["amenity"~"^(fuel|school|college|bus_station|charging_station)$"]["name"](${bb});
   node["public_transport"="station"]["name"](${bb});
   way["public_transport"="station"]["name"](${bb});
+  way["barrier"~"^(wall|fence)$"](${bb});
+  node["power"="tower"](${bb});
+  way["power"="line"](${bb});
 );
 out geom qt;`;
 }
@@ -206,7 +212,7 @@ const KEPT_TAGS = new Set([
   'roof:shape', 'roof:height', 'roof:levels', 'roof:colour', 'roof:material', 'roof:direction', 'roof:orientation',
   'building:colour', 'building:material', 'name', 'amenity', 'religion', 'highway', 'lanes', 'width', 'oneway',
   'junction', 'layer', 'bridge', 'tunnel', 'area', 'railway', 'waterway', 'natural', 'landuse', 'leisure', 'shop', 'surface',
-  'public_transport', 'aeroway',
+  'public_transport', 'aeroway', 'intermittent', 'barrier', 'power',
   'addr:housenumber', 'addr:street', 'addr:district', 'addr:city',
 ]);
 
@@ -278,7 +284,15 @@ function roadClassOf(hw: string): RoadClass | null {
     // fire lines) — render them as narrow paths instead of dropping them.
     case 'track':
     case 'bridleway':
+    // Completeness Round: a ford is the real at-grade water crossing of a
+    // road, and a road under construction exists on the ground as a dirt
+    // track — both render as narrow paths instead of leaving a gap.
+    case 'ford':
+    case 'construction':
       return 'path';
+    // Completeness Round: bus-only carriageways are real paved roads.
+    case 'busway':
+      return 'service';
     default:
       return null;
   }
@@ -297,6 +311,7 @@ const SERVICE_POI_KINDS = new Set(['fuel', 'school', 'college', 'bus_station', '
 export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
   const out: CityData = {
     bbox, buildings: [], roads: [], rails: [], areas: [], waterways: [], trees: [], pois: [],
+    barriers: [], powerTowers: [], powerLines: [],
     source: 'OpenStreetMap',
   };
   const poiSeen = new Set<string>();
@@ -308,6 +323,8 @@ export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
     if (el.type === 'node') {
       if (el.lat == null || el.lon == null) continue;
       if (t['natural'] === 'tree') out.trees.push([el.lon, el.lat]);
+      // Realism Round 5: mapped transmission towers are real landmarks.
+      else if (t['power'] === 'tower') out.powerTowers!.push([el.lon, el.lat]);
       else if (t['name']) addPoi(out.pois, poiSeen, { id, pos: [el.lon, el.lat], name: t['name'], kind: t['amenity'] ?? (t['public_transport'] === 'station' ? 'bus_station' : '') });
       continue;
     }
@@ -323,7 +340,13 @@ export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
     }
 
     if (t['highway'] && el.type === 'way' && el.geometry) {
-      if (t['area'] === 'yes') continue;
+      // Completeness Round: pedestrian/road areas (market squares, paved
+      // forecourts) are real ground surfaces — render as plaza polygons
+      // instead of dropping them.
+      if (t['area'] === 'yes') {
+        for (const polygon of polygonsOf(el)) out.areas.push({ id, polygon, kind: 'plaza' });
+        continue;
+      }
       const cls = roadClassOf(t['highway']);
       if (!cls) continue;
       const lanes = Math.max(1, Math.round(parseNumber(t['lanes']) ?? DEFAULT_LANES[cls]));
@@ -360,8 +383,10 @@ export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
       if (t['waterway'] === 'riverbank') {
         for (const polygon of polygonsOf(el)) out.areas.push({ id, polygon, kind: 'water' });
       } else if (!t['tunnel']) {
-        const w = parseNumber(t['width']) ?? ({ river: 25, canal: 12, stream: 4, drain: 3 }[t['waterway']] ?? 4);
-        out.waterways.push({ id, line: toLL(el.geometry), width: w } satisfies Waterway);
+        const w = parseNumber(t['width']) ?? ({ river: 25, canal: 12, stream: 4, drain: 3, ditch: 3 }[t['waterway']] ?? 4);
+        // Realism Round 4: a mapped intermittent channel is dry most of the
+        // year — carry the tag so the renderer draws a dry bed, not water.
+        out.waterways.push({ id, line: toLL(el.geometry), width: w, intermittent: t['intermittent'] === 'yes' || undefined } satisfies Waterway);
       }
       continue;
     }
@@ -389,6 +414,17 @@ export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
       continue;
     }
 
+    // Realism Round 5: mapped compound walls/fences and transmission lines
+    // are real, visible objects that every pipeline used to drop.
+    if ((t['barrier'] === 'wall' || t['barrier'] === 'fence') && el.type === 'way' && el.geometry) {
+      out.barriers!.push({ id, line: toLL(el.geometry), kind: t['barrier'] });
+      continue;
+    }
+    if (t['power'] === 'line' && el.type === 'way' && el.geometry) {
+      out.powerLines!.push({ id, line: toLL(el.geometry) });
+      continue;
+    }
+
     // Named service POIs (fuel, schools, bus stations, chargers) mapped as grounds
     // polygons: a point anchor for street-level detail. (Nodes are handled above;
     // named amenity buildings already became POIs in the building branch.)
@@ -403,11 +439,27 @@ export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
     let sub: string | undefined;
     if (t['natural'] === 'water' || t['landuse'] === 'aquaculture') kind = 'water';
     else if (t['leisure'] === 'park' || t['leisure'] === 'garden' || t['landuse'] === 'recreation_ground' || t['landuse'] === 'village_green') kind = 'park';
-    else if (t['landuse'] === 'forest') kind = 'forest';
+    // Completeness Round: natural=wood is the same tree cover as
+    // landuse=forest (jungle polygons in Kanchanpur use both tags, often
+    // as multipolygon relations); scrub and wetland are vegetated ground;
+    // sand/beach are the mapped river bars.
+    else if (t['landuse'] === 'forest' || t['natural'] === 'wood') kind = 'forest';
+    else if (t['natural'] === 'sand' || t['natural'] === 'beach') kind = 'sand';
+    // Realism Round 4: keep the finer source class — scrub, wetland, meadow
+    // and cemetery are not lawn grass, and orchards/vineyards are plantations
+    // (no paddy bunds), not crop fields. The renderer keys on `sub`.
+    else if (t['natural'] === 'scrub') { kind = 'grass'; sub = 'scrub'; }
+    else if (t['natural'] === 'wetland') { kind = 'grass'; sub = 'wetland'; }
     else if (t['landuse'] === 'grass' || t['landuse'] === 'meadow' || t['landuse'] === 'cemetery' || t['leisure'] === 'pitch' || t['leisure'] === 'playground') {
       kind = 'grass';
       if (t['leisure'] === 'pitch') sub = 'pitch';
-    } else if (t['landuse'] === 'farmland' || t['landuse'] === 'orchard' || t['landuse'] === 'vineyard' || t['landuse'] === 'plant_nursery') kind = 'field';
+      else if (t['landuse'] === 'meadow') sub = 'meadow';
+      else if (t['landuse'] === 'cemetery') sub = 'cemetery';
+    } else if (t['landuse'] === 'farmland' || t['landuse'] === 'orchard' || t['landuse'] === 'vineyard' || t['landuse'] === 'plant_nursery') {
+      kind = 'field';
+      if (t['landuse'] === 'orchard' || t['landuse'] === 'plant_nursery') sub = 'orchard';
+      else if (t['landuse'] === 'vineyard') sub = 'vineyard';
+    }
     else if (t['amenity'] === 'parking') kind = 'parking';
     if (kind) {
       for (const polygon of polygonsOf(el)) out.areas.push({ id, polygon, kind, sub });
@@ -442,12 +494,24 @@ function addPoi(list: PointOfInterest[], seen: Set<string>, p: PointOfInterest) 
   list.push(p);
 }
 
+/** Area-weighted polygon centroid (shoelace); falls back to the vertex average for degenerate rings. */
 export function centroid(ring: LngLat[]): LngLat {
-  let x = 0;
-  let y = 0;
-  for (const p of ring) {
-    x += p[0];
-    y += p[1];
+  // Compute relative to the first vertex: in absolute lon/lat the shoelace
+  // sums cancel ~6 orders of magnitude and float64 error swamps the result.
+  const [ox, oy] = ring[0];
+  let a = 0, cx = 0, cy = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xj = ring[j][0] - ox, yj = ring[j][1] - oy;
+    const xi = ring[i][0] - ox, yi = ring[i][1] - oy;
+    const cross = xj * yi - xi * yj;
+    a += cross;
+    cx += (xj + xi) * cross;
+    cy += (yj + yi) * cross;
   }
-  return [x / ring.length, y / ring.length];
+  if (Math.abs(a) < 1e-15) {
+    let x = 0, y = 0;
+    for (const p of ring) { x += p[0]; y += p[1]; }
+    return [x / ring.length, y / ring.length];
+  }
+  return [ox + cx / (3 * a), oy + cy / (3 * a)];
 }
