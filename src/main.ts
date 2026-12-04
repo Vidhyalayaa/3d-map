@@ -6,7 +6,7 @@ import { cacheClearUnpinned, cacheUsage } from './data/cache';
 import { type CityId, deletePackage, downloadPackage, listPackages, loadWards, packageSize, registerServiceWorker, searchWards, type Ward, wardAreaKm2 } from './data/offline';
 import { loadCity } from './data/loader';
 import type { BBox, Building, CityData, FootprintSource, HeightSource, ProgressStep } from './data/types';
-import { bboxAreaKm2, pointInRing, LocalProjection } from './geo/projection';
+import { bboxAreaKm2, bboxAround, pointInRing, LocalProjection } from './geo/projection';
 import type { CityScene } from './scene/CityScene';
 import { CHARACTER_MODELS, type CharacterModel } from './scene/characterModels';
 import type { ColorMode } from './scene/colorMode';
@@ -40,7 +40,6 @@ interface SnapshotEntry {
 }
 
 let mapView: MapView | null = null;
-let mapViewModule: typeof import('./ui/MapView') | null = null;
 let mapViewPromise: Promise<MapView> | null = null;
 /**
  * The 2D builder map — and with it MapLibre — loads only when a
@@ -49,7 +48,6 @@ let mapViewPromise: Promise<MapView> | null = null;
 function ensureMapView(): Promise<MapView> {
   if (mapView) return Promise.resolve(mapView);
   mapViewPromise ??= import('./ui/MapView').then((mod) => {
-    mapViewModule = mod;
     mapView = new mod.MapView($('map'), undefined, undefined, 'offline');
     mapView.onChange = onBBox;
     mapView.maxKm2 = MAX_KM2;
@@ -273,7 +271,7 @@ $('btn-locate').addEventListener('click', async () => {
 async function goTo(lat: number, lon: number, label: string) {
   const mv = await ensureMapView();
   mv.flyTo(lon, lat, label, 15.5);
-  mv.setBBox(mapViewModule!.bboxAround(lon, lat, DEFAULT_AREA_HALF_M));
+  mv.setBBox(bboxAround(lon, lat, DEFAULT_AREA_HALF_M));
 }
 
 let locationNotice = '';
@@ -542,13 +540,12 @@ async function loadData(b: BBox, signal: AbortSignal): Promise<CityData> {
 }
 
 async function build(source: 'osm' | 'demo' | 'snapshot', snapshot?: SnapshotEntry) {
-  // The demo bench (?demo&bench, CI) builds at boot, before the
-  // lazy MapView has loaded: its bbox must be awaited, or the
-  // build silently returns and the bench never starts. The
-  // pre-split code had the map synchronously; keep that
-  // guarantee for the demo path only (world boots stay lazy).
-  if (source === 'demo' && !mapView) await ensureMapView();
-  const b = snapshot?.bbox ?? mapView?.bbox ?? (source === 'demo' ? mapView?.bboxAroundCenter() ?? null : null);
+  // The demo bench uses the default map center directly so it does not
+  // initialize MapLibre just to calculate a bounding box.
+  if (source === 'demo' && !mapView && !BENCH) await ensureMapView();
+  const b = snapshot?.bbox ?? mapView?.bbox ?? (source === 'demo'
+    ? mapView?.bboxAroundCenter() ?? (BENCH ? bboxAround(DEFAULT_LOCATION.lon, DEFAULT_LOCATION.lat, 400) : null)
+    : null);
   if (!b || busy) return;
   busy = true;
   $<HTMLButtonElement>('btn-build').disabled = true;
@@ -736,7 +733,7 @@ $('off-pick').addEventListener('click', () => {
   const b = offWard.bbox;
   // A buildable area: the whole ward when small enough, else 800 m around its centre.
   void ensureMapView().then((mv) => {
-    const sel = bboxAreaKm2(b) <= MAX_KM2 ? b : mapViewModule!.bboxAround((b.west + b.east) / 2, (b.south + b.north) / 2, DEFAULT_AREA_HALF_M);
+    const sel = bboxAreaKm2(b) <= MAX_KM2 ? b : bboxAround((b.west + b.east) / 2, (b.south + b.north) / 2, DEFAULT_AREA_HALF_M);
     mv.setBBox(sel);
     mv.fitBBox(sel);
   });
@@ -1332,7 +1329,7 @@ function setPerformanceHudEnabled(enabled: boolean) {
 
   performanceLongTasks = [];
   longTaskObserverAvailable = typeof PerformanceObserver !== 'undefined'
-    && PerformanceObserver.supportedEntryTypes?.includes('longtask') === true;
+    && PerformanceObserver.supportedEntryTypes.includes('longtask');
   if (longTaskObserverAvailable) {
     try {
       performanceObserver = new PerformanceObserver((list) => {
@@ -1499,7 +1496,7 @@ function worldMapPoint(lon:number,lat:number):[number,number] {
 
 async function boot() {
   if (/[?&]demo\b/.test(location.search)) {
-    await ensureMapView();
+    if (!BENCH) await ensureMapView();
     await build('demo');
     return;
   }

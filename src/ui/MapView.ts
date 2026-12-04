@@ -6,6 +6,7 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 setWorkerUrl(workerUrl);
 import { DEFAULT_LOCATION } from '../config';
 import type { BBox } from '../data/types';
+import { bboxAround } from '../geo/projection';
 
 import { OFM_STYLE } from '../data/openfreemap';
 
@@ -288,13 +289,6 @@ export class MapView {
   observeResize() {
     new ResizeObserver(() => this.map.resize()).observe(this.map.getContainer());
   }
-}
-
-/** Square bbox of ±halfMeters around a point. */
-export function bboxAround(lon: number, lat: number, halfMeters = 400): BBox {
-  const dLat = halfMeters / 110_574;
-  const dLon = halfMeters / (111_320 * Math.cos((lat * Math.PI) / 180));
-  return { south: lat - dLat, north: lat + dLat, west: lon - dLon, east: lon + dLon };
 }
 
 function areaKm2(b: BBox): number {

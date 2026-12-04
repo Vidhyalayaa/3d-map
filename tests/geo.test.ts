@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { generateDemoCity } from '../src/data/demo';
-import { bboxAreaKm2, LocalProjection } from '../src/geo/projection';
+import { bboxAreaKm2, bboxAround, LocalProjection } from '../src/geo/projection';
 import { compassLabel, sunPosition } from '../src/scene/sun';
 import { densityAt } from '../src/scene/traffic';
 import { kindMix, roadLoad } from '../src/scene/trafficModel';
@@ -23,6 +23,15 @@ describe('projection', () => {
   it('computes area in km²', () => {
     expect(bboxAreaKm2(bbox)).toBeGreaterThan(0.7);
     expect(bboxAreaKm2(bbox)).toBeLessThan(0.8);
+  });
+
+  it('builds a square bbox around a point without map dependencies', () => {
+    const around = bboxAround(105.82, 21.005, 400);
+    expect(around.west).toBeLessThan(105.82);
+    expect(around.east).toBeGreaterThan(105.82);
+    expect(around.south).toBeLessThan(21.005);
+    expect(around.north).toBeGreaterThan(21.005);
+    expect(bboxAreaKm2(around)).toBeCloseTo(0.64, 1);
   });
 });
 
