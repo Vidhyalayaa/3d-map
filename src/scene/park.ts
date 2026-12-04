@@ -636,6 +636,30 @@ export function centralParkColliders(data: CityData, proj: LocalProjection): Par
     const corners: XZ[] = [[cx - h, cz - h], [cx + h, cz - h], [cx + h, cz + h], [cx - h, cz + h], [cx - h, cz - h]];
     for (let i = 0; i < 4; i++) out.push({ ring: bandFromPath([corners[i], corners[i + 1]], 0.14), height: 0.95 });
   }
+  const pool = ringXZ(data, proj, (a) => a.id === 'manual/park-pool');
+  if (pool) {
+    const [cx, cz] = centroid(pool);
+    const ring: THREE.Vector2[] = [];
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      ring.push(new THREE.Vector2(cx + Math.cos(a) * 4.1, cz + Math.sin(a) * 4.1));
+    }
+    out.push({ ring, height: 0.62 });
+  }
+  const mon = data.buildings.find((x) => x.id === 'manual/monument');
+  if (mon) {
+    const [cx, cz] = centroid(mon.polygon[0].map((p) => proj.project(p)));
+    const h = 3.6;
+    out.push({
+      ring: [
+        new THREE.Vector2(cx - h, cz - h),
+        new THREE.Vector2(cx + h, cz - h),
+        new THREE.Vector2(cx + h, cz + h),
+        new THREE.Vector2(cx - h, cz + h),
+      ],
+      height: 0.5,
+    });
+  }
   return out;
 }
 

@@ -215,6 +215,21 @@ export class PeopleManager {
     return this.people.map((p) => ({ x: p.pos.x, z: p.pos.z, mode: p.mode }));
   }
 
+  /** Resolve a small ground vehicle against nearby ambient pedestrians. */
+  resolveCircle(x: number, z: number, radius: number): { hit: boolean; nx: number; nz: number; depth: number } {
+    let bestDepth = 0, nx = 0, nz = 0;
+    for (const person of this.people) {
+      if (!person.body.root.visible) continue;
+      const dx = x - person.pos.x, dz = z - person.pos.z;
+      const distance = Math.hypot(dx, dz), depth = radius + 0.32 - distance;
+      if (depth <= bestDepth) continue;
+      bestDepth = depth;
+      if (distance > 1e-6) { nx = dx / distance; nz = dz / distance; }
+      else { nx = Math.cos(person.yaw); nz = Math.sin(person.yaw); }
+    }
+    return bestDepth > 0 ? { hit: true, nx, nz, depth: bestDepth } : { hit: false, nx: 0, nz: 0, depth: 0 };
+  }
+
   private blocked(x: number, z: number): boolean {
     const list = this.colliderGrid.get(`${Math.floor(x / COLLIDER_CELL)},${Math.floor(z / COLLIDER_CELL)}`);
     if (!list) return false;

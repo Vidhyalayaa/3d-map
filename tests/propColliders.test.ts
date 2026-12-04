@@ -36,4 +36,25 @@ describe('static prop collision footprints',()=>{
     const b=extents(collisions[0].ring);expect(b.minX).toBeCloseTo(19.7);expect(b.maxX).toBeCloseTo(20.3);expect(b.minZ).toBeCloseTo(29);expect(b.maxZ).toBeCloseTo(31);
     expect(collisions[1].height).toBe(6);expect(extents(collisions[1].ring).minZ).toBeCloseTo(25.9);
   });
+  it('extracts tight oriented footprints for rotated walls/cars and base-only footprints for power poles',()=>{
+    const root=new THREE.Group();
+    const wall=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1).translate(0,.5,0),material(),1);wall.name='detail-walls';
+    const q=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),Math.PI/4);
+    wall.setMatrixAt(0,new THREE.Matrix4().compose(new THREE.Vector3(0,0,0),q,new THREE.Vector3(10,1.2,.2)));
+    root.add(wall);
+    const poleGeo=mergeGeometries([new THREE.CylinderGeometry(.1,.12,6,6).translate(0,3,0),new THREE.BoxGeometry(1.6,.1,.1).translate(0,6.1,0)])!;
+    const pole=new THREE.InstancedMesh(poleGeo,material(),1);pole.name='detail-power-poles';
+    pole.setMatrixAt(0,new THREE.Matrix4().makeTranslation(5,0,5));
+    root.add(pole);
+    const collisions=collectPropColliders(root);
+    expect(collisions).toHaveLength(2);
+    const [wallCol,poleCol]=collisions;
+    const edgeA=wallCol.ring[0].distanceTo(wallCol.ring[1]);
+    const edgeB=wallCol.ring[1].distanceTo(wallCol.ring[2]);
+    expect(Math.max(edgeA,edgeB)).toBeCloseTo(10,3);
+    expect(Math.min(edgeA,edgeB)).toBeCloseTo(.2,3);
+    const pb=extents(poleCol.ring);
+    expect(pb.maxX-pb.minX).toBeLessThan(.3);
+    expect(poleCol.height).toBeCloseTo(6.15);
+  });
 });

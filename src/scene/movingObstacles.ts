@@ -72,6 +72,36 @@ export class MovingObstacleIndex {
       }
     return false;
   }
+
+  /** Resolves the deepest overlapping capsule, returning outward normal (nx, nz) and depth. */
+  resolveCircle(x:number,z:number,radius:number):{hit:boolean;nx:number;nz:number;depth:number} {
+    if(!Number.isFinite(x)||!Number.isFinite(z)||!Number.isFinite(radius)||radius<0)return {hit:false,nx:0,nz:0,depth:0};
+    const stamp=++this.queryStamp;
+    let bestDepth=0,bestNx=0,bestNz=0;
+    for(let cx=Math.floor((x-radius)/CELL);cx<=Math.floor((x+radius)/CELL);cx++)
+      for(let cz=Math.floor((z-radius)/CELL);cz<=Math.floor((z+radius)/CELL);cz++){
+        const bucket=this.cells.get(`${cx}:${cz}`);
+        if(!bucket)continue;
+        for(const c of bucket){
+          if(c.stamp===stamp)continue;c.stamp=stamp;
+          const dx=c.bx-c.ax,dz=c.bz-c.az;
+          const lenSq=dx*dx+dz*dz;
+          const t=Math.max(0,Math.min(1,((x-c.ax)*dx+(z-c.az)*dz)/(lenSq||1)));
+          const px=x-c.ax-dx*t,pz=z-c.az-dz*t;
+          const dist=Math.hypot(px,pz),limit=radius+c.radius;
+          if(dist<=limit){
+            const depth=limit-dist;
+            if(depth>=bestDepth){
+              bestDepth=depth;
+              if(dist>1e-6){bestNx=px/dist;bestNz=pz/dist;}
+              else if(lenSq>1e-8){const len=Math.sqrt(lenSq);bestNx=-dz/len;bestNz=dx/len;}
+              else{bestNx=0;bestNz=1;}
+            }
+          }
+        }
+      }
+    return bestDepth>0||bestNx!==0||bestNz!==0?{hit:true,nx:bestNx,nz:bestNz,depth:bestDepth}:{hit:false,nx:0,nz:0,depth:0};
+  }
 }
 
 /** Stop before the front of a visible NPC reaches an approaching player.

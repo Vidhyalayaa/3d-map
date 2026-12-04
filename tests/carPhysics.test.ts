@@ -74,4 +74,18 @@ describe('free arcade car physics', () => {
     car.update(20, { ...idle, throttle: 1 });
     expect(car.position.distanceTo(before)).toBeLessThan(11);
   });
+
+  it('cannot drive through a thick building wall when partially embedded and slides along angled walls', () => {
+    const thickWall = (_x: number, z: number) => z < -1;
+    const car = new CarPhysics();
+    car.position.set(0, 0, -1.4);
+    for (let i = 0; i < 120; i++) car.update(1 / 60, { ...idle, throttle: 1 }, 'road', thickWall);
+    expect(car.position.z).toBeGreaterThan(-1.5);
+
+    const slider = new CarPhysics();
+    slider.velocity.set(12, 0, -12);
+    slider.update(.2, idle, 'road', (_x, z) => z < -1);
+    expect(slider.position.x).toBeGreaterThan(.5);
+    expect(slider.position.z).toBeGreaterThan(-1);
+  });
 });

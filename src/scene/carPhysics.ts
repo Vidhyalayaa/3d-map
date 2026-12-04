@@ -1,5 +1,5 @@
 import { MathUtils, Vector3 } from 'three';
-import { doesNotDeepen } from './ridePhysics';
+import { probeCollision, type CollisionQuery } from './ridePhysics';
 
 export interface CarInput {
   /** -1 brakes, then reverses; +1 accelerates forwards. */
@@ -23,13 +23,14 @@ export class CarPhysics {
   collided = false;
   collisions = 0;
   private accumulator = 0;
+  private impactDamped = false;
 
   /** Signed longitudinal speed in m/s. Vehicles face local -Z. */
   get speed(): number {
     return this.velocity.x * -Math.sin(this.yaw) + this.velocity.z * -Math.cos(this.yaw);
   }
 
-  update(dt: number, input: CarInput, surface: CarSurface = 'road', collision?: (x: number, z: number) => boolean): void {
+  update(dt: number, input: CarInput, surface: CarSurface = 'road', collision?: CollisionQuery): void {
     this.collided = false;
     if (!Number.isFinite(dt) || dt <= 0) return;
     // Drop excess elapsed time after a long stall instead of teleporting across the model.
@@ -42,12 +43,12 @@ export class CarPhysics {
     }
   }
 
-  private step(input: CarInput, surface: CarSurface, collision?: (x: number, z: number) => boolean): void {
+  private step(input: CarInput, surface: CarSurface, collision?: CollisionQuery): void {
     const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
     const rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw);
     let longitudinal = this.velocity.x * fx + this.velocity.z * fz;
     let lateral = this.velocity.x * rx + this.velocity.z * rz;
-    const maxAngle = MathUtils.lerp(.5, .16, Math.min(Math.abs(longitudinal) / 35, 1));
+    const maxAngle = MathUtils.lerp(.48, .12, Math.min(Math.abs(longitudinal) / 30, 1));
     this.steering = MathUtils.damp(this.steering, input.steer * maxAngle, 9, STEP);
 
     let acceleration = 0;
@@ -68,31 +69,87 @@ export class CarPhysics {
     this.velocity.set(fx * longitudinal + rx * lateral, 0, fz * longitudinal + rz * lateral);
 
     // Keeping velocity in world space while heading changes creates a real slip angle.
-    this.yaw -= longitudinal / WHEELBASE * Math.tan(this.steering) * STEP;
-    this.yaw = Math.atan2(Math.sin(this.yaw), Math.cos(this.yaw));
-    const dx = this.velocity.x * STEP, dz = this.velocity.z * STEP;
+    const prevYaw = this.yaw;
+    const rawYawRate = -longitudinal / WHEELBASE * Math.tan(this.steering);
+    const maxLatAccel = surface === 'road' ? 14 : 8.5;
+    const maxYawRate = Math.abs(longitudinal) > 1 ? maxLatAccel / Math.abs(longitudinal) : Infinity;
+    const yawRate = MathUtils.clamp(rawYawRate, -maxYawRate, maxYawRate);
+    this.yaw = Math.atan2(Math.sin(this.yaw + yawRate * STEP), Math.cos(this.yaw + yawRate * STEP));
     if (collision) {
-      // Sub-sample fast motion so a narrow footprint cannot be skipped between physics ticks.
-      const samples = Math.max(1, Math.ceil(Math.hypot(dx, dz) / .15));
-      let hit = false;
-      for (let i = 1; i <= samples; i++) {
-        if (collision(this.position.x + dx * i / samples, this.position.z + dz * i / samples)) { hit = true; break; }
-      }
-      if (hit) {
-        this.collided = true;
-        this.collisions++;
-        // A step that does not deepen the overlap is always
-        // allowed (no bounce, no pin): the car's own test span
-        // reaches ~1 m around the centre, so reversing out of
-        // the span it stopped in must not keep re-tripping the
-        // impact response. Deepening steps keep the bounce.
-        if (!doesNotDeepen(collision, this.position.x, this.position.z, this.position.x + dx, this.position.z + dz)) {
-          this.velocity.multiplyScalar(-.12);
-          return;
+      const beforeRot = probeCollision(collision, this.position.x, this.position.z, prevYaw);
+      const afterRot = probeCollision(collision, this.position.x, this.position.z, this.yaw);
+      if (!beforeRot.hit && afterRot.hit) {
+        if (afterRot.nx !== 0 || afterRot.nz !== 0) {
+          const push = Math.min(afterRot.depth > 0 ? afterRot.depth + .01 : .05, .15);
+          const px = this.position.x + afterRot.nx * push, pz = this.position.z + afterRot.nz * push;
+          if (!probeCollision(collision, px, pz, this.yaw).hit) { this.position.x = px; this.position.z = pz; }
+          else this.yaw = prevYaw;
+        } else {
+          this.yaw = prevYaw;
         }
       }
     }
-    this.position.x += dx;
-    this.position.z += dz;
+
+    const dx = this.velocity.x * STEP, dz = this.velocity.z * STEP;
+    if (!collision) {
+      this.position.x += dx;
+      this.position.z += dz;
+      return;
+    }
+    const count = Math.max(1, Math.ceil(Math.hypot(dx, dz) / .1));
+    let sx = dx / count, sz = dz / count;
+    for (let i = 0; i < count; i++) {
+      const nx = this.position.x + sx, nz = this.position.z + sz;
+      const hit = probeCollision(collision, nx, nz, this.yaw);
+      if (!hit.hit) {
+        this.position.x = nx;
+        this.position.z = nz;
+        continue;
+      }
+      this.collided = true;
+      this.collisions++;
+      const cur = probeCollision(collision, this.position.x, this.position.z, this.yaw);
+      const hnx = hit.nx !== 0 || hit.nz !== 0 ? hit.nx : cur.nx;
+      const hnz = hit.nx !== 0 || hit.nz !== 0 ? hit.nz : cur.nz;
+      if (cur.hit && (hnx !== 0 || hnz !== 0) && sx * hnx + sz * hnz > 0) {
+        this.position.x = nx;
+        this.position.z = nz;
+        continue;
+      }
+      if (hnx !== 0 || hnz !== 0) {
+        const vn = this.velocity.x * hnx + this.velocity.z * hnz;
+        const sDot = sx * hnx + sz * hnz;
+        if (vn < 0) {
+          // Strongly dissipate impact energy. The old near-elastic rebound let
+          // cars keep most of their speed when hitting smaller road users.
+          this.velocity.x -= vn * hnx;
+          this.velocity.z -= vn * hnz;
+          if (!this.impactDamped) {
+            this.velocity.multiplyScalar(0.28);
+            this.impactDamped = true;
+          }
+        }
+        const tx = sDot < 0 ? sx - sDot * hnx : sx;
+        const tz = sDot < 0 ? sz - sDot * hnz : sz;
+        if (Math.hypot(tx, tz) > 1e-6 && !probeCollision(collision, this.position.x + tx, this.position.z + tz, this.yaw).hit) {
+          this.position.x += tx;
+          this.position.z += tz;
+          sx = tx;
+          sz = tz;
+          continue;
+        }
+        if (Math.hypot(tx, tz) > 1e-6 && !probeCollision(collision, this.position.x + tx / 2, this.position.z + tz / 2, this.yaw).hit) {
+          this.position.x += tx / 2;
+          this.position.z += tz / 2;
+          sx = tx / 2;
+          sz = tz / 2;
+          continue;
+        }
+        break;
+      }
+      this.velocity.multiplyScalar(-.12);
+      break;
+    }
+    if (!this.collided) this.impactDamped = false;
   }
 }

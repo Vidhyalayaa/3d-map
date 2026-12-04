@@ -42,4 +42,14 @@ describe.each<RideKind>(['tuktuk','bike'])('%s road riding',kind=>{
     const free=new RidePhysics(kind);free.velocity.z=-28;free.update(20,idle);
     expect(free.position.length()).toBeLessThan(7.1);
   });
+  it('cannot pass through thick walls when embedded, slides on diagonal walls, and does not lean backwards in reverse',()=>{
+    const ride=new RidePhysics(kind);ride.position.set(0,0,-1.4);
+    for(let i=0;i<120;i++)ride.update(1/60,{...idle,throttle:1},'road',(_x,z)=>z < -1);
+    expect(ride.position.z).toBeGreaterThan(-1.5);
+    const diagonal=new RidePhysics(kind);diagonal.velocity.set(10,0,-10);
+    diagonal.update(.25,idle,'road',(x,z)=>x+z<-1);
+    expect(diagonal.position.x).toBeGreaterThan(.5);expect(diagonal.position.x+diagonal.position.z).toBeGreaterThan(-1.05);
+    const rev=new RidePhysics(kind);run(rev,2,{...idle,throttle:-1,steer:1},60);
+    expect(Math.abs(rev.lean)).toBeLessThan(1e-3);
+  });
 });

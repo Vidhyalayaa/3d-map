@@ -99,6 +99,11 @@
       <section id="city-view" class="view" hidden>
         <div id="canvas"></div>
         <div id="labels"></div>
+        <aside id="map-preview" class="map-preview card" hidden aria-live="polite">
+          <button id="map-preview-close" class="bi-close" title="Close preview" aria-label="Close preview">×</button>
+          <strong id="map-preview-name"></strong>
+          <small id="map-preview-kind" class="muted"></small>
+        </aside>
         <div id="world-status" class="world-status card" role="status">Kanchanpur · entering the world…</div>
         <aside class="world-minimap card" aria-label="Fixed Kanchanpur district map">
           <svg viewBox="-18 -20 216 240" role="img" aria-label="North-up Kanchanpur map with movement direction" id="world-locator">
@@ -224,6 +229,7 @@
           <button data-cam="out" title="Zoom out">－</button>
           <button data-cam="left" title="Rotate left">⟲</button>
           <button data-cam="right" title="Rotate right">⟳</button>
+          <button data-cam="drag-rotate" title="Drag to rotate" aria-pressed="false">⤾</button>
           <button data-cam="top" title="Top view">⊡</button>
           <button data-cam="reset" title="Default view">⌖</button>
         </div>
