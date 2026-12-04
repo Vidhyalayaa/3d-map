@@ -380,7 +380,11 @@ export class Explore {
       this.helicopterView='cockpit';this.cockpit=createHelicopterCockpit();this.objects.add(this.cockpit);
       const clearance=-new THREE.Box3().setFromObject(this.vehicle).min.y+.05;
       this.helicopter=new HelicopterPhysics(clearance);
-      this.helicopter.position.copy(this.airport?.position??entry).setY(clearance);
+      const startPoint=this.airport?.position??entry;
+      // If helicopter mode starts inside a building footprint, place the
+      // aircraft on the roof instead of spawning inside and colliding at once.
+      const startRoof=this.helicopterSurfaceHeight(startPoint.x,startPoint.z,1000,clearance);
+      this.helicopter.position.copy(startPoint).setY(startRoof+clearance);
       this.helicopter.yaw=this.airport?.yaw??0;
       if(this.airport?.runwayLength){
         const runway=new THREE.Group();runway.position.copy(this.airport.position).setY(.025);runway.rotation.y=this.airport.yaw;

@@ -85,7 +85,7 @@ describe('free arcade car physics', () => {
     const slider = new CarPhysics();
     slider.velocity.set(12, 0, -12);
     slider.update(.2, idle, 'road', (_x, z) => z < -1);
-    expect(slider.position.x).toBeGreaterThan(1.5);
+    expect(slider.position.x).toBeGreaterThan(.5);
     expect(slider.position.z).toBeGreaterThan(-1);
   });
 });

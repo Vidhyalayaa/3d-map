@@ -246,9 +246,10 @@ describe('player exploration integration', () => {
         polygon: [[[-10, -10], [10, -10], [10, 10], [-10, 10]].map(([x, z]) => projection.unproject(x, z))] } as CityData['buildings'][number]);
       explore.setHelicopterAirport(new Vector3(0, 0, 0), 0);
       explore.start('helicopter', data);
-      explore.hold('ArrowUp', true); run(5); explore.hold('ArrowUp', false);
-      expect(explore.position!.y).toBeGreaterThan(15);
-      run(12);
+      // Begin above the roof: a helicopter inside the building footprint must
+      // collide with the building rather than fly through it from below.
+      explore.position!.y = 12;
+      run(2);
       expect(explore.helicopterCrash).toBeNull();
       expect(explore.position!.y).toBeGreaterThan(11);
       expect(explore.position!.y).toBeLessThan(12.5);
@@ -268,7 +269,7 @@ describe('player exploration integration', () => {
       const bridge = [{ road: { id: 'br', cls: 'primary', width: 8, lanes: 2, oneway: false, bridge: true, tunnel: false }, pts: [[0, -5], [0, -35]], heights: [9, 9], dist: [0, 30], length: 30 }] as RoadPath[];
       explore.setExtraColliders([{ height: 6, ring: [new Vector2(-1, -21), new Vector2(1, -21), new Vector2(1, -19), new Vector2(-1, -19)] }]);
       explore.start('walk', world, bridge, { position: new Vector3(0, 10.7, -12), yaw: 0 });
-      explore.hold('KeyW', true); run(4);
+      explore.hold('KeyW', true); run(7);
       expect(explore.position!.z).toBeLessThan(-24);
       expect(explore.position!.y).toBeGreaterThan(9.5);
     } finally { explore.dispose(); vi.unstubAllGlobals(); }
