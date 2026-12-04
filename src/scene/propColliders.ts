@@ -3,19 +3,16 @@ import * as THREE from 'three';
 export interface PropCollider {ring:THREE.Vector2[];height:number}
 
 const BASE_NAMES = new Set([
-  'trunks', 'tree-trunks', 'park-palms', 'lamps',
-  'detail-power-poles', 'detail-direction-signs', 'detail-billboards',
-  'detail-bus-stops', 'detail-bus-shelters', 'detail-market-sheds', 'detail-fuel-stations',
-  'detail-landmark-flagpoles', 'detail-prayer-poles',
-  'detail-park-lamps', 'detail-park-signposts', 'detail-park-bunting-poles',
+  'trunks', 'tree-trunks', 'park-palms', 'lamps', 'detail-power-poles',
+  'detail-bus-stops', 'detail-park-lamps',
 ]);
 const BOX_NAMES = new Set([
   'pillars', 'pillarCaps', 'park-shrubs', 'park-roses', 'bench', 'benches', 'bollards', 'posts',
   'detail-parked-cars', 'detail-parked-buses', 'detail-parked-bikes', 'detail-park-bikes',
   'detail-benches', 'detail-park-benches', 'detail-vendor-carts', 'detail-cafe-seating',
-  'detail-milestones', 'detail-ev-chargers', 'detail-dustbins', 'detail-park-dustbins',
-  'detail-walls', 'detail-gates', 'detail-bushes', 'detail-rocks', 'detail-chautari',
-  'detail-hand-pumps', 'detail-landmark-pillars', 'detail-park-bikestands',
+  'detail-ev-chargers', 'detail-walls', 'detail-gates', 'detail-chautari',
+  'detail-hand-pumps', 'detail-landmark-pillars', 'detail-market-sheds', 'detail-fuel-stations',
+  'detail-bus-shelters',
 ]);
 const scratchMatrix=new THREE.Matrix4();
 const cornerScratch=new THREE.Vector3();
