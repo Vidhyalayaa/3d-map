@@ -494,7 +494,6 @@ export class CityScene {
     this.lampPools = this.lampBulbs ? createLampPools(this.lampBulbs) : null;
     if (this.lampPools) built.group.add(this.lampPools);
     onProgress('build', .9, 'Preparing nearby graphics');
-    this.registerSceneProps(built.group);
     this.spatialGraphics = await prepareSpatialGraphics(built.group, nextFrame);
     this.buildingPickMeshes = this.spatialGraphics.meshes.filter(o => o.name === 'buildings' || o.name.startsWith('buildings-'));
     this.details = [];
@@ -502,7 +501,7 @@ export class CityScene {
     // Hand-built Central Park dressing (Bhimdatta snapshot only; no-op elsewhere).
     const parkGroup = buildCentralPark(data, proj);
     if (parkGroup) built.group.add(parkGroup);
-    this.registerPark(data, parkGroup, true, true);
+    this.registerPark(data, parkGroup, true);
     // Ambient people live in the seed frame (the park and
     // its streets); spawn() returns null away from Bhimdatta.
     // Character models load once; a load failure leaves the
@@ -563,6 +562,7 @@ export class CityScene {
     if (this.colorMode === 'real') this.applyRealism(true);
 
     onProgress('build', 1, 'Xong');
+    this.scheduleSceneProps(built.group, data);
     return {
       buildings: built.buildings,
       trees: built.trees,
@@ -1145,6 +1145,15 @@ export class CityScene {
   }
   private registerSceneProps(root:THREE.Object3D){
     this.parkCollisions.register(root,collectPropColliders(root),[]);this.syncParkColliders();
+  }
+  private scheduleSceneProps(root: THREE.Object3D, data: CityData) {
+    const collect = () => {
+      if (this.data !== data || !this.inScene(root)) return;
+      this.registerSceneProps(root);
+    };
+    const idleWindow = window as Window & { requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number };
+    if (idleWindow.requestIdleCallback) idleWindow.requestIdleCallback(collect, { timeout: 1200 });
+    else window.setTimeout(collect, 0);
   }
   private syncParkColliders(group?:THREE.Object3D,sig=''){
     if(group)this.parkCollisions.gateState(group,sig);
