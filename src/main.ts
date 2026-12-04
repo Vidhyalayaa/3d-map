@@ -24,7 +24,7 @@ import { WorldStreamer } from './world/WorldStreamer';
 import { computeStats } from './data/enrich';
 import { icon, type IconName } from './ui/icons';
 import { searchWorldPlaces } from './world/placeSearch';
-import { WORLD_NAME, WORLD_SPAWN, WORLD_TILE_METRES, WORLD_BBOX, START_BBOX, districtContains, filterDistrictData, type DistrictFeature } from './world/kanchanpur';
+import { WORLD_NAME, WORLD_SPAWN, WORLD_TILE_METRES, WORLD_BBOX, START_BBOX, districtContains, filterDistrictData, parseWorldLocationHash, worldLocationHash, type DistrictFeature, type WorldLocation } from './world/kanchanpur';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const fmt = (n: number, d = 0) => n.toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: d });
@@ -89,6 +89,9 @@ function applyPlayerPrefs() {
 let busy = false;
 let worldStreamer: WorldStreamer | null = null;
 let worldLastUpdate = 0;
+let worldHashTracking = false;
+let worldHashPosition = '';
+let worldHashUpdatedAt = 0;
 let worldDistrict: DistrictFeature | null = null;
 let destination: Place | null = null;
 let travelFocus: Place | null = null;
@@ -197,7 +200,8 @@ function pinDestination(p:Place) {
   // otherwise the pin waits for the card's travel buttons, as before.
   if(destinationLoaded(p)){city.flyTo(p.lon,p.lat);$('destination-status').textContent='Flying there…';}
 }
-function destinationLoaded(p:Place) {return [...worldAreas.values()].some(b=>p.lon>=b.west&&p.lon<=b.east&&p.lat>=b.south&&p.lat<=b.north);}
+function worldLocationLoaded(location: WorldLocation) {return [...worldAreas.values()].some(b=>location.lon>=b.west&&location.lon<=b.east&&location.lat>=b.south&&location.lat<=b.north);}
+function destinationLoaded(p:Place) {return worldLocationLoaded(p);}
 async function travelDestination(walk:boolean, target=destination, helicopter=false) {
   const p=target,scene=city;if(!p||!scene||!worldStreamer)return;
   const token=++travelToken;travelFocus=p;scene.exploration.stop();
@@ -1287,8 +1291,9 @@ function updateHud() {
   if (!city) return;
   const player = city.playerLocation;
   const location = travelFocus ?? player;
+  if (worldHashTracking && player) writeWorldLocationHash(player);
   if(destination && player){const a=worldProjection.project([player.lon,player.lat]),b=worldProjection.project([destination.lon,destination.lat]);const metres=Math.hypot(a[0]-b[0],a[1]-b[1]);$('destination-distance').textContent=metres<1000?`${Math.round(metres)} m away · pinned destination`:`${(metres/1000).toFixed(1)} km away · pinned destination`;}
-  if(worldStreamer && location && performance.now()-worldLastUpdate>500){
+  if(worldStreamer && worldHashTracking && location && performance.now()-worldLastUpdate>500){
     worldLastUpdate=performance.now();worldStreamer.update(location.lon,location.lat);
     const point=worldMapPoint(location.lon,location.lat);
     $('world-player').setAttribute('cx',String(point[0]));$('world-player').setAttribute('cy',String(point[1]));
@@ -1305,6 +1310,16 @@ function updateHud() {
   }
   const { bearing, tilt } = city.view;
   $('t-view').innerHTML = `${fmt(bearing)}° ${compassLabel(bearing, true)}<br><small>tilt ${fmt(tilt)}°</small>`;
+}
+
+function writeWorldLocationHash(position: WorldLocation, force = false) {
+  const hash = worldLocationHash(position);
+  if (hash === worldHashPosition) return;
+  const now = performance.now();
+  if (!force && now - worldHashUpdatedAt < 1000) return;
+  history.replaceState(null, '', `${window.location.pathname}${window.location.search}${hash}`);
+  worldHashPosition = hash;
+  worldHashUpdatedAt = now;
 }
 
 $<HTMLButtonElement>('btn-performance').addEventListener('click', () => setPerformanceHudEnabled(!performanceHudEnabled));
@@ -1501,13 +1516,15 @@ async function boot() {
     return;
   }
   document.body.classList.add('game-world');
-  history.replaceState(null,'','#world=kanchanpur');
   showCity();showArenaLoad('Kanchanpur · entering the world');
   try {
     const response=await fetch(new URL('world/kanchanpur.geojson',APP_ROOT));
     if(!response.ok)throw new Error('District boundary could not load');
     const district=await response.json() as DistrictFeature;
     worldDistrict=district;
+    const sharedLocation=parseWorldLocationHash(location.hash);
+    const restoreLocation=sharedLocation!==null&&districtContains(district,sharedLocation.lon,sharedLocation.lat);
+    const initialLocation=restoreLocation?sharedLocation:WORLD_SPAWN;
     const polygons=district.geometry.type==='Polygon'?[district.geometry.coordinates]:district.geometry.coordinates;
     $('world-shape').setAttribute('d',polygons.flatMap(rings=>rings.map(r=>r.map((p,i)=>`${i?'L':'M'}${worldMapPoint(p[0],p[1]).join(',')}`).join(' ')+' Z')).join(' '));
     const list=await fetchSnapshotList();
@@ -1557,8 +1574,21 @@ async function boot() {
     $('i-stats').textContent='Start in Bhimdatta. Nearby district sections load as you travel.';
     // A playable daylight start; the time controls remain available from overview.
     slider.value='720';applyTime();
-    worldStreamer.update(WORLD_SPAWN.lon,WORLD_SPAWN.lat);
-    scene.exploration.start('walk',scene.worldData??seed,scene.worldRoadPaths);
+    worldStreamer.update(initialLocation.lon,initialLocation.lat);
+    if(restoreLocation&&!worldLocationLoaded(initialLocation)){
+      showArenaLoad('Loading shared location');
+      const deadline=performance.now()+45000;
+      while(!worldLocationLoaded(initialLocation)){
+        if(performance.now()>deadline)throw new Error('Shared location streets could not load. Check the connection and retry.');
+        await new Promise(resolve=>setTimeout(resolve,150));
+      }
+    }
+    const preferred=scene.worldCoordinate(initialLocation.lon,initialLocation.lat);
+    scene.exploration.start('walk',scene.worldData??seed,scene.worldRoadPaths,undefined,restoreLocation?{x:preferred.x,z:preferred.z}:undefined);
+    if(scene.exploration.mode==='walk'&&scene.playerLocation){
+      worldHashTracking=true;
+      writeWorldLocationHash(scene.playerLocation,true);
+    }
     hideArenaLoad();
     window.addEventListener('pagehide',()=>worldStreamer?.dispose(),{once:true});
   } catch(error) {
