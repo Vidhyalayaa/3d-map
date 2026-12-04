@@ -245,8 +245,10 @@ export class Traffic {
   private obstacleDirection=new THREE.Vector3();
   private obstacleScale=new THREE.Vector3();
   private obstacles=new MovingObstacleIndex();
+  private pathBuckets: Vehicle[][];
 
   blocksCircle(x:number,z:number,radius:number):boolean {return this.obstacles.blocksCircle(x,z,radius);}
+  resolveCircle(x:number,z:number,radius:number):{hit:boolean;nx:number;nz:number;depth:number} {return this.obstacles.resolveCircle(x,z,radius);}
   stats = { vehicles: 0, segments: 0, flow: 1, people: 0, byKind: {} as Record<VehicleKind, number>, observed: 0 };
 
   /**
@@ -256,6 +258,7 @@ export class Traffic {
   constructor(readonly paths: RoadPath[], private readonly rails: RailPath[], attractors: XZ[] = [], maxVehicles = 2400, maxPeople = 700, private readonly drivingSide: RegionProfile['drivingSide'] = 'right') {
     this.group.name = 'traffic';
     const n = paths.length;
+    this.pathBuckets = Array.from({ length: n }, () => []);
     this.ratio = new Float32Array(n);
     this.speedRatio = new Float32Array(n).fill(1);
     this.boost = new Float32Array(n).fill(1);
@@ -534,6 +537,13 @@ export class Traffic {
     const written = this.writtenCount;
     const changed = this.colorChanged;
     for (const k of VEHICLE_KINDS) { written[k] = 0; changed[k] = false; }
+    for (let i = 0; i < this.pathBuckets.length; i++) this.pathBuckets[i].length = 0;
+    if (dt > 0) {
+      for (let i = 0; i < this.vehicles.length; i++) {
+        const v = this.vehicles[i];
+        if (this.peak[v.path] && v.fade > 0.6 && !v.far) this.pathBuckets[v.path].push(v);
+      }
+    }
     let lit = 0;
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i];
@@ -543,7 +553,22 @@ export class Traffic {
       // half the junction/yield work for traffic nobody can see move smoothly anyway.
       // Their matrix is still written every frame from the unchanged position.
       const slow = !!v.far && ((this.frame + i) & 1) === 1;
-      const step = slow ? 0 : speedOf(v.kind,p.road.cls)*v.pace*this.speedRatio[v.path]*dt*(v.far ? 2 : 1);
+      let step = slow ? 0 : speedOf(v.kind,p.road.cls)*v.pace*this.speedRatio[v.path]*dt*(v.far ? 2 : 1);
+      if (!slow && step > 0 && v.fade > 0.6 && !v.far) {
+        const bucket = this.pathBuckets[v.path];
+        for (let j = 0; j < bucket.length; j++) {
+          const other = bucket[j];
+          if (other === v || other.dir !== v.dir) continue;
+          if (Math.abs(other.lateral - v.lateral) > (WIDTH[v.kind] + WIDTH[other.kind]) * 0.52) continue;
+          const ahead = (other.d - v.d) * v.dir;
+          if (ahead <= 0) continue;
+          const minGap = (LENGTH[v.kind] + LENGTH[other.kind]) * 0.5 + 1.5;
+          if (ahead < minGap + step) {
+            step = Math.max(0, Math.min(step, ahead - minGap));
+            if (step === 0) break;
+          }
+        }
+      }
       let yieldToPlayer=false;
       let posFresh=false;
       if(!slow&&player&&trafficVisible&&v.fade>.6&&this.bodies.get(v.kind)!.visible){
@@ -612,11 +637,11 @@ export class Traffic {
       this.lights.count = lit * 2;
       this.lights.instanceMatrix.needsUpdate = true;
     }
-    this.updateWalkers(dt, focus ? this.group.worldToLocal(this.localFocus.copy(focus)) : undefined);
+    this.updateWalkers(dt, focus ? this.group.worldToLocal(this.localFocus.copy(focus)) : undefined, player);
     this.updateTrains(dt);
   }
 
-  private updateWalkers(dt: number, focus?: THREE.Vector3) {
+  private updateWalkers(dt: number, focus?: THREE.Vector3, player?: TrafficPlayer) {
     if (!this.walkers.length) return;
     const t = this.tmp;
     const active = this.walk * (1 - this.night * 0.6);
@@ -633,6 +658,17 @@ export class Traffic {
       pointAt(p, w.d, w.lateral, this.pos, this.dir);
       if (focus && this.pos.distanceToSquared(focus) > 140 * 140) continue;
       if (w.dir < 0) this.dir.negate();
+      // Put nearby visible pedestrians in the same spatial index as traffic.
+      // This lets ride physics resolve person impacts without scanning the full
+      // crowd for every substep.
+      if (player && this.walkers[w.skin]?.visible && active > 0.02) {
+        this.obstaclePosition.copy(this.pos).applyMatrix4(this.group.matrixWorld);
+        const dx = this.obstaclePosition.x - player.x, dz = this.obstaclePosition.z - player.z;
+        if (dx * dx + dz * dz < 24 * 24 && Math.abs(this.obstaclePosition.y - (player.y ?? 0)) < 2.5) {
+          this.obstacleDirection.copy(this.dir).transformDirection(this.group.matrixWorld);
+          this.obstacles.addCapsule(this.obstaclePosition.x, this.obstaclePosition.z, this.obstacleDirection.x, this.obstacleDirection.z, .55, .5);
+        }
+      }
       const mesh = this.walkers[w.skin];
       if (!mesh) continue;
       const k = counts[w.skin]++;

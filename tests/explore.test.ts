@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PerspectiveCamera, Scene, Vector3 } from 'three';
+import { PerspectiveCamera, Scene, Vector2, Vector3 } from 'three';
 import { Explore } from '../src/scene/explore';
 import { FlightMotion, advanceCarSpeed } from '../src/scene/playerMotion';
 import { createPlayerVehicle } from '../src/scene/playerVehicles';
@@ -235,6 +235,42 @@ describe('player exploration integration', () => {
       ready = true; run(3);
       expect(explore.position!.z).toBeLessThan(-8);
       expect(explore.helicopterCrash).toBeNull();
+    } finally { explore.dispose(); vi.unstubAllGlobals(); }
+  });
+
+  it('lands softly on a flat building rooftop without crashing', () => {
+    const { explore, data, run } = setup();
+    try {
+      const projection = new LocalProjection(data.bbox);
+      data.buildings.push({ id: 'pad', minHeight: 0, height: 10,
+        polygon: [[[-10, -10], [10, -10], [10, 10], [-10, 10]].map(([x, z]) => projection.unproject(x, z))] } as CityData['buildings'][number]);
+      explore.setHelicopterAirport(new Vector3(0, 0, 0), 0);
+      explore.start('helicopter', data);
+      explore.hold('ArrowUp', true); run(5); explore.hold('ArrowUp', false);
+      expect(explore.position!.y).toBeGreaterThan(15);
+      run(12);
+      expect(explore.helicopterCrash).toBeNull();
+      expect(explore.position!.y).toBeGreaterThan(11);
+      expect(explore.position!.y).toBeLessThan(12.5);
+    } finally { explore.dispose(); vi.unstubAllGlobals(); }
+  });
+
+  it('blocks ground walking at rivers unless crossing on a bridge and ignores ground lamps below flyovers', () => {
+    const { explore, data, run } = setup();
+    try {
+      const projection = new LocalProjection(data.bbox);
+      const waterArea = { id: 'river', kind: 'water', polygon: [[[-20, -25], [20, -25], [20, -15], [-20, -15]].map(([x, z]) => projection.unproject(x, z))] } as CityData['areas'][number];
+      const world = { ...data, areas: [waterArea], waterways: [] } as CityData;
+      explore.start('walk', world, [], { position: new Vector3(0, 1.7, -12), yaw: 0 });
+      explore.hold('KeyW', true); run(4);
+      expect(explore.position!.z).toBeGreaterThan(-15.1);
+
+      const bridge = [{ road: { id: 'br', cls: 'primary', width: 8, lanes: 2, oneway: false, bridge: true, tunnel: false }, pts: [[0, -5], [0, -35]], heights: [9, 9], dist: [0, 30], length: 30 }] as RoadPath[];
+      explore.setExtraColliders([{ height: 6, ring: [new Vector2(-1, -21), new Vector2(1, -21), new Vector2(1, -19), new Vector2(-1, -19)] }]);
+      explore.start('walk', world, bridge, { position: new Vector3(0, 10.7, -12), yaw: 0 });
+      explore.hold('KeyW', true); run(4);
+      expect(explore.position!.z).toBeLessThan(-24);
+      expect(explore.position!.y).toBeGreaterThan(9.5);
     } finally { explore.dispose(); vi.unstubAllGlobals(); }
   });
 });

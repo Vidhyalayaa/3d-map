@@ -1,4 +1,5 @@
 import './style.css';
+import * as THREE from 'three';
 import { HelicopterControls } from './ui/HelicopterControls';
 import './ui/helicopterControls.css';
 import { MAHENDRANAGAR_AIRPORT } from './world/airport';
@@ -108,7 +109,7 @@ function installIcons() {
   controls.forEach(([id,name,label])=>controlIcon(id,name,label));
   const modes:Record<string,[IconName,string]>={walk:['walk','Walk'],helicopter:['helicopter','Helicopter'],jet:['jet','Jet'],race:['car','Road race'],tuktuk:['tuktuk','Tuk-tuk'],bike:['bike','Motorbike']};
   document.querySelectorAll<HTMLButtonElement>('[data-explore]').forEach(b=>{const [name,label]=modes[b.dataset.explore!];b.innerHTML=icon(name)+`<span>${label}</span>`;});
-  const cameras:Record<string,IconName>={in:'plus',out:'minus',left:'rotateLeft',right:'rotateRight',top:'topView',reset:'reset'};
+  const cameras:Record<string,IconName>={in:'plus',out:'minus',left:'rotateLeft',right:'rotateRight','drag-rotate':'rotateLeft',top:'topView',reset:'reset'};
   document.querySelectorAll<HTMLButtonElement>('[data-cam]').forEach(b=>{b.innerHTML=icon(cameras[b.dataset.cam!]);b.setAttribute('aria-label',b.title);});
   $('btn-gtraffic').textContent='Get live Google traffic';
   document.querySelector('.w-icon')!.innerHTML=icon('cloud');
@@ -574,11 +575,20 @@ async function build(source: 'osm' | 'demo' | 'snapshot', snapshot?: SnapshotEnt
     if (!city) {
       const { CityScene } = await import('./scene/CityScene');
       city = new CityScene($('canvas'), $('labels'));
+      city.controls.mouseButtons.LEFT = dragRotate ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
       applyPlayerPrefs();
     }
     setLayout(layout);
     city.onFrame = updateHud;
     city.onPick = showBuildingInfo;
+    city.onPlacePick = place => {
+      const preview = $('map-preview');
+      preview.hidden = !place;
+      if (place) {
+        $('map-preview-name').textContent = place.name;
+        $('map-preview-kind').textContent = place.kind === 'road' ? 'Road · closer view' : 'Place · closer view';
+      }
+    };
     city.setColorMode(colorMode);
     const bench = BENCH ? startBench(city) : null;
     const stats = await city.build(data, source === 'snapshot' ? arenaProgress : progress);
@@ -1073,6 +1083,7 @@ function closeBuildingInfo() {
   $('building-info').hidden = true;
   city?.select(-1);
 }
+$('map-preview-close').addEventListener('click', () => { $('map-preview').hidden = true; });
 $('bi-close').addEventListener('click', closeBuildingInfo);
 document.addEventListener('keydown', (e) => e.key === 'Escape' && closeBuildingInfo());
 
@@ -1179,7 +1190,7 @@ function tick(t: number) {
         const label=(mode==='jet'?jetLabels:mode==='helicopter'?heliLabels:defaultLabels)[code];
         if(label && b.dataset.controlLabel!==`${mode}:${label}`){b.dataset.controlLabel=`${mode}:${label}`;b.innerHTML=mode==='helicopter'?icon(heliIcons[code],16)+`<span>${label}</span>`:label;b.setAttribute('aria-label',label);}
       });
-      $('explore-help').textContent = riding?'Drag the circle: forward accelerates, back brakes/reverses, sideways steers · Space brake · WASD also works · Exit to walk':mode === 'race' ? 'W / ↑ accelerate · S / ↓ brake/reverse · A/D steer · Space handbrake · Drive through gates in order · Esc exit' : mode === 'walk' ? 'Drag the circle to walk · Release to stop · Drag the scene to look · WASD also works · Shift run · C switch view' : mode === 'jet' ? 'W/S set throttle · A/D bank · ↑/↓ nose up/down · Q/E rudder · Space airbrake · Shift afterburner · Hold R to level · Esc exit' : 'C / Helicopter switches camera · Lift first · W accelerate / S brake and reverse · A/D strafe · Q/E turn · ↑/↓ lift up/down · Release to coast and descend gently · Shift boost · Exit walks here · Land slowly and level · Esc exit';
+      $('explore-help').textContent = riding?'Drag the circle: forward accelerates, back brakes/reverses, sideways steers · Right-drag or Ctrl + left-drag to orbit the camera · Space brake · WASD also works · Exit to walk':mode === 'race' ? 'W / ↑ accelerate · S / ↓ brake/reverse · A/D steer · Right-drag or Ctrl + left-drag to orbit the camera · Space handbrake · Drive through gates in order · Esc exit' : mode === 'walk' ? 'Drag the circle to walk · Hold right mouse and drag to look · WASD move · ←/→ turn · Shift run · C switch view' : mode === 'jet' ? 'W/S set throttle · A/D bank · ↑/↓ nose up/down · Q/E rudder · Space airbrake · Shift afterburner · Hold R to level · Esc exit' : 'C / Helicopter switches camera · Lift first · W accelerate / S brake and reverse · A/D strafe · Q/E turn · ↑/↓ lift up/down · Release to coast and descend gently · Shift boost · Exit walks here · Land slowly and level · Esc exit';
     }
     document.querySelectorAll<HTMLButtonElement>('[data-explore]').forEach(b => {
       const on = b.dataset.explore === city?.exploration.mode;
@@ -1304,12 +1315,20 @@ function updateHud() {
   $('t-view').innerHTML = `${fmt(bearing)}° ${compassLabel(bearing, true)}<br><small>tilt ${fmt(tilt)}°</small>`;
 }
 
+let dragRotate = false;
 document.querySelectorAll<HTMLButtonElement>('[data-cam]').forEach((btn) =>
   btn.addEventListener('click', () => {
     if (!city) return;
     const a = btn.dataset.cam;
     city.exploration.stop();
-    if (a === 'in') city.zoom(0.75);
+    if (a === 'drag-rotate') {
+      dragRotate = !dragRotate;
+      city.controls.mouseButtons.LEFT = dragRotate ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
+      btn.setAttribute('aria-pressed', String(dragRotate));
+      btn.title = dragRotate ? 'Drag to rotate (on)' : 'Drag to rotate';
+      btn.setAttribute('aria-label', btn.title);
+    }
+    else if (a === 'in') city.zoom(0.75);
     else if (a === 'out') city.zoom(1.33);
     else if (a === 'left') city.rotate(-45);
     else if (a === 'right') city.rotate(45);

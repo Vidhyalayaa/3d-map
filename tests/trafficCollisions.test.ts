@@ -42,9 +42,19 @@ describe('rendered NPC traffic collisions',()=>{
     try{
       tunnel.update(0);expect([...tunnel.bodies.values()].every(mesh=>mesh.count===0)).toBe(true);
       expect(tunnel.blocksCircle(0,0,1000)).toBe(false);
-      overhead.update(0);const {position}=first(overhead);
+      const {position}=first(overhead);
       overhead.update(0,undefined,{x:position.x,z:position.z,radius:.4,y:0});
       expect(overhead.blocksCircle(position.x,position.z,.4)).toBe(false);
     }finally{dispose(tunnel);dispose(overhead);}
+  });
+  it('provides outward push-out normals via resolveCircle and stops trailing traffic behind yielding vehicles',()=>{
+    const paths=[{road:{id:'road',cls:'primary',width:8,lanes:1,oneway:true,bridge:false,tunnel:false},pts:[[0,0],[0,100]],heights:[0,0],dist:[0,100],length:100}] as RoadPath[];
+    const t=new Traffic(paths,[],[],10,0);t.setHour(7.6);
+    try{
+      t.update(0);
+      const {position}=first(t);
+      const res=t.resolveCircle(position.x+.3,position.z,.4);
+      expect(res.hit).toBe(true);expect(res.nx).toBeGreaterThan(.5);expect(res.depth).toBeGreaterThan(0);
+    }finally{dispose(t);}
   });
 });

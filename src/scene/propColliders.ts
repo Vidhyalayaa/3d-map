@@ -2,15 +2,33 @@ import * as THREE from 'three';
 
 export interface PropCollider {ring:THREE.Vector2[];height:number}
 
-const TREE_NAMES=new Set(['trunks','tree-trunks','park-palms']);
-const BOX_NAMES=new Set(['lamps','pillars','pillarCaps','park-shrubs','park-roses','bench','benches','bollards','posts']);
+const BASE_NAMES = new Set([
+  'trunks', 'tree-trunks', 'park-palms', 'lamps',
+  'detail-power-poles', 'detail-direction-signs', 'detail-billboards',
+  'detail-bus-stops', 'detail-bus-shelters', 'detail-market-sheds', 'detail-fuel-stations',
+  'detail-landmark-flagpoles', 'detail-prayer-poles',
+  'detail-park-lamps', 'detail-park-signposts', 'detail-park-bunting-poles',
+]);
+const BOX_NAMES = new Set([
+  'pillars', 'pillarCaps', 'park-shrubs', 'park-roses', 'bench', 'benches', 'bollards', 'posts',
+  'detail-parked-cars', 'detail-parked-buses', 'detail-parked-bikes', 'detail-park-bikes',
+  'detail-benches', 'detail-park-benches', 'detail-vendor-carts', 'detail-cafe-seating',
+  'detail-milestones', 'detail-ev-chargers', 'detail-dustbins', 'detail-park-dustbins',
+  'detail-walls', 'detail-gates', 'detail-bushes', 'detail-rocks', 'detail-chautari',
+  'detail-hand-pumps', 'detail-landmark-pillars', 'detail-park-bikestands',
+]);
 const scratchMatrix=new THREE.Matrix4();
+const cornerScratch=new THREE.Vector3();
 
-function rectangle(bounds:THREE.Box3,height:number):PropCollider|null {
+function orientedRectangle(bounds:THREE.Box3,matrix:THREE.Matrix4,height:number):PropCollider|null {
   if(!Number.isFinite(bounds.min.x+bounds.max.x+bounds.min.z+bounds.max.z+height)||height<.2)return null;
-  const width=bounds.max.x-bounds.min.x,depth=bounds.max.z-bounds.min.z;
-  if(width<.005||depth<.005)return null;
-  return {ring:[new THREE.Vector2(bounds.min.x,bounds.min.z),new THREE.Vector2(bounds.max.x,bounds.min.z),new THREE.Vector2(bounds.max.x,bounds.max.z),new THREE.Vector2(bounds.min.x,bounds.max.z)],height};
+  const y=bounds.min.y;
+  const ring=[[bounds.min.x,bounds.min.z],[bounds.max.x,bounds.min.z],[bounds.max.x,bounds.max.z],[bounds.min.x,bounds.max.z]].map(([lx,lz])=>{
+    cornerScratch.set(lx,y,lz).applyMatrix4(matrix);
+    return new THREE.Vector2(cornerScratch.x,cornerScratch.z);
+  });
+  if(Math.hypot(ring[1].x-ring[0].x,ring[1].y-ring[0].y)<.005||Math.hypot(ring[3].x-ring[0].x,ring[3].y-ring[0].y)<.005)return null;
+  return {ring,height};
 }
 
 /** Palms have wide high fronds. Their collider footprint must follow the trunk
@@ -56,16 +74,16 @@ export function collectPropColliders(root:THREE.Object3D):PropCollider[] {
     const mesh=object as THREE.Mesh;
     if(!mesh.isMesh||!mesh.geometry)return;
     const name=String(object.userData.spatialSource??object.name);
-    const tree=TREE_NAMES.has(name),solid=BOX_NAMES.has(name)||object.userData.solidProp===true;
-    if(!tree&&!solid)return;
+    const baseOnly=BASE_NAMES.has(name),solid=BOX_NAMES.has(name)||object.userData.solidProp===true;
+    if(!baseOnly&&!solid)return;
     mesh.geometry.computeBoundingBox();
     const full=mesh.geometry.boundingBox;if(!full||full.isEmpty())return;
-    const local=tree?trunkBounds(mesh.geometry):full;
+    const local=baseOnly?trunkBounds(mesh.geometry):full;
     const append=(matrix:THREE.Matrix4)=>{
       const fullWorld=full.clone().applyMatrix4(matrix);
       // Decorative elevated fixtures and underground slab pieces are not ground obstacles.
       if(fullWorld.min.y>1.7||fullWorld.max.y<.2)return;
-      const collider=rectangle(local.clone().applyMatrix4(matrix),fullWorld.max.y);
+      const collider=orientedRectangle(local,matrix,fullWorld.max.y);
       if(collider)result.push(collider);
     };
     const instanced=mesh as THREE.InstancedMesh;

@@ -126,10 +126,40 @@ export function buildLandscape(
   let water: THREE.Mesh | null = null;
   const waterGeo = merge(waters);
   if (waterGeo) {
-    water = new THREE.Mesh(
-      waterGeo,
-      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.15, metalness: 0.1, depthWrite: false }),
-    );
+    const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.2, metalness: 0.02, depthWrite: false });
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.uWaterTime = { value: 0 };
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vWaterWorldPosition;')
+        .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWaterWorldPosition = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', `#include <common>
+          uniform float uWaterTime;
+          varying vec3 vWaterWorldPosition;
+          float waterWave(vec2 p) {
+            float t = uWaterTime;
+            return sin(dot(p, vec2(0.72, 0.34)) * 0.34 + t * 0.55) * 0.55
+              + sin(dot(p, vec2(-0.28, 0.96)) * 0.57 - t * 0.38) * 0.26
+              + sin(dot(p, vec2(0.91, -0.41)) * 1.25 + t * 0.72) * 0.08;
+          }`)
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          float ripple = waterWave(vWaterWorldPosition.xz);
+          diffuseColor.rgb *= vec3(0.88, 0.98, 1.05);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.43, 0.58), 0.16 + ripple * 0.035);`)
+        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+          vec2 wp = vWaterWorldPosition.xz;
+          float ex = waterWave(wp + vec2(0.12, 0.0)) - waterWave(wp - vec2(0.12, 0.0));
+          float ez = waterWave(wp + vec2(0.0, 0.12)) - waterWave(wp - vec2(0.0, 0.12));
+          vec3 nw = normalize(vec3(-ex * 0.38, 1.0, -ez * 0.38));
+          normal = normalize((viewMatrix * vec4(nw, 0.0)).xyz);`);
+      material.userData.waterShader = shader;
+    };
+    material.customProgramCacheKey = () => 'animated-landscape-water-v1';
+    water = new THREE.Mesh(waterGeo, material);
+    water.onBeforeRender = () => {
+      const shader = material.userData.waterShader as { uniforms?: { uWaterTime?: { value: number } } } | undefined;
+      if (shader?.uniforms?.uWaterTime) shader.uniforms.uWaterTime.value = performance.now() * 0.001;
+    };
     water.renderOrder = -8;
     water.receiveShadow = true;
     water.name = 'water';

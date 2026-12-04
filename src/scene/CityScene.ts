@@ -11,7 +11,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type { BBox, Building, CityData, ProgressFn } from '../data/types';
-import type { BuildingUniforms } from './buildings';
+import { isLandmark, type BuildingUniforms } from './buildings';
 import { bboxSizeMeters, LocalProjection } from '../geo/projection';
 import { cityWorker } from '../worker/client';
 import { buildCity } from './buildCity';
@@ -81,6 +81,7 @@ interface ScenePlaceLabel {
   owner: string;
   kind: 'poi' | 'road' | 'destination';
   name: string;
+  building?: Building;
 }
 
 export class CityScene {
@@ -131,12 +132,13 @@ export class CityScene {
   private trafficScale = 1;
   /** Last applied detail-visibility state per detail list (two distance tiers). */
   private detailApplied = new WeakMap<object, string>();
-  private buildingsMesh: THREE.Mesh | null = null;
   private buildingIds: string[] = [];
   private buildingById = new Map<string, Building>();
   private raycaster = new THREE.Raycaster();
   /** Called with the picked building (or null) when the user clicks the model (#10). */
   onPick?: (b: Building | null) => void;
+  /** Called when a visible place or road label is selected. */
+  onPlacePick?: (place: { name: string; kind: 'poi' | 'road' } | null) => void;
   private sourceView = false;
   private rain: THREE.Points | null = null;
   private timer = new THREE.Timer();
@@ -213,6 +215,35 @@ export class CityScene {
     };
   }
 
+  /** Smoothly focus a picked building at street scale while keeping the current view angle. */
+  focusBuilding(building: Building, closeUp = false): void {
+    if (!this.proj || this.exploration.mode !== 'map') return;
+    const ring = building.polygon[0];
+    if (!ring?.length) return;
+    const points = ring.map(([lon, lat]) => this.proj!.project([lon, lat]));
+    const xs = points.map(([x]) => x), zs = points.map(([, z]) => z);
+    const width = Math.max(...xs) - Math.min(...xs);
+    const depth = Math.max(...zs) - Math.min(...zs);
+    const center = new THREE.Vector3(
+      xs.reduce((sum, x) => sum + x, 0) / xs.length,
+      Math.max(1, building.height * 0.4),
+      zs.reduce((sum, z) => sum + z, 0) / zs.length,
+    );
+    const overview = THREE.MathUtils.clamp(Math.max(width, depth, building.height * 1.5) * 2.5, 45, 220);
+    this.focusPoint(center, closeUp ? Math.max(24, overview * 0.52) : overview);
+  }
+
+  private focusPoint(center: THREE.Vector3, distance = 95): void {
+    if (this.exploration.mode !== 'map') return;
+    const direction = this.camera.position.clone().sub(this.controls.target).normalize();
+    this.flight = {
+      t0: performance.now(), dur: 1100,
+      fromPos: this.camera.position.clone(), toPos: center.clone().addScaledVector(direction, distance),
+      fromTg: this.controls.target.clone(), toTg: center,
+      arc: 0,
+    };
+  }
+
   private stepFlight(now: number): void {
     const f = this.flight;
     if (!f) return;
@@ -236,7 +267,7 @@ export class CityScene {
     if (!this.proj) return;
     this.removePlaceLabels(owner);
     const seen = new Set<string>();
-    const add = (name: string, lon: number, lat: number, kind: 'poi'|'road') => {
+    const add = (name: string, lon: number, lat: number, kind: 'poi'|'road', elevation = kind === 'road' ? 1.5 : 6, building?: Building) => {
       const clean = name.trim();
       if (clean.length < 2 || lon < data.bbox.west || lon > data.bbox.east || lat < data.bbox.south || lat > data.bbox.north) return;
       const key = `${kind}:${clean.toLocaleLowerCase('en')}`;
@@ -246,8 +277,30 @@ export class CityScene {
       const el = document.createElement('div');
       el.className = kind === 'road' ? 'poi-label road-label' : 'poi-label';
       el.textContent = clean; this.labelLayer.appendChild(el);
-      this.labels.push({el,pos:new THREE.Vector3(x,kind === 'road'?1.5:6,z),owner,kind,name:clean});
+      this.labels.push({el,pos:new THREE.Vector3(x,elevation,z),owner,kind,name:clean,building});
     };
+    let landmarks = 0;
+    const namedBuildings = data.buildings.filter(b => b.name && !b.isPart).sort((a,b) => {
+      const score = (building: Building) => ['monument','memorial','museum','temple','church','mosque','palace','castle','university','hospital','station'].includes(building.kind) ? 1 : 0;
+      return score(b) - score(a);
+    });
+    for (const building of namedBuildings) {
+      if (landmarks >= 40) break;
+      const ring = building.polygon[0];
+      if (!ring?.length) continue;
+      const projected = ring.map(p => this.proj!.project(p));
+      let area2 = 0;
+      for (let i = 0; i < projected.length; i++) {
+        const [x1,z1] = projected[i], [x2,z2] = projected[(i+1)%projected.length];
+        area2 += x1*z2 - x2*z1;
+      }
+      if (!isLandmark(building, Math.abs(area2) / 2)) continue;
+      const lon = ring.reduce((sum,p) => sum+p[0],0)/ring.length;
+      const lat = ring.reduce((sum,p) => sum+p[1],0)/ring.length;
+      const before = seen.size;
+      add(building.name!, lon, lat, 'poi', Math.max(6, building.height * 0.6), building);
+      if (seen.size > before) landmarks++;
+    }
     for (const p of data.pois.slice(0,100)) add(p.name,p.pos[0],p.pos[1],'poi');
     let streets = 0;
     for (const road of data.roads) {
@@ -301,6 +354,10 @@ export class CityScene {
     this.controls.dampingFactor = 0.08;
     this.controls.maxPolarAngle = Math.PI * 0.47;
     this.controls.screenSpacePanning = false;
+    // Google Maps style: left-drag pans, right-drag rotates. A toolbar toggle
+    // can switch left-drag into rotate mode for touchpads and single-button mice.
+    this.controls.mouseButtons.LEFT = THREE.MOUSE.PAN;
+    this.controls.mouseButtons.RIGHT = THREE.MOUSE.ROTATE;
     // A search flight ends the moment the user grabs the map.
     this.controls.addEventListener('start', () => { this.flight = null; });
     window.addEventListener('keydown', (e) => {
@@ -309,7 +366,16 @@ export class CityScene {
       this.flight = null;
     });
     this.exploration = new Explore(this.camera, this.controls, this.scene, this.renderer.domElement);
-    this.exploration.setDynamicCollision((x,z,radius)=>this.traffic?.blocksCircle(x,z,radius)??false);
+    this.exploration.setDynamicCollision(
+      (x, z, radius) => this.traffic?.blocksCircle(x, z, radius) ?? false,
+      (x, z, radius) => {
+        const trafficHit = this.traffic?.resolveCircle(x, z, radius);
+        const peopleHit = this.people?.resolveCircle(x, z, radius);
+        return peopleHit?.hit && (!trafficHit?.hit || peopleHit.depth > trafficHit.depth)
+          ? peopleHit
+          : trafficHit ?? { hit: false, nx: 0, nz: 0, depth: 0 };
+      },
+    );
 
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(4096, 4096);
@@ -335,10 +401,28 @@ export class CityScene {
     new ResizeObserver(() => this.resize()).observe(container);
     // Click (not drag) on the model picks a building.
     let down: { x: number; y: number } | null = null;
+    let pendingClick: { x: number; y: number; timer: number } | null = null;
     const el = this.renderer.domElement;
-    el.addEventListener('pointerdown', (e) => (down = { x: e.clientX, y: e.clientY }));
+    el.addEventListener('pointerdown', (e) => {
+      if (e.isPrimary && e.button === 0) down = { x: e.clientX, y: e.clientY };
+    });
     el.addEventListener('pointerup', (e) => {
-      if (this.exploration.mode === 'map' && down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 6) this.pick(e.clientX, e.clientY);
+      if (this.exploration.mode === 'map' && e.isPrimary && e.button === 0 && down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 6) {
+        if (pendingClick && Math.hypot(e.clientX - pendingClick.x, e.clientY - pendingClick.y) < 10) {
+          window.clearTimeout(pendingClick.timer);
+          pendingClick = null;
+          this.pick(e.clientX, e.clientY, true);
+        } else {
+          if (pendingClick) {
+            window.clearTimeout(pendingClick.timer);
+            this.pick(pendingClick.x, pendingClick.y);
+          }
+          const x = e.clientX, y = e.clientY;
+          // Leave enough time for the OS/browser's normal double-click interval.
+          const timer = window.setTimeout(() => { this.pick(x, y); pendingClick = null; }, 500);
+          pendingClick = { x, y, timer };
+        }
+      }
       down = null;
     });
     this.resize();
@@ -401,7 +485,6 @@ export class CityScene {
     this.city.add(built.group);
     const buildingsMesh = built.group.getObjectByName('buildings') as THREE.Mesh | undefined;
     this.buildingUniforms = (buildingsMesh?.material as THREE.Material | undefined)?.userData.uniforms ?? null;
-    this.buildingsMesh = buildingsMesh ?? null;
     this.buildingIds = built.buildingIds;
     this.buildingById = new Map(data.buildings.map((b) => [b.id, b]));
     if (this.buildingUniforms) this.buildingUniforms.uSourceView.value = this.sourceView ? 1 : 0;
@@ -409,16 +492,15 @@ export class CityScene {
     this.lampPools = this.lampBulbs ? createLampPools(this.lampBulbs) : null;
     if (this.lampPools) built.group.add(this.lampPools);
     onProgress('build', .9, 'Preparing nearby graphics');
+    this.registerSceneProps(built.group);
     this.spatialGraphics = await prepareSpatialGraphics(built.group, nextFrame);
     this.buildingPickMeshes = this.spatialGraphics.meshes.filter(o => o.name === 'buildings' || o.name.startsWith('buildings-'));
-    this.buildingsMesh = (this.buildingPickMeshes[0] as THREE.Mesh | undefined) ?? null;
     this.details = [];
     built.group.traverse((o) => o.name.startsWith('detail-') && this.details.push(o));
     // Hand-built Central Park dressing (Bhimdatta snapshot only; no-op elsewhere).
     const parkGroup = buildCentralPark(data, proj);
     if (parkGroup) built.group.add(parkGroup);
-    this.registerPark(data, parkGroup, true);
-    this.registerSceneProps(built.group);
+    this.registerPark(data, parkGroup, true, true);
     // Ambient people live in the seed frame (the park and
     // its streets); spawn() returns null away from Bhimdatta.
     // Character models load once; a load failure leaves the
@@ -568,6 +650,7 @@ export class CityScene {
       group.name = `world-${id}`;
       const bulbs = group.getObjectByName('lampBulbs');
       if (bulbs) bulbs.visible = this.night > .35;
+      this.registerSceneProps(group);
       graphics = await prepareSpatialGraphics(group, nextFrame);
       if (!current()) return;
       const uniforms = new Set<BuildingUniforms>();
@@ -601,7 +684,7 @@ export class CityScene {
       for (const mesh of chunk.pickMeshes) this.worldPickOwners.set(mesh, chunk);
       patchObject(group);
       this.city.add(group);
-      this.registerPark(data,parkGroup,false);this.registerSceneProps(group);
+      this.registerPark(data, parkGroup, false);
       this.worldChunks.set(id, chunk);
       this.addPlaceLabels(data, id);
       graphics.update(this.camera, this.exploration.mode !== 'map');
@@ -627,7 +710,15 @@ export class CityScene {
     if (realistic) this.realism.restore();
     chunk.graphics.dispose();
     this.city.remove(chunk.group);
-    this.parkCollisions.remove(chunk.group);this.syncParkColliders();
+    this.parkCollisions.remove(chunk.group);
+    for (let i = this.parkGateWatch.length - 1; i >= 0; i--) {
+      const entry = this.parkGateWatch[i];
+      if (!this.inScene(entry.group)) {
+        this.parkGateWatch.splice(i, 1);
+        this.parkCollisions.remove(entry.group);
+      }
+    }
+    this.syncParkColliders();
     this.worldChunks.delete(id);
     this.disposeChunkObjects(chunk.group);
     if (realistic) this.applyRealism(true);
@@ -666,7 +757,6 @@ export class CityScene {
     this.realism.reset();
     dispose(this.city);
     this.city.clear();
-    this.buildingsMesh = null;
     this.buildingIds = [];
     this.buildingById.clear();
     if (this.traffic) {
@@ -779,10 +869,31 @@ export class CityScene {
     return this.colorMode;
   }
 
-  /** Raycasts the buildings mesh at a screen point and selects the building under it. */
-  pick(clientX: number, clientY: number): Building | null {
-    if (!this.buildingsMesh) return null;
+  /** Selects a visible place label, building, or ground point at a screen position. */
+  pick(clientX: number, clientY: number, closeUp = false): Building | null {
     const r = this.renderer.domElement.getBoundingClientRect();
+    const namedLabel = this.labels.find(label => {
+      if (label.kind === 'destination' || !label.el.isConnected || label.el.style.display === 'none') return false;
+      const box = label.el.getBoundingClientRect();
+      return clientX >= box.left && clientX <= box.right && clientY >= box.top && clientY <= box.bottom;
+    });
+    if (namedLabel) {
+      const distance = namedLabel.kind === 'road' ? 110 : 75;
+      if (namedLabel.building) {
+        const chunk = [...this.worldChunks.values()].find(c => c.buildingById.has(namedLabel.building!.id));
+        const ids = chunk?.buildingIds ?? this.buildingIds;
+        this.select(ids.indexOf(namedLabel.building.id), chunk?.id);
+        this.focusBuilding(namedLabel.building, closeUp);
+        this.onPick?.(namedLabel.building);
+        this.onPlacePick?.(null);
+      } else {
+        this.select(-1);
+        this.focusPoint(namedLabel.pos, closeUp ? Math.max(24, distance * 0.52) : distance);
+        this.onPick?.(null);
+        this.onPlacePick?.({ name: namedLabel.name, kind: namedLabel.kind === 'road' ? 'road' : 'poi' });
+      }
+      return null;
+    }
     const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
     this.raycaster.setFromCamera(ndc, this.camera);
     // Exact buildings carry the id per vertex, prototype instances per instance (#22).
@@ -793,7 +904,13 @@ export class CityScene {
     const owner = hit ? this.worldPickOwners.get(hit.object) : undefined;
     const b = bid >= 0 ? (owner ? owner.buildingById.get(owner.buildingIds[bid]) : this.buildingById.get(this.buildingIds[bid])) ?? null : null;
     this.select(b ? bid : -1, owner?.id);
+    if (b) this.focusBuilding(b, closeUp);
+    else {
+      const ground = this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
+      if (ground) this.focusPoint(ground, closeUp ? 48 : 95);
+    }
     this.onPick?.(b);
+    this.onPlacePick?.(null);
     return b;
   }
 
@@ -1014,10 +1131,12 @@ export class CityScene {
   }
 
   /** Keep barrier and prop ownership independent of streamed section residency. */
-  private registerPark(data:CityData,parkGroup:THREE.Group|null,resetWatch:boolean){
+  private registerPark(data:CityData,parkGroup:THREE.Group|null,resetWatch:boolean,includeProps=false){
     if(resetWatch){this.parkGateWatch=[];this.parkCollisions.clear();}
     if(parkGroup&&this.proj){
-      this.parkCollisions.register(parkGroup,centralParkColliders(data,this.proj),centralParkGateBands(data,this.proj));
+      const base=centralParkColliders(data,this.proj);
+      if(includeProps)base.push(...collectPropColliders(parkGroup));
+      this.parkCollisions.register(parkGroup,base,centralParkGateBands(data,this.proj));
       this.parkGateWatch.push({group:parkGroup,sig:''});
     }
     this.syncParkColliders();
@@ -1040,6 +1159,12 @@ export class CityScene {
     this.raf = requestAnimationFrame(this.loop);
     this.timer.update();
     const dt = Math.min(this.timer.getDelta(), 0.1);
+    const prevPlayer = this.exploration.position;
+    const mode = this.exploration.mode;
+    const groundPlayer = prevPlayer && ['walk', 'bike', 'tuktuk', 'race'].includes(mode)
+      ? { x: prevPlayer.x, z: prevPlayer.z, y: prevPlayer.y, radius: mode === 'tuktuk' ? .95 : mode === 'bike' ? .45 : mode === 'race' ? 1.4 : .35 }
+      : undefined;
+    this.traffic?.update(dt, prevPlayer ?? undefined, groundPlayer);
     if (this.exploration.mode === 'map') this.controls.update();
     else this.exploration.update(dt);
     // Central Park gates: swing for whoever is near, and keep the gate
@@ -1062,9 +1187,6 @@ export class CityScene {
       u.value = this.modeFrom + (target - this.modeFrom) * t;
       this.applySky();
     }
-    const player=this.exploration.position,mode=this.exploration.mode;
-    const groundPlayer=player&&['walk','bike','tuktuk','race'].includes(mode)?{x:player.x,z:player.z,y:player.y,radius:mode==='tuktuk'?.9:mode==='bike'?.45:mode==='race'?1:.35}:undefined;
-    this.traffic?.update(dt,player??undefined,groundPlayer);
     this.pin.update(dt, this.camera);
     const now = performance.now();
     if (this.lightDirty && now - this.lastLightUpdate > 120) {
