@@ -235,6 +235,6 @@ describe('QUALITY ROUND 2 — coverage parity (every place)', () => {
     // the parked/detail vehicle sets (see vegetationRound1 re-baseline).
     // Vehicle Completion re-pin (+1,680): mirrors + interiors in the
     // parked/detail vehicle sets (see vegetationRound1 re-baseline).
-    expect(unculledTris(group)).toBe(406503); // Completion R3: +5,864 (parked-car variants + door panels; noon bench unaffected — parked cars cull at bench framing); Realism R4: +968 (lane divider dashes on 4+ lane roads); Realism R5: +258 (demo infrastructure fixture — towers/wires/walls); Realism R6: −6,848 (3-sided trunks, slimmer lamp posts/arms, moto leg fins in parked sets)
+    expect(unculledTris(group)).toBe(382921); // Completion R3: +5,864 (parked-car variants + door panels; noon bench unaffected — parked cars cull at bench framing); Realism R4: +968 (lane divider dashes on 4+ lane roads); Realism R5: +258 (demo infrastructure fixture — towers/wires/walls); Realism R6: −6,848 (3-sided trunks, slimmer lamp posts/arms, moto leg fins in parked sets); Realism R7: −23,582 (crown interior-face cull −22,178, lamp poles 4→3 −1,020, wheel caps 8→6 −384 — see vegetationRound1 re-baseline)
   });
 });

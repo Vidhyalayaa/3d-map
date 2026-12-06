@@ -57,9 +57,12 @@ describe('Detail Round 4 — vehicle geometry budgets', () => {
     // bus +10 (roof AC pod), truck +14 (exhaust stack + antenna fin),
     // tempu −24 (canopy posts became crossed-quad fins). Net across the
     // demo's shown traffic is negative (tempu is the second-commonest kind).
-    expect(tris(vehicleGeometry('car'))).toBe(210); // sedan variant + door panel (Completion R3)
-    expect(tris(vehicleGeometry('bus'))).toBe(220); // 188 + interior benches/driver seat
-    expect(tris(vehicleGeometry('truck'))).toBe(216); // 214 + 2 contact quad (Realism R6)
+    // Realism Round 7 re-pin (Part A): car/bus/truck wheel caps 8→6 segs
+    // (band stays 8; fragment circle-clip keeps caps round) — −2 tris ×
+    // 4 side wheels = −8 per kind. Moto/bicycle/tempu already seg-6.
+    expect(tris(vehicleGeometry('car'))).toBe(202); // sedan variant + door panel (Completion R3) − 8 (R7 caps)
+    expect(tris(vehicleGeometry('bus'))).toBe(212); // 188 + interior benches/driver seat − 8 (R7 caps)
+    expect(tris(vehicleGeometry('truck'))).toBe(208); // 214 + 2 contact quad (Realism R6) − 8 (R7 caps)
     expect(tris(vehicleGeometry('bicycle'))).toBe(104); // 98 + 8 hair + 2 contact quad (Realism R6) + 8 rider arms − 12 leg fins (People Realism)
     expect(tris(vehicleGeometry('tempu'))).toBe(222); // 204 − 8 front wheel + 8 driver hair + 2 contact quad (Realism R6) + 8 driver arms + 8 passenger hair fins (People Realism)
   });

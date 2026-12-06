@@ -111,10 +111,13 @@ const walledIds = (n: number): string[] => {
 };
 
 describe('DETAIL ROUND 3 — crown archetypes', () => {
-  it('crown geometry stays at the 36-triangle budget', () => {
+  it('crown geometry stays at the 23-triangle budget', () => {
     const g = crownGeometry();
     const tris = (g.index ? g.index.count : g.attributes.position.count) / 3;
-    expect(tris).toBe(36);
+    // Realism Round 7 re-pin (Part A): interior-face cull drops 13 of the
+    // original 36 tris whose centroids lie deep inside another lobe —
+    // buried in opaque geometry, never visible (see realismRound7.test.ts).
+    expect(tris).toBe(23);
     expect(g.getAttribute('color')).toBeDefined();
     expect(g.getAttribute('normal')).toBeDefined();
   });
@@ -352,7 +355,9 @@ describe('DETAIL ROUND 3 — ground moisture shader', () => {
     // three contact-AO uniforms (groundAO.ts). They stay serialize-safe
     // — recreated by patchGroundTone on deserialize, values supplied by
     // CityScene afterwards (round-trip pinned in realismRound3.test.ts).
-    // No OTHER uniforms may appear.
-    expect(Object.keys(shader.uniforms).sort()).toEqual(['uGroundAO', 'uGroundAOBounds', 'uGroundAOStrength']);
+    // REALISM ROUND 7 re-pin: the three water-damp uniforms join them
+    // (same groundAO.ts pattern, same serialize lifecycle; round-trip
+    // pinned in realismRound7.test.ts). No OTHER uniforms may appear.
+    expect(Object.keys(shader.uniforms).sort()).toEqual(['uGroundAO', 'uGroundAOBounds', 'uGroundAOStrength', 'uWaterDamp', 'uWaterDampBounds', 'uWaterDampStrength']);
   });
 });

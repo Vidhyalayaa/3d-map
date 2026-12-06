@@ -240,28 +240,43 @@ function tagLimb(g: THREE.BufferGeometry, tag: number, py = 0, pz = 0): THREE.Bu
  * Centre-line wheels (moto/bicycle/tempu front) keep both caps (32 tris)
  * — both faces are visible. The fragment detail shader draws the rim,
  * spokes, sidewall ring and tread grooves on top of these base colours.
+ *
+ * REALISM ROUND 7 (Part A): `capSeg` decouples the flat cap's segment
+ * count from the tread band's. Car/bus/truck keep the 8-segment band
+ * (close-up sidewall quality, Quality R2 precedent) but drop the cap to
+ * 6 segments (side wheel 24→22 tris): the Completion R3 fragment
+ * circle-clip keeps the cap perfectly round regardless of segment
+ * count, so nothing visible changes. Moto/bicycle/tempu already pass
+ * seg 6 (capSeg defaults to seg) and are untouched.
  */
-function wheel(r: number, w: number, x: number, y: number, z: number, tag: number, seg = 8): THREE.BufferGeometry {
+function wheel(r: number, w: number, x: number, y: number, z: number, tag: number, seg = 8, capSeg = seg): THREE.BufferGeometry {
   const band = new THREE.CylinderGeometry(r, r, w, seg, 1, true).rotateZ(Math.PI / 2);
   const parts: THREE.BufferGeometry[] = [band];
-  // Completion Round 3: caps are scaled by 1/cos(π/seg) so their flats
+  // Completion Round 3: caps are scaled by 1/cos(π/capSeg) so their flats
   // sit ON the true circle; the detail fragment shader then discards
   // cap fragments beyond r, clipping the polygon outline to a perfect
   // circle — wheels read round at close zoom for 0 extra triangles
   // (the band keeps smooth radial normals; its chord flats read as
-  // sidewall bulge behind the clipped cap edge). Caps are pre-rotated
-  // half a segment so a FLAT faces down: the scaled flat lands exactly
-  // at y=0 (no geometric overshoot below the road; for 6/10/14-seg the
-  // merged half-segment rotation below cancels this pre-rotation).
-  const capScale = 1 / Math.cos(Math.PI / seg);
-  const cap = (side: 1 | -1) => new THREE.CircleGeometry(r, seg).rotateY(side * Math.PI / 2).rotateX(Math.PI / seg).scale(1, capScale, capScale).translate(side * w / 2, 0, 0);
+  // sidewall bulge behind the clipped cap edge).
+  // Flat-down contact: the cap's NET rotation (pre-rotation + the merged
+  // half-segment rotation below, which stays keyed to the BAND seg) must
+  // leave a FLAT facing down so the scaled flat lands exactly at y=0.
+  // A capSeg ≡ 0 (mod 4) cap starts vertex-down and needs +π/capSeg;
+  // a capSeg ≡ 2 (mod 4) cap (6/10/14) already starts flat-down and
+  // needs net 0 — so the pre-rotation compensates whatever the merged
+  // band rotation will add. (R7: seg 8 + capSeg 6 → pre-rotation 0;
+  // a naive π/capSeg would put a vertex 0.15·r BELOW the road.)
+  const bandRot = (seg / 2) % 2 === 1 ? -Math.PI / seg : 0;
+  const capPreRot = ((capSeg / 2) % 2 === 1 ? 0 : Math.PI / capSeg) - bandRot;
+  const capScale = 1 / Math.cos(Math.PI / capSeg);
+  const cap = (side: 1 | -1) => new THREE.CircleGeometry(r, capSeg).rotateY(side * Math.PI / 2).rotateX(capPreRot).scale(1, capScale, capScale).translate(side * w / 2, 0, 0);
   if (x >= 0) parts.push(cap(1));
   if (x <= 0) parts.push(cap(-1));
   const g = mergeGeometries(parts.map((p) => { const n = p.toNonIndexed(); n.deleteAttribute('uv'); return n; }))!;
-  // Vehicle Completion: with 6 (or 10, 14…) segments no vertex lands at
-  // the bottom of the tyre — rotate half a segment so one does, keeping
-  // the contact patch on the ground (y=0) at every segment count.
-  if ((seg / 2) % 2 === 1) g.rotateX(-Math.PI / seg);
+  // Vehicle Completion: with 6 (or 10, 14…) band segments no vertex lands
+  // at the bottom of the tyre — rotate half a segment so one does,
+  // keeping the contact patch on the ground (y=0) at every segment count.
+  if (bandRot !== 0) g.rotateX(bandRot);
   g.translate(x, y, z);
   const pos = g.getAttribute('position');
   const col = new Float32Array(pos.count * 3);
@@ -1682,10 +1697,11 @@ export function carVariantFor(index: number): number {
  */
 export function carVariantGeometry(variant: number): THREE.BufferGeometry {
   const wheels = (x: number, zf: number, zr: number) => [
-    wheel(WHEEL_R.car, 0.2, -x, WHEEL_R.car, zf, 4),
-    wheel(WHEEL_R.car, 0.2, x, WHEEL_R.car, zf, 4),
-    wheel(WHEEL_R.car, 0.2, -x, WHEEL_R.car, zr, 5),
-    wheel(WHEEL_R.car, 0.2, x, WHEEL_R.car, zr, 5),
+    // REALISM ROUND 7 (Part A): 8-seg band, 6-seg cap (22 tris/wheel).
+    wheel(WHEEL_R.car, 0.2, -x, WHEEL_R.car, zf, 4, 8, 6),
+    wheel(WHEEL_R.car, 0.2, x, WHEEL_R.car, zf, 4, 8, 6),
+    wheel(WHEEL_R.car, 0.2, -x, WHEEL_R.car, zr, 5, 8, 6),
+    wheel(WHEEL_R.car, 0.2, x, WHEEL_R.car, zr, 5, 8, 6),
   ];
   switch (variant) {
     case 1: // Double-cab pickup, open bed (Bolero class).
@@ -1898,10 +1914,11 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
         // Vehicle Round 2: roof air-conditioning pod (local buses carry
         // them; reads instantly from aerial and street views).
         fixed(1.2, 0.18, 3.0, 3.04, -0.5, '#d8d5cc'),
-        wheel(WHEEL_R.bus, 0.28, -1.05, WHEEL_R.bus, 3.4, 4),
-        wheel(WHEEL_R.bus, 0.28, 1.05, WHEEL_R.bus, 3.4, 4),
-        wheel(WHEEL_R.bus, 0.28, -1.05, WHEEL_R.bus, -3.4, 5),
-        wheel(WHEEL_R.bus, 0.28, 1.05, WHEEL_R.bus, -3.4, 5),
+        // REALISM ROUND 7 (Part A): 8-seg band, 6-seg cap (22 tris/wheel).
+        wheel(WHEEL_R.bus, 0.28, -1.05, WHEEL_R.bus, 3.4, 4, 8, 6),
+        wheel(WHEEL_R.bus, 0.28, 1.05, WHEEL_R.bus, 3.4, 4, 8, 6),
+        wheel(WHEEL_R.bus, 0.28, -1.05, WHEEL_R.bus, -3.4, 5, 8, 6),
+        wheel(WHEEL_R.bus, 0.28, 1.05, WHEEL_R.bus, -3.4, 5, 8, 6),
         // REALISM ROUND 6: contact shadow.
         contactQuad(1.38, 5.55),
       ])!;
@@ -1932,10 +1949,11 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
         // local truck norm) + a cab-roof antenna fin.
         fixed(0.12, 2.2, 0.12, 0.8, 1.5, '#3a3d42').translate(1.05, 0, 0),
         fin(0.14, 0.15, null).translate(0, 2.39, 2.0),
-        wheel(WHEEL_R.truck, 0.28, -1.05, WHEEL_R.truck, 2.7, 4),
-        wheel(WHEEL_R.truck, 0.28, 1.05, WHEEL_R.truck, 2.7, 4),
-        wheel(WHEEL_R.truck, 0.28, -1.05, WHEEL_R.truck, -1.9, 5),
-        wheel(WHEEL_R.truck, 0.28, 1.05, WHEEL_R.truck, -1.9, 5),
+        // REALISM ROUND 7 (Part A): 8-seg band, 6-seg cap (22 tris/wheel).
+        wheel(WHEEL_R.truck, 0.28, -1.05, WHEEL_R.truck, 2.7, 4, 8, 6),
+        wheel(WHEEL_R.truck, 0.28, 1.05, WHEEL_R.truck, 2.7, 4, 8, 6),
+        wheel(WHEEL_R.truck, 0.28, -1.05, WHEEL_R.truck, -1.9, 5, 8, 6),
+        wheel(WHEEL_R.truck, 0.28, 1.05, WHEEL_R.truck, -1.9, 5, 8, 6),
         // REALISM ROUND 6: contact shadow.
         contactQuad(1.28, 3.8),
       ])!;

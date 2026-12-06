@@ -147,13 +147,14 @@ export function isDoubleLamp(i: number): boolean {
 
 /** Street-lamp post (Detail Round 5): open post + tube arm baked in at
  *  the top. REALISM ROUND 6 (Part A): post 5→4 sides, arm 4→3 sides —
- *  14 tris single-arm, 20 double-arm (was 18/26). At 8–10 cm post
- *  thickness and 7 cm arm thickness, 6 m up, the section change is
- *  invisible. Local +x = arm direction. */
+ *  14 tris single-arm, 20 double-arm (was 18/26). REALISM ROUND 7
+ *  (Part A): post 4→3 sides — 12 tris single-arm, 18 double-arm. At
+ *  8–10 cm post thickness and 7 cm arm thickness, 6 m up, the section
+ *  change is invisible. Local +x = arm direction. */
 export function lampGeometry(doubleArm: boolean): THREE.BufferGeometry {
   const arm = (dir: number) => new THREE.CylinderGeometry(0.07 / Math.SQRT2, 0.07 / Math.SQRT2, 1.3, 3, 1, true)
     .rotateZ(Math.PI / 2).rotateX(Math.PI / 4).translate(dir * 0.65, 5.95, 0);
-  const parts = [new THREE.CylinderGeometry(0.08, 0.1, 6, 4, 1, true).translate(0, 3, 0), arm(1)];
+  const parts = [new THREE.CylinderGeometry(0.08, 0.1, 6, 3, 1, true).translate(0, 3, 0), arm(1)];
   if (doubleArm) parts.push(arm(-1));
   return mergeGeometries(parts)!;
 }
@@ -1429,9 +1430,18 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
 
 /**
  * Multi-lobe crown: a displaced icosahedron (20 tris) plus two small octahedron
- * side lobes (8 tris each) — 36 tris total, so canopies read as clustered foliage
- * instead of perfect balls. Vertex colours bake in self-shadowing: dark at the
- * underside, sunlit at the top. The realistic view swaps in its own finer crown.
+ * side lobes (8 tris each) — 36 tris before culling, so canopies read as
+ * clustered foliage instead of perfect balls. Vertex colours bake in
+ * self-shadowing: dark at the underside, sunlit at the top. The realistic
+ * view swaps in its own finer crown.
+ *
+ * REALISM ROUND 7 (Part A): interior-face cull — a triangle whose centroid
+ * lies deep inside ANOTHER lobe is buried in opaque geometry and can never
+ * be seen, so it is dropped. "Deep" = inside the other lobe's ellipsoid
+ * (centre + radii (r, r·squash, r)) shrunk by 0.80; the ±13% lumpiness
+ * cannot push a kept face's surface that far inward, so only faces buried
+ * under every lump variant drop (13 of 36 tris: 2 main + 5 + 6 side lobes).
+ * Kept triangles keep their exact positions, normals and vertex colours.
  */
 export function crownGeometry(): THREE.BufferGeometry {
   const v = new THREE.Vector3();
@@ -1454,9 +1464,42 @@ export function crownGeometry(): THREE.BufferGeometry {
     geo.computeVertexNormals();
     return geo;
   };
-  return mergeGeometries([
-    lobe(new THREE.IcosahedronGeometry(1.9, 0), 0, 4.2, 0, 1, 0),
-    lobe(new THREE.OctahedronGeometry(1.05, 0), 1.05, 3.75, 0.35, 0.8, 1.7),
-    lobe(new THREE.OctahedronGeometry(0.95, 0), -0.95, 3.95, -0.55, 0.8, 3.4),
-  ])!;
+  const lobes = [
+    { geo: lobe(new THREE.IcosahedronGeometry(1.9, 0), 0, 4.2, 0, 1, 0), c: [0, 4.2, 0], r: [1.9, 1.9, 1.9] },
+    { geo: lobe(new THREE.OctahedronGeometry(1.05, 0), 1.05, 3.75, 0.35, 0.8, 1.7), c: [1.05, 3.75, 0.35], r: [1.05, 1.05 * 0.8, 1.05] },
+    { geo: lobe(new THREE.OctahedronGeometry(0.95, 0), -0.95, 3.95, -0.55, 0.8, 3.4), c: [-0.95, 3.95, -0.55], r: [0.95, 0.95 * 0.8, 0.95] },
+  ];
+  const SHRINK = 0.8;
+  const culled = lobes.map((l, i) => {
+    const pos = l.geo.getAttribute('position') as THREE.BufferAttribute;
+    const nor = l.geo.getAttribute('normal') as THREE.BufferAttribute;
+    const col = l.geo.getAttribute('color') as THREE.BufferAttribute;
+    const idx = l.geo.index;
+    const triCount = idx ? idx.count / 3 : pos.count / 3;
+    const keptPos: number[] = [], keptNor: number[] = [], keptCol: number[] = [];
+    for (let t = 0; t < triCount; t++) {
+      const ids = idx ? [idx.getX(t * 3), idx.getX(t * 3 + 1), idx.getX(t * 3 + 2)] : [t * 3, t * 3 + 1, t * 3 + 2];
+      let cx = 0, cy = 0, cz = 0;
+      for (const id of ids) { cx += pos.getX(id) / 3; cy += pos.getY(id) / 3; cz += pos.getZ(id) / 3; }
+      const buried = lobes.some((o, j) => {
+        if (j === i) return false;
+        const dx = (cx - o.c[0]) / (o.r[0] * SHRINK);
+        const dy = (cy - o.c[1]) / (o.r[1] * SHRINK);
+        const dz = (cz - o.c[2]) / (o.r[2] * SHRINK);
+        return dx * dx + dy * dy + dz * dz < 1;
+      });
+      if (buried) continue;
+      for (const id of ids) {
+        keptPos.push(pos.getX(id), pos.getY(id), pos.getZ(id));
+        keptNor.push(nor.getX(id), nor.getY(id), nor.getZ(id));
+        keptCol.push(col.getX(id), col.getY(id), col.getZ(id));
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(keptPos), 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(keptNor), 3));
+    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(keptCol), 3));
+    return g;
+  });
+  return mergeGeometries(culled)!;
 }

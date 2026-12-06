@@ -74,8 +74,11 @@ describe('VEGETATION ROUND 1 — counts and geometry unchanged (look only)', () 
     }
   });
 
-  it('crown triangle budgets unchanged (36 colour / 180 real) and totals pinned', () => {
-    expect(tris(crownGeometry())).toBe(36);
+  it('crown triangle budgets (23 colour / 180 real) and totals pinned', () => {
+    // Realism Round 7 re-pin (Part A): stylised crown 36→23 via the
+    // interior-face cull (13 buried faces dropped, silhouette identical);
+    // real-mode crown untouched at 180.
+    expect(tris(crownGeometry())).toBe(23);
     expect(tris(realCrownGeometry())).toBe(180);
     const { group } = buildCity(generateDemoCity(bbox));
     // Completeness Round: bridge decks at the demo river crossings
@@ -111,12 +114,18 @@ describe('VEGETATION ROUND 1 — counts and geometry unchanged (look only)', () 
     // Realism Round 6 re-baseline (−6,848): Part A budget freeing —
     // 3-sided trunks (−2/tree), slimmer lamp posts/arms, moto leg fins
     // in the parked sets. Crowns and vegetation counts unchanged.
-    expect(unculledTris(group)).toBe(406503); // Completion R3: +5,864 (parked-car variants + door panels; noon bench unaffected — parked cars cull at bench framing)
+    // Realism Round 7 re-baseline (−23,582 stylised / −1,404 real):
+    // Part A budget freeing — crown interior-face cull (−13 × 1,706 demo
+    // crowns = −22,178, stylised only; real crown unchanged), lamp poles
+    // 4→3 sides (−2 × 510 demo lamps = −1,020), car/bus/truck wheel caps
+    // 8→6 segs in the parked/detail sets (−8 × (26 buses + 22 cars) =
+    // −384). Vegetation counts and all positions unchanged.
+    expect(unculledTris(group)).toBe(382921); // Completion R3: +5,864 (parked-car variants + door panels; noon bench unaffected — parked cars cull at bench framing)
     const realism = new Realism({} as THREE.WebGLRenderer);
     realism.apply(group);
-    expect(unculledTris(group)).toBe(652167); // Completion R3: +5,864 (parked-car variants + door panels)
+    expect(unculledTris(group)).toBe(650763); // Completion R3: +5,864 (parked-car variants + door panels)
     realism.restore();
-    expect(unculledTris(group)).toBe(406503); // Completion R3: +5,864 (parked-car variants + door panels; noon bench unaffected — parked cars cull at bench framing)
+    expect(unculledTris(group)).toBe(382921); // Completion R3: +5,864 (parked-car variants + door panels; noon bench unaffected — parked cars cull at bench framing)
   });
 });
 
@@ -168,8 +177,9 @@ describe('VEGETATION ROUND 1 — stylised foliage/bark patches', () => {
     expect(s.fragmentShader).toContain('dampM'); // Round 3 moisture still there
     // REALISM ROUND 3 re-pin: only the three contact-AO uniforms
     // (groundAO.ts, serialize-safe — recreated on deserialize) may
-    // ride along; no other uniforms.
-    expect(Object.keys(s.uniforms).sort()).toEqual(['uGroundAO', 'uGroundAOBounds', 'uGroundAOStrength']);
+    // ride along; no other uniforms. REALISM ROUND 7 re-pin: the
+    // three water-damp uniforms (same pattern/lifecycle) join them.
+    expect(Object.keys(s.uniforms).sort()).toEqual(['uGroundAO', 'uGroundAOBounds', 'uGroundAOStrength', 'uWaterDamp', 'uWaterDampBounds', 'uWaterDampStrength']);
   });
 
   it('serialize round-trip re-applies foliage and bark patches', () => {

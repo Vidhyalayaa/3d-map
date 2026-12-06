@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { LocalProjection } from '../geo/projection';
-import type { Building } from '../data/types';
+import type { AreaFeature, Building, Waterway } from '../data/types';
 
 /**
  * REALISM ROUND 3 — ground contact darkening (the footprint-texture AO
@@ -131,7 +131,11 @@ export function buildGroundAOField(
     }
   }
   if (!any) return null;
-  // Two-pass chamfer distance transform (anisotropic texel weights).
+  return distanceField(dist, size, texelW, texelD, diag, falloff);
+}
+
+/** Two-pass chamfer distance transform (anisotropic texel weights) + smoothstep falloff packing. */
+function distanceField(dist: Float32Array, size: number, texelW: number, texelD: number, diag: number, falloff: number): GroundAOField {
   for (let r = 0; r < size; r++) {
     for (let c = 0; c < size; c++) {
       const i = r * size + c;
@@ -175,4 +179,156 @@ export function groundAOTexture(field: GroundAOField): THREE.DataTexture {
   tex.generateMipmaps = true;
   tex.needsUpdate = true;
   return tex;
+}
+
+/**
+ * REALISM ROUND 7 — water-damp ground field (closes the R6 recorded
+ * future work: "a true water-distance ground field remains future
+ * work"; R6 only darkened the water's own banks). The same distance-
+ * field pattern as the contact AO above, rasterised from the real
+ * water instead of the buildings: waterway ribbons at their data
+ * width (landscape.ts draws the water surface at `w.width`) plus
+ * water area polygons. Ground shaders darken toward the water over
+ * ~6 m — the wet soil margin where a bank meets the channel.
+ * Intermittent/seasonal channels are excluded: landscape.ts draws
+ * them as a dry gravel bed with no water surface, so there is no
+ * standing water to dampen the margin. Derived only from data
+ * water — no invented damp, no new geometry, no new draw calls.
+ * Sampled by the stylised ground tone patch and the realistic
+ * soil/greens surfaces only (never roads, so bridges stay dry).
+ */
+
+export type WaterDampField = GroundAOField;
+
+export interface WaterDampUniforms {
+  uWaterDamp: { value: THREE.Texture };
+  /** (minX, minZ, 1/width, 1/depth) in world metres. */
+  uWaterDampBounds: { value: THREE.Vector4 };
+  uWaterDampStrength: { value: number };
+}
+
+export function createWaterDampUniforms(): WaterDampUniforms {
+  return {
+    uWaterDamp: { value: emptyGroundAOTexture() },
+    uWaterDampBounds: { value: new THREE.Vector4(0, 0, 1, 1) },
+    uWaterDampStrength: { value: 0 },
+  };
+}
+
+export const WATER_DAMP_DECLS = /* glsl */ `
+uniform sampler2D uWaterDamp;
+uniform vec4 uWaterDampBounds;
+uniform float uWaterDampStrength;`;
+
+/** GLSL snippet darkening diffuseColor toward wet soil at world XZ `xzExpr`. */
+export function waterDampSampleGLSL(xzExpr: string): string {
+  return /* glsl */ `
+          // REALISM ROUND 7: wet-soil margin from the water-distance
+          // field (groundAO.ts) — ground darkens toward real water
+          // over ~6 m. Strength 0 until CityScene supplies the field,
+          // so unbuilt scenes are unaffected.
+          {
+            vec2 wdUv = (${xzExpr} - uWaterDampBounds.xy) * uWaterDampBounds.zw;
+            float wdIn = smoothstep(-0.01, 0.01, wdUv.x) * smoothstep(1.01, 0.99, wdUv.x)
+              * smoothstep(-0.01, 0.01, wdUv.y) * smoothstep(1.01, 0.99, wdUv.y);
+            float wdV = texture2D(uWaterDamp, clamp(wdUv, 0.0, 1.0)).r;
+            float wdWet = (1.0 - wdV) * uWaterDampStrength * wdIn;
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.78, 0.74, 0.70), wdWet);
+          }`;
+}
+
+/** Squared distance from point (x,z) to segment (ax,az)-(bx,bz). */
+const dist2ToSegment = (x: number, z: number, ax: number, az: number, bx: number, bz: number): number => {
+  const dx = bx - ax, dz = bz - az;
+  const len2 = dx * dx + dz * dz;
+  const t = len2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / len2)) : 0;
+  const px = ax + dx * t - x, pz = az + dz * t - z;
+  return px * px + pz * pz;
+};
+
+/**
+ * Rasterise the real water (waterway ribbons at data width + water
+ * area polygons) over the build rectangle and compute the chamfer
+ * distance transform. Returns null when there is no water.
+ */
+export function buildWaterDampField(
+  waterways: Waterway[],
+  areas: AreaFeature[],
+  proj: LocalProjection,
+  width: number,
+  depth: number,
+  size = 1024,
+  falloff = 6,
+): WaterDampField | null {
+  if (width <= 0 || depth <= 0 || size < 8) return null;
+  const texelW = width / size;
+  const texelD = depth / size;
+  const diag = Math.hypot(texelW, texelD);
+  const dist = new Float32Array(size * size).fill(Infinity);
+  let any = false;
+  const colOf = (x: number) => Math.floor((x + width / 2) / texelW);
+  const rowOf = (z: number) => Math.floor((z + depth / 2) / texelD);
+  // Waterway ribbons: texels within half the data width of the
+  // centreline are water (the same width landscape.ts draws).
+  for (const w of waterways) {
+    if (w.intermittent || w.line.length < 2 || !(w.width > 0)) continue;
+    const pts = w.line.map((p) => proj.project(p));
+    const half = w.width / 2;
+    const half2 = half * half;
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const [ax, az] = pts[i];
+      const [bx, bz] = pts[i + 1];
+      const c0 = Math.max(0, colOf(Math.min(ax, bx) - half));
+      const c1 = Math.min(size - 1, colOf(Math.max(ax, bx) + half));
+      const r0 = Math.max(0, rowOf(Math.min(az, bz) - half));
+      const r1 = Math.min(size - 1, rowOf(Math.max(az, bz) + half));
+      if (c1 < c0 || r1 < r0) continue;
+      for (let r = r0; r <= r1; r++) {
+        const z = -depth / 2 + (r + 0.5) * texelD;
+        for (let c = c0; c <= c1; c++) {
+          const x = -width / 2 + (c + 0.5) * texelW;
+          if (dist2ToSegment(x, z, ax, az, bx, bz) <= half2) {
+            dist[r * size + c] = 0;
+            any = true;
+          }
+        }
+      }
+    }
+  }
+  // Water area polygons (lakes/ponds): inside the outer ring, outside holes.
+  for (const a of areas) {
+    if (a.kind !== 'water') continue;
+    const rings = a.polygon.map((ring) => ring.map((p) => proj.project(p)));
+    const outer = rings[0];
+    if (!outer || outer.length < 3) continue;
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const [x, z] of outer) {
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
+    const c0 = Math.max(0, colOf(minX));
+    const c1 = Math.min(size - 1, colOf(maxX));
+    const r0 = Math.max(0, rowOf(minZ));
+    const r1 = Math.min(size - 1, rowOf(maxZ));
+    if (c1 < c0 || r1 < r0) continue;
+    for (let r = r0; r <= r1; r++) {
+      const z = -depth / 2 + (r + 0.5) * texelD;
+      for (let c = c0; c <= c1; c++) {
+        const x = -width / 2 + (c + 0.5) * texelW;
+        if (!pointInRing(x, z, outer)) continue;
+        if (rings.slice(1).some((hole) => hole.length >= 3 && pointInRing(x, z, hole))) continue;
+        dist[r * size + c] = 0;
+        any = true;
+      }
+    }
+  }
+  if (!any) return null;
+  return distanceField(dist, size, texelW, texelD, diag, falloff);
+}
+
+/** Same texture shape as the contact-AO field (red channel, mipmapped). */
+export function waterDampTexture(field: WaterDampField): THREE.DataTexture {
+  return groundAOTexture(field);
 }

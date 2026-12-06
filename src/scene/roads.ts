@@ -384,6 +384,14 @@ export function patchRoadWear(mat: THREE.Material, bazaarCentre: XZ | null = nul
           float crackN = abs(roadFbm(rp * 0.9 + 61.0) - 0.5);
           float crack = (1.0 - smoothstep(0.0, 0.045, crackN)) * smoothstep(0.4, 0.7, roadFbm(rp * 0.05 + 67.0));
           diffuseColor.rgb *= 1.0 - 0.26 * crack * pavedDark * crackFade;
+          // REALISM ROUND 7: city-wide pothole patches — a weaker
+          // version of the bazaar band's pothole spots, on paved
+          // surfaces only (pavedDark excludes dirt/paths/walks/
+          // concrete/setts), distance-faded like the crack network
+          // and fwidth-guarded so the spots never shimmer at range.
+          float potAA = clamp(1.0 - max(fwidth(rp.x), fwidth(rp.y)) * 0.55 * 1.4, 0.0, 1.0);
+          float potCity = smoothstep(0.70, 0.76, roadFbm(rp * 0.55 + 311.0)) * smoothstep(0.42, 0.7, roadFbm(rp * 0.04 + 313.0));
+          diffuseColor.rgb *= 1.0 - 0.16 * potCity * pavedDark * crackFade * potAA;
           // DETAIL ROUND 6 — stones showing through dirt/gravel/sand
           // lanes, and crumbling carriageway edges.
           float stone = step(0.85, roadHash(floor(rp * 11.0) + 5.0));

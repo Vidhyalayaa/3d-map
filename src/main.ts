@@ -24,6 +24,7 @@ import type { SpaceView } from './ui/SpaceView';
 import { WorldStreamer } from './world/WorldStreamer';
 import { computeStats } from './data/enrich';
 import { icon, type IconName } from './ui/icons';
+import { AmbientAudio, clampVolume } from './scene/ambientAudio';
 import { searchWorldPlaces } from './world/placeSearch';
 import { WORLD_NAME, WORLD_SPAWN, WORLD_TILE_METRES, WORLD_BBOX, START_BBOX, districtContains, filterDistrictData, type DistrictFeature } from './world/kanchanpur';
 
@@ -104,7 +105,7 @@ function controlIcon(id:string,name:IconName,label='') {
 function installIcons() {
   const controls: [string,IconName,string?][] = [
     ['btn-fullscreen','fullscreen'],['btn-area-info','info','Area details'],['btn-area-info-close','close'],
-    ['btn-traffic','traffic'],['btn-sources','layers'],['btn-pixel','pixel','Pixel'],['btn-rain','rain'],['btn-space','globe'],
+    ['btn-traffic','traffic'],['btn-sources','layers'],['btn-pixel','pixel','Pixel'],['btn-rain','rain'],['btn-sound','sound'],['btn-space','globe'],
     ['btn-shot','camera'],['btn-glb','download'],['btn-play','play'],['bi-close','close'],
     ['place-submit','search'],['destination-clear','close'],['destination-go','navigation','Travel here'],['destination-focus','pin','View pin'],
     ['explore-restart','restart','Restart'],['explore-exit','close','Exit']
@@ -603,6 +604,7 @@ async function build(source: 'osm' | 'demo' | 'snapshot', snapshot?: SnapshotEnt
       // QA hook (Quality Round 2): lets headless checks drive the camera and
       // read render state, like __bench does for the benchmark.
       (window as unknown as { __city: unknown }).__city = city;
+      city.ambientAudio = ambientAudio;
       applyPlayerPrefs();
     }
     setLayout(layout);
@@ -1422,6 +1424,64 @@ $('btn-quality').addEventListener('click', () => {
   applyQuality();
 });
 applyQuality();
+
+// Ambient sound (Realism Round 7): soft synthesized wind/water/town
+// (WebAudio, no recordings — an experience feature like the
+// helicopter). OFF by default; the AudioContext is created only
+// inside the button click (user gesture), never on load. A saved
+// 'on' preference arms a one-time first-interaction start instead
+// of autoplaying. The bench never starts it.
+const SOUND_KEY = 'tinymap:sound';
+function initialSoundPref(): { on: boolean; volume: number } {
+  try {
+    const raw = localStorage.getItem(SOUND_KEY);
+    if (!raw) return { on: false, volume: 0.5 };
+    const v = JSON.parse(raw) as { on?: unknown; volume?: unknown };
+    return { on: v.on === true, volume: clampVolume(typeof v.volume === 'number' ? v.volume : 0.5) };
+  } catch {
+    return { on: false, volume: 0.5 };
+  }
+}
+const soundPref = initialSoundPref();
+const ambientAudio = new AmbientAudio({ volume: soundPref.volume });
+let soundOn = false;
+function saveSoundPref() {
+  try {
+    localStorage.setItem(SOUND_KEY, JSON.stringify({ on: soundOn, volume: ambientAudio.volume }));
+  } catch {
+    /* ignore */
+  }
+}
+function applySoundButton() {
+  const btn = $('btn-sound');
+  btn.classList.toggle('on', soundOn);
+  btn.setAttribute('aria-pressed', String(soundOn));
+}
+function setSound(on: boolean) {
+  // start() creates the AudioContext — only ever called from the
+  // click handler or the armed first-interaction listener below.
+  soundOn = on ? ambientAudio.start() : (ambientAudio.stop(), false);
+  if (city) city.ambientAudio = ambientAudio;
+  saveSoundPref();
+  applySoundButton();
+}
+$('btn-sound').addEventListener('click', () => setSound(!soundOn));
+const soundVolume = $<HTMLInputElement>('settings-sound-volume');
+soundVolume.value = String(Math.round(ambientAudio.volume * 100));
+soundVolume.addEventListener('input', () => {
+  ambientAudio.setVolume(Number(soundVolume.value) / 100);
+  saveSoundPref();
+});
+applySoundButton();
+if (soundPref.on && !BENCH) {
+  const armSound = () => {
+    document.removeEventListener('pointerdown', armSound);
+    document.removeEventListener('keydown', armSound);
+    setSound(true);
+  };
+  document.addEventListener('pointerdown', armSound);
+  document.addEventListener('keydown', armSound);
+}
 
 let pixelOn = false;
 $('btn-pixel').addEventListener('click', () => {

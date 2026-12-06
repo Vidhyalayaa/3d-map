@@ -1413,3 +1413,53 @@ ranges (no uniforms/logos/text/identifiable persons); ponytail
 hashes on instance id (can flip when the cull set reorders, same as
 the Quality R2 cloth pattern); forearms/sleeves are crossed fins,
 not volumetric limbs.
+
+## Realism Round 7 (2026-12-06) — "more better" + relaxing sound
+
+User directives: "next step and make it more better" → "Make the
+3d-map more better (new round)", then "more realistic everything and
+sound too that feels relaxing". Map realism + ambient sound only —
+no game features (cancelled by the user 2026-12-03). Two-part round:
+free bench headroom first, then spend none of it (shader + audio
+only). Full audit: `hidden_files/REALISM-R7-QC.md` in the goal
+workspace. Status: QUALITY INSPECTION complete, FULLY COMPLETED not
+claimed. Built in the agent clone only — uncommitted; parent handles
+laptop sync/commit/push.
+
+- **Part A — freed 34,295 bench tris, 0 calls** (40/285,839 →
+  40/251,544, same-session baseline): crown interior-face cull
+  (36→23 tris/tree; faces buried inside another lobe dropped with a
+  conservative ×0.80 ellipsoid test, silhouette bbox-identical);
+  car/bus/truck wheel caps 8→6 segments (tread band stays 8,
+  fragment circle-clip keeps caps round, −8 tris/vehicle, contact
+  at y=0 preserved); lamp poles 4→3 sides (14/20→12/18 tris).
+- **Water-damp ground field** (Part B, closes R6 future work):
+  water-distance field mirroring the R3 footprint AO (real waterway
+  ribbons at data width + water polygons, 6 m falloff) darkens
+  ground toward the water as a wet-soil margin. Stylised ground +
+  realistic soil/greens only; roads/bridges stay dry; intermittent
+  channels excluded.
+- **City-wide potholes** (Part B, shader-only): weaker pothole wear
+  spots on paved roads city-wide (was bazaar/lanes bands only) +
+  matching matte patches in real asphalt, distance/fwidth faded.
+  Parametric wear, flagged.
+- **Relaxing ambient sound** (Part B, new `ambientAudio.ts`):
+  procedural WebAudio filtered-noise layers (wind, river water
+  rising near water, distant town hum by day, nature rustle), all
+  low and smoothly ramped. Off by default; toolbar sound button +
+  Settings volume slider; pref `tinymap:sound`; context only from
+  user gesture. User-requested experience feature (helicopter
+  precedent) — synthesized, not recordings of Mahendranagar.
+
+Budget: bench (plain harness, this VM) 40/285,839 → **40/251,544**
+(−34,295 tris, 0 calls; budget 40/300k, ~48k tris headroom). Tests
+**822/822** (799 + 23 new; tri-count/uniform pins re-pinned with
+documented reasons). GLSL 0 errors in color/mono/real/pixel
+(Playwright capture across modes + night). Snapshot untouched (721
+trees byte-identical); densities, six vehicle kinds, MAH zones,
+helicopter, hand pumps untouched; no behaviour logic changed.
+Honest limits: "more better" is not measurable — quantified as 6
+systems at net −34,295 bench tris; damp margin is soft darkening,
+not surveyed moisture; potholes parametric; sound synthesized and
+not heard on this VM (unit-pinned gains/filters only); faces/
+photo-facades remain engine limits.

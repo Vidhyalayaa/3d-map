@@ -25,7 +25,8 @@ import type { RailPath, RoadPath } from './roads';
 import { Realism, realUniforms } from './realistic';
 import { deserializeObjects } from './serialize';
 import { createLampPools, litShare } from './nightLights';
-import { buildGroundAOField, groundAOTexture, type GroundAOUniforms } from './groundAO';
+import { buildGroundAOField, groundAOTexture, type GroundAOUniforms, buildWaterDampField, waterDampTexture, type WaterDampUniforms } from './groundAO';
+import type { AmbientAudio } from './ambientAudio';
 import { lighting, sunState, type SunState } from './sun';
 import { Traffic } from './traffic';
 import { bazaarCentre } from './bazaar';
@@ -215,6 +216,18 @@ export class CityScene {
   private lampPools: THREE.Group | null = null;
   /** REALISM ROUND 3: contact-AO textures by build key ('base' or chunk id), disposed with their builds. */
   private groundAOTextures = new Map<string, THREE.Texture>();
+  /** REALISM ROUND 7: water-damp textures by build key, disposed alongside the AO ones. */
+  private waterDampTextures = new Map<string, THREE.Texture>();
+  /**
+   * REALISM ROUND 7: relaxing ambient sound (user-requested experience
+   * feature; synthesized WebAudio, no recordings). Set from main.ts;
+   * the render loop feeds it the environment only while it runs, so
+   * the cost when off is a single boolean check. Never started here.
+   */
+  ambientAudio: AmbientAudio | null = null;
+  /** World-space waterway segments [x1,z1,x2,z2] for the audio water-proximity feed (capped). */
+  private waterSegments: [number, number, number, number][] = [];
+  private lastAudioEnvAt = 0;
   /** Ground light pools for Central Park's own lamps (parkDetails), driven with the street pools. */
   private parkLampPools: THREE.Group[] = [];
   /** Share of peak traffic shown; stepped down/up with FPS like the pixel ratio. */
@@ -575,8 +588,10 @@ export class CityScene {
     onProgress('build', .9, 'Preparing nearby graphics');
     this.spatialGraphics = await prepareSpatialGraphics(built.group, nextFrame, (f) => onProgress('build', .9 + .07 * f, 'Preparing nearby graphics'));
     // REALISM ROUND 3: ground/road contact darkening from the real
-    // building footprints (groundAO.ts).
+    // building footprints (groundAO.ts). REALISM ROUND 7: the
+    // water-damp field is supplied by the same call.
     this.applyGroundAO(built.group, data, proj, 'base');
+    this.refreshWaterSegments();
     this.buildingPickMeshes = this.spatialGraphics.meshes.filter(o => o.name === 'buildings' || o.name.startsWith('buildings-'));
     this.buildingsMesh = (this.buildingPickMeshes[0] as THREE.Mesh | undefined) ?? null;
     this.details = [];
@@ -720,29 +735,85 @@ export class CityScene {
    */
   private applyGroundAO(group: THREE.Group, data: CityData, proj: LocalProjection, key: string, originX = 0, originZ = 0, scaleX = 1, scaleZ = 1) {
     const size = bboxSizeMeters(data.bbox);
-    const field = buildGroundAOField(data.buildings, proj, size.width, size.depth);
-    if (!field) return;
-    const tex = groundAOTexture(field);
-    this.groundAOTextures.get(key)?.dispose();
-    this.groundAOTextures.set(key, tex);
     const bounds = new THREE.Vector4(
       originX - (size.width / 2) * scaleX,
       originZ - (size.depth / 2) * scaleZ,
       1 / (size.width * scaleX),
       1 / (size.depth * scaleZ),
     );
+    const field = buildGroundAOField(data.buildings, proj, size.width, size.depth);
+    const tex = field ? groundAOTexture(field) : null;
+    if (tex) {
+      this.groundAOTextures.get(key)?.dispose();
+      this.groundAOTextures.set(key, tex);
+    }
+    // REALISM ROUND 7: the water-damp field rides along with identical
+    // bounds (built even when there are no buildings to AO against).
+    const dampField = buildWaterDampField(data.waterways, data.areas, proj, size.width, size.depth);
+    const dampTex = dampField ? waterDampTexture(dampField) : null;
+    if (dampTex) {
+      this.waterDampTextures.get(key)?.dispose();
+      this.waterDampTextures.set(key, dampTex);
+    }
+    if (!tex && !dampTex) return;
     group.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh) return;
       const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       for (const m of mats) {
         const aoU = m.userData.groundAOUniforms as GroundAOUniforms | undefined;
-        if (!aoU) continue;
-        aoU.uGroundAO.value = tex;
-        aoU.uGroundAOBounds.value.copy(bounds);
-        aoU.uGroundAOStrength.value = m.userData.groundTone ? 0.42 : 0.3;
+        if (aoU && tex) {
+          aoU.uGroundAO.value = tex;
+          aoU.uGroundAOBounds.value.copy(bounds);
+          aoU.uGroundAOStrength.value = m.userData.groundTone ? 0.42 : 0.3;
+        }
+        const dampU = m.userData.waterDampUniforms as WaterDampUniforms | undefined;
+        if (dampU && dampTex) {
+          dampU.uWaterDamp.value = dampTex;
+          dampU.uWaterDampBounds.value.copy(bounds);
+          dampU.uWaterDampStrength.value = 0.35;
+        }
       }
     });
+  }
+
+  /**
+   * REALISM ROUND 7: precompute world-space waterway segments for the
+   * ambient-audio proximity feed. Projected once per build/chunk
+   * change through the stable spawn projection (chunk data is lnglat,
+   * so this lands in world space directly); capped so the per-feed
+   * distance scan stays trivial. Intermittent (dry-bed) channels are
+   * excluded, matching the water surface and the damp field.
+   */
+  private refreshWaterSegments() {
+    const MAX_WATER_SEGMENTS = 4000;
+    this.waterSegments = [];
+    if (!this.proj || !this.data) return;
+    const inputs = [this.data, ...[...this.worldChunks.values()].map((c) => c.data)];
+    for (const d of inputs) {
+      for (const w of d.waterways) {
+        if (w.intermittent || w.line.length < 2) continue;
+        const pts = w.line.map((p) => this.proj!.project(p));
+        for (let i = 0; i + 1 < pts.length && this.waterSegments.length < MAX_WATER_SEGMENTS; i++) {
+          this.waterSegments.push([pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1]]);
+        }
+        if (this.waterSegments.length >= MAX_WATER_SEGMENTS) return;
+      }
+    }
+  }
+
+  /** Distance from (x,z) to the nearest precomputed waterway segment (Infinity when none). */
+  private nearestWaterDistance(x: number, z: number): number {
+    let best = Infinity;
+    for (const [ax, az, bx, bz] of this.waterSegments) {
+      const dx = bx - ax, dz = bz - az;
+      const len2 = dx * dx + dz * dz;
+      const t = len2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / len2)) : 0;
+      const px = ax + dx * t - x, pz = az + dz * t - z;
+      const d2 = px * px + pz * pz;
+      if (d2 < best) best = d2;
+    }
+    return Math.sqrt(best);
   }
 
   async addWorldChunk(id: string, data: CityData): Promise<void> {
@@ -794,6 +865,7 @@ export class CityScene {
       if (!current()) return;
       // REALISM ROUND 3: contact AO for this chunk (bounds mapped into
       // the spawn frame with the same origin/scale as the group).
+      // REALISM ROUND 7: water-damp field rides along.
       this.applyGroundAO(group, data, parkProj, id, origin.x, origin.z, scaleX, scaleZ);
       const uniforms = new Set<BuildingUniforms>();
       graphics.meshes.forEach(mesh => {
@@ -828,6 +900,7 @@ export class CityScene {
       this.city.add(group);
       this.registerPark(data,parkGroup,false);this.registerSceneProps(group);
       this.worldChunks.set(id, chunk);
+      this.refreshWaterSegments();
       this.addPlaceLabels(data, id);
       graphics.update(this.camera, this.exploration.mode !== 'map');
       if (this.colorMode === 'real') this.realism.apply(group);
@@ -852,10 +925,13 @@ export class CityScene {
     if (realistic) this.realism.restore();
     this.groundAOTextures.get(id)?.dispose();
     this.groundAOTextures.delete(id);
+    this.waterDampTextures.get(id)?.dispose();
+    this.waterDampTextures.delete(id);
     chunk.graphics.dispose();
     this.city.remove(chunk.group);
     this.parkCollisions.remove(chunk.group);this.syncParkColliders();
     this.worldChunks.delete(id);
+    this.refreshWaterSegments();
     this.disposeChunkObjects(chunk.group);
     if (realistic) this.applyRealism(true);
     this.renderer.shadowMap.needsUpdate = true;
@@ -876,6 +952,9 @@ export class CityScene {
     this.parkGateWatch=[];this.parkCollisions.clear();this.exploration.setExtraColliders([]);
     for (const t of this.groundAOTextures.values()) t.dispose();
     this.groundAOTextures.clear();
+    for (const t of this.waterDampTextures.values()) t.dispose();
+    this.waterDampTextures.clear();
+    this.waterSegments = [];
     this.worldGeneration++;
     this.worldJobs.clear();
     for (const c of this.worldChunks.values()) c.graphics.dispose();
@@ -1390,6 +1469,18 @@ export class CityScene {
       visualUniforms.uGlitterAmt.value = this.moonIllum * 0.4 * THREE.MathUtils.smoothstep(this.moonDir.y, -0.02, 0.08) * (1 - this.cloud * 0.8);
     }
     realUniforms.uWet.value += (this.wet - realUniforms.uWet.value) * Math.min(1, dt * 0.5);
+    // REALISM ROUND 7: ambient-audio environment feed (~2 Hz, only
+    // while the sound runs — a single boolean check when off, so the
+    // bench is unaffected). Water proximity from the camera XZ to the
+    // nearest precomputed waterway segment: full at the bank, fading
+    // to none at 300 m (a gentle town-scale reach, documented choice).
+    // Day factor from the existing night state.
+    if (this.ambientAudio?.running && now - this.lastAudioEnvAt > 500) {
+      this.lastAudioEnvAt = now;
+      const dist = this.nearestWaterDistance(this.camera.position.x, this.camera.position.z);
+      const waterProximity = Number.isFinite(dist) ? Math.max(0, Math.min(1, 1 - dist / 300)) : 0;
+      this.ambientAudio.setEnvironment({ waterProximity, dayFactor: 1 - this.night });
+    }
     if (this.realism.sky.visible) this.realism.sky.position.copy(this.camera.position);
     if (this.skyDome.visible) this.skyDome.position.copy(this.camera.position);
     // Two detail tiers: everything within 850 m (or any non-map mode), and the smallest

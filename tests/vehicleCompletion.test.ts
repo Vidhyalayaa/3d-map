@@ -105,10 +105,12 @@ describe('Vehicle Completion — car body variants', () => {
   });
 
   it('variant tri counts pinned; traffic bodies carry all four variants, densities unchanged', () => {
-    expect(tris(carVariantGeometry(0))).toBe(210); // +2 door panel (Completion R3)
-    expect(tris(carVariantGeometry(1))).toBe(250);
-    expect(tris(carVariantGeometry(2))).toBe(236);
-    expect(tris(carVariantGeometry(3))).toBe(216);
+    // Realism Round 7 re-pin (Part A): wheel caps 8→6 segs on all four
+    // variants (shared wheels() helper) — −8 tris each, band stays 8.
+    expect(tris(carVariantGeometry(0))).toBe(202); // +2 door panel (Completion R3) − 8 (R7 caps)
+    expect(tris(carVariantGeometry(1))).toBe(242); // − 8 (R7 caps)
+    expect(tris(carVariantGeometry(2))).toBe(228); // − 8 (R7 caps)
+    expect(tris(carVariantGeometry(3))).toBe(208); // − 8 (R7 caps)
     const t = new Traffic(FIXTURE_PATHS, [], [], 2400, 700, 'left');
     for (const k of ['car:0', 'car:1', 'car:2', 'car:3']) expect(t.bodies.has(k), k).toBe(true);
     expect(t.stats.byKind.car).toBe(20);

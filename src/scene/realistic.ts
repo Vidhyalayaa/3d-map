@@ -5,7 +5,7 @@ import { BAZAAR_RADIUS } from './bazaar';
 import { applyLimbMotion, applyTint, applyVehicleDetail, BICYCLE_LIMBS, WALKER_LIMBS } from './traffic';
 import type { VehicleKind } from './trafficModel';
 import { lin3, patchCrownSway } from './visualPatches';
-import { GROUND_AO_DECLS, groundAOSampleGLSL, type GroundAOUniforms } from './groundAO';
+import { GROUND_AO_DECLS, groundAOSampleGLSL, type GroundAOUniforms, WATER_DAMP_DECLS, waterDampSampleGLSL, type WaterDampUniforms } from './groundAO';
 
 /**
  * "Siêu thực" view (#19): swaps every material of the built city for a physically based one
@@ -345,6 +345,14 @@ const SURFACES = {
       diffuseColor.rgb *= 1.0 - 0.16 * damp * dirtM;
       rRough = mix(rRough, 0.55, damp * dirtM * 0.6);
     }
+    // REALISM ROUND 7: city-wide pothole patches — matte dark wear
+    // spots on paved asphalt only (dirt lanes and concrete panels
+    // excluded), screen-faded like the crack network above and
+    // distinct from the glossy oil spots (roughness stays high; the
+    // bazaar/lanes branches keep their stronger band versions).
+    float potCity = smoothstep(0.70, 0.76, rFbm(p * 0.55 + 311.0)) * smoothstep(0.42, 0.7, rFbm(p * 0.04 + 313.0)) * (1.0 - dirtM) * (1.0 - concM);
+    diffuseColor.rgb *= 1.0 - 0.16 * potCity * rAA(p.x * 0.55);
+    rH -= potCity * 0.02 * rAA(p.x * 0.55);
   `,
   pavers: /* glsl */ `
     vec2 p = vWPos.xz / 0.42;
@@ -532,11 +540,19 @@ export function surfaceMaterial(orig: THREE.Material, surface: Surface, o: Surfa
   const aoU = (surface === 'soil' || surface === 'greens' || surface === 'asphalt' || surface === 'pavers')
     ? (orig.userData.groundAOUniforms as GroundAOUniforms | undefined)
     : undefined;
-  const code = SURFACES[surface] + (bzRoad ? BAZAAR_ASPHALT : bzSoil ? BAZAAR_SOIL : '') + (mlRoad ? LANES_ASPHALT : mlSoil ? LANES_SOIL : '') + (bsRoad ? BS_ASPHALT : bsSoil ? BS_SOIL : '') + (muRoad ? MU_ASPHALT : muSoil ? MU_SOIL : '') + (daRoad ? DA_ASPHALT : daSoil ? DA_SOIL : '') + (aoU ? groundAOSampleGLSL('vWPos.xz') : '');
+  // REALISM ROUND 7: water-damp field (groundAO.ts) — soil/greens
+  // only, never asphalt/pavers (roads and bridges stay dry). The
+  // uniform objects are shared through the copied userData exactly
+  // like the AO ones, so CityScene sets them once for both modes.
+  const dampU = (surface === 'soil' || surface === 'greens')
+    ? (orig.userData.waterDampUniforms as WaterDampUniforms | undefined)
+    : undefined;
+  const code = SURFACES[surface] + (bzRoad ? BAZAAR_ASPHALT : bzSoil ? BAZAAR_SOIL : '') + (mlRoad ? LANES_ASPHALT : mlSoil ? LANES_SOIL : '') + (bsRoad ? BS_ASPHALT : bsSoil ? BS_SOIL : '') + (muRoad ? MU_ASPHALT : muSoil ? MU_SOIL : '') + (daRoad ? DA_ASPHALT : daSoil ? DA_SOIL : '') + (aoU ? groundAOSampleGLSL('vWPos.xz') : '') + (dampU ? waterDampSampleGLSL('vWPos.xz') : '');
   if (code) {
     mat.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, realUniforms);
       if (aoU) Object.assign(shader.uniforms, aoU);
+      if (dampU) Object.assign(shader.uniforms, dampU);
       if (bz || ml) {
         shader.uniforms.uBazaarCentre = { value: new THREE.Vector2(orig.userData.bazaarX as number, orig.userData.bazaarZ as number) };
         shader.uniforms.uBazaarRadius = { value: BAZAAR_RADIUS };
@@ -577,14 +593,14 @@ export function surfaceMaterial(orig: THREE.Material, surface: Surface, o: Surfa
       }`);
       }
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', `#include <common>\n${NOISE}${aoU ? `\n${GROUND_AO_DECLS}` : ''}${surface === 'foliage' ? '\nvarying float vFolHash;' : ''}${bz || ml || bs || mu || da ? '\nvarying vec2 vLocal;' : ''}${bz || ml ? '\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${ml ? '\nuniform vec2 uLanesMin;\nuniform vec2 uLanesMax;' : ''}${bs ? '\nuniform vec2 uBsMin;\nuniform vec2 uBsMax;' : ''}${mu ? '\nuniform vec2 uMuMin;\nuniform vec2 uMuMax;\nuniform vec3 uMuCity;\nuniform vec3 uMuMulti;' : ''}${da ? '\nuniform vec2 uDaMin;\nuniform vec2 uDaMax;' : ''}`)
+        .replace('#include <common>', `#include <common>\n${NOISE}${aoU ? `\n${GROUND_AO_DECLS}` : ''}${dampU ? `\n${WATER_DAMP_DECLS}` : ''}${surface === 'foliage' ? '\nvarying float vFolHash;' : ''}${bz || ml || bs || mu || da ? '\nvarying vec2 vLocal;' : ''}${bz || ml ? '\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${ml ? '\nuniform vec2 uLanesMin;\nuniform vec2 uLanesMax;' : ''}${bs ? '\nuniform vec2 uBsMin;\nuniform vec2 uBsMax;' : ''}${mu ? '\nuniform vec2 uMuMin;\nuniform vec2 uMuMax;\nuniform vec3 uMuCity;\nuniform vec3 uMuMulti;' : ''}${da ? '\nuniform vec2 uDaMin;\nuniform vec2 uDaMax;' : ''}`)
         .replace('#include <color_fragment>', `#include <color_fragment>\nrRough = roughness; rMetal = metalness; rH = 0.0;\n{${code}}`)
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = rRough;')
         .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = rMetal;')
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\nnormal = rBump(-vViewPosition, normal, rH * rFade());`);
       addFade(shader);
     };
-    mat.customProgramCacheKey = () => `real-${surface}${bz ? 'Bz' : ''}${ml ? 'Ml' : ''}${bs ? 'Bs' : ''}${mu ? 'Mu' : ''}${da ? 'Da' : ''}${aoU ? 'AO' : ''}`;
+    mat.customProgramCacheKey = () => `real-${surface}${bz ? 'Bz' : ''}${ml ? 'Ml' : ''}${bs ? 'Bs' : ''}${mu ? 'Mu' : ''}${da ? 'Da' : ''}${aoU ? 'AO' : ''}${dampU ? 'WD' : ''}`;
   }
   return mat;
 }

@@ -201,10 +201,12 @@ describe('DETAIL ROUND 5 — power details build', () => {
 });
 
 describe('DETAIL ROUND 5 — street lamps', () => {
-  it('lamp geometry budgets: 14 tris single-arm, 20 double-arm', () => {
+  it('lamp geometry budgets: 12 tris single-arm, 18 double-arm', () => {
     // Realism Round 6 re-pin (Part A): post 5→4 sides, arm 4→3 sides.
-    expect(tris(lampGeometry(false))).toBe(14);
-    expect(tris(lampGeometry(true))).toBe(20);
+    // Realism Round 7 re-pin (Part A): post 4→3 sides (8–10 cm pole 6 m
+    // up; R6 arm precedent) — −2 tris per lamp, section change invisible.
+    expect(tris(lampGeometry(false))).toBe(12);
+    expect(tris(lampGeometry(true))).toBe(18);
     const g = lampGeometry(true);
     g.computeBoundingBox();
     expect(g.boundingBox!.max.x - g.boundingBox!.min.x).toBeCloseTo(2.6, 1);
@@ -306,7 +308,9 @@ describe('DETAIL ROUND 5 — house meter boxes', () => {
 });
 
 describe('DETAIL ROUND 5 — real-mode crown trim', () => {
-  it('real crown is 180 tris (was 480), still finer than the 36-tri stylised crown', () => {
+  it('real crown is 180 tris (was 480), still finer than the 23-tri stylised crown', () => {
+    // Realism Round 7: stylised crown 36→23 (interior-face cull); the
+    // real-mode crown itself is untouched at 180.
     expect(tris(realCrownGeometry())).toBe(180);
   });
 });
