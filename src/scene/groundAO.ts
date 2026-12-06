@@ -237,6 +237,26 @@ export function waterDampSampleGLSL(xzExpr: string): string {
           }`;
 }
 
+/**
+ * REALISM ROUND 8: wet-sheen companion to waterDampSampleGLSL for
+ * Standard-material surfaces (real mode soil/greens) — wet soil is
+ * smoother, so roughness eases toward 0.55 where the R7 damp field
+ * says the ground is wet (same strength family as the MAH damp
+ * patches). Requires the WATER_DAMP_DECLS uniforms and an `rRough`
+ * variable in scope; stylised Lambert surfaces must NOT use this.
+ */
+export function waterDampRoughGLSL(xzExpr: string): string {
+  return /* glsl */ `
+          {
+            vec2 wrUv = (${xzExpr} - uWaterDampBounds.xy) * uWaterDampBounds.zw;
+            float wrIn = smoothstep(-0.01, 0.01, wrUv.x) * smoothstep(1.01, 0.99, wrUv.x)
+              * smoothstep(-0.01, 0.01, wrUv.y) * smoothstep(1.01, 0.99, wrUv.y);
+            float wrV = texture2D(uWaterDamp, clamp(wrUv, 0.0, 1.0)).r;
+            float wrWet = (1.0 - wrV) * uWaterDampStrength * wrIn;
+            rRough = mix(rRough, 0.55, wrWet * 0.5);
+          }`;
+}
+
 /** Squared distance from point (x,z) to segment (ax,az)-(bx,bz). */
 const dist2ToSegment = (x: number, z: number, ax: number, az: number, bx: number, bz: number): number => {
   const dx = bx - ax, dz = bz - az;

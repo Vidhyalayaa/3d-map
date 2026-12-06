@@ -1352,7 +1352,12 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
             float caa = fwidth(ce) + 0.001;
             if (ce > 1.0 + caa) discard;
             float cedge = 1.0 - smoothstep(1.0 - caa * 2.0, 1.0, ce);
-            diffuseColor.rgb *= mix(1.8, 0.4, cedge);
+            // REALISM ROUND 8: night contact shadows soften — moonlight
+            // and lamp pools are diffuse, so the blob lifts from the
+            // hard daytime 0.4 toward 0.68 as uVehNight rises (same
+            // uniform as the night lens glow; geometry unchanged).
+            float cDark = mix(0.4, 0.68, uVehNight);
+            diffuseColor.rgb *= mix(1.8, cDark, cedge);
           }
           // Vehicle Round 2: fresnel from the view-space normal — grazing
           // angles reflect the sky (clearcoat sheen on paint, env mirror

@@ -1463,3 +1463,40 @@ systems at net −34,295 bench tris; damp margin is soft darkening,
 not surveyed moisture; potholes parametric; sound synthesized and
 not heard on this VM (unit-pinned gains/filters only); faces/
 photo-facades remain engine limits.
+
+## Realism Round 8 (2026-12-06) — "20% more realistic"
+
+User directive: "make the game 20% more realistic" ("game" = the
+3d-map experience, 2026-11-30 precedent; map realism only — no game
+features, cancelled by the user 2026-12-03). Shader/pure-logic round:
++0 triangles, +0 draw calls. Full audit: `hidden_files/REALISM-R8-QC.md`
+in the goal workspace. Status: QUALITY INSPECTION complete, FULLY
+COMPLETED not claimed. Built in the agent clone only — uncommitted;
+parent handles laptop sync/commit/push.
+
+- **Sky anti-banding dither** (stylised dome + real Sky): ±1/255
+  interleaved-gradient dither kills dawn/dusk gradient banding.
+- **Wet sheen** (real mode): the R7 water-damp field now also eases
+  soil/greens roughness toward 0.55 where wet (wet soil reflects
+  more); roads/bridges still dry; stylised mode unchanged.
+- **Night contact shadows**: vehicle contact blobs soften 0.4 → 0.68
+  with `uVehNight` (diffuse moon/lamp light); daytime unchanged.
+- **Ambient-sound easing**: water/town gains follow smoothstep
+  (endpoints + midpoint identical to R7 linear ramps — no level
+  changes, smoother swell/settle; listen-check still owed).
+
+Budget: bench (plain harness, this VM, same session) 35/240,814 →
+**35/241,082** (+268 = traffic variance; round adds 0 geometry;
+budget 40/300k). Tests **829/829** (822 + 7 new; one R6 shader pin
+re-pinned with documented reason). GLSL 0 errors in
+color/mono/real/pixel (Playwright capture across mode switches +
+camera drags). Snapshot untouched (721 trees byte-identical);
+densities, six vehicle kinds, MAH zones, helicopter, hand pumps
+untouched; no behaviour logic changed; MAH-015 not started; main
+not merged (integration remains a separate pending step).
+Honest limits: "20%" is not measurable — quantified as 4 systems at
+0 tris / 0 calls; dither is ±1/255 (invisible by design, banding
+removal not capturable headlessly); wet sheen strength follows the
+MAH damp-patch family, not measured soil reflectance; sound easing
+changes curve shape only — levels still need a user listen-check;
+faces/photo-facades remain engine limits.

@@ -5,7 +5,7 @@ import { BAZAAR_RADIUS } from './bazaar';
 import { applyLimbMotion, applyTint, applyVehicleDetail, BICYCLE_LIMBS, WALKER_LIMBS } from './traffic';
 import type { VehicleKind } from './trafficModel';
 import { lin3, patchCrownSway } from './visualPatches';
-import { GROUND_AO_DECLS, groundAOSampleGLSL, type GroundAOUniforms, WATER_DAMP_DECLS, waterDampSampleGLSL, type WaterDampUniforms } from './groundAO';
+import { GROUND_AO_DECLS, groundAOSampleGLSL, type GroundAOUniforms, WATER_DAMP_DECLS, waterDampSampleGLSL, waterDampRoughGLSL, type WaterDampUniforms } from './groundAO';
 
 /**
  * "Siêu thực" view (#19): swaps every material of the built city for a physically based one
@@ -547,7 +547,7 @@ export function surfaceMaterial(orig: THREE.Material, surface: Surface, o: Surfa
   const dampU = (surface === 'soil' || surface === 'greens')
     ? (orig.userData.waterDampUniforms as WaterDampUniforms | undefined)
     : undefined;
-  const code = SURFACES[surface] + (bzRoad ? BAZAAR_ASPHALT : bzSoil ? BAZAAR_SOIL : '') + (mlRoad ? LANES_ASPHALT : mlSoil ? LANES_SOIL : '') + (bsRoad ? BS_ASPHALT : bsSoil ? BS_SOIL : '') + (muRoad ? MU_ASPHALT : muSoil ? MU_SOIL : '') + (daRoad ? DA_ASPHALT : daSoil ? DA_SOIL : '') + (aoU ? groundAOSampleGLSL('vWPos.xz') : '') + (dampU ? waterDampSampleGLSL('vWPos.xz') : '');
+  const code = SURFACES[surface] + (bzRoad ? BAZAAR_ASPHALT : bzSoil ? BAZAAR_SOIL : '') + (mlRoad ? LANES_ASPHALT : mlSoil ? LANES_SOIL : '') + (bsRoad ? BS_ASPHALT : bsSoil ? BS_SOIL : '') + (muRoad ? MU_ASPHALT : muSoil ? MU_SOIL : '') + (daRoad ? DA_ASPHALT : daSoil ? DA_SOIL : '') + (aoU ? groundAOSampleGLSL('vWPos.xz') : '') + (dampU ? waterDampSampleGLSL('vWPos.xz') + waterDampRoughGLSL('vWPos.xz') : '');
   if (code) {
     mat.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, realUniforms);
@@ -600,7 +600,7 @@ export function surfaceMaterial(orig: THREE.Material, surface: Surface, o: Surfa
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\nnormal = rBump(-vViewPosition, normal, rH * rFade());`);
       addFade(shader);
     };
-    mat.customProgramCacheKey = () => `real-${surface}${bz ? 'Bz' : ''}${ml ? 'Ml' : ''}${bs ? 'Bs' : ''}${mu ? 'Mu' : ''}${da ? 'Da' : ''}${aoU ? 'AO' : ''}${dampU ? 'WD' : ''}`;
+    mat.customProgramCacheKey = () => `real-${surface}${bz ? 'Bz' : ''}${ml ? 'Ml' : ''}${bs ? 'Bs' : ''}${mu ? 'Mu' : ''}${da ? 'Da' : ''}${aoU ? 'AO' : ''}${dampU ? 'WDWR' : ''}`;
   }
   return mat;
 }
@@ -1165,6 +1165,11 @@ export function applyNightSkyPatch(sky: Sky) {
         skyCol += vec3(0.9, 0.95, 1.0) * star * uStars * smoothstep(0.02, 0.25, direction.y) * 0.8;
         float md = max(dot(direction, uMoonDir), 0.0);
         skyCol += vec3(0.92, 0.95, 1.0) * (smoothstep(0.9993, 0.9997, md) * 0.85 + pow(md, 350.0) * 0.25) * uMoonAmt;
+        // REALISM ROUND 8: interleaved-gradient dither (±1/255) breaks
+        // 8-bit banding in the Preetham gradient at dawn/dusk (mirrors
+        // the stylised dome in CityScene).
+        float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        skyCol += (ign - 0.5) / 255.0;
         gl_FragColor = vec4(skyCol, 1.0);
 #include <tonemapping_fragment>`);
 }

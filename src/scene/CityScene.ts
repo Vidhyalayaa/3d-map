@@ -497,6 +497,11 @@ export class CityScene {
           float sh = starHash(floor(sp));
           float star = smoothstep(0.45, 0.0, length(fract(sp) - 0.5)) * step(0.992, sh) * (0.5 + 0.5 * fract(sh * 57.0));
           c += vec3(0.9, 0.95, 1.0) * star * uNight * smoothstep(0.02, 0.25, d.y) * (1.0 - uSunAmt) * 0.8;
+          // REALISM ROUND 8: interleaved-gradient dither (±1/255) breaks
+          // 8-bit banding in the dawn/dusk gradient — invisible per-pixel,
+          // removes the visible contour steps.
+          float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+          c += (ign - 0.5) / 255.0;
           gl_FragColor = vec4(c, 1.0);
         }`,
     });

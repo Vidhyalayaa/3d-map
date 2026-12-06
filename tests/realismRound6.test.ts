@@ -130,7 +130,10 @@ describe('REALISM ROUND 6 — Part B: contact shadows', () => {
     const s = compile(mat);
     expect(s.fragmentShader).toContain('vn.y > 0.9 && vp.y < 0.08');
     expect(s.fragmentShader).toContain('if (ce > 1.0 + caa) discard;');
-    expect(s.fragmentShader).toContain('diffuseColor.rgb *= mix(1.8, 0.4, cedge);');
+    // REALISM ROUND 8 re-pin: centre darkening now eases 0.4 → 0.68 with
+    // uVehNight (night softening); daytime value unchanged at 0.4.
+    expect(s.fragmentShader).toContain('float cDark = mix(0.4, 0.68, uVehNight);');
+    expect(s.fragmentShader).toContain('diffuseColor.rgb *= mix(1.8, cDark, cedge);');
   });
 
   it('walkers carry a contact disc at y 0.04 (2-tri diamond since People Realism)', () => {

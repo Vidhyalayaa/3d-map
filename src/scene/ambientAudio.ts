@@ -55,13 +55,27 @@ export function masterGainFor(volume: number, muted: boolean): number {
 }
 
 /**
+ * REALISM ROUND 8: smoothstep easing (3x²−2x³) for environment
+ * curves — endpoints and midpoint identical to the old linear ramps
+ * (0→0, 0.5→0.5, 1→1), so no layer level changes; the river and
+ * town layers now swell/settle gradually instead of tracking
+ * distance and daylight linearly. Pure; exported for tests.
+ */
+export function smooth01(v: number): number {
+  const c = clamp01(v);
+  return c * c * (3 - 2 * c);
+}
+
+/**
  * Per-layer gains for an environment. All low (≤0.15 peaks): wind
  * and nature are gentle constants, water rises with proximity to
- * real water, town is higher by day and settles at night.
+ * real water, town is higher by day and settles at night. Water and
+ * town follow the R8 smoothstep easing above (same 0 / 0.5 / 1
+ * values as the original linear ramps).
  */
 export function gainsForEnvironment(waterProximity01: number, dayFactor01: number): AmbientGains {
-  const prox = clamp01(waterProximity01);
-  const day = clamp01(dayFactor01);
+  const prox = smooth01(waterProximity01);
+  const day = smooth01(dayFactor01);
   return {
     wind: 0.06,
     water: 0.02 + 0.11 * prox,
