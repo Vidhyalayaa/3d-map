@@ -30,6 +30,8 @@ export interface AmbientEnvironment {
   waterProximity: number;
   /** 0 night … 1 day. */
   dayFactor: number;
+  /** REALISM ROUND 9: 0 at street level … 1 high above the town. */
+  altitude?: number;
 }
 
 const clamp01 = (v: number): number => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
@@ -73,14 +75,20 @@ export function smooth01(v: number): number {
  * town follow the R8 smoothstep easing above (same 0 / 0.5 / 1
  * values as the original linear ramps).
  */
-export function gainsForEnvironment(waterProximity01: number, dayFactor01: number): AmbientGains {
+export function gainsForEnvironment(waterProximity01: number, dayFactor01: number, altitude01 = 0): AmbientGains {
   const prox = smooth01(waterProximity01);
   const day = smooth01(dayFactor01);
+  // REALISM ROUND 9: altitude shapes wind/nature — wind rises a
+  // little with height (open air above the rooftops), ground-level
+  // nature rustle fades. At altitude 0 both keep their R7/R8 values
+  // exactly (0.06 / 0.05), so street-level levels are unchanged;
+  // peaks stay ≤0.15 (wind max 0.10).
+  const alt = smooth01(altitude01);
   return {
-    wind: 0.06,
+    wind: 0.06 + 0.04 * alt,
     water: 0.02 + 0.11 * prox,
     town: 0.03 + 0.09 * day,
-    nature: 0.05,
+    nature: 0.05 - 0.02 * alt,
   };
 }
 
@@ -272,7 +280,7 @@ export class AmbientAudio {
     const now = Date.now();
     if (now - this.lastEnvAt < 250) return;
     this.lastEnvAt = now;
-    this.env = { waterProximity: clamp01(env.waterProximity), dayFactor: clamp01(env.dayFactor) };
+    this.env = { waterProximity: clamp01(env.waterProximity), dayFactor: clamp01(env.dayFactor), altitude: clamp01(env.altitude ?? 0) };
     this.applyEnvironment(false);
   }
 
@@ -285,7 +293,7 @@ export class AmbientAudio {
   private applyEnvironment(force: boolean): void {
     if (!this.ctx || !this.nodes) return;
     if (force) this.lastEnvAt = Date.now();
-    const g = gainsForEnvironment(this.env.waterProximity, this.env.dayFactor);
+    const g = gainsForEnvironment(this.env.waterProximity, this.env.dayFactor, this.env.altitude ?? 0);
     const t = this.ctx.currentTime;
     // Long time constant: the soundscape cross-fades over seconds.
     this.nodes.gains.wind.gain.setTargetAtTime(g.wind, t, 1.5);

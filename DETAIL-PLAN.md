@@ -1500,3 +1500,43 @@ removal not capturable headlessly); wet sheen strength follows the
 MAH damp-patch family, not measured soil reflectance; sound easing
 changes curve shape only — levels still need a user listen-check;
 faces/photo-facades remain engine limits.
+
+## Realism Round 9 (2026-12-06) — "30% more quality in everything"
+
+User directive: "make more realistic feel with increasing 30% quality
+in everything and push then" (map realism only — no game features,
+cancelled by the user 2026-12-03). Shader/pure-logic round: +0
+triangles, +0 draw calls. Full audit: `hidden_files/REALISM-R9-QC.md`
+in the goal workspace. Status: QUALITY INSPECTION complete, FULLY
+COMPLETED not claimed. Built in the agent clone only — uncommitted;
+parent handles laptop sync/commit/push.
+
+- **Tree canopy shade**: the R3 ground-AO field now also rasterises
+  real data-tree canopies (2.2 m discs at data.trees positions), so
+  ground/roads darken under real trees, not only beside buildings.
+  Procedural fill trees excluded (ground truth only).
+- **Foliage sun backlight** (both modes): looking toward the
+  sun/moon through a crown, leaves transmit light and glow warm —
+  view-dependent term reusing the shared glitter uniforms; the
+  up-facing warm/cool gradient had no view dependence before.
+- **Ambient-sound altitude**: wind rises 0.06 → 0.10 and nature
+  rustle settles 0.05 → 0.03 with camera height (full at ~120 m);
+  street-level values identical to R7/R8 — no level changes blind.
+- **Field-texture anisotropy**: contact-AO and water-damp field
+  textures get anisotropy 8, staying sharp at grazing street-level
+  angles instead of smearing along the view direction.
+
+Budget: bench (plain harness, this VM, same session) 35/252,202 →
+**35/253,336** (+1,134 = traffic variance; round adds 0 geometry;
+budget 40/300k). Tests **837/837** (829 + 8 new). GLSL 0 errors in
+color/mono/real/pixel (Playwright capture across mode switches +
+camera drags). Snapshot untouched (721 trees byte-identical);
+densities, six vehicle kinds, MAH zones, helicopter, hand pumps
+untouched; no behaviour logic changed; MAH-015 not started; main
+not merged (integration remains a separate pending step).
+Honest limits: "30%" is not measurable — quantified as 4 systems at
+0 tris / 0 calls; canopy radius is the mid-range instanced scale,
+not per-tree measured; backlight strength is a fixed warm lift, not
+measured leaf transmittance; sound altitude curve is pure logic —
+levels still need a user listen-check; faces/photo-facades remain
+engine limits.

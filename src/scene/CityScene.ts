@@ -746,7 +746,7 @@ export class CityScene {
       1 / (size.width * scaleX),
       1 / (size.depth * scaleZ),
     );
-    const field = buildGroundAOField(data.buildings, proj, size.width, size.depth);
+    const field = buildGroundAOField(data.buildings, proj, size.width, size.depth, 1024, 3.5, data.trees);
     const tex = field ? groundAOTexture(field) : null;
     if (tex) {
       this.groundAOTextures.get(key)?.dispose();
@@ -1484,7 +1484,10 @@ export class CityScene {
       this.lastAudioEnvAt = now;
       const dist = this.nearestWaterDistance(this.camera.position.x, this.camera.position.z);
       const waterProximity = Number.isFinite(dist) ? Math.max(0, Math.min(1, 1 - dist / 300)) : 0;
-      this.ambientAudio.setEnvironment({ waterProximity, dayFactor: 1 - this.night });
+      // REALISM ROUND 9: camera height (0 at street level, full at
+      // ~120 m — fly/helicopter altitude) shapes wind/nature gains.
+      const altitude = Math.max(0, Math.min(1, this.camera.position.y / 120));
+      this.ambientAudio.setEnvironment({ waterProximity, dayFactor: 1 - this.night, altitude });
     }
     if (this.realism.sky.visible) this.realism.sky.position.copy(this.camera.position);
     if (this.skyDome.visible) this.skyDome.position.copy(this.camera.position);

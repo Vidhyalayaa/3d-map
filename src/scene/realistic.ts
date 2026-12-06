@@ -468,6 +468,13 @@ const SURFACES = {
     diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.22, 1.02, 0.55), dry * 0.55);
     float upW = smoothstep(-0.7, 0.9, vWNormal.y);
     diffuseColor.rgb *= mix(vec3(0.88, 0.94, 1.0), vec3(1.08, 1.04, 0.90), upW);
+    // REALISM ROUND 9: backlight — looking toward the sun/moon through
+    // a crown, leaves transmit light and glow warm (mirrors the
+    // stylised foliage patch; uGlitterDir/Amt are the shared sun/moon
+    // uniforms already assigned to surface materials).
+    float rBack = pow(max(dot(normalize(vWPos - cameraPosition), uGlitterDir), 0.0), 3.0) * uGlitterAmt;
+    diffuseColor.rgb *= 1.0 + rBack * 0.38;
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.12, 1.10, 0.82), rBack * 0.5);
     rRough = 0.85;
     rH = leaf * 0.35 + sparkle * 0.12;
   `,

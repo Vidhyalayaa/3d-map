@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { LocalProjection } from '../geo/projection';
-import type { AreaFeature, Building, Waterway } from '../data/types';
+import type { AreaFeature, Building, LngLat, Waterway } from '../data/types';
 
 /**
  * REALISM ROUND 3 — ground contact darkening (the footprint-texture AO
@@ -96,8 +96,9 @@ export function buildGroundAOField(
   depth: number,
   size = 1024,
   falloff = 3.5,
+  trees: LngLat[] = [],
 ): GroundAOField | null {
-  if (!buildings.length || width <= 0 || depth <= 0 || size < 8) return null;
+  if ((!buildings.length && !trees.length) || width <= 0 || depth <= 0 || size < 8) return null;
   const texelW = width / size;
   const texelD = depth / size;
   const diag = Math.hypot(texelW, texelD);
@@ -124,6 +125,31 @@ export function buildGroundAOField(
       for (let c = c0; c <= c1; c++) {
         const x = -width / 2 + (c + 0.5) * texelW;
         if (pointInRing(x, z, pts)) {
+          dist[r * size + c] = 0;
+          any = true;
+        }
+      }
+    }
+  }
+  // REALISM ROUND 9: real data trees shade the ground too. Each data
+  // tree's canopy is rasterised as a disc (crown main lobe r≈1.9 m at
+  // the instanced scale range 0.8–1.4, landscape.ts — 2.2 m is the
+  // mid-range canopy radius; the 3.5 m field falloff softens the edge
+  // into a shade margin). Only data.trees positions are used — never
+  // the procedural fill trees — so the shade sits under real trees.
+  const CANOPY_R = 2.2;
+  for (const t of trees) {
+    const [tx, tz] = proj.project(t);
+    const c0 = Math.max(0, Math.floor((tx - CANOPY_R + width / 2) / texelW));
+    const c1 = Math.min(size - 1, Math.floor((tx + CANOPY_R + width / 2) / texelW));
+    const r0 = Math.max(0, Math.floor((tz - CANOPY_R + depth / 2) / texelD));
+    const r1 = Math.min(size - 1, Math.floor((tz + CANOPY_R + depth / 2) / texelD));
+    if (c1 < c0 || r1 < r0) continue;
+    for (let r = r0; r <= r1; r++) {
+      const z = -depth / 2 + (r + 0.5) * texelD;
+      for (let c = c0; c <= c1; c++) {
+        const x = -width / 2 + (c + 0.5) * texelW;
+        if ((x - tx) * (x - tx) + (z - tz) * (z - tz) <= CANOPY_R * CANOPY_R) {
           dist[r * size + c] = 0;
           any = true;
         }
@@ -176,6 +202,10 @@ export function groundAOTexture(field: GroundAOField): THREE.DataTexture {
   tex.magFilter = THREE.LinearFilter;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
+  // REALISM ROUND 9: anisotropic filtering so the contact/damp fields
+  // stay sharp at grazing street-level angles instead of smearing
+  // along the view direction (three clamps to the GPU maximum).
+  tex.anisotropy = 8;
   tex.generateMipmaps = true;
   tex.needsUpdate = true;
   return tex;
