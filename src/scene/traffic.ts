@@ -548,7 +548,9 @@ export function walkerGeometry(skin: string, bag: boolean): THREE.BufferGeometry
     contactDisc(0.34),
   ];
   // People Realism Round: backpack as a crossed fin (was a 10-tri box).
-  if (bag) parts.push(fin(0.24, 0.42, '#3a3f47').translate(0, 0.95, -0.22));
+  // Peak Detailing Round: tagged 13 with a shoulder pivot so the bag
+  // counter-sways in the limb shader (geometry unchanged).
+  if (bag) parts.push(tagLimb(fin(0.24, 0.42, '#3a3f47').translate(0, 0.95, -0.22), 13, 1.30, -0.22));
   return mergeGeometries(parts)!;
 }
 
@@ -866,6 +868,13 @@ export interface LimbMotionConfig {
    *  front-edge hinge (pivot.x, pivot.y) by aAnim.x — doors open while
    *  a car is kerb-parked. Only car geometries carry tag 7. */
   door?: boolean;
+  /** Peak Detailing Round: ankle pitch for tag 3 — verts below y 0.10
+   *  rotate around the ankle so the foot rolls heel→toe through the
+   *  step instead of staying flat. Walkers only. */
+  ankle?: boolean;
+  /** Peak Detailing Round: tag 13 (walker backpack) counter-sways
+   *  around its shoulder pivot, lagging the step. Walkers only. */
+  bagSway?: boolean;
 }
 
 /**
@@ -922,6 +931,17 @@ export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
             vec2 kv = legV - vec2(${kneeY}, 0.0);
             legV = vec2(${kneeY}, 0.0) + vec2(kv.x * kc - kv.y * ks, kv.x * ks + kv.y * kc);
           }` : ''}
+          ${cfg.ankle ? `
+          // PEAK DETAILING ROUND: ankle pitch — the foot (verts below
+          // y 0.10) rolls around the ankle through the step: toe down
+          // at push-off, heel first at landing. Small angle + high
+          // pivot keeps the sole within ~1 cm of the ground plane.
+          if (legV.x < 0.10) {
+            float ankleAng = 0.14 * sin(legPh + 0.9) * ${gait3};
+            float ac = cos(ankleAng), as2 = sin(ankleAng);
+            vec2 av = legV - vec2(0.10, 0.0);
+            legV = vec2(0.10, 0.0) + vec2(av.x * ac - av.y * as2, av.x * as2 + av.y * ac);
+          }` : ''}
           float hipAng = sin(legPh) * ${cfg.amp3.toFixed(3)} * ${gait3};
           float hc = cos(hipAng), hs = sin(hipAng);
           vec2 hv = legV - pivot;
@@ -929,6 +949,17 @@ export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
           transformed.y = legV.x;
           transformed.z = legV.y;
         }
+        ${cfg.bagSway ? `
+        if (limb > 12.5 && limb < 13.5) {
+          // PEAK DETAILING ROUND: the backpack (tag 13) counter-sways
+          // around its shoulder pivot, lagging the step by ~0.6 rad,
+          // so the bag feels carried instead of welded to the torso.
+          float bagAng = sin(aPhase - 0.6) * 0.07 * ${gait3};
+          float bc = cos(bagAng), bs = sin(bagAng);
+          vec2 bv = vec2(transformed.y, transformed.z) - pivot;
+          transformed.y = pivot.x + bv.x * bc - bv.y * bs;
+          transformed.z = pivot.y + bv.x * bs + bv.y * bc;
+        }` : ''}
         ${cfg.elbows ? `
         if (limb > 9.5 && limb < 11.5) {
           // PEOPLE REALISM ROUND: forearms (tags 10/11) ride the
@@ -1014,7 +1045,7 @@ export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
  *  with the sign flipped by the tag assignment (left arm opposite the left
  *  leg); gait from aAnim (x legs, y arms with per-person variety), head
  *  (tag 6) yaws from aAnim.z. */
-export const WALKER_LIMBS: LimbMotionConfig = { amp12: 0.45, amp3: 0.38, kneeAmp: 0.85, kneeY: 0.45, gait12: 'y', gait3: true, head: true, elbows: true };
+export const WALKER_LIMBS: LimbMotionConfig = { amp12: 0.45, amp3: 0.38, kneeAmp: 0.85, kneeY: 0.45, gait12: 'y', gait3: true, head: true, elbows: true, ankle: true, bagSway: true };
 /** Bicycle limb config: legs pedal ±0.55 rad around the hip (y 0.88, z −0.05,
  *  pivot in geometry), gait-scaled; wheels spin (tags 4/5). In real mode
  *  this config is applied to every vehicle mesh — non-bicycle kinds simply
@@ -3342,7 +3373,10 @@ export class Traffic {
         const remain = w.crossTo - (w.lateral + w.latOff);
         const move = Math.sign(remain) * Math.min(Math.abs(remain), 1.25 * dt);
         w.latOff += move;
-        w.phase += walkPhaseFor(Math.abs(move));
+        // Peak Detailing Round: stride length follows body height, so
+        // tall walkers take longer steps instead of skating at the
+        // same cadence (phase is visual-only; positions untouched).
+        w.phase += walkPhaseFor(Math.abs(move) / w.hScale);
         target = 1.25;
         if (Math.abs(remain) <= 0.02) this.finishCrossing(w);
       } else {
@@ -3391,7 +3425,7 @@ export class Traffic {
       if (w.cross !== 2) {
         const step = w.curSpeed * dt;
         w.d += step * w.dir;
-        w.phase += walkPhaseFor(step);
+        w.phase += walkPhaseFor(step / w.hScale); // stride ∝ height (Peak Detailing)
         if (w.cross === 0) w.sincePause += step;
       }
       if (w.cross === 0 && (w.d > p.length || w.d < 0)) {

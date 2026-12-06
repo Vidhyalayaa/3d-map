@@ -19,6 +19,7 @@ import { buildCity } from './buildCity';
 import { buildCentralPark, centralParkColliders, centralParkGateBands, updateParkGates } from './park';
 import { PeopleManager } from './people';
 import { AmbientHelicopter } from './helicopter';
+import { ParkBirds, parkBirdCentre } from './birds';
 import { loadCharacters } from './humanModel';
 import { bakeMono, type ColorMode, colorModeUniforms, monoSky, patchObject, visualUniforms } from './colorMode';
 import type { RailPath, RoadPath } from './roads';
@@ -209,6 +210,8 @@ export class CityScene {
   private traffic: Traffic | null = null;
   /** Animation Round 1: the ambient helicopter circuit (user-requested experience feature). */
   private helicopter: AmbientHelicopter | null = null;
+  /** Peak Detailing Round: ambient birds circling the park (user-requested experience feature). */
+  private birds: ParkBirds | null = null;
   private lampBulbs: THREE.InstancedMesh | null = null;
   /** Small procedural detail, only drawn when the camera is close (LOD, #5). */
   private details: THREE.Object3D[] = [];
@@ -663,6 +666,16 @@ export class CityScene {
     this.helicopter = new AmbientHelicopter(bzCentre ?? [0, 0], heliRadius);
     this.scene.add(this.helicopter.mesh);
 
+    // Peak Detailing Round: one small flock circling the real park
+    // (centre/radius derived from park data; absent when the dataset
+    // has no park — nothing invented). User-requested experience
+    // feature, same class as the helicopter above.
+    const birdPark = parkBirdCentre(data, proj);
+    if (birdPark) {
+      this.birds = new ParkBirds(birdPark.centre, birdPark.radius);
+      this.scene.add(this.birds.mesh);
+    }
+
     this.addPlaceLabels(data, 'base');
 
     this.placePin();
@@ -997,6 +1010,10 @@ export class CityScene {
     if (this.helicopter) {
       this.helicopter.dispose();
       this.helicopter = null;
+    }
+    if (this.birds) {
+      this.birds.dispose();
+      this.birds = null;
     }
     for (const l of this.labels) l.el.remove();
     this.labels = [];
@@ -1461,6 +1478,7 @@ export class CityScene {
     const groundPlayer=player&&['walk','bike','tuktuk','race'].includes(mode)?{x:player.x,z:player.z,y:player.y,radius:mode==='tuktuk'?.9:mode==='bike'?.45:mode==='race'?1:.35}:undefined;
     this.traffic?.update(dt,player??undefined,groundPlayer);
     this.helicopter?.update(dt);
+    this.birds?.update(dt, this.night);
     this.pin.update(dt, this.camera);
     const now = performance.now();
     if (this.lightDirty && now - this.lastLightUpdate > 120) {

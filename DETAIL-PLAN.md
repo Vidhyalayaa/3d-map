@@ -1580,3 +1580,50 @@ twinkle amplitude is a fixed ±20%; dew glints are hash sparkle, not
 measured moisture; sound remains synthesized, levels unheard on a
 real speaker; faces/photo-facades remain engine limits. QC:
 hidden_files/REALISM-R10-QC.md.
+
+## PEAK DETAILING ROUND — GTA-Level Push + Park Birds (2026-12-06)
+
+User directives: "make it gta level peak detailing pushing its best
+limit to make everything realistic the birds flying in park everything
+looks real every vibe look real" + "much detailing like gta character
+and everything looks more real". GTA-level photorealism is not
+reachable in this engine (stylised Three.js, open data, fixed bench
+budget) — quantified instead as **4 systems at +308 bench tris / +1
+draw call** (the birds), everything else shader/logic at 0 tris. Map
+realism only — no game features ("GTA character" = people look more
+real, not a game layer). Audit first: facades, roads, water,
+vehicles, props, vegetation, lighting were saturated by R3–R10 /
+Detail-R6 / Quality-R2 / Vehicle rounds — the genuine remaining gaps
+were birds (absent) and three walker-life items.
+
+1. **Park birds** (new `src/scene/birds.ts`, wired in `CityScene.ts`):
+   14 procedural birds (22 tris each, one InstancedMesh = 1 draw
+   call) circling the real park derived from data (MAH-006 Park B
+   centre/radius first, then Park A, then the largest park-kind
+   area; absent when the dataset has no park). Wings flap in the
+   vertex shader (~1.6 Hz, per-bird phase, slow flap/glide
+   modulation); pure deterministic flight model (golden-angle
+   spread, 16–25 m, gentle bank/bob). Birds roost at night (hidden
+   past night factor 0.55). **User-approved experience feature,
+   same class as the helicopter — NOT a realism claim**: no species,
+   flock size or flight path is surveyed; neutral unmarked plumage.
+2. **Walker foot roll** (`traffic.ts` limb shader, `ankle` flag):
+   verts below y 0.10 rotate around the ankle through the step
+   (toe-off / heel-strike), gait-scaled. Shader-only.
+3. **Backpack sway** (tag 13 + `bagSway` flag): the bag fin
+   counter-sways around its shoulder pivot, lagging the step.
+   Geometry unchanged (66/70 tri pins hold).
+4. **Stride matched to height**: walk phase advances by
+   distance / hScale at both call sites, so tall walkers take
+   longer steps instead of skating (phase is visual-only;
+   positions/speeds/behaviour untouched).
+
+Verification: typecheck clean; 855/855 tests (845 + 10 new in
+`tests/peakDetailing.test.ts`; no re-pins needed); build clean;
+bench 35/262,600 → 36/263,176 (+1 call / +308 tris birds, rest
+traffic variance; budget 40/300k); GLSL 0 errors in
+color/mono/real/pixel. Snapshot untouched (721 trees
+byte-identical). Honest limits: birds are parametric ambience, not
+surveyed wildlife; ankle pitch is a hem rotation, not a modelled
+foot; faces/photo-facades remain engine limits; sound untouched
+(listen-check still owed). QC: hidden_files/PEAK-DETAILING-QC.md.
