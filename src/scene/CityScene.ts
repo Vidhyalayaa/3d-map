@@ -25,7 +25,7 @@ import type { RailPath, RoadPath } from './roads';
 import { Realism, realUniforms } from './realistic';
 import { deserializeObjects } from './serialize';
 import { createLampPools, litShare } from './nightLights';
-import { buildGroundAOField, groundAOTexture, type GroundAOUniforms, buildWaterDampField, waterDampTexture, type WaterDampUniforms } from './groundAO';
+import { buildGroundAOField, groundAOTexture, type GroundAOUniforms, buildWaterDampField, waterDampTexture, type WaterDampUniforms, GROUND_AO_SUN, sunShadeOffset } from './groundAO';
 import type { AmbientAudio } from './ambientAudio';
 import { lighting, sunState, type SunState } from './sun';
 import { Traffic } from './traffic';
@@ -228,6 +228,8 @@ export class CityScene {
   /** World-space waterway segments [x1,z1,x2,z2] for the audio water-proximity feed (capped). */
   private waterSegments: [number, number, number, number][] = [];
   private lastAudioEnvAt = 0;
+  private lastCamPos = new THREE.Vector3();
+  private lastCamAt = 0;
   /** Ground light pools for Central Park's own lamps (parkDetails), driven with the street pools. */
   private parkLampPools: THREE.Group[] = [];
   /** Share of peak traffic shown; stepped down/up with FPS like the pixel ratio. */
@@ -477,9 +479,10 @@ export class CityScene {
         uNight: { value: 0 },
         uMoonDir: { value: new THREE.Vector3(0, -1, 0) },
         uMoonAmt: { value: 0 },
+        uTime: { value: 0 },
       },
       vertexShader: 'varying vec3 vDir; void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: `uniform vec3 uZenith, uHorizon, uGround, uSunDir, uSunTint, uMoonDir; uniform float uSunAmt; uniform float uNight; uniform float uMoonAmt; varying vec3 vDir;
+      fragmentShader: `uniform vec3 uZenith, uHorizon, uGround, uSunDir, uSunTint, uMoonDir; uniform float uSunAmt; uniform float uNight; uniform float uMoonAmt; uniform float uTime; varying vec3 vDir;
         float starHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
         void main() {
           vec3 d = normalize(vDir);
@@ -496,6 +499,10 @@ export class CityScene {
           vec3 sp = d * 160.0;
           float sh = starHash(floor(sp));
           float star = smoothstep(0.45, 0.0, length(fract(sp) - 0.5)) * step(0.992, sh) * (0.5 + 0.5 * fract(sh * 57.0));
+          // REALISM ROUND 10: gentle per-star twinkle (phase from the
+          // star hash, ±20% at ~0.4 Hz) — still generic sparkle, no
+          // constellations or positions claimed.
+          star *= 0.8 + 0.2 * sin(uTime * 2.5 + sh * 43.0);
           c += vec3(0.9, 0.95, 1.0) * star * uNight * smoothstep(0.02, 0.25, d.y) * (1.0 - uSunAmt) * 0.8;
           // REALISM ROUND 8: interleaved-gradient dither (±1/255) breaks
           // 8-bit banding in the dawn/dusk gradient — invisible per-pixel,
@@ -1464,6 +1471,11 @@ export class CityScene {
     }
     realUniforms.uTime.value = this.timer.getElapsed();
     visualUniforms.uTime.value = realUniforms.uTime.value;
+    // REALISM ROUND 10: contact shade stretches away from a low sun
+    // (shared uniform, groundAO.ts); star twinkle clock for the dome.
+    const [aoSunX, aoSunZ] = sunShadeOffset(this.sunDir.x, this.sunDir.y, this.sunDir.z);
+    GROUND_AO_SUN.value.set(aoSunX, aoSunZ);
+    this.skyDomeMat.uniforms.uTime.value = realUniforms.uTime.value;
     // REALISM ROUND 6: water glitter follows the sun while it is up and
     // the moon (phase-scaled, dimmer) after dark; cloud dims both.
     if (this.sunDir.y > -0.02) {
@@ -1487,7 +1499,14 @@ export class CityScene {
       // REALISM ROUND 9: camera height (0 at street level, full at
       // ~120 m — fly/helicopter altitude) shapes wind/nature gains.
       const altitude = Math.max(0, Math.min(1, this.camera.position.y / 120));
-      this.ambientAudio.setEnvironment({ waterProximity, dayFactor: 1 - this.night, altitude });
+      // REALISM ROUND 10: camera travel speed (full at 25 m/s —
+      // fast fly/race pace) adds rushing air to the wind layer.
+      const dtS = Math.max(0.001, (now - this.lastCamAt) / 1000);
+      const camSpeed = this.lastCamAt ? this.camera.position.distanceTo(this.lastCamPos) / dtS : 0;
+      this.lastCamPos.copy(this.camera.position);
+      this.lastCamAt = now;
+      const speed = Math.max(0, Math.min(1, camSpeed / 25));
+      this.ambientAudio.setEnvironment({ waterProximity, dayFactor: 1 - this.night, altitude, speed });
     }
     if (this.realism.sky.visible) this.realism.sky.position.copy(this.camera.position);
     if (this.skyDome.visible) this.skyDome.position.copy(this.camera.position);

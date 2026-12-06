@@ -357,7 +357,9 @@ describe('DETAIL ROUND 3 — ground moisture shader', () => {
     // CityScene afterwards (round-trip pinned in realismRound3.test.ts).
     // REALISM ROUND 7 re-pin: the three water-damp uniforms join them
     // (same groundAO.ts pattern, same serialize lifecycle; round-trip
-    // pinned in realismRound7.test.ts). No OTHER uniforms may appear.
-    expect(Object.keys(shader.uniforms).sort()).toEqual(['uGroundAO', 'uGroundAOBounds', 'uGroundAOStrength', 'uWaterDamp', 'uWaterDampBounds', 'uWaterDampStrength']);
+    // pinned in realismRound7.test.ts). REALISM ROUND 10 re-pin: the
+    // shared uGroundAOSun sun-stretch uniform (groundAO.ts, one object
+    // for all ground materials) joins them. No OTHER uniforms may appear.
+    expect(Object.keys(shader.uniforms).sort()).toEqual(['uGroundAO', 'uGroundAOBounds', 'uGroundAOStrength', 'uGroundAOSun', 'uWaterDamp', 'uWaterDampBounds', 'uWaterDampStrength']);
   });
 });

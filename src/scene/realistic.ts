@@ -412,6 +412,14 @@ const SURFACES = {
       float rowCoord = p.x * 0.25;
       float rows = mix(0.5, 0.5 + 0.5 * sin(rowCoord * 6.2831), rAA(rowCoord));
       diffuseColor.rgb *= mix(1.0, 0.90 + 0.16 * rows, plantMask);
+      // REALISM ROUND 10: dew sparkle — sparse hash glints on grass
+      // catch the sun/moon glitter light at grazing view angles
+      // (view-dependent, AA-faded; strength rides uGlitterAmt so
+      // overcast/night behaviour matches the water glitter).
+      vec3 dewView = normalize(cameraPosition - vWPos);
+      float dewSpec = pow(max(dot(dewView, reflect(-uGlitterDir, vec3(0.0, 1.0, 0.0))), 0.0), 8.0);
+      float dew = step(0.965, rHash(floor(p * 24.0) + 211.0)) * dewSpec * uGlitterAmt;
+      diffuseColor.rgb += vec3(0.9, 0.95, 1.0) * dew * 0.35 * rAA(p.x * 24.0);
       rRough = 0.97;
       rH = blade * 0.04;
     } else {
@@ -607,7 +615,7 @@ export function surfaceMaterial(orig: THREE.Material, surface: Surface, o: Surfa
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\nnormal = rBump(-vViewPosition, normal, rH * rFade());`);
       addFade(shader);
     };
-    mat.customProgramCacheKey = () => `real-${surface}${bz ? 'Bz' : ''}${ml ? 'Ml' : ''}${bs ? 'Bs' : ''}${mu ? 'Mu' : ''}${da ? 'Da' : ''}${aoU ? 'AO' : ''}${dampU ? 'WDWR' : ''}`;
+    mat.customProgramCacheKey = () => `real-${surface}${bz ? 'Bz' : ''}${ml ? 'Ml' : ''}${bs ? 'Bs' : ''}${mu ? 'Mu' : ''}${da ? 'Da' : ''}${aoU ? 'AOS' : ''}${dampU ? 'WDWR' : ''}${surface === 'greens' ? 'DW' : ''}`;
   }
   return mat;
 }
@@ -1164,11 +1172,14 @@ export function applyNightSkyPatch(sky: Sky) {
   u.uStars = { value: 0 };
   u.uMoonDir = { value: new THREE.Vector3(0, -1, 0) };
   u.uMoonAmt = { value: 0 };
-  sky.material.fragmentShader = 'uniform float uStars;\nuniform vec3 uMoonDir;\nuniform float uMoonAmt;\nfloat starHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }\n' + sky.material.fragmentShader;
+  u.uTime = realUniforms.uTime;
+  sky.material.fragmentShader = 'uniform float uStars;\nuniform vec3 uMoonDir;\nuniform float uMoonAmt;\nuniform float uTime;\nfloat starHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }\n' + sky.material.fragmentShader;
   sky.material.fragmentShader = sky.material.fragmentShader.replace('#include <tonemapping_fragment>', `vec3 skyCol = mix(uBg, min(gl_FragColor.rgb * 0.2, vec3(1.1)), uFade);
         vec3 sp = direction * 160.0;
         float sh = starHash(floor(sp));
         float star = smoothstep(0.45, 0.0, length(fract(sp) - 0.5)) * step(0.992, sh) * (0.5 + 0.5 * fract(sh * 57.0));
+        // REALISM ROUND 10: gentle per-star twinkle, mirroring the dome.
+        star *= 0.8 + 0.2 * sin(uTime * 2.5 + sh * 43.0);
         skyCol += vec3(0.9, 0.95, 1.0) * star * uStars * smoothstep(0.02, 0.25, direction.y) * 0.8;
         float md = max(dot(direction, uMoonDir), 0.0);
         skyCol += vec3(0.92, 0.95, 1.0) * (smoothstep(0.9993, 0.9997, md) * 0.85 + pow(md, 350.0) * 0.25) * uMoonAmt;

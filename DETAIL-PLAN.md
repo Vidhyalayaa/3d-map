@@ -1540,3 +1540,43 @@ not per-tree measured; backlight strength is a fixed warm lift, not
 measured leaf transmittance; sound altitude curve is pure logic —
 levels still need a user listen-check; faces/photo-facades remain
 engine limits.
+
+## REALISM ROUND 10 — 40% More Realistic (2026-12-06)
+
+"40%" is not measurable; quantified as 4 systems improved at +0 tris /
++0 calls (shader + pure-logic only). Built on top of R9 (uncommitted
+in the agent clone at build time; R9 pushes first, R10 as its own
+commit). Audit first: facades, roads, water, vehicles, people, props,
+lamp pools (nightLights.ts), brake lights, sun disc, sill stains and
+puddles were already done in R3–R9/Detail-R6/Quality-R2 — only these
+four genuine gaps were built.
+
+1. **Sun-stretched ground shade** (`groundAO.ts`, `CityScene.ts`):
+   the R3/R9 contact field is now sampled toward the sun (shared
+   `GROUND_AO_SUN` uniform, pure `sunShadeOffset`), so wall/canopy
+   shade stretches to the anti-sun side at low sun (up to ~3 m) and
+   is unchanged at noon/night. Cache keys bumped
+   (`groundToneWDS`, real `AOS`).
+2. **Star twinkle, both skies** (`CityScene.ts` dome,
+   `realistic.ts` real Sky): per-star ±20% sine at ~0.4 Hz, phase
+   from the existing star hash, driven by the shared clock. Still
+   generic sparkle — no constellations claimed.
+3. **Camera-speed wind** (`ambientAudio.ts`, `CityScene.ts`): wind
+   layer rises with camera travel speed (full at 25 m/s, fly/race
+   pace). Speed 0 keeps R7–R9 gains exact; altitude+speed cap at
+   the 0.15 peak. Listen-check still owed (R7 caveat stands).
+4. **Dew sparkle on real greens** (`realistic.ts`): sparse hash
+   glints on grass catch the sun/moon glitter light at grazing view
+   angles, AA-faded, gated by `uGlitterAmt`. Cache key `DW`.
+
+Verification: typecheck clean; 845/845 tests (837 + 8 new in
+`tests/realismRound10.test.ts`; two uniform-list pins re-pinned with
+documented reason for `uGroundAOSun`); build clean; bench
+same-session 35/257,900 → 35/258,766 (+866 traffic variance, zero
+geometry; budget 40/300k); GLSL 0 errors in color/mono/real/pixel.
+Snapshot untouched (721 trees byte-identical). Honest limits: shade
+stretch is a uniform field offset, not per-building cast shadows;
+twinkle amplitude is a fixed ±20%; dew glints are hash sparkle, not
+measured moisture; sound remains synthesized, levels unheard on a
+real speaker; faces/photo-facades remain engine limits. QC:
+hidden_files/REALISM-R10-QC.md.

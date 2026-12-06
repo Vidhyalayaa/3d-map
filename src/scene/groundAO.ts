@@ -32,6 +32,34 @@ export interface GroundAOUniforms {
   /** (minX, minZ, 1/width, 1/depth) in world metres. */
   uGroundAOBounds: { value: THREE.Vector4 };
   uGroundAOStrength: { value: number };
+  /** REALISM ROUND 10: sun-stretch offset (metres, toward the sun). */
+  uGroundAOSun: { value: THREE.Vector2 };
+}
+
+/**
+ * REALISM ROUND 10: shared sun-stretch offset for the contact field.
+ * One object shared by every ground material (VEH_NIGHT pattern);
+ * CityScene updates it per frame from the sun direction. Sampling
+ * the field at (xz + offset) shifts the darkening to the anti-sun
+ * side of walls/canopies, so contact shade stretches away from a
+ * low sun instead of hugging every wall equally at all hours.
+ */
+export const GROUND_AO_SUN = { value: new THREE.Vector2(0, 0) };
+
+/**
+ * Sun-stretch offset in metres for a sun direction (unit vector
+ * pointing from the scene toward the sun). Zero at night / high sun
+ * (elevation ≥ ~90° → 0), up to 3 m toward the sun at the horizon
+ * (shade then reaches ~3 m further on the anti-sun side). Pure;
+ * exported for tests.
+ */
+export function sunShadeOffset(dirX: number, dirY: number, dirZ: number): [number, number] {
+  if (dirY <= 0.02) return [0, 0];
+  const len = Math.hypot(dirX, dirZ);
+  if (len < 1e-4) return [0, 0];
+  const elev = Math.min(1, Math.max(0, dirY));
+  const mag = 3 * (1 - elev) * (1 - elev);
+  return [(dirX / len) * mag, (dirZ / len) * mag];
 }
 
 let emptyTex: THREE.DataTexture | null = null;
@@ -49,13 +77,15 @@ export function createGroundAOUniforms(): GroundAOUniforms {
     uGroundAO: { value: emptyGroundAOTexture() },
     uGroundAOBounds: { value: new THREE.Vector4(0, 0, 1, 1) },
     uGroundAOStrength: { value: 0 },
+    uGroundAOSun: GROUND_AO_SUN,
   };
 }
 
 export const GROUND_AO_DECLS = /* glsl */ `
 uniform sampler2D uGroundAO;
 uniform vec4 uGroundAOBounds;
-uniform float uGroundAOStrength;`;
+uniform float uGroundAOStrength;
+uniform vec2 uGroundAOSun;`;
 
 /** GLSL snippet multiplying diffuseColor by the contact field at world XZ `xzExpr`. */
 export function groundAOSampleGLSL(xzExpr: string): string {
@@ -65,7 +95,10 @@ export function groundAOSampleGLSL(xzExpr: string): string {
           // ~3.5 m of a real building wall. Strength 0 until CityScene
           // supplies the field, so unbuilt scenes are unaffected.
           {
-            vec2 aoUv = (${xzExpr} - uGroundAOBounds.xy) * uGroundAOBounds.zw;
+            // REALISM ROUND 10: sample toward the sun so the shade
+            // stretches to the anti-sun side at low sun (offset 0 at
+            // noon/night — daytime read at high sun is unchanged).
+            vec2 aoUv = ((${xzExpr} + uGroundAOSun) - uGroundAOBounds.xy) * uGroundAOBounds.zw;
             float aoIn = smoothstep(-0.01, 0.01, aoUv.x) * smoothstep(1.01, 0.99, aoUv.x)
               * smoothstep(-0.01, 0.01, aoUv.y) * smoothstep(1.01, 0.99, aoUv.y);
             float aoV = texture2D(uGroundAO, clamp(aoUv, 0.0, 1.0)).r;

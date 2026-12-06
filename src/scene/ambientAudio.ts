@@ -32,6 +32,8 @@ export interface AmbientEnvironment {
   dayFactor: number;
   /** REALISM ROUND 9: 0 at street level … 1 high above the town. */
   altitude?: number;
+  /** REALISM ROUND 10: 0 still … 1 fast camera travel (fly/race). */
+  speed?: number;
 }
 
 const clamp01 = (v: number): number => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
@@ -75,7 +77,7 @@ export function smooth01(v: number): number {
  * town follow the R8 smoothstep easing above (same 0 / 0.5 / 1
  * values as the original linear ramps).
  */
-export function gainsForEnvironment(waterProximity01: number, dayFactor01: number, altitude01 = 0): AmbientGains {
+export function gainsForEnvironment(waterProximity01: number, dayFactor01: number, altitude01 = 0, speed01 = 0): AmbientGains {
   const prox = smooth01(waterProximity01);
   const day = smooth01(dayFactor01);
   // REALISM ROUND 9: altitude shapes wind/nature — wind rises a
@@ -84,8 +86,12 @@ export function gainsForEnvironment(waterProximity01: number, dayFactor01: numbe
   // exactly (0.06 / 0.05), so street-level levels are unchanged;
   // peaks stay ≤0.15 (wind max 0.10).
   const alt = smooth01(altitude01);
+  // REALISM ROUND 10: camera travel adds rushing air — wind rises
+  // with speed (full at fast fly/race pace). At speed 0 the R7–R9
+  // values are exact; altitude + speed max out at the 0.15 peak cap.
+  const spd = smooth01(speed01);
   return {
-    wind: 0.06 + 0.04 * alt,
+    wind: 0.06 + 0.04 * alt + 0.05 * spd,
     water: 0.02 + 0.11 * prox,
     town: 0.03 + 0.09 * day,
     nature: 0.05 - 0.02 * alt,
@@ -280,7 +286,7 @@ export class AmbientAudio {
     const now = Date.now();
     if (now - this.lastEnvAt < 250) return;
     this.lastEnvAt = now;
-    this.env = { waterProximity: clamp01(env.waterProximity), dayFactor: clamp01(env.dayFactor), altitude: clamp01(env.altitude ?? 0) };
+    this.env = { waterProximity: clamp01(env.waterProximity), dayFactor: clamp01(env.dayFactor), altitude: clamp01(env.altitude ?? 0), speed: clamp01(env.speed ?? 0) };
     this.applyEnvironment(false);
   }
 
@@ -293,7 +299,7 @@ export class AmbientAudio {
   private applyEnvironment(force: boolean): void {
     if (!this.ctx || !this.nodes) return;
     if (force) this.lastEnvAt = Date.now();
-    const g = gainsForEnvironment(this.env.waterProximity, this.env.dayFactor, this.env.altitude ?? 0);
+    const g = gainsForEnvironment(this.env.waterProximity, this.env.dayFactor, this.env.altitude ?? 0, this.env.speed ?? 0);
     const t = this.ctx.currentTime;
     // Long time constant: the soundscape cross-fades over seconds.
     this.nodes.gains.wind.gain.setTargetAtTime(g.wind, t, 1.5);
