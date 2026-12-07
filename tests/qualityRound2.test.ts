@@ -82,8 +82,15 @@ describe('QUALITY ROUND 2 — render quality policy', () => {
 
   it('detail stays visible to aerial range (map-mode tiers raised, fog pushed out)', () => {
     const src = readFileSync('src/scene/CityScene.ts', 'utf8');
-    expect(src).toContain('focusDist < 850');
-    expect(src).toContain('focusDist < 600');
+    // REALISM COMPLETION re-pin: the hard 850/600 toggles became
+    // detailTierFor hysteresis (show 820/570, hide 880/630) so
+    // tiers no longer flicker at the boundary; detail remains
+    // visible through the same aerial range.
+    expect(src).toContain('detailTierFor(focusDist');
+    expect(src).toContain('focusDist < 820');
+    expect(src).toContain('focusDist > 880');
+    expect(src).toContain('focusDist < 570');
+    expect(src).toContain('focusDist > 630');
     expect(src).toContain('extent * 2.5');
     expect(src).toContain('extent * 8');
     const sg = readFileSync('src/scene/spatialGraphics.ts', 'utf8');

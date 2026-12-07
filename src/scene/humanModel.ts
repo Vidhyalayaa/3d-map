@@ -200,7 +200,33 @@ export interface CharacterBody {
   /** Detail Round 4: advance the animation clock once by
    * `seconds` so a crowd does not walk in lock-step. */
   setPhase: (seconds: number) => void;
+  /** Realism Completion: seated pose (bench sitting). Additive
+   * thigh/shin rotations after the mixer + a hip drop to seat
+   * height; the Idle clip keeps breathing/sway. No-op-safe when
+   * the rig's leg bones cannot be found by name. */
+  setSeated: (on: boolean) => void;
   dispose: () => void;
+}
+
+/** Hip drop (m, root space) from standing to a ~0.46 m bench seat. */
+export const SEAT_DROP = 0.45;
+
+/**
+ * Realism Completion: locate thigh/shin bones across the three rig
+ * families by name (Mixamo "LeftUpLeg"/"LeftLeg", Quaternius
+ * "UpperLeg"/"LowerLeg", Anne triple-prefixed). Pure — testable
+ * with a fake bone tree.
+ */
+export function findLegBones(root: THREE.Object3D): { thighs: THREE.Bone[]; shins: THREE.Bone[] } {
+  const thighs: THREE.Bone[] = [];
+  const shins: THREE.Bone[] = [];
+  root.traverse((o) => {
+    const b = o as THREE.Bone;
+    if (!b.isBone || /end/i.test(b.name)) return;
+    if (/upleg|upperleg|thigh/i.test(b.name)) thighs.push(b);
+    else if (/lowerleg|shin|calf/i.test(b.name) || (/leg/i.test(b.name) && !/foot|toe/i.test(b.name))) shins.push(b);
+  });
+  return { thighs, shins };
 }
 
 // Nominal ground speeds the clips were authored at, in world
@@ -226,6 +252,10 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
   inner.traverse((o) => {
     if (!headBone && (o as THREE.Bone).isBone && /head/i.test(o.name) && !/end/i.test(o.name)) headBone = o as THREE.Bone;
   });
+  // Realism Completion: leg bones for the seated pose (additive
+  // rotations after the mixer, same pattern as the head yaw).
+  const legBones = findLegBones(inner);
+  let seated = false;
   // Clone materials per body so clothing tints never leak
   // into the template or the other bodies sharing it.
   const partMaterials: Record<ClothingPart, { material: THREE.MeshStandardMaterial; original: THREE.Color }[]> = { top: [], trousers: [] };
@@ -310,6 +340,18 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
       // Animation Round 2: additive head yaw after the mixer (the mixer
       // rewrites the bone every frame, so this never accumulates).
       if (headBone && headYaw !== 0) headBone.rotateY(headYaw);
+      // Realism Completion: seated pose — thighs forward to
+      // horizontal, shins back down to vertical, hips dropped to
+      // seat height. Additive after the mixer (rewritten every
+      // frame, never accumulates); the Idle clip still breathes.
+      if (seated) {
+        for (const b of legBones.thighs) b.rotateX(-1.45);
+        for (const b of legBones.shins) b.rotateX(1.45);
+      }
+    },
+    setSeated(on: boolean) {
+      seated = on;
+      inner.position.y = on ? -SEAT_DROP : 0;
     },
     dispose() {
       mixer.stopAllAction();

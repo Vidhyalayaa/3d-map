@@ -98,6 +98,33 @@ const nextFrame = () => new Promise<void>((r) => {
   setTimeout(finish, 50);
 });
 
+/**
+ * Realism Completion (item 1 — shadows closer to true cast shadows):
+ * shadow-camera half-extent for the current view. Map mode keeps the
+ * whole-city box (ext×0.65, as built); near modes (walk/ride/fly)
+ * tighten to a 280 m box centred on the focus, so the same 4096²
+ * shadow map resolves ~3× finer texels where the user actually is —
+ * building shadows gain real edges instead of texel mush. Pure.
+ */
+export function shadowExtentFor(ext: number, nearMode: boolean): number {
+  return nearMode ? Math.min(ext * 0.65, 280) : ext * 0.65;
+}
+
+/**
+ * Realism Completion (item 7 — LOD pop-in smoothing): detail-tier
+ * thresholds with hysteresis. The near tier shows below 820 m and
+ * hides above 880 m; the small tier shows below 570 m and hides
+ * above 630 m; between the pair the previous state holds, so
+ * hovering at a boundary no longer flickers whole detail sets.
+ * Non-map modes always show the near tier (camera at the player).
+ * Pure.
+ */
+export function detailTierFor(focusDist: number, nearMode: boolean, prevNear: boolean, prevSmall: boolean): { near: boolean; small: boolean } {
+  const near = nearMode ? true : focusDist < 820 ? true : focusDist > 880 ? false : prevNear;
+  const small = focusDist < 570 ? true : focusDist > 630 ? false : prevSmall;
+  return { near, small };
+}
+
 /** Smallest street dressing: hidden beyond ~200 m even when the rest of the detail shows. */
 const SMALL_DETAILS = new Set([
   'detail-flowers',
@@ -177,6 +204,10 @@ export class CityScene {
   private worldGeneration = 0;
   private worldPickOwners = new WeakMap<THREE.Object3D, WorldSceneChunk>();
   private lastWorldFocus = new THREE.Vector3();
+  /** Realism Completion: applied shadow-camera half-extent + detail-tier hysteresis state. */
+  private shadowExtentState = 0;
+  private detailNearState = false;
+  private detailSmallState = false;
   private localHour = 12;
   private composer: EffectComposer;
   private bloom: UnrealBloomPass;
@@ -693,6 +724,7 @@ export class CityScene {
     cam.near = 1;
     cam.far = ext * 4;
     cam.updateProjectionMatrix();
+    this.shadowExtentState = ext * 0.65;
     this.scene.fog = new THREE.Fog('#9fd3f2', ext * 1.6, ext * 5);
     this.controls.maxDistance = ext * 3;
     this.controls.minDistance = 6; // close enough to inspect a building face in map mode
@@ -1538,8 +1570,17 @@ export class CityScene {
     // aerial sharpness win comes from MSAA + full pixel ratio + shader
     // band-limiting + pushed-out fog, which cost no calls or tris.
     const focusDist = this.camera.position.distanceTo(this.exploration.position ?? this.controls.target);
-    const detailNear = this.exploration.mode !== 'map' || focusDist < 850;
-    const detailNearSmall = focusDist < 600;
+    // Realism Completion (item 7): hysteresis bands instead of hard
+    // 850/600 m toggles, so detail sets stop flickering at the
+    // boundary. (Item 3): at peak traffic density (>1100 shown
+    // vehicles, the 17:48 rush) the smallest dressing hides too —
+    // peak-only call/triangle relief; noon density is untouched.
+    const tier = detailTierFor(focusDist, this.exploration.mode !== 'map', this.detailNearState, this.detailSmallState);
+    this.detailNearState = tier.near;
+    this.detailSmallState = tier.small;
+    const peakDense = (this.traffic?.stats.vehicles ?? 0) > 1100;
+    const detailNear = tier.near;
+    const detailNearSmall = tier.small && !peakDense;
     const detailKey = `${detailNear}/${detailNearSmall}`;
     const applyDetails = (list: THREE.Object3D[]): boolean => {
       if (!list.length || this.detailApplied.get(list) === detailKey) return false;
@@ -1597,13 +1638,33 @@ export class CityScene {
   };
 
   private recenterWorldLighting() {
-    if (!this.worldChunks.size) return;
+    // Realism Completion (item 1): the shadow box follows the focus
+    // in near modes (and in world mode, as before) and tightens to
+    // shadowExtentFor — same shadow map, finer texels where the
+    // user is. Map mode on the base city keeps the whole-city box
+    // centred on the origin, exactly as build() set it.
+    const ext = Math.max(this.size.width, this.size.depth);
+    if (!ext) return;
+    const nearMode = this.exploration.mode !== 'map';
+    const extent = shadowExtentFor(ext, nearMode);
     const p = this.exploration.position ?? this.controls.target;
-    if (this.lastWorldFocus.distanceToSquared(p) < 70 * 70 && Math.hypot(this.sun.target.position.x - p.x, this.sun.target.position.z - p.z) < 70) return;
-    const target = new THREE.Vector3(p.x, 0, p.z);
-    const delta = target.clone().sub(this.sun.target.position);
-    this.sun.position.add(delta); this.sun.target.position.copy(target);
-    this.lastWorldFocus.copy(p);
+    const centre = (this.worldChunks.size || nearMode) ? new THREE.Vector3(p.x, 0, p.z) : new THREE.Vector3(0, 0, 0);
+    const moved = this.lastWorldFocus.distanceToSquared(centre) >= 70 * 70
+      || Math.hypot(this.sun.target.position.x - centre.x, this.sun.target.position.z - centre.z) >= 70;
+    const resized = Math.abs(extent - this.shadowExtentState) > 1;
+    if (!moved && !resized) return;
+    if (moved) {
+      const delta = centre.clone().sub(this.sun.target.position);
+      this.sun.position.add(delta); this.sun.target.position.copy(centre);
+      this.lastWorldFocus.copy(centre);
+    }
+    if (resized) {
+      const cam = this.sun.shadow.camera;
+      cam.left = cam.bottom = -extent;
+      cam.right = cam.top = extent;
+      cam.updateProjectionMatrix();
+      this.shadowExtentState = extent;
+    }
     this.renderer.shadowMap.needsUpdate = true;
   }
 

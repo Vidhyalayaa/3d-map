@@ -578,6 +578,30 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
           // top and read darker at the bottom (interior shadow), so a
           // window is never one flat rectangle of colour.
           glass *= 0.82 + 0.36 * clamp((f.y - wy0) / max(wy1 - wy0, 0.01), 0.0, 1.0);
+          // REALISM COMPLETION: interior depth — a fake room behind
+          // the pane (interior mapping). The view ray in window space
+          // shifts a back-wall UV by parallax, so the room reads with
+          // depth as the camera moves; hash furniture blocks
+          // silhouette against the back wall, with a floor band at
+          // the bottom and a brighter ceiling. Distance-faded so far
+          // panes keep the established glass read; curtains and open
+          // panes keep theirs. Plain blocks only — no text/signs.
+          if (!glassWall) {
+            vec2 wuv = vec2((f.x - wx0) / max(wx1 - wx0, 0.01), (f.y - wy0) / max(wy1 - wy0, 0.01));
+            vec3 vDirI = normalize(vWPos - cameraPosition);
+            float parDen = max(dot(-vDirI, sN), 0.2);
+            vec2 par = vec2(dot(vDirI.xz, t), vDirI.y) / parDen;
+            vec2 buv = wuv + par * 0.32;
+            vec3 room = mix(vec3(0.15, 0.12, 0.09), vec3(0.32, 0.27, 0.20), h21(cell * 3.1 + rndB * 7.0));
+            room *= 0.7 + 0.55 * clamp(buv.y, 0.0, 1.0);
+            vec2 fp1 = vec2(0.15 + 0.5 * h21(cell * 5.3 + rndB), 0.0);
+            vec2 fs1 = vec2(0.25 + 0.3 * h21(cell * 7.7 + rndB * 3.0), 0.35 + 0.3 * h21(cell * 9.1 + rndB * 5.0));
+            float furn = step(fp1.x, buv.x) * step(buv.x, fp1.x + fs1.x) * step(buv.y, fs1.y);
+            room *= 1.0 - 0.45 * furn;
+            room = mix(room, vec3(0.09, 0.07, 0.05), smoothstep(0.22, 0.0, buv.y));
+            float intFade = clamp(1.0 - length(vWPos - cameraPosition) / 160.0, 0.0, 1.0);
+            glass = mix(glass, room, 0.5 * intFade * (1.0 - curtain) * (1.0 - openWin));
+          }
           // REALISM ROUND 3: open panes lose the glass read entirely.
           glass = mix(glass, vec3(0.05, 0.05, 0.06), openWin * 0.85);
           if (glassWall) {

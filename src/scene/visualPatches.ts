@@ -649,6 +649,19 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
           vec3 vDir = normalize(vVpWPos - cameraPosition);
           float fres = pow(1.0 - abs(vDir.y), 3.0);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.45, 0.58, 0.68), fres * 0.45);
+          // REALISM COMPLETION: reflected sky — the mirror ray's
+          // elevation picks a horizon→zenith gradient (pale at the
+          // horizon, deeper overhead), dimmed at night via the
+          // glitter amount (sun ~1 by day, moon ≤0.4 after dark),
+          // plus a broad sun/moon sheen path around the glitter
+          // direction. Flat-normal reflection; the sharp glitter
+          // streak from the perturbed normal is added after lighting.
+          vec3 reflDir = reflect(vDir, vec3(0.0, 1.0, 0.0));
+          vec3 skyRefl = mix(vec3(0.62, 0.70, 0.78), vec3(0.25, 0.42, 0.62), clamp(reflDir.y * 1.6, 0.0, 1.0));
+          skyRefl *= 0.2 + 0.8 * clamp(uGlitterAmt, 0.0, 1.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb, skyRefl, fres * 0.55);
+          float sheen = pow(max(dot(reflDir, uGlitterDir), 0.0), 6.0) * uGlitterAmt;
+          diffuseColor.rgb += vec3(0.30, 0.34, 0.38) * sheen * fres;
           // REALISM ROUND 3: sun sparkle — small bright glints where the
           // ripple facets catch the light, strongest at grazing angles,
           // band-limited so distant water stays calm.
@@ -705,7 +718,7 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
         #include <opaque_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|waterGlint${flow ? 'F' : ''}`;
+  mat.customProgramCacheKey = () => `${prevKey}|waterGlintR${flow ? 'F' : ''}`;
   mat.needsUpdate = true;
 }
 

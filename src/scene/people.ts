@@ -113,6 +113,8 @@ interface Person {
   baseYaw: number;
   seed: number;
   pos: THREE.Vector3;
+  /** Realism Completion: seated on a bench (body pose via setSeated). */
+  seated?: boolean;
 }
 
 const PARK_CAST: CastSpec[] = [
@@ -244,6 +246,20 @@ const RESIDENTIAL_IDLE_CAST: CastSpec[] = [
 // characters only — no real person's identity is modelled.
 const WESTERN_IDLE_CAST: CastSpec[] = [
   { model: 'casual', height: 1.72 }, { model: 'woman-casual', height: 1.65 }, { model: 'worker', height: 1.73 },
+];
+// Realism Completion: seated bench-sitters (park avenue benches +
+// station waiting benches) and conversation pairs (pavilion +
+// ticket counter). Appended after every existing cast member so
+// the rnd() stream for every existing person is unchanged.
+const SEATED_CAST: CastSpec[] = [
+  { model: 'farmer', height: 1.72 }, { model: 'woman-casual', height: 1.64 }, { model: 'casual', height: 1.79 },
+];
+const STATION_SEATED_CAST: CastSpec[] = [
+  { model: 'worker', height: 1.77 }, { model: 'anne', height: 1.67 },
+];
+const GROUP_CAST: CastSpec[] = [
+  { model: 'businessman', height: 1.80 }, { model: 'woman-dress', height: 1.69 },
+  { model: 'hoodie', height: 1.71 }, { model: 'farmer', height: 1.75 },
 ];
 
 interface Collider { ring: XZ[]; height: number; minX: number; maxX: number; minZ: number; maxZ: number }
@@ -631,14 +647,15 @@ export class PeopleManager {
       dress(person);
       m.group.add(body.root);
     };
-    const addIdler = (spec: CastSpec, at: XZ, face: XZ) => {
+    const addIdler = (spec: CastSpec, at: XZ, face: XZ, seated = false) => {
       const body = makeBody(spec, { top: TOP_TINTS[Math.floor(rnd() * TOP_TINTS.length)], trousers: TROUSER_TINTS[Math.floor(rnd() * TROUSER_TINTS.length)] });
       const yaw = Math.atan2(-(face[0] - at[0]), -(face[1] - at[1]));
       body.root.position.set(at[0], 0, at[1]);
       body.root.rotation.y = yaw;
+      if (seated) body.setSeated(true);
       const person: Person = {
         body, mode: 'idle', route: [], cum: [0], total: 0, dist: 0, dir: 1, speed: 0, curSpeed: 0, headYaw: 0, blend: 0, avoidOff: 0,
-        offset: 0, yaw, baseYaw: yaw, seed: rnd() * 10, pos: new THREE.Vector3(at[0], 0, at[1]),
+        offset: 0, yaw, baseYaw: yaw, seed: rnd() * 10, pos: new THREE.Vector3(at[0], 0, at[1]), seated,
       };
       m.people.push(person);
       dress(person);
@@ -867,11 +884,54 @@ export class PeopleManager {
       });
     }
 
+    // Realism Completion: people life — seated bench-sitters and
+    // conversation pairs, appended last so the rnd() stream for
+    // every existing person is unchanged. Spots come from the same
+    // layouts the geometry uses (park avenue benches, station
+    // waiting benches, pavilion + ticket-counter idler spots).
+    // Fictional background characters only.
+    {
+      const parkLay = triangularParkLayout(parkRing, 0x6006);
+      SEATED_CAST.forEach((spec, i) => {
+        const b = parkLay.benches[i % Math.max(1, parkLay.benches.length)];
+        if (b) addIdler(spec, [b.x, b.z], [b.x + Math.sin(b.yaw) * 2, b.z + Math.cos(b.yaw) * 2], true);
+      });
+      if (station && stationCentre) {
+        const lay = busStationLayout(stationCentre, busParkYaw(data, proj, stationCentre), station, 0x3b57a);
+        const w = lay.waiting;
+        const fx = Math.cos(w.yaw), fz = -Math.sin(w.yaw);
+        STATION_SEATED_CAST.forEach((spec, i) => {
+          const off = (i - 0.5) * 1.6;
+          const at: XZ = [w.x + fx * off, w.z + fz * off];
+          addIdler(spec, at, [at[0] + Math.sin(w.yaw) * 2, at[1] + Math.cos(w.yaw) * 2], true);
+        });
+      }
+      // Conversation pairs: two people facing each other ~1.1 m
+      // apart at the pavilion and the ticket counter.
+      const pairSpots: XZ[] = [];
+      if (parkLay.idlerSpots[0]) pairSpots.push(parkLay.idlerSpots[0].at);
+      if (station && stationCentre) {
+        const lay = busStationLayout(stationCentre, busParkYaw(data, proj, stationCentre), station, 0x3b57a);
+        if (lay.idlerSpots[1]) pairSpots.push(lay.idlerSpots[1].at);
+      }
+      GROUP_CAST.forEach((spec, i) => {
+        const c = pairSpots[Math.floor(i / 2) % Math.max(1, pairSpots.length)];
+        if (!c) return;
+        const side = i % 2 === 0 ? -0.55 : 0.55;
+        const at: XZ = [c[0] + side, c[1]];
+        const face: XZ = [c[0] - side, c[1]];
+        addIdler(spec, at, face);
+      });
+    }
+
     scene.add(m.group);
     return m;
   }
 
   get count(): number { return this.people.length; }
+
+  /** Realism Completion: how many cast members sit on benches. */
+  get seatedCount(): number { return this.people.filter((p) => p.seated).length; }
 
   /** Test/debug view of where everyone is. */
   debugPositions(): { x: number; z: number; mode: string }[] {

@@ -700,6 +700,18 @@ export function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial 
           // ripple facets, distance-faded (mirrors the stylised water).
           float sparkle = smoothstep(0.8, 0.96, rNoise(p * 5.0 + vec2(uTime * 0.6, -uTime * 0.45))) * clamp(1.0 - length(vViewPosition) / 600.0, 0.0, 1.0);
           diffuseColor.rgb += vec3(0.4, 0.5, 0.55) * sparkle * 0.18;
+          // REALISM COMPLETION: reflected sky gradient + broad
+          // sun/moon sheen path (mirrors the stylised water). The
+          // env-map reflection stays; this adds the view-dependent
+          // sky tone the env map alone washed out. Night dims via
+          // the glitter amount (sun ~1, moon ≤0.4).
+          vec3 vDirR = normalize(vWPos - cameraPosition);
+          float fresR = pow(1.0 - abs(vDirR.y), 3.0);
+          vec3 reflR = reflect(vDirR, vec3(0.0, 1.0, 0.0));
+          vec3 skyR = mix(vec3(0.55, 0.63, 0.72), vec3(0.22, 0.38, 0.58), clamp(reflR.y * 1.6, 0.0, 1.0));
+          skyR *= 0.2 + 0.8 * clamp(uGlitterAmt, 0.0, 1.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb, skyR, fresR * 0.5);
+          diffuseColor.rgb += vec3(0.28, 0.32, 0.36) * pow(max(dot(reflR, uGlitterDir), 0.0), 6.0) * uGlitterAmt * fresR;
           ${flow ? `
           // REALISM ROUND 6: shallow wet margin — darkens toward the
           // banks where the water runs thin over wet earth (foam below
@@ -750,7 +762,7 @@ export function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial 
     prev(shader, r);
     addFade(shader);
   };
-  mat.customProgramCacheKey = () => (flow ? 'real-waterF' : 'real-water');
+  mat.customProgramCacheKey = () => (flow ? 'real-waterRF' : 'real-waterR');
   return mat;
 }
 
@@ -949,6 +961,26 @@ export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMateri
             // interior shadow at the bottom) and shaded side reveals.
             float gy = clamp((f.y - a0.y) / max(a1.y - a0.y, 0.01), 0.0, 1.0);
             glass *= 0.82 + 0.36 * gy;
+            // REALISM COMPLETION: interior depth (mirrors the
+            // stylised shader) — parallax back wall + hash furniture
+            // blocks + floor band behind the pane, distance-faded.
+            {
+              vec2 wuv = vec2((f.x - a0.x) / max(a1.x - a0.x, 0.01), gy);
+              vec3 vDirI = normalize(vWPos - cameraPosition);
+              float parDen = max(dot(-vDirI, sN), 0.2);
+              vec2 par = vec2(dot(vDirI.xz, t), vDirI.y) / parDen;
+              vec2 buv = wuv + par * 0.32;
+              vec3 room = mix(vec3(0.13, 0.10, 0.08), vec3(0.28, 0.23, 0.17), rHash(cell * 3.1 + rnd * 7.0));
+              room *= 0.7 + 0.55 * clamp(buv.y, 0.0, 1.0);
+              vec2 fp1 = vec2(0.15 + 0.5 * rHash(cell * 5.3 + rnd), 0.0);
+              vec2 fs1 = vec2(0.25 + 0.3 * rHash(cell * 7.7 + rnd * 3.0), 0.35 + 0.3 * rHash(cell * 9.1 + rnd * 5.0));
+              float furn = step(fp1.x, buv.x) * step(buv.x, fp1.x + fs1.x) * step(buv.y, fs1.y);
+              room *= 1.0 - 0.45 * furn;
+              room = mix(room, vec3(0.08, 0.06, 0.04), smoothstep(0.22, 0.0, buv.y));
+              float intFade = clamp(1.0 - length(vWPos - cameraPosition) / 160.0, 0.0, 1.0);
+              float curtAmt = step(0.55, rHash(cell + 5.0)) * smoothstep(0.6, 0.9, f.y);
+              glass = mix(glass, room, 0.5 * intFade * (1.0 - curtAmt));
+            }
             // REALISM ROUND 3: open windows — a hash subset of panes read
             // as swung open: dark flat interior, no sky mirror, rough
             // (no gloss), never lit at night.
@@ -1098,7 +1130,7 @@ export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMateri
       );
     addFade(shader);
   };
-  mat.customProgramCacheKey = () => 'real-buildings';
+  mat.customProgramCacheKey = () => 'real-buildingsI';
   return mat;
 }
 

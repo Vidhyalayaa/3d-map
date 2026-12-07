@@ -1627,3 +1627,68 @@ byte-identical). Honest limits: birds are parametric ambience, not
 surveyed wildlife; ankle pitch is a hem rotation, not a modelled
 foot; faces/photo-facades remain engine limits; sound untouched
 (listen-check still owed). QC: hidden_files/PEAK-DETAILING-QC.md.
+
+## Realism Completion Round — fix everything fixable (2026-12-06)
+
+User directive after the full realism audit: "perform all in real
+way". All eight audit items attempted; per-item status in
+hidden_files/REALISM-COMPLETION-QC.md.
+
+1. **Tighter cast shadows** (`CityScene.ts`): `shadowExtentFor`
+   tightens the directional shadow camera to 280 m in near modes
+   (walk/fly/helicopter/jet/race/tuktuk/bike) and recentres it on
+   the focus via the generalized `recenterWorldLighting`; map mode
+   keeps the full extent. Same 4096 map over a smaller area =
+   sharper true cast shadows where the player stands.
+2. **Reverse-in kerb parking + spot turnover** (`traffic.ts`):
+   new parkState 4 — pull-over overshoots the spot by ~4 m, stops,
+   reverses in at ≤0.8 m/s (held while a follower is within
+   MIN_FOLLOW_GAP + 1.5 m), then parks with the door cycle as
+   before. Vacated spots are recorded per path (`kerbSpots`, cap
+   4, dedupe 3 m) and the next pull-over prefers one 6–32 m
+   ahead. Densities and zero-overlap guarantees preserved (test-
+   pinned at dt 1/60). Static parked set exchange stays blocked
+   (separate dressing meshes, fixed instance counts).
+3. **Peak-hour performance**: `cullRadiusFor` steepened to
+   220·clamp((750/shown)^0.6, 0.5, 1) (17:48 peak 160→150 m, noon
+   unchanged at 220; re-pin documented in completionRound3 tests)
+   + small details hide while >1,100 vehicles are shown.
+4. **People life** (`humanModel.ts`, `people.ts`): seated pose
+   (`setSeated` — additive thigh/shin rotations + 0.45 m hip drop,
+   bones found by name across rig families); 3 seated on park
+   avenue benches, 2 on station waiting benches, 2 conversation
+   pairs (pavilion + ticket counter) — appended last, rnd stream
+   for existing cast unchanged. Faces remain engine limit.
+5. **Interior depth** (`buildings.ts`, `realistic.ts`): interior
+   mapping behind glass — parallax back wall, hash furniture
+   blocks, floor band, brighter ceiling; distance-faded past
+   160 m; curtains/open panes keep their read. Plain blocks only,
+   no invented text/signs.
+6. **Water reflections** (`visualPatches.ts`, `realistic.ts`):
+   reflected-sky gradient by mirror-ray elevation + broad
+   sun/moon sheen path in both waters, night-dimmed via the
+   glitter amount. Shader-only.
+7. **LOD pop-in smoothing**: `detailTierFor` hysteresis (near
+   show <820 / hide >880, small show <570 / hide >630) replaces
+   hard toggles; vehicles fade by scale over the last 18 m of the
+   cull radius, walkers over the last 12 m (collision size keeps
+   full fade).
+8. **Junction signals: BLOCKED** — no traffic-signal data exists
+   anywhere in the OSM/Overture/OFM pipeline for this town
+   (verified by grep + test pin). Nothing built; Animation R3
+   yield behaviour unchanged. Ground truth: no invented signals.
+
+Verification: typecheck clean; 868/868 tests (855 + 13 new in
+tests/realismCompletion.test.ts; 2 documented re-pins); build
+clean; noon bench 40/251,742 (baseline 40/251,812); peak probe
+main-pass 52/133,924 (was 52/136,239), noon 52/140,385 (was
+52/145,203); GLSL 0 errors in color/mono/real/pixel. Snapshot
+untouched (721 trees byte-identical). Honest limits: shadow
+tightening helps near modes only (map mode unchanged by design);
+per-building height-scaled shadow length in the contact field
+not feasible (field stores distance only); static parked-set
+exchange blocked; seated pose is additive bone rotation, not a
+sit clip (none exists in the rigs); interiors are shader rooms,
+not modelled geometry; water reflection is a gradient + sheen,
+not planar reflection; signals need data that does not exist.
+QC: hidden_files/REALISM-COMPLETION-QC.md.

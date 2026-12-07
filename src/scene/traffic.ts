@@ -85,12 +85,17 @@ interface Vehicle {
    *  3 microvan; 0 for other kinds), from the spawn-index hash. */
   variant: number;
   /** Vehicle Completion: kerb-parking cycle state — 0 cruising,
-   *  1 pulling over, 2 parked at the kerb, 3 rejoining traffic. */
-  parkState: 0 | 1 | 2 | 3;
+   *  1 pulling over, 2 parked at the kerb, 3 rejoining traffic.
+   *  Realism Completion: 4 reversing into the spot (the car overshoots
+   *  by ~4 m in state 1, then backs in at walking pace). */
+  parkState: 0 | 1 | 2 | 3 | 4;
   /** Time in the current park state (s); in state 2, time left parked. */
   parkT: number;
-  /** Path distance to stop at while pulling over. */
+  /** Path distance to stop at while pulling over (overshoot point). */
   parkStopD: number;
+  /** Realism Completion: final kerb spot (path distance) the car
+   *  reverses back to in state 4. */
+  parkSpotD: number;
   /** Traffic clock time at which this vehicle next considers parking. */
   nextParkAt: number;
   /** Whether this vehicle ever kerb-parks (hash subset of cars). */
@@ -2116,9 +2121,16 @@ export function parkedVariantGeometry(variant: number): THREE.BufferGeometry {
  * noon level without touching densities or behaviour. Floor 0.55×
  * (121 m) keeps street-level views populated; noon (≤750 shown)
  * keeps the full 220 m, so the noon bench is unchanged.
+ *
+ * Realism Completion: exponent steepened 0.5 → 0.6 and the floor
+ * lowered 0.55 → 0.50, so the 17:48 peak draws ~150 m instead of
+ * ~160 m (≈12% fewer peak vehicle triangles) while noon (≤750
+ * shown) still clamps to the full 220 m — the noon bench and all
+ * densities/behaviour are untouched. The boundary scale-fade
+ * (item 7) hides the tighter radius at street level.
  */
 export function cullRadiusFor(shownVehicles: number): number {
-  return 220 * THREE.MathUtils.clamp(Math.sqrt(750 / Math.max(1, shownVehicles)), 0.55, 1);
+  return 220 * THREE.MathUtils.clamp(Math.pow(750 / Math.max(1, shownVehicles), 0.6), 0.5, 1);
 }
 
 /** Free-flow speed for the kind on a road class, m/s. */
@@ -2176,6 +2188,15 @@ export class Traffic {
    *  and junctions where a walker is currently crossing. */
   private leaderOf = new Int32Array(0);
   private gapOf = new Float32Array(0);
+  /** Realism Completion: reverse of leaderOf (who follows me), for
+   *  the reverse-in parking guard. Rebuilt with leaderOf each frame. */
+  private followerOf = new Int32Array(0);
+  /** Realism Completion: recently vacated kerb spots per path (path
+   *  distances), so the next parking car can take a freed spot —
+   *  spot turnover inside Traffic. The static street-parked set
+   *  (streetDetails) is separate dressing and does not exchange
+   *  (documented in the QC note). */
+  private kerbSpots = new Map<number, number[]>();
   /** Per-vehicle mirror check: 1 = don't ease sideways this frame
    *  (another vehicle is alongside in the target lateral band). */
   private latHold = new Uint8Array(0);
@@ -2232,6 +2253,11 @@ export class Traffic {
    *  (precedent: PeopleManager.debugPositions). Read-only snapshots. */
   debugVehicles() {
     return this.vehicles.map((v) => ({ path: v.path, d: v.d, dir: v.dir, speed: v.speed, lateral: v.latCur, kind: v.kind, fade: v.fade, steer: v.steer, park: v.parkState, ind: v.ind, variant: v.variant, door: v.door }));
+  }
+
+  /** Realism Completion test view: vacated kerb spots per path. */
+  debugKerbSpots(): Map<number, number[]> {
+    return this.kerbSpots;
   }
   debugWalkers() {
     return this.people.map((w) => ({ path: w.path, d: w.d, dir: w.dir, lateral: w.lateral + w.latOff, cross: w.cross, speed: w.curSpeed, mate: w.mate }));
@@ -2330,7 +2356,7 @@ export class Traffic {
         const bodyKey = bodyKeyOf(kind, skin, variant);
         const slot = perKey.get(bodyKey) ?? 0;
         perKey.set(bodyKey, slot + 1);
-        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100, wheel: (((this.vehicles.length + 1) * 2246822519) >>> 10) % 628 / 100, bounceY: 0, latCur: 0, filterOff: 0, steer: 0, variant, parkState: 0, parkT: 0, parkStopD: 0, nextParkAt: 25 + (((this.vehicles.length + 1) * 3266489917) >>> 9) % 140, parkCapable: kind === 'car' && (((this.vehicles.length + 1) * 2246822519) >>> 10) % 4 === 0, ind: 0, door: 0 });
+        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100, wheel: (((this.vehicles.length + 1) * 2246822519) >>> 10) % 628 / 100, bounceY: 0, latCur: 0, filterOff: 0, steer: 0, variant, parkState: 0, parkT: 0, parkStopD: 0, parkSpotD: 0, nextParkAt: 25 + (((this.vehicles.length + 1) * 3266489917) >>> 9) % 140, parkCapable: kind === 'car' && (((this.vehicles.length + 1) * 2246822519) >>> 10) % 4 === 0, ind: 0, door: 0 });
         this.placeInLane(this.vehicles[this.vehicles.length - 1]);
         this.vehicles[this.vehicles.length - 1].latCur = this.vehicles[this.vehicles.length - 1].lateral;
       }
@@ -2907,11 +2933,12 @@ export class Traffic {
     if (this.leaderOf.length !== this.vehicles.length) {
       this.leaderOf = new Int32Array(this.vehicles.length).fill(-1);
       this.gapOf = new Float32Array(this.vehicles.length);
+      this.followerOf = new Int32Array(this.vehicles.length).fill(-1);
       this.latHold = new Uint8Array(this.vehicles.length);
       this.latLo = new Float32Array(this.vehicles.length).fill(-Infinity);
       this.latHi = new Float32Array(this.vehicles.length).fill(Infinity);
       this.sKey = new Float32Array(this.vehicles.length);
-    } else { this.leaderOf.fill(-1); this.latHold.fill(0); this.latLo.fill(-Infinity); this.latHi.fill(Infinity); }
+    } else { this.leaderOf.fill(-1); this.followerOf.fill(-1); this.latHold.fill(0); this.latLo.fill(-Infinity); this.latHi.fill(Infinity); }
     this.endClaims.clear();
     this.crossingAt.clear();
     for (const w of this.people) if (w.cross === 2 && w.crossKey) this.crossingAt.add(w.crossKey);
@@ -2939,7 +2966,7 @@ export class Traffic {
           const s = sKey[arr[j]];
           // Vehicle Completion: a car pulling over / parked at the kerb
           // eases toward the kerb lateral, not its lane.
-          const latT = (v.parkState === 1 || v.parkState === 2) ? this.paths[v.path].road.width / 2 - 1.05 : v.lateral + v.filterOff;
+          const latT = (v.parkState === 1 || v.parkState === 2 || v.parkState === 4) ? this.paths[v.path].road.width / 2 - 1.05 : v.lateral + v.filterOff;
           const needHold = latT !== v.latCur;
           // Following only matters within the desired gap (+ margin for
           // one frame of travel); beyond it the cap is unconstrained.
@@ -2959,6 +2986,7 @@ export class Traffic {
             if (!leaderFound && u.fade >= 0.3 && lanesOverlap(v.latCur, WIDTH[v.kind], u.latCur, WIDTH[u.kind])) {
               this.leaderOf[arr[j]] = arr[k];
               this.gapOf[arr[j]] = gap;
+              this.followerOf[arr[k]] = arr[j];
               leaderFound = true;
             }
             if (leaderFound && (!needHold || this.latHold[arr[j]] || ds > halfLens + 1.5)) break;
@@ -3008,7 +3036,7 @@ export class Traffic {
       for (let i = 0; i < this.vehicles.length; i++) {
         const v = this.vehicles[i];
         // Vehicle Completion: a kerb-parked car doesn't claim the junction.
-        if (!this.peak[v.path] || v.fade < 0.3 || v.parkState === 2) continue;
+        if (!this.peak[v.path] || v.fade < 0.3 || v.parkState === 2 || v.parkState === 4) continue;
         if (v.far && ((this.frame + i) & 1) === 1) continue;
         const p = this.paths[v.path];
         const toEnd = v.dir > 0 ? p.length - v.d : v.d;
@@ -3058,7 +3086,19 @@ export class Traffic {
               const toEndP = v.dir > 0 ? p.length - v.d : v.d;
               if (toEndP > 45) {
                 v.parkState = 1;
-                v.parkStopD = v.d + v.dir * Math.min(18, 6 + v.speed * 1.2);
+                // Realism Completion: reverse-in parking. The car
+                // overshoots its spot by ~4 m (parkStopD), stops,
+                // then backs into the spot (parkSpotD) in state 4.
+                // A recently vacated spot on this path is preferred
+                // when one lies ahead (spot turnover).
+                let spot = v.d + v.dir * Math.min(14, 5 + v.speed * 1.0);
+                const freed = this.kerbSpots.get(v.path);
+                if (freed) {
+                  const idx = freed.findIndex((s) => { const ahead = (s - v.d) * v.dir; return ahead > 6 && ahead < 32; });
+                  if (idx >= 0) { spot = freed[idx]; freed.splice(idx, 1); }
+                }
+                v.parkSpotD = spot;
+                v.parkStopD = spot + v.dir * 4;
                 v.parkT = 0;
               } else v.nextParkAt = this.time + 30;
             }
@@ -3066,15 +3106,30 @@ export class Traffic {
             v.parkT += effDt;
             const kerb = p.road.width / 2 - 1.05;
             if (v.speed < 0.12 && Math.abs(v.latCur - kerb) < 0.45) {
-              v.parkState = 2;
-              v.parkT = 18 + ((v.slot * 37) % 25);
+              v.parkState = 4;
+              v.parkT = 0;
             } else if (v.parkT > 12) {
               v.parkState = 0;
               v.nextParkAt = this.time + 60;
             }
+          } else if (v.parkState === 4) {
+            v.parkT += effDt;
+            const rem = (v.d - v.parkSpotD) * v.dir;
+            if (rem <= 0.05 || v.parkT > 10) {
+              v.parkState = 2;
+              v.parkT = 18 + ((v.slot * 37) % 25);
+            }
           } else if (v.parkState === 2) {
             v.parkT -= effDt;
-            if (v.parkT <= 0) { v.parkState = 3; v.parkT = 0; }
+            if (v.parkT <= 0) {
+              v.parkState = 3; v.parkT = 0;
+              // Realism Completion: record the vacated spot so the
+              // next parking car on this path can take it.
+              const list = this.kerbSpots.get(v.path) ?? [];
+              if (!list.some((s) => Math.abs(s - v.d) < 3)) list.push(v.d);
+              if (list.length > 4) list.shift();
+              this.kerbSpots.set(v.path, list);
+            }
           } else {
             v.parkT += effDt;
             if ((Math.abs(v.latCur - v.lateral) < 0.3 && v.speed > 1) || v.parkT > 15) {
@@ -3121,11 +3176,23 @@ export class Traffic {
           // Vehicle Completion: kerb-parking speed profile — roll to a
           // stop at the chosen spot, stay stopped while parked.
           if (v.parkState === 1) target = Math.min(target, Math.max(0, (v.parkStopD - v.d) * v.dir * 0.45));
-          else if (v.parkState === 2) target = 0;
+          else if (v.parkState === 2 || v.parkState === 4) target = 0;
           v.speed = approachSpeed(v.speed, target, ACCEL[v.kind], BRAKE[v.kind], effDt);
         }
         v.accel = effDt > 0 ? (v.speed - prevSpeed) / effDt : 0;
         let dist = v.speed * effDt;
+        // Realism Completion: reverse-in segment (state 4). The car
+        // backs toward its spot at ≤0.8 m/s with speed held at 0.
+        // Moving away from the leader needs no leader clamp; the
+        // follower guard holds the reverse while anyone is close
+        // behind, so the zero-overlap guarantee is preserved (the
+        // follower's own clamp also stops it at MIN_FOLLOW_GAP).
+        if (v.parkState === 4) {
+          const rem = Math.max(0, (v.d - v.parkSpotD) * v.dir);
+          const fol = this.followerOf[i];
+          const folGap = fol >= 0 ? this.gapOf[fol] : Infinity;
+          dist = folGap < MIN_FOLLOW_GAP + 1.5 ? 0 : -Math.min(0.8 * effDt, rem);
+        }
         // Animation Round 3: hard no-overlap clamp behind the leader —
         // queues compress to MIN_FOLLOW_GAP and never pass through each
         // other, whatever the eased speeds did.
@@ -3150,7 +3217,7 @@ export class Traffic {
           v.filterOff = approachSpeed(v.filterOff, filterTarget, 1.0, 1.0, effDt);
           // Vehicle Completion: pulling over / parked cars ease to the
           // kerb lateral (the mirror check above still guards the move).
-          const latTarget = (v.parkState === 1 || v.parkState === 2) ? p.road.width / 2 - 1.05 : v.lateral + v.filterOff;
+          const latTarget = (v.parkState === 1 || v.parkState === 2 || v.parkState === 4) ? p.road.width / 2 - 1.05 : v.lateral + v.filterOff;
           const easedLat = approachSpeed(v.latCur, latTarget, 1.4, 1.4, effDt);
           // Completion Round 3: hard lateral clamp — never ease into
           // an alongside vehicle's body band (the R3 filtering graze).
@@ -3176,6 +3243,12 @@ export class Traffic {
       if (v.fade <= 0) continue;
       if (!posFresh) pointAt(p, v.d, vehiclePathOffset(v.latCur, v.dir, this.drivingSide), this.pos, this.dir);
       this.obstaclePosition.copy(this.pos).applyMatrix4(this.group.matrixWorld);
+      // Realism Completion (LOD smoothing): vehicles shrink out over
+      // the last 18 m inside the draw radius instead of popping at
+      // the boundary (same scale mechanism as the density fade).
+      // Collision/obstacle size keeps the full fade — only the drawn
+      // scale eases.
+      let cullFade = 1;
       if (focus) {
         const distSq = this.obstaclePosition.distanceToSquared(focus);
         // Completion Round 3: the draw radius (and the far half-rate
@@ -3184,6 +3257,8 @@ export class Traffic {
         const farR = 160 * (this.cullR / 220);
         v.far = distSq > farR * farR;
         if (distSq > this.cullR * this.cullR) continue;
+        cullFade = THREE.MathUtils.clamp((this.cullR - Math.sqrt(distSq)) / 18, 0, 1);
+        if (cullFade <= 0) continue;
       } else v.far = false;
       if (v.dir < 0) this.dir.negate();
       // Inside a covered tunnel: not visible from above.
@@ -3217,7 +3292,7 @@ export class Traffic {
       // or above the surface point: 0.04 − 1.6·0.018 ≈ 0.011 m).
       t.position.copy(this.pos).setY(this.pos.y + 0.04 + (v.kind === 'bicycle' ? Math.abs(Math.sin(v.pedal)) * 0.015 : 0) + v.bounceY);
       t.rotation.set(v.pitch, v.yaw, v.roll);
-      t.scale.setScalar(v.fade);
+      t.scale.setScalar(v.fade * cullFade);
       t.updateMatrix();
       mesh.setMatrixAt(k, t.matrix);
       const phaseAttr = this.bodyPhase.get(v.bodyKey);
@@ -3231,7 +3306,7 @@ export class Traffic {
       {
         let ind = 0;
         const kerbInd = this.drivingSide === 'left' ? 1 : -1;
-        if (v.parkState === 1) ind = kerbInd;
+        if (v.parkState === 1 || v.parkState === 4) ind = kerbInd;
         else if (v.parkState === 3) ind = -kerbInd;
         else if (v.parkState === 0) {
           if (Math.abs(v.steer) > 0.06) ind = Math.sign(v.steer);
@@ -3451,7 +3526,15 @@ export class Traffic {
       // Completion Round 3: walker draw radius scales with the vehicle
       // cull radius (140 m at noon density, ~102 m at peak).
       const walkR = 140 * (this.cullR / 220);
-      if (focus && this.pos.distanceToSquared(focus) > walkR * walkR) continue;
+      // Realism Completion (LOD smoothing): walkers shrink out over
+      // the last 12 m inside their draw radius instead of popping.
+      let walkFade = 1;
+      if (focus) {
+        const wdSq = this.pos.distanceToSquared(focus);
+        if (wdSq > walkR * walkR) continue;
+        walkFade = THREE.MathUtils.clamp((walkR - Math.sqrt(wdSq)) / 12, 0, 1);
+        if (walkFade <= 0) continue;
+      }
       const mi = w.skin * 2 + (w.bag ? 1 : 0);
       const mesh = this.walkers[mi];
       if (!mesh) continue;
@@ -3490,7 +3573,7 @@ export class Traffic {
         w.yaw + Math.sin(w.phase) * 0.04 * gait,
         Math.sin(w.phase) * 0.05 * gait + Math.sin(swayPh) * 0.015 * idleAmt,
       );
-      t.scale.set(w.wScale, w.hScale, w.wScale);
+      t.scale.set(w.wScale * walkFade, w.hScale * walkFade, w.wScale * walkFade);
       t.updateMatrix();
       mesh.setMatrixAt(k, t.matrix);
       const phaseAttr = this.walkerPhase[mi];

@@ -217,8 +217,10 @@ describe('Completion R3 — graze fix + doors + tiering (items 5, 6, 7)', () => 
   it('cullRadiusFor: noon radius unchanged, peak shrinks, floor holds', () => {
     expect(cullRadiusFor(705)).toBe(220); // noon bench density
     expect(cullRadiusFor(750)).toBe(220);
-    expect(cullRadiusFor(1414)).toBeCloseTo(160.2, 0); // 17:48 peak
-    expect(cullRadiusFor(100000)).toBeCloseTo(121, 0); // floor 0.55×
+    // REALISM COMPLETION re-pin: curve steepened (exponent 0.6,
+    // floor 0.5) so peak shrinks further; noon values unchanged.
+    expect(cullRadiusFor(1414)).toBeCloseTo(150.4, 0); // 17:48 peak
+    expect(cullRadiusFor(100000)).toBeCloseTo(110, 0); // floor 0.5×
     expect(cullRadiusFor(0)).toBe(220);
   });
 });
