@@ -261,6 +261,31 @@ const GROUP_CAST: CastSpec[] = [
   { model: 'businessman', height: 1.80 }, { model: 'woman-dress', height: 1.69 },
   { model: 'hoodie', height: 1.71 }, { model: 'farmer', height: 1.75 },
 ];
+// Realism Round 11: shopfront standing groups — pairs that flank the
+// single idler at three verified shopfronts (see spawn()).
+const SHOPFRONT_GROUP_CAST: CastSpec[] = [
+  { model: 'worker', height: 1.74 }, { model: 'woman-casual', height: 1.66 },
+  { model: 'casual', height: 1.78 }, { model: 'farmer', height: 1.71 },
+  { model: 'hoodie', height: 1.73 }, { model: 'woman-dress', height: 1.68 },
+];
+
+/**
+ * Realism Round 11: flank positions for a shopfront standing group —
+ * two people 0.95 m either side of the spot along the footpath
+ * (perpendicular to the shop-facing direction), both facing the
+ * spot's idler, so the pair + idler read as one chatting group.
+ * Pure (unit-testable); the spot itself comes from the same layout
+ * the geometry uses. A zero-length facing direction falls back to
+ * the +x axis so the pair never collapses onto the spot.
+ */
+export function shopfrontGroupFlanks(spot: { at: XZ; face: XZ }): { at: XZ; face: XZ }[] {
+  const dx = spot.face[0] - spot.at[0], dz = spot.face[1] - spot.at[1];
+  const len = Math.hypot(dx, dz);
+  // Zero-length facing falls back to +x so the pair never collapses.
+  const ux = len > 0 ? dx / len : 1, uz = len > 0 ? dz / len : 0;
+  const px = -uz, pz = ux;
+  return [-0.95, 0.95].map((side) => ({ at: [spot.at[0] + px * side, spot.at[1] + pz * side] as XZ, face: spot.at }));
+}
 
 interface Collider { ring: XZ[]; height: number; minX: number; maxX: number; minZ: number; maxZ: number }
 const COLLIDER_CELL = 40;
@@ -271,6 +296,8 @@ export class PeopleManager {
   /** Colliders binned by 40 m cell so blocked() tests a handful, not every building. */
   private colliderGrid = new Map<string, Collider[]>();
   private group = new THREE.Group();
+  /** Realism Round 11: cast members placed in shopfront standing groups. */
+  private shopfrontGroup = 0;
   private scratch = new THREE.Vector3();
   /**
    * Animation Round 3: optional traffic check (world coords) — a walker
@@ -924,6 +951,49 @@ export class PeopleManager {
       });
     }
 
+    // Realism Round 11: shopfront standing groups — a pair flanking
+    // the single idler at three verified shopfronts (bazaar shopfronts,
+    // corner shop, pharmacy frontage), each pair facing the idler so
+    // the three read as a group chatting outside the shop. Spots come
+    // from the same layouts the geometry uses — the shopfront point
+    // itself, not an idler-spot index, so a missing junction cannot
+    // shift the group onto the wrong spot. Appended last so the rnd()
+    // stream for every existing person is unchanged. Fictional
+    // background characters only.
+    {
+      const shopSpots: { at: XZ; face: XZ }[] = [];
+      if (arZone) {
+        // Airport Road: the bazaar-shopfront idler is the last spot
+        // the layout pushes (always present, after the junction spots).
+        const spots = airportRoadLayout(arZone).idlerSpots;
+        const shop = spots[spots.length - 1];
+        if (shop) shopSpots.push(shop);
+      }
+      if (rbZone) {
+        // Residential blocks: the corner-shop frontage point, the same
+        // coordinates the layout's own shop idler uses.
+        const lay = residentialBlockLayout(rbZone);
+        const s = lay.cornerShops[0];
+        if (s) shopSpots.push({ at: [s.x, s.z], face: [s.x + Math.sin(s.yaw) * 5, s.z + Math.cos(s.yaw) * 5] });
+      }
+      if (hrZone) {
+        // Hospital Road: the pharmacy frontage point, the same
+        // coordinates the layout's own pharmacy idler uses.
+        const lay = hospitalRoadLayout(hrZone);
+        const p = lay.pharmacyFrontages[0];
+        if (p) shopSpots.push({ at: [p.x, p.z], face: [p.x + Math.sin(p.yaw) * 5, p.z + Math.cos(p.yaw) * 5] });
+      }
+      SHOPFRONT_GROUP_CAST.forEach((spec, i) => {
+        const spot = shopSpots[Math.floor(i / 2) % Math.max(1, shopSpots.length)];
+        if (!spot) return;
+        const flanks = shopfrontGroupFlanks(spot);
+        const flank = flanks[i % 2];
+        if (!flank) return;
+        addIdler(spec, flank.at, flank.face);
+        m.shopfrontGroup++;
+      });
+    }
+
     scene.add(m.group);
     return m;
   }
@@ -932,6 +1002,9 @@ export class PeopleManager {
 
   /** Realism Completion: how many cast members sit on benches. */
   get seatedCount(): number { return this.people.filter((p) => p.seated).length; }
+
+  /** Realism Round 11: how many cast members stand in shopfront groups. */
+  get shopfrontGroupCount(): number { return this.shopfrontGroup; }
 
   /** Test/debug view of where everyone is. */
   debugPositions(): { x: number; z: number; mode: string }[] {

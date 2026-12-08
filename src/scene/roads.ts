@@ -157,6 +157,42 @@ export function patchKerbStripes(mat: THREE.Material) {
 }
 
 /**
+ * Realism Round 11: worn road paint for the markings mesh (zebra
+ * stripes, edge lines, centre dashes — all off-white #faf8f1). The
+ * established Detail Round 2 tint jitter varies whole roads only, so
+ * every stripe still reads equally fresh along its length; this fades
+ * paint patchily per ~2.5 m world cell instead, the way real paint
+ * wears under tyres and feet. World-space hash, no textures, no extra
+ * triangles; AA-faded to the mean where cells go sub-pixel, so distant
+ * markings stay clean. Re-applied after the worker boundary via the
+ * markingWear userData flag (serialize.ts), like kerbStripes.
+ */
+export function patchMarkingWear(mat: THREE.Material) {
+  if (mat.userData.markingWearPatched) return;
+  mat.userData.markingWearPatched = true;
+  mat.userData.markingWear = 1;
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vMkWPos;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvMkWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vMkWPos;')
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        {
+          vec2 wearCell = vMkWPos.xz * 0.4;
+          float wearAA = clamp(1.0 - max(fwidth(wearCell.x), fwidth(wearCell.y)) * 1.4, 0.0, 1.0);
+          float wearH = fract(sin(dot(floor(wearCell), vec2(12.9898, 78.233))) * 43758.5453);
+          float wear = 0.62 + 0.38 * wearH;
+          diffuseColor.rgb *= mix(1.0, wear, wearAA);
+        }`,
+      );
+  };
+  mat.customProgramCacheKey = () => 'markingWear';
+}
+
+/**
  * Road surface wear for the stylised view: patched repairs, tonal variation and
  * dusty light patches on dirt lanes, all from world position (no textures, no
  * extra triangles). The per-vertex aLat (-1..1 across the carriageway) adds
@@ -1262,6 +1298,8 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection, 
     // Road wear shader (re-applied after the worker boundary via this flag).
     // Sidewalks share it: the shader's slab branch keys on their colour.
     if (name === 'roads' || name === 'sidewalks') { mat.userData.roadWear = 1; patchRoadWear(mat, bazaarCentre, busParkCentre, hospitalCentre, templeCentre, campusCentre, marketLanesZone, busStationZone, municipalZone, districtAdminZone); }
+    // Realism Round 11: worn paint on the markings mesh (see patchMarkingWear).
+    if (name === 'markings') patchMarkingWear(mat);
     const m = new THREE.Mesh(mb.build(false, false, name === 'roads' || name === 'sidewalks'), mat);
     m.renderOrder = order;
     m.receiveShadow = true;
@@ -1287,9 +1325,12 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection, 
     group.add(m);
   }
   if (!elevMarks.empty) {
+    // Realism Round 11: elevated markings wear like the ground ones.
+    const elevMarksMat = new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    patchMarkingWear(elevMarksMat);
     const m = new THREE.Mesh(
       elevMarks.build(),
-      new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+      elevMarksMat,
     );
     group.add(m);
   }

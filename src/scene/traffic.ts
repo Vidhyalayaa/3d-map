@@ -106,6 +106,9 @@ interface Vehicle {
   /** Completion Round 3: kerb-side door openness 0..1 (eased); written
    *  to aAnim.x as a hinge angle for cars. 0 for other kinds. */
   door: number;
+  /** Realism Round 11: brake-light hold timer (s) — set while braking
+   *  hard, held while the car waits in traffic, decays once rolling. */
+  brakeHold: number;
 }
 
 interface Walker {
@@ -737,6 +740,31 @@ export function bankFor(yawRate: number, speed: number, kind: VehicleKind): numb
  *  under braking (positive rotation.x pitches the +Z nose down). */
 export function pitchFor(accel: number): number {
   return THREE.MathUtils.clamp(-accel * 0.018, -0.05, 0.07);
+}
+
+/**
+ * Realism Round 11: brake-light hold timer (s) — set to 1.2 s while
+ * braking hard, held while the car waits in traffic (stopped,
+ * parkState 0), decays once it rolls again. Parked cars (state 2)
+ * never hold: their lamps are off.
+ */
+export function brakeHoldFor(accel: number, speed: number, parkState: number, prevHold: number, dt: number): number {
+  if (accel < -0.8) return 1.2;
+  if (speed < 0.1 && parkState === 0) return 1.2;
+  return Math.max(0, prevHold - dt);
+}
+
+/**
+ * Realism Round 11: taillight state — white reverse lamp while the
+ * car is in reverse gear (parkState 4 reverse-in; the manoeuvre moves
+ * via distance, not negative speed, so the state is the signal) or
+ * whenever speed does go negative, bright brake lamp while braking
+ * hard or held waiting in traffic, dim running lamp otherwise.
+ */
+export function taillightFor(speed: number, accel: number, brakeHold: number, parkState: number): 'reverse' | 'brake' | 'dim' {
+  if (parkState === 4 || speed < -0.05) return 'reverse';
+  if (accel < -0.8 || (brakeHold > 0 && speed < 0.5)) return 'brake';
+  return 'dim';
 }
 
 /** Animation Round 2: wheel angle (radians) for a distance travelled — the
@@ -2252,7 +2280,7 @@ export class Traffic {
   /** Animation Round 3: additive debug views for behaviour tests
    *  (precedent: PeopleManager.debugPositions). Read-only snapshots. */
   debugVehicles() {
-    return this.vehicles.map((v) => ({ path: v.path, d: v.d, dir: v.dir, speed: v.speed, lateral: v.latCur, kind: v.kind, fade: v.fade, steer: v.steer, park: v.parkState, ind: v.ind, variant: v.variant, door: v.door }));
+    return this.vehicles.map((v) => ({ path: v.path, d: v.d, dir: v.dir, speed: v.speed, lateral: v.latCur, kind: v.kind, fade: v.fade, steer: v.steer, park: v.parkState, ind: v.ind, variant: v.variant, door: v.door, accel: v.accel, brakeHold: v.brakeHold }));
   }
 
   /** Realism Completion test view: vacated kerb spots per path. */
@@ -2356,7 +2384,7 @@ export class Traffic {
         const bodyKey = bodyKeyOf(kind, skin, variant);
         const slot = perKey.get(bodyKey) ?? 0;
         perKey.set(bodyKey, slot + 1);
-        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100, wheel: (((this.vehicles.length + 1) * 2246822519) >>> 10) % 628 / 100, bounceY: 0, latCur: 0, filterOff: 0, steer: 0, variant, parkState: 0, parkT: 0, parkStopD: 0, parkSpotD: 0, nextParkAt: 25 + (((this.vehicles.length + 1) * 3266489917) >>> 9) % 140, parkCapable: kind === 'car' && (((this.vehicles.length + 1) * 2246822519) >>> 10) % 4 === 0, ind: 0, door: 0 });
+        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, brakeHold: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100, wheel: (((this.vehicles.length + 1) * 2246822519) >>> 10) % 628 / 100, bounceY: 0, latCur: 0, filterOff: 0, steer: 0, variant, parkState: 0, parkT: 0, parkStopD: 0, parkSpotD: 0, nextParkAt: 25 + (((this.vehicles.length + 1) * 3266489917) >>> 9) % 140, parkCapable: kind === 'car' && (((this.vehicles.length + 1) * 2246822519) >>> 10) % 4 === 0, ind: 0, door: 0 });
         this.placeInLane(this.vehicles[this.vehicles.length - 1]);
         this.vehicles[this.vehicles.length - 1].latCur = this.vehicles[this.vehicles.length - 1].lateral;
       }
@@ -3180,6 +3208,8 @@ export class Traffic {
           v.speed = approachSpeed(v.speed, target, ACCEL[v.kind], BRAKE[v.kind], effDt);
         }
         v.accel = effDt > 0 ? (v.speed - prevSpeed) / effDt : 0;
+        // Realism Round 11: brake-light hold (see brakeHoldFor).
+        v.brakeHold = brakeHoldFor(v.accel, v.speed, v.parkState, v.brakeHold, effDt);
         let dist = v.speed * effDt;
         // Realism Completion: reverse-in segment (state 4). The car
         // backs toward its spot at ≤0.8 m/s with speed held at 0.
@@ -3365,7 +3395,12 @@ export class Traffic {
         this.lights.setMatrixAt(lit * 3 + 1, t.matrix);
         // Animation Round 2: brake lights brighten under braking (the
         // yield emergency stop reads instantly, eased braking glows).
-        if (v.accel < -0.8) this.tmpColor.setRGB(6, 0.35, 0.25);
+        // Realism Round 11: white reverse lamp while the car is in
+        // reverse gear (parkState 4 reverse-in), and the brake hold
+        // keeps the lamps bright while the car waits in traffic.
+        const tail = taillightFor(v.speed, v.accel, v.brakeHold, v.parkState);
+        if (tail === 'reverse') this.tmpColor.setRGB(2.6, 2.6, 2.3);
+        else if (tail === 'brake') this.tmpColor.setRGB(6, 0.35, 0.25);
         else this.tmpColor.setRGB(3, 0.15, 0.1);
         this.lights.setColorAt(lit * 3 + 1, this.tmpColor);
         // Vehicle Completion: headlight beam pool — a flat additive quad

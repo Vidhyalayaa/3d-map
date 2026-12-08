@@ -11,6 +11,7 @@ import { inBusStation, type BusStationZone } from './busStation';
 import { inMunicipal, type MunicipalZone } from './municipal';
 import { inDistrictAdmin, type DistrictAdminZone } from './districtAdmin';
 import { DetailCollector } from './details';
+import { visualUniforms } from './colorMode';
 import { MeshBuilder, type XZ } from './geometry';
 import { PrototypeCollector } from './prototypes';
 import { buildRoof, flatCap, minAreaRect } from './roofs';
@@ -415,6 +416,7 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
     shader.uniforms.uSourceView = uniforms.uSourceView;
     shader.uniforms.uSelected = uniforms.uSelected;
     shader.uniforms.uLit = uniforms.uLit;
+    shader.uniforms.uTime = visualUniforms.uTime;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -450,6 +452,7 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
         uniform float uNight;
         uniform float uSourceView;
         uniform float uLit;
+        uniform float uTime;
         varying float vSelected;
         varying vec3 vWPos;
         varying vec3 vWNormal;
@@ -468,7 +471,7 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
           float w3 = clamp(1.0 - fw * 4.3 * 1.6, 0.0, 1.0);
           return 0.5 * vn(p) + 0.3 * mix(0.5, vn(p * 2.1 + 7.0), w2) + 0.2 * mix(0.5, vn(p * 4.3 + 3.0), w3);
         }
-        float winMask; float winLit; vec3 winColor; float winBright;`,
+        float winMask; float winLit; vec3 winColor; float winBright; float spillLit;`,
       )
       .replace(
         '#include <color_fragment>',
@@ -507,7 +510,7 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
           diffuseColor.rgb = src < 0.5 ? vec3(${hexToVec(HEIGHT_SOURCE_COLORS[0])}) : src < 1.5 ? vec3(${hexToVec(HEIGHT_SOURCE_COLORS[1])})
             : src < 2.5 ? vec3(${hexToVec(HEIGHT_SOURCE_COLORS[2])}) : vec3(${hexToVec(HEIGHT_SOURCE_COLORS[3])});
         }
-        winMask = 0.0; winLit = 0.0; winColor = vec3(0.0); winBright = 0.0;
+        winMask = 0.0; winLit = 0.0; winColor = vec3(0.0); winBright = 0.0; spillLit = 0.0;
         if (abs(bN.y) < 0.3 && vWPos.y > 0.6) {
           vec2 t = normalize(vec2(-sN.z, sN.x));
           float u = dot(vWPos.xz, t);
@@ -556,12 +559,18 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
             diffuseColor.rgb = mix(diffuseColor.rgb, brickCol, max(bAA, 0.8));
           }
           float r = h21(cell + rndB * 97.0);
+          // REALISM ROUND 11: living windows — the lit threshold wobbles
+          // slowly (±0.05 over ~5 min, per-window phase), so windows near
+          // the lit share switch on/off through the evening instead of
+          // staying frozen all night. Zero-mean, so the average lit share
+          // stays uLit; only the winLit steps below use rLit.
+          float rLit = r + 0.05 * sin(uTime * 0.021 + r * 47.0);
           float floorDark = step(0.82, h21(vec2(cell.y, rndB * 31.0)));
           // REALISM ROUND 3: open windows — a hash subset of panes read
           // as swung open: dark flat interior, no sky sheen, never lit
           // at night (mirrors the real-mode shader).
           float openWin = step(0.92, h21(cell * 2.9 + rndB * 61.0)) * (glassWall ? 0.0 : 1.0);
-          winLit = step(r, uLit) * (1.0 - floorDark) * (1.0 - openWin);
+          winLit = step(rLit, uLit) * (1.0 - floorDark) * (1.0 - openWin);
           winBright = 0.3 + 0.7 * h21(cell * 1.7 + 3.1);
           winColor = mix(vec3(1.0, 0.72, 0.42), vec3(0.9, 0.93, 1.0), step(0.8, h21(cell.yx + rndB)));
           vec3 glass = mix(vec3(0.42, 0.52, 0.62), vec3(0.08, 0.1, 0.16), uNight);
@@ -607,7 +616,7 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
           if (glassWall) {
             // Curtain wall: bluish, a little brighter towards the top (sky reflection).
             glass = mix(vec3(0.30, 0.45, 0.62) + 0.12 * clamp(vWPos.y / 120.0, 0.0, 1.0), vec3(0.06, 0.08, 0.14), uNight);
-            winLit = step(r, uLit * 1.25) * (1.0 - floorDark);
+            winLit = step(rLit, uLit * 1.25) * (1.0 - floorDark);
           }
           diffuseColor.rgb = mix(diffuseColor.rgb, glass, winMask * (glassWall ? 0.9 : 0.75));
           if (!glassWall) {
@@ -668,6 +677,12 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
           float shuttered = step(0.88, h21(cell * 3.1 + rndB * 53.0));
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.13, 0.1), winMask * shuttered * (1.0 - step(0.5, uNight)) * 0.85);
           winLit *= 1.0 - shuttered;
+          // REALISM ROUND 11: warm spill — the wall below a lit window
+          // catches its light at night (emissive, so it reads after
+          // dark), strongest just under the sill and fading over ~0.8 m.
+          // Same cell's lit state, so no new data; doors, blank cells,
+          // shuttered panes and curtain walls stay dark.
+          spillLit = winLit * mx * (1.0 - smoothstep(0.0, 0.25, wy0 - f.y)) * step(f.y, wy0) * (1.0 - doorCell) * (glassWall ? 0.0 : 1.0);
           // Ground floor door (DETAIL ROUND 1): framed, panelled double leaf with
           // centre seam and lintel shadow, colour per building (dark wood / blue /
           // green / maroon). Same cells as the established doorway, so the
@@ -791,6 +806,8 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
         totalEmissiveRadiance += winColor * winMask * winLit * winBright * uNight * 0.9;
+        // REALISM ROUND 11: warm spill from lit windows onto the wall below.
+        totalEmissiveRadiance += vec3(1.0, 0.62, 0.30) * spillLit * uNight * 0.9;
         // Selected building (#10): warm accent tint + glow.
         totalEmissiveRadiance += vec3(0.55, 0.14, 0.0) * vSelected;`,
       );

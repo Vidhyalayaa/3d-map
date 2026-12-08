@@ -812,7 +812,7 @@ export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMateri
         uniform float uLit;
         varying float vSelected;
         varying float vSeed;
-        float winMask; float winLit; vec3 winColor; float winBright;
+        float winMask; float winLit; vec3 winColor; float winBright; float spillLit;
         float box(vec2 f, vec2 a, vec2 b, float aa) {
           vec2 s = smoothstep(a - aa, a + aa, f) * (1.0 - smoothstep(b - aa, b + aa, f));
           return s.x * s.y;
@@ -838,7 +838,7 @@ export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMateri
         // decorrelates every rHash per pixel).
         float rnd = fract(floor(fract(vSeed) * 32.0 + 0.5) / 32.0);
         rRough = 0.9; rMetal = 0.0; rH = 0.0;
-        winMask = 0.0; winLit = 0.0; winColor = vec3(0.0); winBright = 0.3 + 0.7 * rHash(vWPos.xz * 0.37 + floor(vWPos.y / 3.3));
+        winMask = 0.0; winLit = 0.0; winColor = vec3(0.0); winBright = 0.3 + 0.7 * rHash(vWPos.xz * 0.37 + floor(vWPos.y / 3.3)); spillLit = 0.0;
         vec3 base = diffuseColor.rgb;
         if (uSourceView > 0.5) {
           base = src < 0.5 ? vec3(0.016, 0.61, 0.21) : src < 1.5 ? vec3(0.046, 0.25, 0.92) : src < 2.5 ? vec3(0.91, 0.37, 0.004) : vec3(0.33, 0.35, 0.40);
@@ -855,6 +855,11 @@ export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMateri
           vec2 f = vec2(fract(u / cellW), fract(y / cellH));
           float aa = clamp(fwidth(u / cellW) * 1.2, 0.002, 0.2);
           float r = rHash(cell + rnd * 97.0);
+          // REALISM ROUND 11: living windows — same slow lit-threshold
+          // wobble as the stylised shader, so windows near the lit share
+          // switch on/off through the evening. Only the winLit steps
+          // below use rLit; the shutter split keeps plain r.
+          float rLit = r + 0.05 * sin(uTime * 0.021 + r * 47.0);
           bool glassWall = matCode > 0.5 && matCode < 1.5;
           bool ground = cell.y < 0.5 && !glassWall;
           // Archetype-aware ground floor: shophouses (and a hash share of tube
@@ -908,7 +913,7 @@ export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMateri
             rMetal = mix(0.6, 0.0, isGlass); rRough = mix(0.35, 0.1, isGlass);
             rH += mull * 0.04;
             winMask = isGlass;
-            winLit = step(r, uLit * 1.25) * (1.0 - step(0.82, rHash(vec2(cell.y, rnd * 31.0))));
+            winLit = step(rLit, uLit * 1.25) * (1.0 - step(0.82, rHash(vec2(cell.y, rnd * 31.0))));
             winColor = mix(vec3(1.0, 0.85, 0.6), vec3(0.9, 0.95, 1.0), step(0.5, rHash(cell.yx)));
           } else if (ground && shopFront) {
             // Ground floor: open shop fronts and rolling shutters (cửa cuốn).
@@ -925,7 +930,7 @@ export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMateri
               rRough = mix(rRough, 0.1, m);
               base = mix(base, mix(rGlass(inside), inside, uNight), m * 0.6);
               // Shops stay lit in the evening, most close late at night.
-              winMask = m; winLit = step(r, 0.2 + uLit * 1.6); winColor = vec3(1.0, 0.8, 0.55);
+              winMask = m; winLit = step(rLit, 0.2 + uLit * 1.6); winColor = vec3(1.0, 0.8, 0.55);
             }
             // Sign board above the opening.
             float sign = box(f, vec2(0.05, 0.84), vec2(0.95, 0.97), aa) * step(0.35, rHash(cell + 3.1));
@@ -993,7 +998,12 @@ export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMateri
             rRough = mix(rRough, mix(0.12, 0.9, openWin), win);
             rH += (frame - win) * 0.015 + sill * 0.02;
             winMask = win;
-            winLit = step(r, uLit) * (1.0 - step(0.82, rHash(vec2(cell.y, rnd * 31.0)))) * (1.0 - openWin);
+            winLit = step(rLit, uLit) * (1.0 - step(0.82, rHash(vec2(cell.y, rnd * 31.0)))) * (1.0 - openWin);
+            // REALISM ROUND 11: warm spill below lit windows (upper
+            // floors only — shops spill onto the pavement, not the
+            // facade, and glass walls have no sill to spill from).
+            spillLit = winLit * (1.0 - doorCell) * (1.0 - smoothstep(0.0, 0.25, a0.y - f.y)) * step(f.y, a0.y)
+              * smoothstep(a0.x - 0.02, a0.x + 0.02, f.x) * (1.0 - smoothstep(a1.x - 0.02, a1.x + 0.02, f.x));
             winColor = mix(vec3(1.0, 0.72, 0.42), vec3(0.9, 0.93, 1.0), step(0.8, rHash(cell.yx + rnd)));
             // DETAIL ROUND 1: iron window grills on a hash subset of buildings.
             float grillOn = step(0.45, rHash(vec2(rnd * 17.0, 8.9)));
@@ -1126,11 +1136,13 @@ export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMateri
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
         totalEmissiveRadiance += winColor * winMask * winLit * winBright * uNight * 0.9;
+        // REALISM ROUND 11: warm spill from lit windows onto the wall below.
+        totalEmissiveRadiance += vec3(1.0, 0.62, 0.30) * spillLit * uNight * 0.9;
         totalEmissiveRadiance += vec3(0.55, 0.14, 0.0) * vSelected;`,
       );
     addFade(shader);
   };
-  mat.customProgramCacheKey = () => 'real-buildingsI';
+  mat.customProgramCacheKey = () => 'real-buildingsI11';
   return mat;
 }
 

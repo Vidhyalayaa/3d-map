@@ -1692,3 +1692,65 @@ sit clip (none exists in the rigs); interiors are shader rooms,
 not modelled geometry; water reflection is a gradient + sheen,
 not planar reflection; signals need data that does not exist.
 QC: hidden_files/REALISM-COMPLETION-QC.md.
+
+## Realism Round 11 (2026-12-08) — living windows, worn paint, brake-hold + reverse lamps, shopfront groups
+
+Candidates verified against the code first: lit windows, tree
+sway and brake-light brightening already existed (lit-window
+subset `uLit`/`litShare`, canopy sway with gust envelope,
+brake brightening at `accel < -0.8`), so only their genuine
+gaps were built — no rebuild of done work.
+
+1. **Shopfront standing groups** (`people.ts`): 6 new idlers in
+   3 pairs flanking the existing single idler at three verified
+   shopfronts (airportRoad bazaar spot, residential
+   `cornerShops[0]`, hospitalRoad `pharmacyFrontages[0]`).
+   Pure helper `shopfrontGroupFlanks(spot)` — 0.95 m either side
+   along the footpath, both facing the spot (trio read);
+   zero-length facing falls back to +x. Appended last so the
+   existing cast's `rnd()` stream is unchanged.
+2. **Living lit windows** (`buildings.ts`, `realistic.ts`):
+   `rLit = r + 0.05 * sin(uTime * 0.021 + r * 47.0)` wobbles the
+   lit threshold in both shaders — windows near the lit share
+   switch slowly through the evening, average share stays
+   `uLit`; `r` itself unchanged (shop shutter split static).
+   Warm spill `spillLit` below lit windows, fading over ~0.8 m
+   under the sill, doors/blank/shuttered/glass-wall excluded,
+   upper floors only in real mode; emissive
+   `vec3(1.0, 0.62, 0.30) * spillLit * uNight * 0.9`. Stylised
+   wires `uTime` from `visualUniforms`; real already had it via
+   `realUniforms`. Real cache key bumped to
+   `'real-buildingsI11'` (source changed; Completion precedent);
+   stylised rides `onBeforeCompile` source.
+3. **Worn road paint** (`roads.ts`, `serialize.ts`):
+   `patchMarkingWear(mat)` fades markings per ~2.5 m world cell
+   (hash, wear 0.62–1.0, scalar on the off-white paint, AA-faded
+   at distance), applied to the `markings` and `elevMarks`
+   materials; idempotent guard; `userData.markingWear = 1`
+   re-applied after the worker boundary in `serialize.ts`.
+4. **Brake-hold + reverse lamps** (`traffic.ts`): `Vehicle`
+   gains `brakeHold`; pure `brakeHoldFor` (1.2 s on hard
+   braking, held while stopped in traffic, decays rolling,
+   never for parked cars) and `taillightFor` (white reverse in
+   reverse gear parkState 4 — the manoeuvre moves by distance
+   with speed held at 0, so the state, not negative speed, is
+   the signal — bright brake on hard braking or hold below
+   0.5 m/s, dim otherwise). Turn indicators untouched;
+   `debugVehicles()` gains `accel` + `brakeHold`.
+
+Verification: typecheck clean; 881/881 tests (868 + 13 new in
+tests/realismRound11.test.ts); build clean; noon bench 36/243,476
+(budget 40/300k; cross-session delta vs Completion's 40/251,742
+is the documented animated-traffic timing variance — the sim
+advances during the build while rendering is paused, so vehicle
+positions at the measured frame depend on build wall-time; this
+round adds zero geometry to the demo scene, verified by headless
+scene traversal: 0 people meshes in the demo); GLSL 0 errors in
+color/mono/real/pixel. Snapshot untouched (721 trees
+byte-identical). Honest limits: window switching is a hash
+wobble, not surveyed occupancy; spill is an emissive wash, not
+real light transport; paint wear is parametric, not measured;
+reverse lamp covers traffic reverse-in only; shopfront groups
+are background characters at data-derived spots. No
+photorealism/GTA claims. QC:
+hidden_files/REALISM-R11-QC.md.

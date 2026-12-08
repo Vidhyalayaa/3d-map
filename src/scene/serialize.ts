@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { type BuildingUniforms, createBuildingMaterial } from './buildings';
-import { patchKerbStripes, patchRoadWear } from './roads';
+import { patchKerbStripes, patchMarkingWear, patchRoadWear } from './roads';
 import { patchBarkTone, patchCrownSway, patchFoliageTone, patchGroundTone, patchParkStone, patchWaterGlint } from './visualPatches';
 
 /**
@@ -115,6 +115,8 @@ function createMaterial(d: MaterialDesc, shared: { buildings?: BuildingUniforms 
   Object.assign(m.userData, d.userData);
   // Black/white kerb striping shader (roads.ts) — re-applied after the worker boundary.
   if (d.userData.kerbStripes) patchKerbStripes(m);
+  // Worn road paint (roads.ts) — same treatment.
+  if (d.userData.markingWear) patchMarkingWear(m);
   // Road wear shader (roads.ts) — same treatment. The bazaar, bus-park,
   // hospital, temple and campus band centres ride along as numeric userData
   // (bazaarX/bazaarZ, busParkX/busParkZ, hospitalX/hospitalZ,
