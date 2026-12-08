@@ -28,6 +28,7 @@ import { universityRoadAnchors, universityRoadDistance, universityRoadZone } fro
 import { inSouthBlock, inWestBlock, residentialBlockAnchors, residentialBlockDistance, residentialBlockZone } from './residentialBlocks';
 import { inGobralyaFrontage, westernFrontageAnchors, westernFrontageDistance, westernFrontageZone } from './westernFrontage';
 import { madanChowkAnchors, madanChowkZone, madanDistance } from './madanChowk';
+import { mahakaliRiverfrontAnchors, mahakaliRiverfrontZone, riverfrontDistance } from './mahakaliRiverfront';
 import { templeCentre, TEMPLE_RADIUS } from './temple';
 import { centralParkRing } from './park';
 
@@ -439,6 +440,12 @@ export function buildLandscape(
   // get mature scale via the boost chain below. Null
   // without a Mahendra-named highway + canal crossing.
   const mdZone = madanChowkZone(data, proj, madanChowkAnchors(data, proj));
+  // MAH-016 Mahakali riverfront (see
+  // mahakaliRiverfront.ts): real OSM trees on the river
+  // banks / riverside verges get mature scale via the
+  // boost chain below. Null without a river-class
+  // waterway crossing (snapshot stops east of the river).
+  const rfZone = mahakaliRiverfrontZone(data, proj, mahakaliRiverfrontAnchors(data, proj));
   const ringCentre = (ring: XZ[]): XZ => {
     let x = 0, z = 0;
     for (const [px, pz] of ring) { x += px; z += pz; }
@@ -895,6 +902,18 @@ export function buildLandscape(
         if (d < 130) {
           const parkK = 1.05 + (k - 0.8) * 1.1;
           k += (parkK - k) * (1 - d / 130);
+          boosted = true;
+        }
+      }
+      if (!boosted && rfZone) {
+        // MAH-016: real OSM trees along the riverfront
+        // (mapped riverine scrub/wood on both reaches):
+        // mature scale tapering across the disc. No trees
+        // invented; runs after every earlier boost.
+        const d = riverfrontDistance(x, z, rfZone);
+        if (d < 420) {
+          const parkK = 1.05 + (k - 0.8) * 1.1;
+          k += (parkK - k) * (1 - d / 420);
           boosted = true;
         }
       }

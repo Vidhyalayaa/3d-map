@@ -20,6 +20,7 @@ import { inUniversityRoad, type UniversityRoadZone } from './universityRoad';
 import { inResidentialBlocks, type ResidentialBlockZone } from './residentialBlocks';
 import { inWesternFrontage, type WesternFrontageZone } from './westernFrontage';
 import { inMadanChowk, type MadanZone } from './madanChowk';
+import { inRiverfront, type RiverfrontZone } from './mahakaliRiverfront';
 import { pointInRing } from '../geo/projection';
 import { inTemple } from './temple';
 import { sampleAlong, type XZ } from './geometry';
@@ -275,7 +276,7 @@ function busStopGeometry(): THREE.BufferGeometry {
  * Everything is instanced ('detail-' names, so the distance toggling in CityScene
  * applies), deterministic per road id / spot seed, and capped so huge scenes stay cheap.
  */
-export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] = [], parkRing: XZ[] | null = null, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null, busStationZone: BusStationZone | null = null, municipalZone: MunicipalZone | null = null, districtAdminZone: DistrictAdminZone | null = null, mahParksZone: MahendraParksZone | null = null, chowkZone: MadannChowkZone | null = null, eyeZone: EyeHospitalZone | null = null, highwayZone: HighwayZone | null = null, airportZone: AirportRoadZone | null = null, hospitalRoadZone: HospitalRoadZone | null = null, universityZone: UniversityRoadZone | null = null, residentialZone: ResidentialBlockZone | null = null, westernZone: WesternFrontageZone | null = null, madanZone: MadanZone | null = null): THREE.Group {
+export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] = [], parkRing: XZ[] | null = null, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null, busStationZone: BusStationZone | null = null, municipalZone: MunicipalZone | null = null, districtAdminZone: DistrictAdminZone | null = null, mahParksZone: MahendraParksZone | null = null, chowkZone: MadannChowkZone | null = null, eyeZone: EyeHospitalZone | null = null, highwayZone: HighwayZone | null = null, airportZone: AirportRoadZone | null = null, hospitalRoadZone: HospitalRoadZone | null = null, universityZone: UniversityRoadZone | null = null, residentialZone: ResidentialBlockZone | null = null, westernZone: WesternFrontageZone | null = null, madanZone: MadanZone | null = null, riverfrontZone: RiverfrontZone | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'streetDetails';
   // Central Park surroundings band (~120 m from the boundary ring): the
@@ -373,6 +374,11 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
   // arms. Yields to every earlier band (the MAH-009
   // corridor keeps its own treatment on the highway).
   const inMd = (x: number, z: number) => inMadanChowk(x, z, madanZone);
+  // MAH-016 Mahakali riverfront disc (see
+  // mahakaliRiverfront.ts): bridge-approach and riverside
+  // roads carry denser benches/bins, motorbike rows and
+  // shoulder gravel. Yields to every earlier band.
+  const inRf = (x: number, z: number) => inRiverfront(x, z, riverfrontZone);
   // MAH-006 parks (see mahendraParks.ts): the statue park's ring
   // always counts; the triangular park's ring counts only when
   // AREA-002's centralParkRing is absent (in the bundled snapshot
@@ -637,7 +643,8 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
     const roadInRb = inRb(roadMid[0], roadMid[1]);
     const roadInWf = inWf(roadMid[0], roadMid[1]);
     const roadInMd = inMd(roadMid[0], roadMid[1]);
-    if (roadInBz || roadInMl || roadInMc || roadInEh || roadInHw || roadInAr || roadInHr || roadInUr || roadInRb || roadInWf || roadInMd || inBp(roadMid[0], roadMid[1]) || inBs(roadMid[0], roadMid[1]) || inHs(roadMid[0], roadMid[1]) || inTm(roadMid[0], roadMid[1]) || inCm(roadMid[0], roadMid[1]) || inMu(roadMid[0], roadMid[1]) || inDa(roadMid[0], roadMid[1])) {
+    const roadInRf = inRf(roadMid[0], roadMid[1]);
+    if (roadInBz || roadInMl || roadInMc || roadInEh || roadInHw || roadInAr || roadInHr || roadInUr || roadInRb || roadInWf || roadInMd || roadInRf || inBp(roadMid[0], roadMid[1]) || inBs(roadMid[0], roadMid[1]) || inHs(roadMid[0], roadMid[1]) || inTm(roadMid[0], roadMid[1]) || inCm(roadMid[0], roadMid[1]) || inMu(roadMid[0], roadMid[1]) || inDa(roadMid[0], roadMid[1])) {
       // MAH-002: a lanes-qualified road may cross the MAH-001 disc;
       // keep the disc's own kerb treatment untouched by skipping disc
       // sample points on such roads.
@@ -727,6 +734,14 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
         && !inBp(roadMid[0], roadMid[1]) && !inBs(roadMid[0], roadMid[1]) && !inHs(roadMid[0], roadMid[1])
         && !inTm(roadMid[0], roadMid[1]) && !inCm(roadMid[0], roadMid[1]) && !inMu(roadMid[0], roadMid[1]) && !inDa(roadMid[0], roadMid[1]);
       const inEarlier015 = (x: number, z: number) => inEarlier014(x, z) || inWf(x, z) || inHw(x, z);
+      // MAH-016: a riverfront-disc road (bridge approach /
+      // riverside road) may cross earlier bands; keep those
+      // areas' own kerb treatment untouched by skipping
+      // their sample points on such roads.
+      const skipEarlier016 = roadInRf && !roadInBz && !roadInMl && !roadInMc && !roadInEh && !roadInHw && !roadInAr && !roadInHr && !roadInUr && !roadInRb && !roadInWf && !roadInMd
+        && !inBp(roadMid[0], roadMid[1]) && !inBs(roadMid[0], roadMid[1]) && !inHs(roadMid[0], roadMid[1])
+        && !inTm(roadMid[0], roadMid[1]) && !inCm(roadMid[0], roadMid[1]) && !inMu(roadMid[0], roadMid[1]) && !inDa(roadMid[0], roadMid[1]);
+      const inEarlier016 = (x: number, z: number) => inEarlier015(x, z) || inMd(x, z);
       if (road.width >= 5.5 && bikes.length < MAX_BIKES) {
         sampleAlong(pts, 9, (x, z, dx, dz, _i, d) => {
           if (skipDisc && inBz(x, z)) return;
@@ -739,6 +754,7 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
           if (skipEarlier013 && inEarlier013(x, z)) return;
           if (skipEarlier014 && inEarlier014(x, z)) return;
           if (skipEarlier015 && inEarlier015(x, z)) return;
+          if (skipEarlier016 && inEarlier016(x, z)) return;
           if (bikes.length >= MAX_BIKES || !clearOfEnds(d) || r() > 0.18) return;
           const side = r() < 0.5 ? 1 : -1;
           const off = side * (road.width / 2 - 0.45);
@@ -759,6 +775,7 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
           if (skipEarlier013 && inEarlier013(x, z)) return;
           if (skipEarlier014 && inEarlier014(x, z)) return;
           if (skipEarlier015 && inEarlier015(x, z)) return;
+          if (skipEarlier016 && inEarlier016(x, z)) return;
           if (kerbStones.length >= MAX_KERB_STONES || !clearOfEnds(d) || r() > 0.25) return;
           const side = r() < 0.5 ? 1 : -1;
           const off = side * (road.width / 2 + 0.35);

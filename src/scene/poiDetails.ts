@@ -14,6 +14,7 @@ import { universityRoadLayout, type UniversityRoadZone } from './universityRoad'
 import { residentialBlockLayout, type ResidentialBlockZone } from './residentialBlocks';
 import { westernFrontageLayout, type WesternFrontageZone } from './westernFrontage';
 import { madanChowkLayout, type MadanZone } from './madanChowk';
+import { mahakaliRiverfrontLayout, type RiverfrontZone } from './mahakaliRiverfront';
 import { pointInRing } from '../geo/projection';
 import type { XZ } from './geometry';
 import { applyTint, applyVehicleDetail, vehicleGeometry } from './traffic';
@@ -1314,6 +1315,105 @@ function madanTreeGeometry(s: number, tone: number): THREE.BufferGeometry {
   ])!;
 }
 
+
+/**
+ * MAH-016 motorable/barrage pier row: concrete wall pier
+ * across the deck with a cap beam and footing, under the
+ * data bridge line (Banbasa Barrage / four-lane bridge
+ * class; pier spacing/height parametric — deck and
+ * abutments stay Completeness Round 1's).
+ */
+function riverPierGeometry(w: number): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(w + 1.2, 0.8, 2.6).translate(0, 0.1, 0), '#9a9486'),
+    tintGeo(new THREE.BoxGeometry(w, 5.6, 1.5).translate(0, 2.9, 0), '#b8b2a4'),
+    tintGeo(new THREE.BoxGeometry(w + 0.8, 0.7, 2.1).translate(0, 5.9, 0), '#c9c4b8'),
+    tintGeo(new THREE.BoxGeometry(w * 0.92, 0.5, 1.56).translate(0, 1.1, 0), '#8a8478'),
+  ])!;
+}
+
+/**
+ * MAH-016 suspension pylon pair (Dodhara Chandani class:
+ * eight pylons, published height 32.72 m for the named
+ * bridge): two legs either side of the deck, two
+ * crossbeams and a saddle cap. Leg spacing follows the
+ * data deck width.
+ */
+function riverPylonGeometry(h: number, deckHalf: number): THREE.BufferGeometry {
+  const off = deckHalf + 0.7;
+  const parts: THREE.BufferGeometry[] = [];
+  for (const side of [-1, 1]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(1.1, h, 1.1).translate(0, h / 2, side * off), '#c9c4b8'));
+    parts.push(tintGeo(new THREE.BoxGeometry(2.2, 1.2, 2.2).translate(0, 0.4, side * off), '#9a9486'));
+  }
+  for (const fy of [0.42, 0.78]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.8, 1.0, off * 2 + 1.1).translate(0, h * fy, 0), '#b8b2a4'));
+  }
+  parts.push(tintGeo(new THREE.BoxGeometry(1.4, 0.7, off * 2 + 1.4).translate(0, h + 0.2, 0), '#8a8f96'));
+  return mergeGeometries(parts)!;
+}
+
+/** MAH-016 suspension main-cable pair for one sag sub-segment. */
+function riverCableGeometry(len: number, y: number, pitch: number, deckHalf: number): THREE.BufferGeometry {
+  const off = deckHalf + 0.7;
+  const parts: THREE.BufferGeometry[] = [];
+  for (const side of [-1, 1]) {
+    parts.push(tintGeo(
+      new THREE.BoxGeometry(len, 0.1, 0.1).rotateZ(pitch).translate(0, y, side * off),
+      '#3d444b'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/** MAH-016 suspension anchor block (riverbed/bank anchor class). */
+function riverAnchorGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(7, 2.6, 4.5).translate(0, 1.1, 0), '#a39c8d'),
+    tintGeo(new THREE.BoxGeometry(5.4, 1.1, 3.4).translate(0, 2.9, 0), '#b8b2a4'),
+    tintGeo(new THREE.BoxGeometry(1.2, 0.8, 1.2).translate(1.8, 3.7, 0), '#5a5e63'),
+  ])!;
+}
+
+/**
+ * MAH-016 bridge parapet run: post-and-rail like MAH-015
+ * but post spacing capped for long river spans (tri
+ * budget), along one deck edge.
+ */
+function riverParapetGeometry(len: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(len, 0.26, 0.3).translate(0, 0.13, 0), '#d8d4c8'),
+    tintGeo(new THREE.BoxGeometry(len, 0.09, 0.09).translate(0, 0.98, 0), '#e8e4da'),
+    tintGeo(new THREE.BoxGeometry(len, 0.07, 0.07).translate(0, 0.6, 0), '#e0dcd0'),
+  ];
+  const n = Math.max(2, Math.min(14, Math.round(len / 6)));
+  for (let i = 0; i <= n; i++) {
+    const x = -len / 2 + (len / n) * i;
+    parts.push(tintGeo(new THREE.BoxGeometry(0.16, 1.02, 0.16).translate(x, 0.51, 0), '#e8e4da'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/**
+ * MAH-016 stone groyne: a tapering riprap spur from the
+ * bank into the channel (OSM maps groynes on both
+ * reaches; exact form parametric).
+ */
+function riverGroyneGeometry(len: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(len, 0.7, 2.6).toNonIndexed().translate(0, 0.1, 0), '#8a8478'),
+  ];
+  const n = 6;
+  for (let i = 0; i < n; i++) {
+    const x = -len / 2 + (len / (n - 1)) * i;
+    const s = 1.5 - (i / (n - 1)) * 0.7;
+    parts.push(tintGeo(
+      // Icosahedra are non-indexed; the slab must be too.
+      new THREE.IcosahedronGeometry(s, 0).scale(1.3, 0.55, 1).translate(x, 0.45, (i % 2 ? 0.5 : -0.5)),
+      i % 2 ? '#948e80' : '#7d7769'));
+  }
+  return mergeGeometries(parts)!;
+}
+
 /**
  * MAH-004 Multipurpose Building: 1-storey yellow/cream hall with
  * blue trim under a red gabled roof (triangular prism), verandah on
@@ -2006,7 +2106,7 @@ function eyeWallGeometry(len: number): THREE.BufferGeometry {
  * campus.ts), never at every place of worship or school.
  * Everything is instanced ('detail-' names), deterministic per POI seed, and capped.
  */
-export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null, chowkZone: MadannChowkZone | null = null, chowkAnchors: MadannChowkAnchors | null = null, eyeZone: EyeHospitalZone | null = null, eyeAnchors: EyeHospitalAnchors | null = null, highwayZone: HighwayZone | null = null, airportZone: AirportRoadZone | null = null, hospitalRoadZone: HospitalRoadZone | null = null, universityZone: UniversityRoadZone | null = null, residentialZone: ResidentialBlockZone | null = null, westernZone: WesternFrontageZone | null = null, madanZone: MadanZone | null = null): THREE.Group {
+export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null, chowkZone: MadannChowkZone | null = null, chowkAnchors: MadannChowkAnchors | null = null, eyeZone: EyeHospitalZone | null = null, eyeAnchors: EyeHospitalAnchors | null = null, highwayZone: HighwayZone | null = null, airportZone: AirportRoadZone | null = null, hospitalRoadZone: HospitalRoadZone | null = null, universityZone: UniversityRoadZone | null = null, residentialZone: ResidentialBlockZone | null = null, westernZone: WesternFrontageZone | null = null, madanZone: MadanZone | null = null, riverfrontZone: RiverfrontZone | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'poiDetails';
   const fuel: THREE.Matrix4[] = [];
@@ -2112,6 +2212,10 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   // floodlight, dirt apron, timber piles and canal-bank
   // stones merge into one mesh.
   const mdGeos: THREE.BufferGeometry[] = [];
+  // MAH-016 Mahakali riverfront (mahakaliRiverfront.ts):
+  // bridge structure dressing, groynes, bank/sand stones,
+  // plain signboards and bank planting merge into one mesh.
+  const rfGeos: THREE.BufferGeometry[] = [];
   const hwTempus: THREE.Matrix4[] = [];
   const hwTempuColors: THREE.Color[] = [];
   const q = new THREE.Quaternion();
@@ -2620,6 +2724,41 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
     for (const t of lay.cornerTrees) mdGeos.push(xform(madanTreeGeometry(t.s, t.tone), t.x, t.z, t.yaw));
   }
 
+  // MAH-016 riverfront structures (mahakaliRiverfront.ts):
+  // built once from the derived zone, not per POI —
+  // suspension pylons/cables/anchor blocks or pier rows
+  // along the data bridge line, parapet rails both deck
+  // edges, stone groynes + dyke-crest stones along the
+  // data river line, sand-bar stones on data sand areas,
+  // plain direction sign + riverside route markers (no
+  // lettering), bank shrubs/grass and corner trees — all
+  // in the same merged mesh (one draw call). Completeness
+  // R1 decks/abutments/sand bars and landscape water/banks
+  // are deepened, never duplicated. Empty without a zone.
+  if (riverfrontZone) {
+    const lay = mahakaliRiverfrontLayout(riverfrontZone);
+    const deckHalf = Math.max(riverfrontZone.bridgeWidth, 1.6) / 2;
+    for (const p of lay.piers) rfGeos.push(xform(riverPierGeometry(p.w), p.x, p.z, p.yaw));
+    for (const p of lay.pylons) rfGeos.push(xform(riverPylonGeometry(p.h, deckHalf), p.x, p.z, p.yaw));
+    for (const c of lay.cables) rfGeos.push(xform(riverCableGeometry(c.len, c.y, c.pitch, deckHalf), c.x, c.z, c.yaw));
+    for (const a of lay.anchorBlocks) rfGeos.push(xform(riverAnchorGeometry(), a.x, a.z, a.yaw));
+    for (const p of lay.parapets) rfGeos.push(xform(riverParapetGeometry(p.len), p.x, p.z, p.yaw));
+    for (const g of lay.groynes) rfGeos.push(xform(riverGroyneGeometry(g.len), g.x, g.z, g.yaw));
+    for (const s of [...lay.bankStones, ...lay.sandStones]) {
+      rfGeos.push(xform(madanBankStoneGeometry().scale(s.s, s.s, s.s), s.x, s.z, 0));
+    }
+    if (lay.directionSign) {
+      rfGeos.push(xform(madanDirectionSignGeometry(), lay.directionSign.x, lay.directionSign.z, lay.directionSign.yaw));
+    }
+    for (const m of lay.routeMarkers) rfGeos.push(xform(madanRouteMarkerGeometry(), m.x, m.z, m.yaw));
+    for (const p of lay.planting) {
+      rfGeos.push(xform(
+        p.kind === 'shrub' ? madanShrubGeometry(p.s, p.tone) : madanGrassGeometry(p.s, p.tone),
+        p.x, p.z, p.tone * Math.PI * 2));
+    }
+    for (const t of lay.cornerTrees) rfGeos.push(xform(madanTreeGeometry(t.s, t.tone), t.x, t.z, t.yaw));
+  }
+
   const add = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[], colors?: THREE.Color[]) => {
     if (!list.length) return;
     const inst = new THREE.InstancedMesh(geo, mat, list.length);
@@ -2714,6 +2853,8 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   addMerged('detail-western-frontage', nonIndexed(wfGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
   // MAH-015 Madan Chowk + canal bridge mesh (empty list adds nothing).
   addMerged('detail-madan-chowk', nonIndexed(mdGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
+  // MAH-016 Mahakali riverfront mesh (empty list adds nothing).
+  addMerged('detail-mahakali-riverfront', nonIndexed(rfGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
   add('detail-fuel-stations-dark', fuelGeometryDark(), new THREE.MeshLambertMaterial({ vertexColors: true }), fuelDark);
   add('detail-fuel-stations-rusty', fuelGeometryRusty(), new THREE.MeshLambertMaterial({ vertexColors: true }), fuelRusty);
   return group;

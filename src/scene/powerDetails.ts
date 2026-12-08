@@ -16,6 +16,7 @@ import { inUniversityRoad, type UniversityRoadZone } from './universityRoad';
 import { inResidentialBlocks, type ResidentialBlockZone } from './residentialBlocks';
 import { inWesternFrontage, type WesternFrontageZone } from './westernFrontage';
 import { inMadanChowk, type MadanZone } from './madanChowk';
+import { inRiverfront, type RiverfrontZone } from './mahakaliRiverfront';
 import { inTemple } from './temple';
 import { MeshBuilder, sampleAlong, type XZ } from './geometry';
 import type { RoadPath } from './roads';
@@ -161,7 +162,7 @@ interface PoleSpot {
  * instanced or merged ('detail-' names, so the distance toggling in CityScene applies),
  * deterministic per road id, and hard-capped. Visual only — no colliders.
  */
-export function buildPowerDetails(paths: RoadPath[], bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null, busStationZone: BusStationZone | null = null, municipalZone: MunicipalZone | null = null, districtAdminZone: DistrictAdminZone | null = null, highwayZone: HighwayZone | null = null, airportZone: AirportRoadZone | null = null, hospitalRoadZone: HospitalRoadZone | null = null, universityZone: UniversityRoadZone | null = null, residentialZone: ResidentialBlockZone | null = null, westernZone: WesternFrontageZone | null = null, houses: HouseAnchor[] = [], madanZone: MadanZone | null = null): THREE.Group {
+export function buildPowerDetails(paths: RoadPath[], bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null, busStationZone: BusStationZone | null = null, municipalZone: MunicipalZone | null = null, districtAdminZone: DistrictAdminZone | null = null, highwayZone: HighwayZone | null = null, airportZone: AirportRoadZone | null = null, hospitalRoadZone: HospitalRoadZone | null = null, universityZone: UniversityRoadZone | null = null, residentialZone: ResidentialBlockZone | null = null, westernZone: WesternFrontageZone | null = null, houses: HouseAnchor[] = [], madanZone: MadanZone | null = null, riverfrontZone: RiverfrontZone | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'powerDetails';
   const poles: THREE.Matrix4[] = [];
@@ -319,7 +320,7 @@ export function buildPowerDetails(paths: RoadPath[], bazaarCentre: XZ | null = n
     // positions elsewhere are data-anchored spacing, never
     // surveyed). Yields to every earlier band
     // (already-banded roads unchanged).
-    const inBand = inBazaar(mid[0], mid[1], bazaarCentre) || lanesBand || inBusPark(mid[0], mid[1], busParkCentre) || inBusStation(mid[0], mid[1], busStationZone) || inMunicipal(mid[0], mid[1], municipalZone) || inDistrictAdmin(mid[0], mid[1], districtAdminZone) || inHospital(mid[0], mid[1], hospitalCentre) || inTemple(mid[0], mid[1], templeCentre) || inCampus(mid[0], mid[1], campusCentre) || inHighwayFrontage(mid[0], mid[1], highwayZone) || inAirportRoad(mid[0], mid[1], airportZone) || inHospitalRoad(mid[0], mid[1], hospitalRoadZone) || inUniversityRoad(mid[0], mid[1], universityZone) || inResidentialBlocks(mid[0], mid[1], residentialZone) || inWesternFrontage(mid[0], mid[1], westernZone) || inMadanChowk(mid[0], mid[1], madanZone);
+    const inBand = inBazaar(mid[0], mid[1], bazaarCentre) || lanesBand || inBusPark(mid[0], mid[1], busParkCentre) || inBusStation(mid[0], mid[1], busStationZone) || inMunicipal(mid[0], mid[1], municipalZone) || inDistrictAdmin(mid[0], mid[1], districtAdminZone) || inHospital(mid[0], mid[1], hospitalCentre) || inTemple(mid[0], mid[1], templeCentre) || inCampus(mid[0], mid[1], campusCentre) || inHighwayFrontage(mid[0], mid[1], highwayZone) || inAirportRoad(mid[0], mid[1], airportZone) || inHospitalRoad(mid[0], mid[1], hospitalRoadZone) || inUniversityRoad(mid[0], mid[1], universityZone) || inResidentialBlocks(mid[0], mid[1], residentialZone) || inWesternFrontage(mid[0], mid[1], westernZone) || inMadanChowk(mid[0], mid[1], madanZone) || inRiverfront(mid[0], mid[1], riverfrontZone);
     const spacing = inBand ? BAZAAR_POLE_SPACING : POLE_SPACING;
     let prev: PoleSpot | null = null;
     sampleAlong(pts, spacing, (x, z, dx, dz, _i, d) => {

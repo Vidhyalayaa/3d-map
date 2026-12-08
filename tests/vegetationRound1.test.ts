@@ -120,12 +120,12 @@ describe('VEGETATION ROUND 1 — counts and geometry unchanged (look only)', () 
     // 4→3 sides (−2 × 510 demo lamps = −1,020), car/bus/truck wheel caps
     // 8→6 segs in the parked/detail sets (−8 × (26 buses + 22 cars) =
     // −384). Vegetation counts and all positions unchanged.
-    expect(unculledTris(group)).toBe(387681); // MAH-015 signboards+planting extension: +2,344 (refined direction sign, 2 route markers, canal-bank/verge shrubs+grass, corner trees in demo); MAH-015: +2,416 (canal-bridge mesh in demo — parapets/wing walls/kerbs/sign/floodlight/apron/piles/bank stones); Completion R3: +5,864 (parked-car variants + door panels; noon bench unaffected — parked cars cull at bench framing)
+    expect(unculledTris(group)).toBe(402725); // MAH-016: +15,044 (riverfront mesh in demo — piers/parapets/groynes/bank stones/plain sign/planting/corner trees — plus OR'd street/power density inside the 420 m disc); MAH-015 signboards+planting extension: +2,344 (refined direction sign, 2 route markers, canal-bank/verge shrubs+grass, corner trees in demo); MAH-015: +2,416 (canal-bridge mesh in demo — parapets/wing walls/kerbs/sign/floodlight/apron/piles/bank stones); Completion R3: +5,864 (parked-car variants + door panels; noon bench unaffected — parked cars cull at bench framing)
     const realism = new Realism({} as THREE.WebGLRenderer);
     realism.apply(group);
-    expect(unculledTris(group)).toBe(655523) /* MAH-015 signboards+planting extension: +2,344 (same delta as colour total); MAH-015: +2,416 demo canal-bridge mesh (same delta as colour total) */; // Completion R3: +5,864 (parked-car variants + door panels)
+    expect(unculledTris(group)).toBe(670567) /* MAH-016: +15,044 (riverfront mesh in demo — piers/parapets/groynes/bank stones/plain sign/planting/corner trees — plus OR'd street/power density inside the 420 m disc); MAH-015 signboards+planting extension: +2,344 (same delta as colour total); MAH-015: +2,416 demo canal-bridge mesh (same delta as colour total) */; // Completion R3: +5,864 (parked-car variants + door panels)
     realism.restore();
-    expect(unculledTris(group)).toBe(387681); // MAH-015 signboards+planting extension: +2,344 (refined direction sign, 2 route markers, canal-bank/verge shrubs+grass, corner trees in demo); MAH-015: +2,416 (canal-bridge mesh in demo — parapets/wing walls/kerbs/sign/floodlight/apron/piles/bank stones); Completion R3: +5,864 (parked-car variants + door panels; noon bench unaffected — parked cars cull at bench framing)
+    expect(unculledTris(group)).toBe(402725); // MAH-016: +15,044 (riverfront mesh in demo — piers/parapets/groynes/bank stones/plain sign/planting/corner trees — plus OR'd street/power density inside the 420 m disc); MAH-015 signboards+planting extension: +2,344 (refined direction sign, 2 route markers, canal-bank/verge shrubs+grass, corner trees in demo); MAH-015: +2,416 (canal-bridge mesh in demo — parapets/wing walls/kerbs/sign/floodlight/apron/piles/bank stones); Completion R3: +5,864 (parked-car variants + door panels; noon bench unaffected — parked cars cull at bench framing)
   });
 });
 

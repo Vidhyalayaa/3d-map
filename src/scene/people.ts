@@ -20,6 +20,7 @@ import { inUniversityRoad, universityRoadAnchors, universityRoadLayout, universi
 import { inResidentialBlocks, residentialBlockAnchors, residentialBlockLayout, residentialBlockZone } from './residentialBlocks';
 import { inWesternFrontage, westernFrontageAnchors, westernFrontageLayout, westernFrontageZone } from './westernFrontage';
 import { inMadanChowk, madanChowkAnchors, madanChowkLayout, madanChowkZone } from './madanChowk';
+import { inRiverfront, mahakaliRiverfrontAnchors, mahakaliRiverfrontLayout, mahakaliRiverfrontZone } from './mahakaliRiverfront';
 
 /**
  * Ambient people: locals who live in the scene — walking
@@ -272,6 +273,14 @@ const GROUP_CAST: CastSpec[] = [
 // for every existing person is unchanged.
 const MADAN_IDLE_CAST: CastSpec[] = [
   { model: 'worker', height: 1.74 }, { model: 'woman-casual', height: 1.66 }, { model: 'casual', height: 1.77 },
+];
+// MAH-016 riverfront idlers: three fictional background
+// characters at the east bridge landing (travellers
+// waiting by the approach sign, real-human treatment; no
+// real identities). Appended after the MAH-015 idlers so
+// the rnd() stream for every existing person is unchanged.
+const RIVERFRONT_IDLE_CAST: CastSpec[] = [
+  { model: 'farmer', height: 1.72 }, { model: 'woman-dress', height: 1.64 }, { model: 'hoodie', height: 1.75 },
 ];
 const SHOPFRONT_GROUP_CAST: CastSpec[] = [
   { model: 'worker', height: 1.74 }, { model: 'woman-casual', height: 1.66 },
@@ -659,13 +668,30 @@ export class PeopleManager {
       }
       return false;
     };
-    const routeScore = (route: XZ[]) => (touchesBazaar(route) ? 2 : touchesLanes(route) ? 1 : touchesStation(route) ? 0.5 : touchesMunicipal(route) ? 0.25 : touchesDistrictAdmin(route) ? 0.125 : touchesMahParks(route) ? 0.0625 : touchesChowk(route) ? 0.03125 : touchesEye(route) ? 0.015625 : touchesHighway(route) ? 0.0078125 : touchesAirport(route) ? 0.00390625 : touchesHospitalRoad(route) ? 0.001953125 : touchesUniversity(route) ? 0.0009765625 : touchesResidential(route) ? 0.00048828125 : touchesWestern(route) ? 0.000244140625 : touchesMadan(route) ? 0.0001220703125 : 0);
+    // MAH-016: routes touching the riverfront disc rank
+    // sixteenth — below every earlier tier — and are
+    // exempt from the 320 m park-centre filter. The
+    // landing idlers appended at the end populate the
+    // east bridge approach.
+    const rfZone = mahakaliRiverfrontZone(data, proj, mahakaliRiverfrontAnchors(data, proj));
+    const touchesRiverfront = (route: XZ[]): boolean => {
+      if (!rfZone) return false;
+      for (let i = 0; i < route.length; i++) {
+        if (inRiverfront(route[i][0], route[i][1], rfZone)) return true;
+        if (i > 0) {
+          const mx = (route[i - 1][0] + route[i][0]) / 2, mz = (route[i - 1][1] + route[i][1]) / 2;
+          if (inRiverfront(mx, mz, rfZone)) return true;
+        }
+      }
+      return false;
+    };
+    const routeScore = (route: XZ[]) => (touchesBazaar(route) ? 2 : touchesLanes(route) ? 1 : touchesStation(route) ? 0.5 : touchesMunicipal(route) ? 0.25 : touchesDistrictAdmin(route) ? 0.125 : touchesMahParks(route) ? 0.0625 : touchesChowk(route) ? 0.03125 : touchesEye(route) ? 0.015625 : touchesHighway(route) ? 0.0078125 : touchesAirport(route) ? 0.00390625 : touchesHospitalRoad(route) ? 0.001953125 : touchesUniversity(route) ? 0.0009765625 : touchesResidential(route) ? 0.00048828125 : touchesWestern(route) ? 0.000244140625 : touchesMadan(route) ? 0.0001220703125 : touchesRiverfront(route) ? 0.00006103515625 : 0);
     const streetRoutes = data.roads
       .filter((r) => r.cls !== 'path')
       .map((r) => routeOf(r.line))
       .filter((r) => lengthOf(r) >= 120)
       .filter((r) => parkRing ? r.every((pt) => !pointInRing(pt[0], pt[1], parkRing)) : true)
-      .filter((r) => touchesStation(r) || touchesMunicipal(r) || touchesDistrictAdmin(r) || touchesMahParks(r) || touchesChowk(r) || touchesEye(r) || touchesHighway(r) || touchesAirport(r) || touchesHospitalRoad(r) || touchesUniversity(r) || touchesResidential(r) || touchesWestern(r) || touchesMadan(r) || Math.hypot(r[Math.floor(r.length / 2)][0] - centre[0], r[Math.floor(r.length / 2)][1] - centre[1]) < 320)
+      .filter((r) => touchesStation(r) || touchesMunicipal(r) || touchesDistrictAdmin(r) || touchesMahParks(r) || touchesChowk(r) || touchesEye(r) || touchesHighway(r) || touchesAirport(r) || touchesHospitalRoad(r) || touchesUniversity(r) || touchesResidential(r) || touchesWestern(r) || touchesMadan(r) || touchesRiverfront(r) || Math.hypot(r[Math.floor(r.length / 2)][0] - centre[0], r[Math.floor(r.length / 2)][1] - centre[1]) < 320)
       .sort((r1, r2) => routeScore(r2) - routeScore(r1))
       .slice(0, 4);
 
@@ -1028,6 +1054,18 @@ export class PeopleManager {
     if (mdZone) {
       const spots = madanChowkLayout(mdZone).idlerSpots;
       MADAN_IDLE_CAST.forEach((spec, i) => {
+        const spot = spots[i];
+        if (spot) addIdler(spec, spot.at, spot.face);
+      });
+    }
+
+    // MAH-016 riverfront idlers (see RIVERFRONT_IDLE_CAST):
+    // appended after the MAH-015 idlers so the rnd()
+    // stream for every existing person is unchanged.
+    // Fictional background characters only.
+    if (rfZone) {
+      const spots = mahakaliRiverfrontLayout(rfZone).idlerSpots;
+      RIVERFRONT_IDLE_CAST.forEach((spec, i) => {
         const spot = spots[i];
         if (spot) addIdler(spec, spot.at, spot.face);
       });

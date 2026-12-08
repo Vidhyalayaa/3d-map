@@ -1840,3 +1840,51 @@ bench 36/249,228 (budget 40/300k); GLSL 0 errors
 color/mono/real/pixel; snapshot 721 trees
 byte-identical. Limits: marker/planting positions
 parametric; merged corner trees static (no sway).
+
+MAH-016 Mahakali Riverfront + Bridges (AREA-008,
+2026-12-08; user direction: Google Earth/Maps deeply
+for river/bridges/riverside roads, one area at a time,
+signboards + plants/trees every round). Honest access
+record: no live Maps/Earth session available to this
+build — fresh OSM API extracts (Dodhara 9,206 el.,
+barrage 8,399, Gaddachauki 16,392), Nominatim,
+published sources, prior MAH-007/009/015 studies.
+Verified: braided Mahakali/Sharda with sand/shingle
+bars, scrub/wood/wetland banks, mapped dykes/groynes;
+Dodhara Chandani suspension bridge (OSM 256828640,
+1452.96 m × 1.6 m footway, 8 pylons 32.72 m, longest
+span 225.40 m; flood-severed 2026-09-30 per Nov 2026
+reports — dressed as mapped, damage recorded, no
+broken geometry invented); Banbasa Barrage NH109D
+trunk bridge (OSM 60869503) + Gaddachauki border/
+immigration anchors; four-lane bridge/NH05 access
+partial UNVERIFIED; catalogue "Gaddigoth Pul"
+UNVERIFIED — never modelled/named (test-asserted).
+Zone data-derived only (no hardcoded coords):
+river-class width ≥20 m gate (12 m canal never
+anchors; MAH-015 separate), bridge/crossing
+candidates ≤80 m of river, scoring named-verified >
+flagged > length > class, suspension signature =
+long narrow footway bridge; disc r=420 m on best
+crossing. Snapshot NULL (E of river); demo derives
+motorable. Built (one merged mesh
+detail-mahakali-riverfront): pylons/cables/anchors
+or pier rows, parapet rails, groynes, dyke/bank
+stones, sand-bar stones on data sand, plain
+direction sign + route markers (no lettering),
+bank/verge planting + corner trees (parametric,
+species UNVERIFIED), skipEarlier016 density, dense
+power OR, mature-tree boost, traffic OR + 3 idlers;
+yields to MAH-009/015/Completeness R1. Verification:
+typecheck/build clean (dist rebuilt); 908/908 tests
+(+12 mahakaliRiverfront); unculled pin +15,044
+documented (402,725 colour / 670,567 real); bench
+41/251,134 this env (same-env zone-null baseline
+40/251,812 — delta +1 merged mesh, tris in variance;
+timing overages pre-existing SwiftShader artefact);
+GLSL 0 shader/page errors color/mono/real/pixel;
+snapshot 721 trees byte-identical. Limits: no live
+imagery, Gaddigoth/four-lane UNVERIFIED, snapshot
+non-coverage, parametric positions. QC:
+hidden_files/MAH-016-QC-REPORT.md; reference:
+hidden_files/MAH-016-GEOGRAPHIC-REFERENCE.md.
