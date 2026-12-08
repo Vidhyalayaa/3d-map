@@ -1754,3 +1754,89 @@ reverse lamp covers traffic reverse-in only; shopfront groups
 are background characters at data-derived spots. No
 photorealism/GTA claims. QC:
 hidden_files/REALISM-R11-QC.md.
+
+## MAH-015 — Madan Chowk (single-n) + NH01 Canal Bridge (2026-12-08)
+
+One place, fully detailed, per the user's one-by-one
+directive: the NH01 × Mahakali Canal bridge junction at
+the MAH-009 corridor's NW terminus (bridge centre
+28.975246, 80.171375) — NOT Madann Chowk (double-n,
+MAH-007, ~1.23 km SE; name classifiers keep them
+separate, test-asserted). Verification cross-checked
+Google Maps (satellite + Street View Sep 2024) and
+Google Earth (1/17/2025) studies from MAH-007 §7 /
+MAH-009 against fresh OSM (2026-12-08: bridge-flagged
+trunk way 1090311736 ~41 m, canal way 256754156,
+north-bank unpaved unclassified arm, SE residential arm,
+south-bank path, Shiva Temple/Shiv Mandir nodes) and a
+web name check (local name at NH01 UNVERIFIED — web
+attaches "Madan Chowk" chiefly to the bazaar junction;
+zone anchors on the verified bridge form, never a name).
+
+1. **Zone** (`madanChowk.ts`): candidates = bridge-flagged
+   Mahendra segments + Mahendra × waterway crossings;
+   ≤60 m canal gate, ≥1 side arm ≤150 m, scored
+   (bridge +4, arms ≤4, single-n POI +3), ties
+   westernmost; 130 m disc. Snapshot NULL (south of
+   NH01); demo derives via highway × river crossing.
+2. **Geometry** (`poiDetails.ts`, one merged
+   `detail-madan-chowk` mesh): white post-and-rail
+   parapets both bridge edges, 4 abutment wing walls,
+   16 B/W approach kerb blocks, plain green direction
+   sign (text illegible — no lettering), multi-head
+   floodlight, NW dirt apron + 3 timber piles,
+   canal-bank stones along the data canal line.
+3. **Density/life**: bench/bin/bike tier with
+   skipEarlier015 (yields to MAH-009 corridor + all
+   earlier), dense power band OR, mature-tree boost
+   after MAH-014, traffic +0.24 / pedestrians ×1.8 OR'd,
+   people route tier fifteenth + 3 idlers appended after
+   the R11 shopfront groups (rnd stream preserved).
+   Fictional background characters only; no island
+   (verified none), no vendors (UNVERIFIED), no hand
+   pumps added/removed (none observed).
+
+Verification: typecheck clean; 893/893 tests (881 + 12
+new in tests/madanChowk.test.ts; demo unculled-tris pin
+re-baselined 382,921 → 385,337, +2,416 documented in
+the pin comments — the new demo bridge mesh); build
+clean; noon bench 36/244,222 (budget 40/300k; buildMs /
+mainThread timing overages are the pre-existing
+SwiftShader artefact). Snapshot untouched (721 trees
+byte-identical). Honest limits: name UNVERIFIED,
+snapshot non-coverage, parametric sign/floodlight/
+apron/pile positions, canal bank form/depth
+UNVERIFIED, heuristic heights, streamed activation
+needs Mahendra-named NH01 ways (MAH-009 risk). No
+photorealism/GTA claims. QC:
+hidden_files/MAH-015-QC-REPORT.md; reference:
+hidden_files/MAH-015-GEOGRAPHIC-REFERENCE.md.
+
+Signboards + planting extension (2026-12-08, user
+direction, same MAH-015 round/commit): refined plain
+green direction sign (base plates, brackets, border
+frame, back ribs, faded patch + rain streaks — no
+lettering); 2 plain NH01 route markers (verified
+corridor sign type, MAH-009 notes; speed-20/yellow
+board/striped poles are Hospital Link/Campus Rd,
+outside the disc; fresh OSM extract zero
+traffic_sign/information/shop/tree/hedge tags — no
+further boards or data trees to anchor; shop boards
+stay with details.ts shopfronts + streetDetails
+hoardings); canal-bank shrubs/grass along the data
+canal line, apron-edge + approach-verge shrubs,
+temple-corner shrubs on data worship POIs, parametric
+mature corner trees (≤6, carriageway/canal/apron
+guards; species UNVERIFIED, data trees untouched,
+hand pumps still none). All merged into
+detail-madan-chowk (no new draw call; demo
+routeMarkers=2, bankPlanting=37, vergePlanting=4,
+cornerTrees=4). Verification: typecheck/build clean
+(dist rebuilt); 896/896 tests (+3 madanChowk:
+route-marker gating, planting guards, corner-tree
+clearances, no-text-fields); unculled pin re-baselined
++2,344 documented (387,681 colour / 655,523 real);
+bench 36/249,228 (budget 40/300k); GLSL 0 errors
+color/mono/real/pixel; snapshot 721 trees
+byte-identical. Limits: marker/planting positions
+parametric; merged corner trees static (no sway).

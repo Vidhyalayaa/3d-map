@@ -19,6 +19,7 @@ import { hospitalRoadAnchors, hospitalRoadLayout, hospitalRoadZone, inHospitalRo
 import { inUniversityRoad, universityRoadAnchors, universityRoadLayout, universityRoadZone } from './universityRoad';
 import { inResidentialBlocks, residentialBlockAnchors, residentialBlockLayout, residentialBlockZone } from './residentialBlocks';
 import { inWesternFrontage, westernFrontageAnchors, westernFrontageLayout, westernFrontageZone } from './westernFrontage';
+import { inMadanChowk, madanChowkAnchors, madanChowkLayout, madanChowkZone } from './madanChowk';
 
 /**
  * Ambient people: locals who live in the scene — walking
@@ -263,6 +264,15 @@ const GROUP_CAST: CastSpec[] = [
 ];
 // Realism Round 11: shopfront standing groups — pairs that flank the
 // single idler at three verified shopfronts (see spawn()).
+// MAH-015 canal-bridge idlers: at the north apron, the SE
+// bridge-end shoulder and the south-bank path (ordinary
+// public activity only — fictional background characters
+// with the real-human treatment; no real identities).
+// Appended after the shopfront groups so the rnd() stream
+// for every existing person is unchanged.
+const MADAN_IDLE_CAST: CastSpec[] = [
+  { model: 'worker', height: 1.74 }, { model: 'woman-casual', height: 1.66 }, { model: 'casual', height: 1.77 },
+];
 const SHOPFRONT_GROUP_CAST: CastSpec[] = [
   { model: 'worker', height: 1.74 }, { model: 'woman-casual', height: 1.66 },
   { model: 'casual', height: 1.78 }, { model: 'farmer', height: 1.71 },
@@ -632,13 +642,30 @@ export class PeopleManager {
       }
       return false;
     };
-    const routeScore = (route: XZ[]) => (touchesBazaar(route) ? 2 : touchesLanes(route) ? 1 : touchesStation(route) ? 0.5 : touchesMunicipal(route) ? 0.25 : touchesDistrictAdmin(route) ? 0.125 : touchesMahParks(route) ? 0.0625 : touchesChowk(route) ? 0.03125 : touchesEye(route) ? 0.015625 : touchesHighway(route) ? 0.0078125 : touchesAirport(route) ? 0.00390625 : touchesHospitalRoad(route) ? 0.001953125 : touchesUniversity(route) ? 0.0009765625 : touchesResidential(route) ? 0.00048828125 : touchesWestern(route) ? 0.000244140625 : 0);
+    // MAH-015: routes touching the canal-bridge disc rank
+    // fifteenth — below every earlier tier — and are
+    // exempt from the 320 m park-centre filter. The disc
+    // idlers appended at the end populate the apron, the
+    // bridge-end shoulder and the south-bank path.
+    const mdZone = madanChowkZone(data, proj, madanChowkAnchors(data, proj));
+    const touchesMadan = (route: XZ[]): boolean => {
+      if (!mdZone) return false;
+      for (let i = 0; i < route.length; i++) {
+        if (inMadanChowk(route[i][0], route[i][1], mdZone)) return true;
+        if (i > 0) {
+          const mx = (route[i - 1][0] + route[i][0]) / 2, mz = (route[i - 1][1] + route[i][1]) / 2;
+          if (inMadanChowk(mx, mz, mdZone)) return true;
+        }
+      }
+      return false;
+    };
+    const routeScore = (route: XZ[]) => (touchesBazaar(route) ? 2 : touchesLanes(route) ? 1 : touchesStation(route) ? 0.5 : touchesMunicipal(route) ? 0.25 : touchesDistrictAdmin(route) ? 0.125 : touchesMahParks(route) ? 0.0625 : touchesChowk(route) ? 0.03125 : touchesEye(route) ? 0.015625 : touchesHighway(route) ? 0.0078125 : touchesAirport(route) ? 0.00390625 : touchesHospitalRoad(route) ? 0.001953125 : touchesUniversity(route) ? 0.0009765625 : touchesResidential(route) ? 0.00048828125 : touchesWestern(route) ? 0.000244140625 : touchesMadan(route) ? 0.0001220703125 : 0);
     const streetRoutes = data.roads
       .filter((r) => r.cls !== 'path')
       .map((r) => routeOf(r.line))
       .filter((r) => lengthOf(r) >= 120)
       .filter((r) => parkRing ? r.every((pt) => !pointInRing(pt[0], pt[1], parkRing)) : true)
-      .filter((r) => touchesStation(r) || touchesMunicipal(r) || touchesDistrictAdmin(r) || touchesMahParks(r) || touchesChowk(r) || touchesEye(r) || touchesHighway(r) || touchesAirport(r) || touchesHospitalRoad(r) || touchesUniversity(r) || touchesResidential(r) || touchesWestern(r) || Math.hypot(r[Math.floor(r.length / 2)][0] - centre[0], r[Math.floor(r.length / 2)][1] - centre[1]) < 320)
+      .filter((r) => touchesStation(r) || touchesMunicipal(r) || touchesDistrictAdmin(r) || touchesMahParks(r) || touchesChowk(r) || touchesEye(r) || touchesHighway(r) || touchesAirport(r) || touchesHospitalRoad(r) || touchesUniversity(r) || touchesResidential(r) || touchesWestern(r) || touchesMadan(r) || Math.hypot(r[Math.floor(r.length / 2)][0] - centre[0], r[Math.floor(r.length / 2)][1] - centre[1]) < 320)
       .sort((r1, r2) => routeScore(r2) - routeScore(r1))
       .slice(0, 4);
 
@@ -991,6 +1018,18 @@ export class PeopleManager {
         if (!flank) return;
         addIdler(spec, flank.at, flank.face);
         m.shopfrontGroup++;
+      });
+    }
+
+    // MAH-015 canal-bridge idlers (see MADAN_IDLE_CAST):
+    // appended after the shopfront groups so the rnd()
+    // stream for every existing person is unchanged.
+    // Fictional background characters only.
+    if (mdZone) {
+      const spots = madanChowkLayout(mdZone).idlerSpots;
+      MADAN_IDLE_CAST.forEach((spec, i) => {
+        const spot = spots[i];
+        if (spot) addIdler(spec, spot.at, spot.face);
       });
     }
 

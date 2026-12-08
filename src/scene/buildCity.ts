@@ -21,6 +21,7 @@ import { hospitalRoadAnchors, hospitalRoadZone } from './hospitalRoad';
 import { universityRoadAnchors, universityRoadZone } from './universityRoad';
 import { residentialBlockAnchors, residentialBlockZone } from './residentialBlocks';
 import { westernFrontageAnchors, westernFrontageZone } from './westernFrontage';
+import { madanChowkAnchors, madanChowkZone } from './madanChowk';
 import { buildBuildings } from './buildings';
 import { buildLandscape } from './landscape';
 import { sampleAlong } from './geometry';
@@ -169,14 +170,21 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
   // lives in the streamed world + demo. Null when
   // neither sub-zone derives.
   const wfZone = westernFrontageZone(data, proj, westernFrontageAnchors(data, proj));
+  // MAH-015 Madan Chowk + NH01 canal bridge (see
+  // madanChowk.ts): the single-n junction at the MAH-009
+  // corridor's NW terminus — NOT Madann Chowk (MAH-007).
+  // Anchored on a bridge-flagged Mahendra segment and/or a
+  // Mahendra × canal-waterway crossing; null without a
+  // Mahendra-named highway (snapshot stops south of NH01).
+  const mdZone = madanChowkZone(data, proj, madanChowkAnchors(data, proj));
   // Completeness Round: projected water-polygon rings so untagged road
   // crossings of rivers/lakes get bridge decks (see roads.ts).
   const waterRings = data.areas.filter((a) => a.kind === 'water' && a.polygon[0]?.length >= 3).map((a) => a.polygon[0].map((p) => proj.project(p)));
   const roads = buildRoads(data.roads, data.rails, proj, bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone, data.waterways, waterRings);
   group.add(roads.group);
   const roadDist = roadDistanceField(roads.paths);
-  group.add(buildStreetDetails(roads.paths, vendorAnchors(data, proj, roadDist, bazaar, lanes), centralParkRing(data, proj), bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone, mahParksZone, chowkZone, eyeZone, hwZone, arZone, hrZone, urZone, rbZone, wfZone));
-  group.add(buildPoiDetails(poiSpots(data, proj), temple, campus, station, busPark, muZone, municipal, daZone, districtAdmin, mahParksZone, mahParks, chowkZone, chowk, eyeZone, eye, hwZone, arZone, hrZone, urZone, rbZone, wfZone));
+  group.add(buildStreetDetails(roads.paths, vendorAnchors(data, proj, roadDist, bazaar, lanes), centralParkRing(data, proj), bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone, mahParksZone, chowkZone, eyeZone, hwZone, arZone, hrZone, urZone, rbZone, wfZone, mdZone));
+  group.add(buildPoiDetails(poiSpots(data, proj), temple, campus, station, busPark, muZone, municipal, daZone, districtAdmin, mahParksZone, mahParks, chowkZone, chowk, eyeZone, eye, hwZone, arZone, hrZone, urZone, rbZone, wfZone, mdZone));
   // Detail Round 5: house anchors for pole service drops (projected
   // footprint rings + heights, real buildings only, capped).
   const houseAnchors: { ring: [number, number][]; height: number }[] = [];
@@ -186,7 +194,7 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
     const ring = b.polygon[0]?.map((p) => proj.project(p));
     if (ring && ring.length >= 3) houseAnchors.push({ ring, height: b.height });
   }
-  group.add(buildPowerDetails(roads.paths, bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone, hwZone, arZone, hrZone, urZone, rbZone, wfZone, houseAnchors));
+  group.add(buildPowerDetails(roads.paths, bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone, hwZone, arZone, hrZone, urZone, rbZone, wfZone, houseAnchors, mdZone));
   // Realism Round 5: mapped walls/fences + transmission network (null
   // when the dataset carries none — frozen snapshot, plain fixtures).
   const infra = buildInfrastructure(data, proj);

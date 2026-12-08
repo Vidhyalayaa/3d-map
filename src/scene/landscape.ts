@@ -27,6 +27,7 @@ import { hospitalRoadAnchors, hospitalRoadDistance, hospitalRoadZone } from './h
 import { universityRoadAnchors, universityRoadDistance, universityRoadZone } from './universityRoad';
 import { inSouthBlock, inWestBlock, residentialBlockAnchors, residentialBlockDistance, residentialBlockZone } from './residentialBlocks';
 import { inGobralyaFrontage, westernFrontageAnchors, westernFrontageDistance, westernFrontageZone } from './westernFrontage';
+import { madanChowkAnchors, madanChowkZone, madanDistance } from './madanChowk';
 import { templeCentre, TEMPLE_RADIUS } from './temple';
 import { centralParkRing } from './park';
 
@@ -433,6 +434,11 @@ export function buildLandscape(
   // mature scale via the boost chain below. Null without
   // the named Airport Rd + west boundary.
   const wfZone = westernFrontageZone(data, proj, westernFrontageAnchors(data, proj));
+  // MAH-015 Madan Chowk + canal bridge (see madanChowk.ts):
+  // real OSM trees on the canal banks / junction frontages
+  // get mature scale via the boost chain below. Null
+  // without a Mahendra-named highway + canal crossing.
+  const mdZone = madanChowkZone(data, proj, madanChowkAnchors(data, proj));
   const ringCentre = (ring: XZ[]): XZ => {
     let x = 0, z = 0;
     for (const [px, pz] of ring) { x += px; z += pz; }
@@ -876,6 +882,19 @@ export function buildLandscape(
         if (d < 40) {
           const parkK = 1.05 + (k - 0.8) * 1.1;
           k += (parkK - k) * (1 - d / 40);
+          boosted = true;
+        }
+      }
+      if (!boosted && mdZone) {
+        // MAH-015: real OSM trees around the canal bridge
+        // (imagery: mature broadleaf along the canal banks
+        // and junction corners): mature scale tapering
+        // across the disc. No trees invented; runs after
+        // every earlier boost.
+        const d = madanDistance(x, z, mdZone);
+        if (d < 130) {
+          const parkK = 1.05 + (k - 0.8) * 1.1;
+          k += (parkK - k) * (1 - d / 130);
           boosted = true;
         }
       }

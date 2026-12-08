@@ -13,6 +13,7 @@ import { hospitalRoadLayout, type HospitalRoadZone } from './hospitalRoad';
 import { universityRoadLayout, type UniversityRoadZone } from './universityRoad';
 import { residentialBlockLayout, type ResidentialBlockZone } from './residentialBlocks';
 import { westernFrontageLayout, type WesternFrontageZone } from './westernFrontage';
+import { madanChowkLayout, type MadanZone } from './madanChowk';
 import { pointInRing } from '../geo/projection';
 import type { XZ } from './geometry';
 import { applyTint, applyVehicleDetail, vehicleGeometry } from './traffic';
@@ -1123,6 +1124,196 @@ function wfPaddyGeometry(w: number, d: number): THREE.BufferGeometry {
   return mergeGeometries(parts)!;
 }
 
+
+/**
+ * MAH-015 bridge parapet (verified: white concrete
+ * post-and-rail parapet on the skewed canal bridge):
+ * posts every ~3 m + two horizontal rails + a kerb plinth,
+ * along one bridge edge. Length from the data bridge
+ * segment (madanChowk.ts).
+ */
+function madanParapetGeometry(len: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(len, 0.28, 0.32).translate(0, 0.14, 0), '#d8d4c8'),
+    tintGeo(new THREE.BoxGeometry(len, 0.09, 0.09).translate(0, 0.95, 0), '#e8e4da'),
+    tintGeo(new THREE.BoxGeometry(len, 0.07, 0.07).translate(0, 0.58, 0), '#e0dcd0'),
+  ];
+  const n = Math.max(2, Math.round(len / 3));
+  for (let i = 0; i <= n; i++) {
+    const x = -len / 2 + (len / n) * i;
+    parts.push(tintGeo(new THREE.BoxGeometry(0.16, 1.0, 0.16).translate(x, 0.5, 0), '#e8e4da'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/** MAH-015 abutment wing wall: plain concrete splay wall. */
+function madanWingWallGeometry(len: number): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(len, 1.1, 0.35).translate(0, 0.55, 0), '#b8b2a4'),
+    tintGeo(new THREE.BoxGeometry(len, 0.12, 0.45).translate(0, 1.16, 0), '#c9c4b8'),
+  ])!;
+}
+
+/** MAH-015 approach kerb block: black/white painted block. */
+function madanKerbBlockGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(1.8, 0.32, 0.4).translate(0, 0.16, 0), '#e8e4da'),
+    tintGeo(new THREE.BoxGeometry(0.9, 0.34, 0.42).translate(-0.45, 0.17, 0), '#2b2f36'),
+  ])!;
+}
+
+/**
+ * MAH-015 green direction sign (verified at the bridge;
+ * text illegible — plain green board on two posts, no
+ * lettering invented). Refined 2026-12-08 (user
+ * direction: roadside signboards, everything looks
+ * real): base plates, cross brackets, white border
+ * frame, back stiffener ribs, weathered streaks and a
+ * faded patch on the face — still no lettering.
+ */
+function madanDirectionSignGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(0.09, 2.4, 0.09).translate(-0.8, 1.2, 0), '#5a5e63'),
+    tintGeo(new THREE.BoxGeometry(0.09, 2.4, 0.09).translate(0.8, 1.2, 0), '#5a5e63'),
+    // Concrete base plates the posts stand in.
+    tintGeo(new THREE.BoxGeometry(0.34, 0.14, 0.34).translate(-0.8, 0.07, 0), '#b8b2a4'),
+    tintGeo(new THREE.BoxGeometry(0.34, 0.14, 0.34).translate(0.8, 0.07, 0), '#b8b2a4'),
+    // Cross brackets behind the board.
+    tintGeo(new THREE.BoxGeometry(1.7, 0.06, 0.05).translate(0, 2.45, -0.07), '#4c5054'),
+    tintGeo(new THREE.BoxGeometry(1.7, 0.06, 0.05).translate(0, 1.95, -0.07), '#4c5054'),
+    // Board + white border frame.
+    tintGeo(new THREE.BoxGeometry(2.4, 0.9, 0.06).translate(0, 2.2, 0), '#1e6b3a'),
+    tintGeo(new THREE.BoxGeometry(2.44, 0.07, 0.07).translate(0, 2.62, 0), '#e8e4da'),
+    tintGeo(new THREE.BoxGeometry(2.44, 0.07, 0.07).translate(0, 1.78, 0), '#e8e4da'),
+    tintGeo(new THREE.BoxGeometry(0.07, 0.9, 0.07).translate(-1.19, 2.2, 0), '#e8e4da'),
+    tintGeo(new THREE.BoxGeometry(0.07, 0.9, 0.07).translate(1.19, 2.2, 0), '#e8e4da'),
+    // Weathering: sun-faded patch + rain streaks on the
+    // face (thin proud plates, no lettering shapes).
+    tintGeo(new THREE.BoxGeometry(0.9, 0.5, 0.012).translate(0.55, 2.32, 0.036), '#2a7a45'),
+    tintGeo(new THREE.BoxGeometry(0.1, 0.62, 0.012).translate(-0.45, 2.14, 0.036), '#17572f'),
+    tintGeo(new THREE.BoxGeometry(0.07, 0.5, 0.012).translate(0.15, 2.2, 0.036), '#17572f'),
+    // Back stiffener ribs.
+    tintGeo(new THREE.BoxGeometry(0.06, 0.84, 0.05).translate(-0.4, 2.2, -0.055), '#3d444b'),
+    tintGeo(new THREE.BoxGeometry(0.06, 0.84, 0.05).translate(0.4, 2.2, -0.055), '#3d444b'),
+  ];
+  return mergeGeometries(parts)!;
+}
+
+/**
+ * MAH-015 NH01 route marker (verified corridor sign
+ * type, MAH-009 notes; placement parametric): concrete
+ * post with a small plain board, green top band over a
+ * weathered white face — no numerals modelled.
+ */
+function madanRouteMarkerGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(0.3, 0.16, 0.3).translate(0, 0.08, 0), '#b8b2a4'),
+    tintGeo(new THREE.BoxGeometry(0.16, 1.5, 0.16).translate(0, 0.75, 0), '#cfc9ba'),
+    tintGeo(new THREE.BoxGeometry(0.85, 0.62, 0.05).translate(0, 1.42, 0), '#e8e4da'),
+    tintGeo(new THREE.BoxGeometry(0.85, 0.2, 0.056).translate(0, 1.63, 0), '#1e6b3a'),
+    tintGeo(new THREE.BoxGeometry(0.85, 0.06, 0.056).translate(0, 1.14, 0), '#8a8478'),
+    tintGeo(new THREE.BoxGeometry(0.2, 0.34, 0.012).translate(-0.2, 1.3, 0.031), '#d8d2c2'),
+  ])!;
+}
+
+/**
+ * MAH-015 floodlight (verified: tall multi-head floodlight
+ * pole at the junction): tapered pole + head frame with
+ * four lamp boxes. Height parametric (~12 m).
+ */
+function madanFloodlightGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.CylinderGeometry(0.09, 0.16, 12, 6).translate(0, 6, 0), '#6e7278'),
+    tintGeo(new THREE.BoxGeometry(1.8, 0.1, 0.1).translate(0, 12, 0), '#5a5e63'),
+  ];
+  for (const dx of [-0.75, -0.25, 0.25, 0.75]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.42, 0.3, 0.18).translate(dx, 11.8, 0.1), '#3d444b'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/** MAH-015 dirt apron slab (verified widened dirt/paved apron). */
+function madanApronGeometry(w: number, d: number): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(w, 0.07, d).translate(0, 0.035, 0), '#a08b6d'),
+    tintGeo(new THREE.BoxGeometry(w * 0.7, 0.09, d * 0.6).translate(0, 0.045, 0), '#96805f'),
+  ])!;
+}
+
+/** MAH-015 timber pile (verified timber piles on the apron). */
+function madanTimberPileGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const rows: [number, number][] = [[-0.35, 0.22], [0, 0.22], [0.35, 0.22], [-0.18, 0.58], [0.18, 0.58], [0, 0.92]];
+  for (const [dz, y] of rows) {
+    parts.push(tintGeo(new THREE.CylinderGeometry(0.17, 0.17, 4.2, 6).rotateZ(Math.PI / 2).translate(0, y, dz), '#7a5c3e'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/** MAH-015 canal-bank stone (riprap along the canal banks). */
+function madanBankStoneGeometry(): THREE.BufferGeometry {
+  return tintGeo(new THREE.IcosahedronGeometry(0.5, 0).scale(1, 0.65, 1), '#8a8478');
+}
+
+/* MAH-015 planting palettes — same families as the
+ * groundDetails bushes, landscape tufts and crowns so
+ * the junction greenery matches the rest of the town. */
+const MADAN_SHRUB_GREENS = ['#3f8a35', '#4f9d3a', '#5cae45', '#35702e', '#69b84d', '#2f6b2f'];
+const MADAN_GRASS_GREENS = ['#5da244', '#6db354', '#4c9138', '#7cbc5e', '#8fae4e'];
+const MADAN_CROWN_GREENS = ['#4a9c38', '#57a83f', '#63b345', '#3c8531', '#6fba4f', '#2e7d32', '#4f8530'];
+
+/**
+ * MAH-015 shrub: three squashed octahedron blobs at
+ * varied heights/offsets (reads as a planted bush, not
+ * a ball), grounded at y=0. Tone picks the palette row;
+ * blob tones step darker toward the base.
+ */
+function madanShrubGeometry(s: number, tone: number): THREE.BufferGeometry {
+  const base = Math.floor(tone * MADAN_SHRUB_GREENS.length) % MADAN_SHRUB_GREENS.length;
+  const pick = (k: number) => MADAN_SHRUB_GREENS[(base + k) % MADAN_SHRUB_GREENS.length];
+  const blob = (r: number, x: number, y: number, z: number, hex: string) =>
+    tintGeo(new THREE.OctahedronGeometry(r, 0).scale(1, 0.72, 1).translate(x, y, z), hex);
+  return mergeGeometries([
+    blob(0.62 * s, 0, 0.42 * s, 0, pick(0)),
+    blob(0.45 * s, 0.42 * s, 0.34 * s, 0.18 * s, pick(2)),
+    blob(0.4 * s, -0.4 * s, 0.3 * s, -0.15 * s, pick(4)),
+    // Octahedra are non-indexed; the stem must be too.
+    tintGeo(new THREE.CylinderGeometry(0.035 * s, 0.05 * s, 0.3 * s, 5).toNonIndexed().translate(0, 0.15 * s, 0), '#5d4630'),
+  ])!;
+}
+
+/** MAH-015 grass clump: flattened octahedron tuft. */
+function madanGrassGeometry(s: number, tone: number): THREE.BufferGeometry {
+  const hex = MADAN_GRASS_GREENS[Math.floor(tone * MADAN_GRASS_GREENS.length) % MADAN_GRASS_GREENS.length];
+  return mergeGeometries([
+    tintGeo(new THREE.OctahedronGeometry(0.55 * s, 0).scale(1, 0.5, 1).translate(0, 0.2 * s, 0), hex),
+    tintGeo(new THREE.OctahedronGeometry(0.36 * s, 0).scale(1, 0.55, 1).translate(0.34 * s, 0.15 * s, 0.12 * s), hex),
+  ])!;
+}
+
+/**
+ * MAH-015 corner tree: tapered trunk with a slight lean
+ * branch and three icosahedron crown blobs (mature
+ * broadleaf read, ~7–9 m at s≈1.2). Static merged
+ * geometry — no sway; shadows from the merged mesh.
+ */
+function madanTreeGeometry(s: number, tone: number): THREE.BufferGeometry {
+  const base = Math.floor(tone * MADAN_CROWN_GREENS.length) % MADAN_CROWN_GREENS.length;
+  const pick = (k: number) => MADAN_CROWN_GREENS[(base + k) % MADAN_CROWN_GREENS.length];
+  const crown = (r: number, x: number, y: number, z: number, hex: string) =>
+    tintGeo(new THREE.IcosahedronGeometry(r, 0).scale(1, 0.82, 1).translate(x, y, z), hex);
+  return mergeGeometries([
+    // Icosahedra are non-indexed; trunk/branch must be too.
+    tintGeo(new THREE.CylinderGeometry(0.14 * s, 0.26 * s, 3.4 * s, 6).toNonIndexed().translate(0, 1.7 * s, 0), '#6b4e33'),
+    tintGeo(new THREE.CylinderGeometry(0.06 * s, 0.1 * s, 1.8 * s, 5).toNonIndexed()
+      .rotateZ(0.7).translate(0.55 * s, 3.6 * s, 0), '#6b4e33'),
+    crown(2.1 * s, 0, 5.2 * s, 0, pick(0)),
+    crown(1.5 * s, 1.35 * s, 4.4 * s, 0.5 * s, pick(2)),
+    crown(1.35 * s, -1.25 * s, 4.6 * s, -0.45 * s, pick(4)),
+    crown(1.1 * s, 0.2 * s, 6.3 * s, -0.3 * s, pick(1)),
+  ])!;
+}
+
 /**
  * MAH-004 Multipurpose Building: 1-storey yellow/cream hall with
  * blue trim under a red gabled roof (triangular prism), verandah on
@@ -1815,7 +2006,7 @@ function eyeWallGeometry(len: number): THREE.BufferGeometry {
  * campus.ts), never at every place of worship or school.
  * Everything is instanced ('detail-' names), deterministic per POI seed, and capped.
  */
-export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null, chowkZone: MadannChowkZone | null = null, chowkAnchors: MadannChowkAnchors | null = null, eyeZone: EyeHospitalZone | null = null, eyeAnchors: EyeHospitalAnchors | null = null, highwayZone: HighwayZone | null = null, airportZone: AirportRoadZone | null = null, hospitalRoadZone: HospitalRoadZone | null = null, universityZone: UniversityRoadZone | null = null, residentialZone: ResidentialBlockZone | null = null, westernZone: WesternFrontageZone | null = null): THREE.Group {
+export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null, chowkZone: MadannChowkZone | null = null, chowkAnchors: MadannChowkAnchors | null = null, eyeZone: EyeHospitalZone | null = null, eyeAnchors: EyeHospitalAnchors | null = null, highwayZone: HighwayZone | null = null, airportZone: AirportRoadZone | null = null, hospitalRoadZone: HospitalRoadZone | null = null, universityZone: UniversityRoadZone | null = null, residentialZone: ResidentialBlockZone | null = null, westernZone: WesternFrontageZone | null = null, madanZone: MadanZone | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'poiDetails';
   const fuel: THREE.Matrix4[] = [];
@@ -1916,6 +2107,11 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   // aprons, Gobralya plot walls/gates, the Ncell tower
   // and paddy patches merge into one mesh.
   const wfGeos: THREE.BufferGeometry[] = [];
+  // MAH-015 Madan Chowk + canal bridge (madanChowk.ts):
+  // parapets, wing walls, kerb blocks, direction sign,
+  // floodlight, dirt apron, timber piles and canal-bank
+  // stones merge into one mesh.
+  const mdGeos: THREE.BufferGeometry[] = [];
   const hwTempus: THREE.Matrix4[] = [];
   const hwTempuColors: THREE.Color[] = [];
   const q = new THREE.Quaternion();
@@ -2393,6 +2589,37 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
     for (const p of lay.paddyPatches) wfGeos.push(xform(wfPaddyGeometry(p.w, p.d), p.x, p.z, p.yaw));
   }
 
+  // MAH-015 canal-bridge structures (madanChowk.ts):
+  // built once from the derived zone, not per POI — the
+  // white post-and-rail parapets, abutment wing walls,
+  // B/W approach kerb blocks, plain green direction sign
+  // (no lettering), multi-head floodlight, NW dirt apron
+  // with timber piles, and canal-bank stones. Signboards
+  // + planting extension (2026-12-08): refined direction
+  // sign, two plain NH01 route markers, canal-bank and
+  // verge shrubs/grass, parametric corner trees — all in
+  // the same merged mesh (no new draw call). The MAH-009
+  // corridor treatment and MAH-003 spillover are never
+  // duplicated. Empty without a zone.
+  if (madanZone) {
+    const lay = madanChowkLayout(madanZone);
+    for (const p of lay.parapets) mdGeos.push(xform(madanParapetGeometry(p.len), p.x, p.z, p.yaw));
+    for (const w of lay.wingWalls) mdGeos.push(xform(madanWingWallGeometry(w.len), w.x, w.z, w.yaw));
+    for (const k of lay.kerbBlocks) mdGeos.push(xform(madanKerbBlockGeometry(), k.x, k.z, k.yaw));
+    mdGeos.push(xform(madanDirectionSignGeometry(), lay.directionSign.x, lay.directionSign.z, lay.directionSign.yaw));
+    for (const m of lay.routeMarkers) mdGeos.push(xform(madanRouteMarkerGeometry(), m.x, m.z, m.yaw));
+    mdGeos.push(xform(madanFloodlightGeometry(), lay.floodlight.x, lay.floodlight.z, 0));
+    mdGeos.push(xform(madanApronGeometry(lay.apron.w, lay.apron.d), lay.apron.x, lay.apron.z, lay.apron.yaw));
+    for (const t of lay.timberPiles) mdGeos.push(xform(madanTimberPileGeometry(), t.x, t.z, t.yaw));
+    for (const s of lay.bankStones) mdGeos.push(xform(madanBankStoneGeometry().scale(s.s, s.s, s.s), s.x, s.z, 0));
+    for (const p of [...lay.bankPlanting, ...lay.vergePlanting]) {
+      mdGeos.push(xform(
+        p.kind === 'shrub' ? madanShrubGeometry(p.s, p.tone) : madanGrassGeometry(p.s, p.tone),
+        p.x, p.z, p.tone * Math.PI * 2));
+    }
+    for (const t of lay.cornerTrees) mdGeos.push(xform(madanTreeGeometry(t.s, t.tone), t.x, t.z, t.yaw));
+  }
+
   const add = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[], colors?: THREE.Color[]) => {
     if (!list.length) return;
     const inst = new THREE.InstancedMesh(geo, mat, list.length);
@@ -2485,6 +2712,8 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   addMerged('detail-residential-blocks', nonIndexed(rbGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
   // MAH-014 Western Frontage mesh (empty list adds nothing).
   addMerged('detail-western-frontage', nonIndexed(wfGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
+  // MAH-015 Madan Chowk + canal bridge mesh (empty list adds nothing).
+  addMerged('detail-madan-chowk', nonIndexed(mdGeos), new THREE.MeshLambertMaterial({ vertexColors: true }));
   add('detail-fuel-stations-dark', fuelGeometryDark(), new THREE.MeshLambertMaterial({ vertexColors: true }), fuelDark);
   add('detail-fuel-stations-rusty', fuelGeometryRusty(), new THREE.MeshLambertMaterial({ vertexColors: true }), fuelRusty);
   return group;
