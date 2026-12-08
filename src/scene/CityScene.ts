@@ -24,7 +24,7 @@ import { loadCharacters } from './humanModel';
 import { bakeMono, type ColorMode, colorModeUniforms, monoSky, patchObject, visualUniforms } from './colorMode';
 import type { RailPath, RoadPath } from './roads';
 import { Realism, realUniforms } from './realistic';
-import { deserializeObjects } from './serialize';
+import { deserializeObjectsSliced } from './serialize';
 import { createLampPools, litShare } from './nightLights';
 import { buildGroundAOField, groundAOTexture, type GroundAOUniforms, buildWaterDampField, waterDampTexture, type WaterDampUniforms, GROUND_AO_SUN, sunShadeOffset } from './groundAO';
 import type { AmbientAudio } from './ambientAudio';
@@ -367,10 +367,20 @@ export class CityScene {
   }
 
   private labels: ScenePlaceLabel[] = [];
+  /** SMOOTHNESS ROUND: label-update scratch + static-camera skip. The
+   *  old update allocated a Vector3, candidate objects, a Set and boxes
+   *  every frame (~1 ms on the bench VM) even with a perfectly still
+   *  camera; now scratch is reused and a still camera skips entirely. */
+  private labelScratchV = new THREE.Vector3();
+  private labelBoxes: {x:number;y:number;width:number;height:number}[] = [];
+  private labelNames = new Set<string>();
+  private labelCandidates: {label:ScenePlaceLabel;distance:number}[] = [];
+  private labelCamKey = '';
 
   private removePlaceLabels(owner: string): void {
     for (const label of this.labels) if (label.owner === owner) label.el.remove();
     this.labels = this.labels.filter(label => label.owner !== owner);
+    this.labelCamKey = '';
   }
 
   private addPlaceLabels(data: CityData, owner: string): void {
@@ -607,9 +617,12 @@ export class CityScene {
     if (cityWorker.available) {
       try {
         const r = await cityWorker.build(data, report);
-        const t = performance.now();
-        built = { ...r, group: deserializeObjects(r.objects) };
-        this.mainThreadSlices.deserialize = performance.now() - t;
+        // SMOOTHNESS ROUND: time-sliced deserialize (was one 90–226 ms
+        // main-thread block); the slice record is the longest single
+        // slice, which is what frame pacing actually feels.
+        const deser = await deserializeObjectsSliced(r.objects, nextFrame);
+        built = { ...r, group: deser.group };
+        this.mainThreadSlices.deserialize = deser.maxSliceMs;
       } catch (e) {
         console.warn('Worker build failed, building inline', e);
         await nextFrame();
@@ -889,7 +902,9 @@ export class CityScene {
       if (cityWorker.available) {
         try {
           const result = await cityWorker.build(data);
-          built = { ...result, group: deserializeObjects(result.objects) };
+          // SMOOTHNESS ROUND: sliced, so streaming a neighbouring tile
+          // never stalls the playable world behind one long block.
+          built = { ...result, group: (await deserializeObjectsSliced(result.objects, nextFrame)).group };
         } catch {
           if (!current()) return;
           await nextFrame();
@@ -1051,6 +1066,7 @@ export class CityScene {
     }
     for (const l of this.labels) l.el.remove();
     this.labels = [];
+    this.labelCamKey = '';
     this.destinationLabel = null;
     this.pinAt = null; this.pin.hide();
     this.setRain(false);
@@ -1510,7 +1526,16 @@ export class CityScene {
     }
     const player=this.exploration.position,mode=this.exploration.mode;
     const groundPlayer=player&&['walk','bike','tuktuk','race'].includes(mode)?{x:player.x,z:player.z,y:player.y,radius:mode==='tuktuk'?.9:mode==='bike'?.45:mode==='race'?1:.35}:undefined;
-    this.traffic?.update(dt,player??undefined,groundPlayer);
+    // SMOOTHNESS ROUND: in map mode there is no player focus, so traffic
+    // used to integrate every vehicle/walker every frame. Tier by
+    // distance from the view centre instead, with radii scaled to the
+    // camera distance (zoomed out, far traffic is sub-pixel anyway;
+    // zoomed in, the radii shrink to street scale). Drawing unchanged.
+    if (player) this.traffic?.update(dt,player,groundPlayer);
+    else {
+      const camDist = this.camera.position.distanceTo(this.controls.target);
+      this.traffic?.update(dt,undefined,undefined,this.controls.target,Math.max(160,camDist*0.35),Math.max(340,camDist*0.75));
+    }
     this.helicopter?.update(dt);
     this.birds?.update(dt, this.night);
     this.pin.update(dt, this.camera);
@@ -1733,11 +1758,18 @@ export class CityScene {
   private updateLabels() {
     if (!this.labels.length) return;
     const w = this.container.clientWidth, h = this.container.clientHeight;
-    const v = new THREE.Vector3();
-    const boxes: {x:number;y:number;width:number;height:number}[] = [];
-    const displayedNames = new Set<string>();
     const focus=this.exploration.position??this.controls.target,policy=labelPolicy(this.exploration.mode);
-    const candidates = this.labels.map(label => ({label,distance:Math.hypot(label.pos.x-focus.x,label.pos.z-focus.z)}));
+    // Still camera + same focus/mode/size/label set: the projected
+    // layout cannot have changed, so skip the whole pass.
+    const cp=this.camera.position,cq=this.camera.quaternion;
+    const camKey=`${cp.x},${cp.y},${cp.z},${cq.x},${cq.y},${cq.z},${cq.w},${focus.x},${focus.z},${this.exploration.mode},${w}x${h},${this.labels.length}`;
+    if (camKey===this.labelCamKey) return;
+    this.labelCamKey=camKey;
+    const v = this.labelScratchV;
+    const boxes = this.labelBoxes; boxes.length=0;
+    const displayedNames = this.labelNames; displayedNames.clear();
+    const candidates = this.labelCandidates; candidates.length=0;
+    for (const label of this.labels) candidates.push({label,distance:Math.hypot(label.pos.x-focus.x,label.pos.z-focus.z)});
     candidates.sort((a,b) => (a.label.kind === 'destination' ? -1 : b.label.kind === 'destination' ? 1 : a.label.kind === 'poi' && b.label.kind === 'road' ? -1 : a.label.kind === 'road' && b.label.kind === 'poi' ? 1 : a.distance-b.distance));
     let shown = 0;
     for (const {label:l,distance} of candidates) {

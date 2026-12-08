@@ -14,10 +14,12 @@ export function litShare(hour: number): number {
 
 /**
  * Pools of light thrown on the ground by street lamps: one flat quad per lamp with a radial
- * falloff, additive blending, no depth writes. Instances are bucketed into ~200 m cells, each
- * its own InstancedMesh with a real bounding sphere, so the GPU only rasterises the pools near
- * the camera instead of every lamp in the city (the shared material lives on `group.userData`).
- * Children keep the name `lampPools` so spatialGraphics leaves them unmanaged, as before.
+ * falloff, additive blending, no depth writes. SMOOTHNESS ROUND: a single InstancedMesh for
+ * every lamp (was one mesh per 400 m cell — 4 draw calls in the demo at night). A pool quad
+ * is 2 triangles, so even a thousand lamps are ~2k triangles of vertex work; one draw call
+ * beats per-cell frustum culling, and the fragment cost is unchanged (off-screen quads are
+ * clipped before rasterisation). The shared material lives on `group.userData`; the child
+ * keeps the name `lampPools` so spatialGraphics leaves it unmanaged, as before.
  */
 export function createLampPools(bulbs: THREE.InstancedMesh, lampHeight = 6, radiusScale = 1): THREE.Group {
   const geo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
@@ -67,38 +69,27 @@ export function createLampPools(bulbs: THREE.InstancedMesh, lampHeight = 6, radi
   // Mix of old sodium lamps (orange) and newer LED (white), as in Vietnamese cities.
   const sodium = new THREE.Color(1.0, 0.55, 0.22);
   const led = new THREE.Color(0.85, 0.88, 1.0);
-  // 400 m cells: still tight enough for real frustum culling at street level, but
-  // far fewer pool meshes (draw calls) than the original 200 m grid.
-  const CELL = 400;
-  const buckets = new Map<string, { m: THREE.Matrix4; c: THREE.Color }[]>();
+  const group = new THREE.Group();
+  group.name = 'lampPools';
+  group.userData.material = mat;
+  const pools = new THREE.InstancedMesh(geo, mat, Math.max(1, n));
+  pools.count = n;
+  const identity = new THREE.Quaternion();
+  const scale = new THREE.Vector3();
+  const pos = new THREE.Vector3();
   for (let i = 0; i < n; i++) {
     bulbs.getMatrixAt(i, m);
     m.decompose(p, q, s);
     const radius = (9 + ((i * 7919) % 5)) * radiusScale;
-    const mat4 = new THREE.Matrix4().compose(
-      new THREE.Vector3(p.x, p.y - lampHeight + 0.09, p.z),
-      new THREE.Quaternion(),
-      new THREE.Vector3(radius * 2, 1, radius * 2),
-    );
-    const key = `${Math.floor(p.x / CELL)},${Math.floor(p.z / CELL)}`;
-    let list = buckets.get(key);
-    if (!list) buckets.set(key, (list = []));
-    list.push({ m: mat4, c: (i * 2654435761) % 10 < 6 ? sodium : led });
+    pos.set(p.x, p.y - lampHeight + 0.09, p.z);
+    scale.set(radius * 2, 1, radius * 2);
+    pools.setMatrixAt(i, m.compose(pos, identity, scale));
+    pools.setColorAt(i, (i * 2654435761) % 10 < 6 ? sodium : led);
   }
-  const group = new THREE.Group();
-  group.name = 'lampPools';
-  group.userData.material = mat;
-  for (const list of buckets.values()) {
-    const pools = new THREE.InstancedMesh(geo, mat, list.length);
-    list.forEach((it, i) => {
-      pools.setMatrixAt(i, it.m);
-      pools.setColorAt(i, it.c);
-    });
-    pools.name = 'lampPools';
-    pools.renderOrder = -3;
-    pools.computeBoundingSphere();
-    group.add(pools);
-  }
+  pools.name = 'lampPools';
+  pools.renderOrder = -3;
+  pools.computeBoundingSphere();
+  group.add(pools);
   group.visible = false;
   return group;
 }

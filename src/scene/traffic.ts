@@ -55,6 +55,21 @@ interface Vehicle {
   color: THREE.Color;
   /** Beyond ~160 m from the focus last frame: integrated at half rate (2×dt). */
   far?: boolean;
+  /** SMOOTHNESS ROUND: integration tier from last frame's focus distance —
+   *  1 = every frame, 2 = half rate, 4 = quarter rate (beyond the draw
+   *  radius, or far from the map-mode view centre). Behaviour grouping
+   *  follows the same tier, so far traffic costs a fraction of the CPU.
+   *  `accDt` accumulates real elapsed time between integrations, so a
+   *  tier change or a low-fps frame never gains/loses simulation time. */
+  tier?: 1 | 2 | 4;
+  accDt?: number;
+  /** SMOOTHNESS ROUND: last fully-packed instance (matrix 16 + phase +
+   *  wheel + anim 3 + pos 3 + dir 3) and lights (3 matrices + 3 colours),
+   *  reused verbatim on tiered map-mode frames — the vehicle has not
+   *  moved since it was packed, so recomputing pointAt/trig/matrix was
+   *  pure waste. Only used at steady fade in map mode (no player focus). */
+  packedCache?: Float32Array;
+  lightCache?: Float32Array;
   /** Animation Round 1: current speed (m/s), eased toward the cruise target
    *  with per-kind accel/brake limits. -1 = not yet initialised (snap to cruise). */
   speed: number;
@@ -163,6 +178,14 @@ interface Walker {
    *  and which side of them this walker walks on. */
   mate: number;
   mateSide: 1 | -1;
+  /** SMOOTHNESS ROUND: squared distance to the focus last frame (local
+   *  coords) and accumulated dt while quarter-rate tiered beyond the
+   *  walker draw radius. Crossing walkers always integrate full-rate. */
+  distSq?: number;
+  pendingDt?: number;
+  /** SMOOTHNESS ROUND: last packed instance (matrix 16 + phase + anim 3),
+   *  reused on tiered map-mode frames like the vehicle cache. */
+  packedCache?: Float32Array;
 }
 
 /** Skin tones across the local range; walkers are split across one mesh per tone. */
@@ -173,6 +196,41 @@ const SKIN_KINDS = new Set<VehicleKind>(['bicycle', 'tempu']);
 /** Instanced-mesh key: skin tone for SKIN_KINDS, body variant for cars
  *  (Vehicle Completion), 0 otherwise. */
 const bodyKeyOf = (kind: VehicleKind, skin: number, variant = 0) => (SKIN_KINDS.has(kind) ? `${kind}:${skin}` : `${kind}:${variant}`);
+
+/**
+ * SMOOTHNESS ROUND: upload only the packed front of an instanced buffer.
+ * Instances are packed at the front and `count` bounds the draw, so the
+ * tail of each buffer is never read by the GPU — re-uploading the whole
+ * capacity every frame (the old `needsUpdate = true`) wasted bandwidth
+ * proportional to capacity, not to what is on screen.
+ */
+export function markPackedUpdate(attr: THREE.BufferAttribute, packedFloats: number): void {
+  attr.clearUpdateRanges();
+  if (packedFloats > 0) {
+    attr.addUpdateRange(0, packedFloats);
+    attr.needsUpdate = true;
+  }
+}
+
+/** SMOOTHNESS ROUND: integration tier for a focus distance. Pure + tested. */
+export function tierForDistance(dist: number, farR: number, quarterR: number): 1 | 2 | 4 {
+  return dist > quarterR ? 4 : dist > farR ? 2 : 1;
+}
+
+/**
+ * SMOOTHNESS ROUND: vehicle/walker base geometries are identical for
+ * every Traffic instance, but rebuilding them (detailed merged geometry
+ * per kind/variant/tone) was part of the ~270 ms Traffic construction
+ * slice on every world rebuild. Cache the base once per page and clone
+ * per instance — the clone carries the per-instance aPhase/aAnim/aWheel
+ * attributes, so instances never share mutable attribute state.
+ */
+const geometryCache = new Map<string, THREE.BufferGeometry>();
+function cachedGeometry(key: string, build: () => THREE.BufferGeometry): THREE.BufferGeometry {
+  let base = geometryCache.get(key);
+  if (!base) { base = build(); geometryCache.set(key, base); }
+  return base.clone();
+}
 
 /** Length (m) of each kind, for headlights and spacing. */
 const LENGTH: Record<VehicleKind, number> = { moto: 1.9, car: 4.3, bus: 11, truck: 7.5, bicycle: 1.7, tempu: 2.5 };
@@ -2242,6 +2300,11 @@ export class Traffic {
    *  and reusable (path, direction) group arrays. */
   private sKey = new Float32Array(0);
   private groupScratch = new Map<number, number[]>();
+  /** SMOOTHNESS ROUND: walker update scratch (was a fresh Map + arrays
+   *  allocated every frame — steady GC pressure at 60 fps). */
+  private walkerByPath = new Map<number, Walker[]>();
+  private walkerCounts: number[] = [];
+  private walkerDirty: boolean[] = [];
   /** Animation Round 3: cached junction keys per path end ([start, end])
    *  and whether each end connects to another drivable path — avoids
    *  rebuilding key strings in the per-frame yield checks. */
@@ -2265,6 +2328,7 @@ export class Traffic {
   private pos = new THREE.Vector3();
   private dir = new THREE.Vector3();
   private localFocus = new THREE.Vector3();
+  private tierLocalFocus = new THREE.Vector3();
   /** Frame counter for half-rate integration of far vehicles. */
   private frame = 0;
   /** Vehicle Completion: accumulated simulation time (s) — drives the
@@ -2455,7 +2519,7 @@ export class Traffic {
       for (const tone of tones) for (const variant of variants) {
         const key = bodyKeyOf(kind, tone, variant);
         const cap = perKey.get(key) ?? 0;
-        const geo = kind === 'car' ? carVariantGeometry(variant) : vehicleGeometry(kind, WALKER_SKINS[tone]);
+        const geo = cachedGeometry(`veh:${kind}:${tone}:${variant}`, () => kind === 'car' ? carVariantGeometry(variant) : vehicleGeometry(kind, WALKER_SKINS[tone]));
         const mat = applyTint(new THREE.MeshLambertMaterial({ vertexColors: true }));
         // Animation Round 1: bicycle riders pedal (limb shader + per-instance
         // phase). Animation Round 2: every kind spins its wheels; attributes
@@ -2702,7 +2766,7 @@ export class Traffic {
           // Animation Round 1: legs step and arms swing (limb shader + phase).
           // Animation Round 2: aAnim carries leg gait, arm gait (with
           // per-person variety) and head-lead yaw.
-          const geo = walkerGeometry(skin, bag);
+          const geo = cachedGeometry(`walker:${skin}:${bag ? 1 : 0}`, () => walkerGeometry(skin, bag));
           const phase = new THREE.InstancedBufferAttribute(new Float32Array(mine.length), 1);
           phase.setUsage(THREE.DynamicDrawUsage);
           geo.setAttribute('aPhase', phase);
@@ -2958,7 +3022,16 @@ export class Traffic {
     if (this.overlay) this.overlay.visible = v;
   }
 
-  update(dt: number, focus?: THREE.Vector3, player?:TrafficPlayer) {
+  /**
+   * SMOOTHNESS ROUND: `tierFocus`/`tierFarR`/`tierQuarterR` drive the
+   * integration tiers in map mode, where there is no player focus to cull
+   * against — vehicles far from the view centre integrate at half/quarter
+   * rate instead of every frame. Drawing is untouched (map mode still
+   * draws every shown vehicle); only how often far ones think changes.
+   * With a player `focus`, tiers derive from it (quarter rate beyond the
+   * draw radius, where nothing is drawn at all).
+   */
+  update(dt: number, focus?: THREE.Vector3, player?:TrafficPlayer, tierFocus?: THREE.Vector3, tierFarR = 160, tierQuarterR = 340) {
     this.frame++;
     this.time += dt;
     this.obstacles.clear();
@@ -2997,9 +3070,10 @@ export class Traffic {
       for (let i = 0; i < this.vehicles.length; i++) {
         const v = this.vehicles[i];
         if (!this.peak[v.path]) continue;
-        // Far vehicles integrate at half rate (see `slow` below); their
-        // behaviour is computed on the same frames they integrate.
-        if (v.far && ((this.frame + i) & 1) === 1) continue;
+        // Tiered vehicles integrate at half/quarter rate (see `slow`
+        // below); their behaviour is computed on the same frames they
+        // integrate, so grouping cost scales with the tier too.
+        if (((this.frame + i) % (v.tier ?? 1)) !== 0) continue;
         this.sKey[i] = v.dir * v.d;
         const key = v.path * 2 + (v.dir > 0 ? 1 : 0);
         const arr = groups.get(key) ?? [];
@@ -3086,7 +3160,7 @@ export class Traffic {
         const v = this.vehicles[i];
         // Vehicle Completion: a kerb-parked car doesn't claim the junction.
         if (!this.peak[v.path] || v.fade < 0.3 || v.parkState === 2 || v.parkState === 4) continue;
-        if (v.far && ((this.frame + i) & 1) === 1) continue;
+        if (((this.frame + i) % (v.tier ?? 1)) !== 0) continue;
         const p = this.paths[v.path];
         const toEnd = v.dir > 0 ? p.length - v.d : v.d;
         if (toEnd > 20) continue;
@@ -3099,15 +3173,19 @@ export class Traffic {
       const v = this.vehicles[i];
       if (!this.peak[v.path]) continue;
       let p = this.paths[v.path];
-      // Far vehicles (>160 m from the focus) integrate on alternate frames with 2×dt:
-      // half the junction/yield work for traffic nobody can see move smoothly anyway.
-      // Their matrix is still written every frame from the unchanged position.
-      const slow = !!v.far && ((this.frame + i) & 1) === 1;
+      // Tiered vehicles integrate on a fraction of frames with the real
+      // elapsed time accumulated in accDt: a fraction of the junction/
+      // yield work for traffic nobody can see move smoothly anyway.
+      // Their matrix is still written every frame from the unchanged
+      // position, so drawn motion never judders from the tiering.
+      v.accDt = (v.accDt ?? 0) + dt;
+      const slow = ((this.frame + i) % (v.tier ?? 1)) !== 0;
       // Animation Round 1: speed is a state eased toward the cruise target
       // with per-kind accel/brake limits — no more instant starts, stops or
       // speed jumps at junctions. First frame snaps to cruise (traffic is
       // already flowing when the scene loads).
-      const effDt = dt * (v.far ? 2 : 1);
+      const effDt = slow ? dt : v.accDt;
+      if (!slow) v.accDt = 0;
       const cruise = speedOf(v.kind, p.road.cls) * v.pace * this.speedRatio[v.path];
       if (v.speed < 0) v.speed = cruise;
       const step = slow ? 0 : v.speed * effDt;
@@ -3292,6 +3370,37 @@ export class Traffic {
       }
       v.fade = v.shown ? Math.min(1, v.fade + dt * 2) : Math.max(0, v.fade - dt * 2);
       if (v.fade <= 0) continue;
+      // SMOOTHNESS ROUND: tiered map-mode frame — repack the cached
+      // instance verbatim (position/attitude/phase unchanged since the
+      // last integrate frame). Obstacle index still fed from the cached
+      // pos/dir so collision queries stay correct every frame.
+      if (slow && !focus && tierFocus && v.shown && v.fade >= 1 && v.packedCache) {
+        const c = v.packedCache;
+        const mesh = this.bodies.get(v.bodyKey)!;
+        const k = written[v.bodyKey]++;
+        (mesh.instanceMatrix.array as Float32Array).set(c.subarray(0, 16), k * 16);
+        const phaseAttr = this.bodyPhase.get(v.bodyKey);
+        if (phaseAttr) (phaseAttr.array as Float32Array)[k] = c[16];
+        const wheelAttr = this.bodyWheel.get(v.bodyKey);
+        if (wheelAttr) (wheelAttr.array as Float32Array)[k] = c[17];
+        const animAttr = this.bodyAnim.get(v.bodyKey);
+        if (animAttr) (animAttr.array as Float32Array).set(c.subarray(18, 21), k * 3);
+        if (writeInstanceColor(mesh, k, v.color)) changed[v.bodyKey] = true;
+        this.pos.set(c[21], c[22], c[23]);
+        this.dir.set(c[24], c[25], c[26]);
+        this.obstaclePosition.copy(this.pos).applyMatrix4(this.group.matrixWorld);
+        if (trafficVisible && mesh.visible && v.fade > .6 && (!player || Math.abs(this.obstaclePosition.y - (player.y ?? 0)) < 3)) {
+          this.obstacleDirection.copy(this.dir).transformDirection(this.group.matrixWorld);
+          this.obstacles.addCapsule(this.obstaclePosition.x, this.obstaclePosition.z, this.obstacleDirection.x, this.obstacleDirection.z, LENGTH[v.kind] * v.fade * horizontalScale, WIDTH[v.kind] * v.fade * horizontalScale);
+        }
+        if (showLights && v.lightCache) {
+          const lc = v.lightCache;
+          (this.lights.instanceMatrix.array as Float32Array).set(lc.subarray(0, 48), lit * 3 * 16);
+          if (this.lights.instanceColor) (this.lights.instanceColor.array as Float32Array).set(lc.subarray(48, 57), lit * 3 * 3);
+          lit++;
+        }
+        continue;
+      }
       if (!posFresh) pointAt(p, v.d, vehiclePathOffset(v.latCur, v.dir, this.drivingSide), this.pos, this.dir);
       this.obstaclePosition.copy(this.pos).applyMatrix4(this.group.matrixWorld);
       // Realism Completion (LOD smoothing): vehicles shrink out over
@@ -3307,10 +3416,19 @@ export class Traffic {
         // behaviour are untouched, only how far vehicles are drawn.
         const farR = 160 * (this.cullR / 220);
         v.far = distSq > farR * farR;
+        // SMOOTHNESS ROUND: beyond the draw radius nothing is drawn, so
+        // quarter rate; between farR and the radius, half rate as before.
+        v.tier = tierForDistance(Math.sqrt(distSq), farR, this.cullR);
         if (distSq > this.cullR * this.cullR) continue;
         cullFade = THREE.MathUtils.clamp((this.cullR - Math.sqrt(distSq)) / 18, 0, 1);
         if (cullFade <= 0) continue;
-      } else v.far = false;
+      } else if (tierFocus) {
+        // Map mode: no draw culling, but tier by distance from the view
+        // centre (radii scale with camera distance, set by CityScene).
+        const dist = this.obstaclePosition.distanceTo(tierFocus);
+        v.far = dist > tierFarR;
+        v.tier = tierForDistance(dist, tierFarR, tierQuarterR);
+      } else { v.far = false; v.tier = 1; }
       if (v.dir < 0) this.dir.negate();
       // Inside a covered tunnel: not visible from above.
       if (this.pos.y < TUNNEL_COVERED) continue;
@@ -3399,6 +3517,16 @@ export class Traffic {
         this.obstacleDirection.copy(this.dir).transformDirection(this.group.matrixWorld);
         this.obstacles.addCapsule(this.obstaclePosition.x,this.obstaclePosition.z,this.obstacleDirection.x,this.obstacleDirection.z,LENGTH[v.kind]*v.fade*horizontalScale,WIDTH[v.kind]*v.fade*horizontalScale);
       }
+      // SMOOTHNESS ROUND: refresh the packed-instance cache (map mode).
+      if (!focus && tierFocus && v.shown && v.fade >= 1) {
+        const c = v.packedCache ??= new Float32Array(27);
+        c.set((mesh.instanceMatrix.array as Float32Array).subarray(k * 16, k * 16 + 16), 0);
+        c[16] = v.pedal; c[17] = v.wheel;
+        const animAttr = this.bodyAnim.get(v.bodyKey);
+        if (animAttr) c.set((animAttr.array as Float32Array).subarray(k * 3, k * 3 + 3), 18);
+        c[21] = this.pos.x; c[22] = this.pos.y; c[23] = this.pos.z;
+        c[24] = this.dir.x; c[25] = this.dir.y; c[26] = this.dir.z;
+      }
       if (showLights) {
         const l = LENGTH[v.kind];
         const fx = this.dir.x * (l / 2 + 0.05);
@@ -3437,49 +3565,85 @@ export class Traffic {
         if (v.kind === 'bicycle') this.tmpColor.setRGB(0, 0, 0);
         else this.tmpColor.setRGB(0.30, 0.28, 0.23).multiplyScalar(this.night * v.fade);
         this.lights.setColorAt(lit * 3 + 2, this.tmpColor);
+        if (!focus && tierFocus && v.shown && v.fade >= 1) {
+          const lc = v.lightCache ??= new Float32Array(57);
+          lc.set((this.lights.instanceMatrix.array as Float32Array).subarray(lit * 48, lit * 48 + 48), 0);
+          if (this.lights.instanceColor) lc.set((this.lights.instanceColor.array as Float32Array).subarray(lit * 9, lit * 9 + 9), 48);
+        }
         lit++;
       }
     }
     for (const [key, m] of this.bodies) {
-      m.count = written[key] ?? 0;
-      m.instanceMatrix.needsUpdate = true;
-      if (changed[key] && m.instanceColor) m.instanceColor.needsUpdate = true;
+      const packed = written[key] ?? 0;
+      m.count = packed;
+      markPackedUpdate(m.instanceMatrix, packed * 16);
+      if (changed[key] && m.instanceColor) markPackedUpdate(m.instanceColor, packed * 3);
       const phaseAttr = this.bodyPhase.get(key);
-      if (phaseAttr) phaseAttr.needsUpdate = true;
+      if (phaseAttr) markPackedUpdate(phaseAttr, packed);
       const wheelAttr = this.bodyWheel.get(key);
-      if (wheelAttr) wheelAttr.needsUpdate = true;
+      if (wheelAttr) markPackedUpdate(wheelAttr, packed);
       const animAttr = this.bodyAnim.get(key);
-      if (animAttr) animAttr.needsUpdate = true;
+      if (animAttr) markPackedUpdate(animAttr, packed * 3);
     }
     if (showLights) {
       this.lights.count = lit * 3;
-      this.lights.instanceMatrix.needsUpdate = true;
-      if (this.lights.instanceColor) this.lights.instanceColor.needsUpdate = true;
+      markPackedUpdate(this.lights.instanceMatrix, lit * 3 * 16);
+      if (this.lights.instanceColor) markPackedUpdate(this.lights.instanceColor, lit * 3 * 3);
     }
-    this.updateWalkers(dt, focus ? this.group.worldToLocal(this.localFocus.copy(focus)) : undefined);
+    this.updateWalkers(
+      dt,
+      focus ? this.group.worldToLocal(this.localFocus.copy(focus)) : undefined,
+      tierFocus ? this.group.worldToLocal(this.tierLocalFocus.copy(tierFocus)) : undefined,
+      tierFarR,
+      tierQuarterR,
+    );
     this.updateTrains(dt);
   }
 
-  private updateWalkers(dt: number, focus?: THREE.Vector3) {
+  private updateWalkers(frameDt: number, focus?: THREE.Vector3, tierFocus?: THREE.Vector3, tierFarR = 160, tierQuarterR = 340) {
     if (!this.walkers.length) return;
     const t = this.tmp;
     const active = this.walk * (1 - this.night * 0.6);
-    const counts = this.walkers.map(() => 0);
-    const dirty = this.walkers.map(() => false);
+    const counts = this.walkerCounts;
+    const dirty = this.walkerDirty;
+    counts.length = this.walkers.length; counts.fill(0);
+    dirty.length = this.walkers.length; dirty.fill(false);
+    // SMOOTHNESS ROUND: walker integration tier from last frame's focus
+    // distance. Beyond the draw radius (player focus) quarter rate;
+    // in map mode half/quarter rate beyond the view-centre radii.
+    // Crossing walkers always integrate full-rate (junction safety).
+    // Drawn walkers still pack a matrix every frame below — only the
+    // behaviour/integration is tiered, so nobody flickers.
+    const walkR0 = 140 * (this.cullR / 220);
+    const tierOf = (w: Walker): 1 | 2 | 4 => {
+      if (w.cross !== 0 || w.distSq === undefined || (!focus && !tierFocus)) return 1;
+      const dist = Math.sqrt(w.distSq);
+      return focus ? (dist > walkR0 ? 4 : 1) : tierForDistance(dist, tierFarR, tierQuarterR);
+    };
+    const integrates = (w: Walker, wi: number) => ((this.frame + wi) % tierOf(w)) === 0;
     // Animation Round 3: neighbours grouped per path (sorted by d) so
-    // avoidance stays O(n log n) at district densities.
-    const byPath = new Map<number, Walker[]>();
-    for (const w of this.people) {
+    // avoidance stays O(n log n) at district densities. SMOOTHNESS:
+    // only full-rate or integrating walkers are grouped — a near
+    // walker's neighbours are near (full-rate) too.
+    const byPath = this.walkerByPath;
+    for (const arr of byPath.values()) arr.length = 0;
+    for (let wi = 0; wi < this.people.length; wi++) {
+      const w = this.people[wi];
       if (w.threshold >= active) continue;
+      if (tierOf(w) !== 1 && !integrates(w, wi)) continue;
       const arr = byPath.get(w.path) ?? [];
       arr.push(w);
       byPath.set(w.path, arr);
     }
-    for (const arr of byPath.values()) arr.sort((a, b) => a.d - b.d);
+    for (const arr of byPath.values()) if (arr.length > 1) arr.sort((a, b) => a.d - b.d);
     for (let wi = 0; wi < this.people.length; wi++) {
       const w = this.people[wi];
       if (w.threshold >= active) continue;
       const p = this.paths[w.path];
+      w.pendingDt = (w.pendingDt ?? 0) + frameDt;
+      const integrate = integrates(w, wi);
+      const dt = integrate ? w.pendingDt : frameDt;
+      if (integrate) w.pendingDt = 0;
       // Animation Round 1: eased pace, distance-tied walk phase (feet plant
       // instead of skating), and a slow-down into the turn at path ends.
       if (w.curSpeed < 0) w.curSpeed = w.speed;
@@ -3487,6 +3651,7 @@ export class Traffic {
       // junction crossings, mutual avoidance, pairs at matched pace, and
       // brief idle pauses. All choices are spawn-index hashes (no RNG
       // draws), so the simulation stays deterministic.
+      if (integrate) {
       let target = w.speed;
       if (w.cross === 1) {
         // Waiting at the kerb: stand, look both ways (head scan below),
@@ -3578,6 +3743,23 @@ export class Traffic {
           w.curSpeed *= 0.25;
         }
       }
+      }
+      // SMOOTHNESS ROUND: tiered map-mode frame — repack cached instance.
+      if (!integrate && !focus && tierFocus && w.packedCache) {
+        const mi = w.skin * 2 + (w.bag ? 1 : 0);
+        const mesh = this.walkers[mi];
+        if (mesh) {
+          const k = counts[mi]++;
+          const c = w.packedCache;
+          (mesh.instanceMatrix.array as Float32Array).set(c.subarray(0, 16), k * 16);
+          const phaseAttr = this.walkerPhase[mi];
+          if (phaseAttr) (phaseAttr.array as Float32Array)[k] = c[16];
+          const animAttr = this.walkerAnim[mi];
+          if (animAttr) (animAttr.array as Float32Array).set(c.subarray(17, 20), k * 3);
+          if (writeInstanceColor(mesh, k, w.color)) dirty[mi] = true;
+          continue;
+        }
+      }
       pointAt(p, w.d, w.lateral + w.latOff, this.pos, this.dir);
       // Completion Round 3: walker draw radius scales with the vehicle
       // cull radius (140 m at noon density, ~102 m at peak).
@@ -3587,10 +3769,13 @@ export class Traffic {
       let walkFade = 1;
       if (focus) {
         const wdSq = this.pos.distanceToSquared(focus);
+        w.distSq = wdSq;
         if (wdSq > walkR * walkR) continue;
         walkFade = THREE.MathUtils.clamp((walkR - Math.sqrt(wdSq)) / 12, 0, 1);
         if (walkFade <= 0) continue;
-      }
+      } else if (tierFocus) {
+        w.distSq = this.pos.distanceToSquared(tierFocus);
+      } else w.distSq = undefined;
       const mi = w.skin * 2 + (w.bag ? 1 : 0);
       const mesh = this.walkers[mi];
       if (!mesh) continue;
@@ -3643,16 +3828,23 @@ export class Traffic {
         a[k * 3 + 2] = w.headYaw;
       }
       if (writeInstanceColor(mesh, k, w.color)) dirty[mi] = true;
+      if (!focus && tierFocus) {
+        const c = w.packedCache ??= new Float32Array(20);
+        c.set((mesh.instanceMatrix.array as Float32Array).subarray(k * 16, k * 16 + 16), 0);
+        c[16] = w.phase;
+        const animAttr = this.walkerAnim[mi];
+        if (animAttr) c.set((animAttr.array as Float32Array).subarray(k * 3, k * 3 + 3), 17);
+      }
     }
     this.walkers.forEach((mesh, si) => {
       if (!mesh) return;
       mesh.count = counts[si];
-      if (dirty[si] && mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-      mesh.instanceMatrix.needsUpdate = true;
+      if (dirty[si] && mesh.instanceColor) markPackedUpdate(mesh.instanceColor, counts[si] * 3);
+      markPackedUpdate(mesh.instanceMatrix, counts[si] * 16);
       const phaseAttr = this.walkerPhase[si];
-      if (phaseAttr) phaseAttr.needsUpdate = true;
+      if (phaseAttr) markPackedUpdate(phaseAttr, counts[si]);
       const animAttr = this.walkerAnim[si];
-      if (animAttr) animAttr.needsUpdate = true;
+      if (animAttr) markPackedUpdate(animAttr, counts[si] * 3);
     });
   }
 

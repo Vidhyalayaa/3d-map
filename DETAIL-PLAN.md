@@ -1888,3 +1888,46 @@ imagery, Gaddigoth/four-lane UNVERIFIED, snapshot
 non-coverage, parametric positions. QC:
 hidden_files/MAH-016-QC-REPORT.md; reference:
 hidden_files/MAH-016-GEOGRAPHIC-REFERENCE.md.
+
+SMOOTHNESS ROUND (2026-12-08; user direction:
+"everything should be made more smooth"). Profile
+first: bench 41 calls/250,998 tris (over the 40
+budget) — census showed lamp light-pools as 4
+cell meshes at night, detail meshes already hidden
+at bench framing; Traffic.update the CPU hotspot
+(2,401 vehicles + 701 walkers, map mode had NO
+focus so everything integrated/repacked every
+frame); deserialize one 90-226 ms main-thread
+block; labels ~0.97 ms/frame allocating per frame;
+instanced buffers re-uploading whole capacity.
+Built: lamp pools ONE InstancedMesh (all 986 kept,
+-3 calls); distance-tiered traffic integration
+(1/2/4; player focus quarter-rate beyond draw
+radius, map mode tiered from view centre with
+camera-scaled radii; behaviour grouping follows
+tier; accDt/pendingDt so no sim time gained/lost;
+drawing untouched, packed count identical;
+crossing walkers full-rate, drawn walkers pack
+every frame); packed-instance cache repacked
+verbatim on tiered map frames (obstacle index fed
+from cached pos/dir); partial packed-front buffer
+uploads (markPackedUpdate); time-sliced deserialize
+(12 ms slices, load + streaming) + AABB bounding
+spheres; vehicle/walker geometry cache across
+rebuilds; label scratch + still-camera skip; walker
+scratch reuse. No content removed, no visual
+change intended, MAH geometry/counts untouched.
+Verification: typecheck/build clean (dist rebuilt);
+915/915 tests (+7 smoothnessRound guards); bench
+38/250,998 (budget 40/300k; same-session night
+framing 41->38, tris identical); traffic CPU node
+probe 5.90->4.47 ms/call min (-24%) map-tier,
+packed 1,154 both modes; deserialize slice
+90-226 -> 12-13 ms probe runs; labels 0.97->~0.01
+ms; GLSL 0 errors color/mono/real/pixel; snapshot
+721 trees byte-identical. Limits: VM SwiftShader
+timings not real-GPU representative; Traffic
+construction still one synchronous slice behind
+the loading overlay; tiered far leader-clamp and
+indicator/brake refresh on integrate frames only.
+QC: hidden_files/SMOOTHNESS-QC.md.

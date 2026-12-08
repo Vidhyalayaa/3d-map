@@ -170,35 +170,106 @@ function createMaterial(d: MaterialDesc, shared: { buildings?: BuildingUniforms 
   return m;
 }
 
+/** Conservative bounding sphere from the position AABB (one pass, no
+ *  per-vertex sqrt). THREE's computeBoundingSphere was the long pole of
+ *  the deserialize slice on big merged meshes; a slightly larger sphere
+ *  only makes frustum culling marginally more conservative. */
+function fastBoundingSphere(g: THREE.BufferGeometry): void {
+  const pos = g.getAttribute('position');
+  if (!pos) { g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 0); return; }
+  const a = pos.array as Float32Array;
+  let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (let i = 0; i + 2 < a.length; i += 3) {
+    const x = a[i], y = a[i + 1], z = a[i + 2];
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+  }
+  if (!Number.isFinite(minX)) { g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 0); return; }
+  const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2, cz = (minZ + maxZ) / 2;
+  const r = Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) / 2;
+  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, cy, cz), r);
+}
+
+/** Same idea for an InstancedMesh: sphere over instance translations,
+ *  expanded by the geometry radius. */
+function fastInstancedBoundingSphere(inst: THREE.InstancedMesh): void {
+  const a = inst.instanceMatrix.array as Float32Array;
+  let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (let i = 0; i < inst.count; i++) {
+    const x = a[i * 16 + 12], y = a[i * 16 + 13], z = a[i * 16 + 14];
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+    if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+  }
+  if (!Number.isFinite(minX)) { inst.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 0); return; }
+  const geoR = inst.geometry.boundingSphere?.radius ?? 0;
+  const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2, cz = (minZ + maxZ) / 2;
+  const r = Math.hypot(maxX - minX, maxY - minY, maxZ - minZ) / 2 + geoR;
+  inst.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, cy, cz), r);
+}
+
+function deserializeOne(d: ObjectDesc, shared: { buildings?: BuildingUniforms }): THREE.Mesh {
+  const g = new THREE.BufferGeometry();
+  for (const [name, a] of Object.entries(d.attributes)) g.setAttribute(name, a.instanced ? new THREE.InstancedBufferAttribute(a.array, a.itemSize) : new THREE.BufferAttribute(a.array, a.itemSize));
+  if (d.index) g.setIndex(new THREE.BufferAttribute(d.index, 1));
+  for (const gr of d.groups) g.addGroup(gr.start, gr.count, gr.materialIndex);
+  fastBoundingSphere(g);
+  const mats = d.materials.map((m) => createMaterial(m, shared));
+  const material = mats.length === 1 ? mats[0] : mats;
+  let obj: THREE.Mesh;
+  if (d.type === 'instanced') {
+    const inst = new THREE.InstancedMesh(g, material, d.count ?? 0);
+    inst.instanceMatrix = new THREE.InstancedBufferAttribute(d.instanceMatrix!, 16);
+    if (d.instanceColor) inst.instanceColor = new THREE.InstancedBufferAttribute(d.instanceColor, 3);
+    fastInstancedBoundingSphere(inst);
+    obj = inst;
+  } else {
+    obj = new THREE.Mesh(g, material);
+  }
+  obj.name = d.name;
+  obj.renderOrder = d.renderOrder;
+  obj.castShadow = d.castShadow;
+  obj.receiveShadow = d.receiveShadow;
+  obj.visible = d.visible;
+  obj.matrixAutoUpdate = false;
+  obj.matrix.fromArray(d.matrix);
+  return obj;
+}
+
 export function deserializeObjects(objects: ObjectDesc[]): THREE.Group {
   const group = new THREE.Group();
   const shared: { buildings?: BuildingUniforms } = {};
-  for (const d of objects) {
-    const g = new THREE.BufferGeometry();
-    for (const [name, a] of Object.entries(d.attributes)) g.setAttribute(name, a.instanced ? new THREE.InstancedBufferAttribute(a.array, a.itemSize) : new THREE.BufferAttribute(a.array, a.itemSize));
-    if (d.index) g.setIndex(new THREE.BufferAttribute(d.index, 1));
-    for (const gr of d.groups) g.addGroup(gr.start, gr.count, gr.materialIndex);
-    g.computeBoundingSphere();
-    const mats = d.materials.map((m) => createMaterial(m, shared));
-    const material = mats.length === 1 ? mats[0] : mats;
-    let obj: THREE.Mesh;
-    if (d.type === 'instanced') {
-      const inst = new THREE.InstancedMesh(g, material, d.count ?? 0);
-      inst.instanceMatrix = new THREE.InstancedBufferAttribute(d.instanceMatrix!, 16);
-      if (d.instanceColor) inst.instanceColor = new THREE.InstancedBufferAttribute(d.instanceColor, 3);
-      inst.computeBoundingSphere();
-      obj = inst;
-    } else {
-      obj = new THREE.Mesh(g, material);
-    }
-    obj.name = d.name;
-    obj.renderOrder = d.renderOrder;
-    obj.castShadow = d.castShadow;
-    obj.receiveShadow = d.receiveShadow;
-    obj.visible = d.visible;
-    obj.matrixAutoUpdate = false;
-    obj.matrix.fromArray(d.matrix);
-    group.add(obj);
-  }
+  for (const d of objects) group.add(deserializeOne(d, shared));
   return group;
+}
+
+/**
+ * SMOOTHNESS ROUND: time-sliced deserialize for the load/streaming path.
+ * The synchronous version was a 90–226 ms main-thread block in the demo
+ * bench (bounding-sphere scans over every merged mesh); this yields to
+ * the frame loop whenever a slice exceeds the budget, so the loading
+ * overlay and any already-playable world stay responsive. Returns the
+ * group plus the longest single slice (ms) for bench reporting.
+ */
+export async function deserializeObjectsSliced(
+  objects: ObjectDesc[],
+  yieldFrame: () => Promise<void>,
+  budgetMs = 12,
+): Promise<{ group: THREE.Group; maxSliceMs: number }> {
+  const group = new THREE.Group();
+  const shared: { buildings?: BuildingUniforms } = {};
+  let maxSliceMs = 0;
+  let sliceStart = performance.now();
+  for (let i = 0; i < objects.length; i++) {
+    group.add(deserializeOne(objects[i], shared));
+    const now = performance.now();
+    if (now - sliceStart >= budgetMs && i + 1 < objects.length) {
+      maxSliceMs = Math.max(maxSliceMs, now - sliceStart);
+      await yieldFrame();
+      sliceStart = performance.now();
+    }
+  }
+  maxSliceMs = Math.max(maxSliceMs, performance.now() - sliceStart);
+  return { group, maxSliceMs };
 }
