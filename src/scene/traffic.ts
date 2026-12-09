@@ -24,6 +24,11 @@ import { inResidentialBlocks, type ResidentialBlockZone } from './residentialBlo
 import { inWesternFrontage, type WesternFrontageZone } from './westernFrontage';
 import { inMadanChowk, type MadanZone } from './madanChowk';
 import { inRiverfront, type RiverfrontZone } from './mahakaliRiverfront';
+import {
+  NEPALI_CAST, archetypeColour, chooseArchetype, circlesCollide, greetingFor,
+  playerAvoidOffset, talkPrompt, TALK_RANGE,
+  type CastContext, type PlaceHint,
+} from './nepaliCast';
 
 export { hourProfile as densityAt } from './trafficModel';
 
@@ -183,6 +188,12 @@ interface Walker {
    *  walker draw radius. Crossing walkers always integrate full-rate. */
   distSq?: number;
   pendingDt?: number;
+  /** OVERHAUL PHASE 2: Nepali archetype index (NEPALI_CAST), greeting
+   * timer, and last packed world position for interaction/collision. */
+  archetype: number;
+  greetT: number;
+  wx: number;
+  wz: number;
   /** SMOOTHNESS ROUND: last packed instance (matrix 16 + phase + anim 3),
    *  reused on tiered map-mode frames like the vehicle cache. */
   packedCache?: Float32Array;
@@ -619,6 +630,27 @@ export function walkerGeometry(skin: string, bag: boolean): THREE.BufferGeometry
   // Peak Detailing Round: tagged 13 with a shoulder pivot so the bag
   // counter-sways in the limb shader (geometry unchanged).
   if (bag) parts.push(tagLimb(fin(0.24, 0.42, '#3a3f47').translate(0, 0.95, -0.22), 13, 1.30, -0.22));
+  // OVERHAUL PHASE 2: Nepali cast accessory fins (tags 20-31, 4 tris
+  // each = +48 tris/walker, documented pin re-baseline 66->114 plain,
+  // 70->118 bag). The limb shader collapses each fin unless the
+  // per-instance aCast archetype wears it: 20 kurta/skirt flare,
+  // 21 Dhaka topi, 22 police cap, 23 shawl drape, 24 vest front,
+  // 25 vendor apron, 26 school tie, 27 hood, 28 shopping bag,
+  // 29 phone, 30 bun, 31 jersey band. Front is +Z.
+  parts.push(
+    tagLimb(fin(0.54, 0.58, null).translate(0, 0.36, 0), 20, 0, 0),
+    tagLimb(fin(0.25, 0.17, '#9a3b4f').translate(0, 1.69, 0), 21, 0, 0),
+    tagLimb(fin(0.27, 0.11, '#142f57').translate(0, 1.71, 0.02), 22, 0, 0),
+    tagLimb(fin(0.50, 0.56, '#6d213c').translate(0.03, 0.84, 0.17), 23, 0, 0),
+    tagLimb(fin(0.40, 0.56, '#4a4038').translate(0, 0.86, 0.155), 24, 0, 0),
+    tagLimb(fin(0.38, 0.62, '#d6cdb8').translate(0, 0.66, 0.16), 25, 0, 0),
+    tagLimb(fin(0.075, 0.36, '#1d4e89').translate(0, 1.04, 0.16), 26, 0, 0),
+    tagLimb(fin(0.32, 0.30, null).translate(0, 1.34, -0.17), 27, 0, 0),
+    tagLimb(fin(0.23, 0.32, '#7c4a2d').translate(0.36, 0.52, 0), 28, 0, 0),
+    tagLimb(fin(0.085, 0.16, '#111827').translate(0.31, 0.94, 0.10), 29, 0, 0),
+    tagLimb(fin(0.14, 0.14, hair).translate(0, 1.60, -0.15), 30, 0, 0),
+    tagLimb(fin(0.50, 0.11, '#f8fafc').translate(0, 1.27, 0), 31, 0, 0),
+  );
   return mergeGeometries(parts)!;
 }
 
@@ -968,6 +1000,10 @@ export interface LimbMotionConfig {
   /** Peak Detailing Round: tag 13 (walker backpack) counter-sways
    *  around its shoulder pivot, lagging the step. Walkers only. */
   bagSway?: boolean;
+  /** OVERHAUL PHASE 2: per-instance aCast archetype — accessory fins
+   * (tags 20-31) collapse unless the archetype wears them, elders
+   * stoop. Walkers only. */
+  cast?: boolean;
 }
 
 /**
@@ -1003,7 +1039,8 @@ export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
         attribute float aPhase;
         ${cfg.steer ? 'attribute float pivotX;' : ''}
         ${useAnim ? 'attribute vec3 aAnim;' : ''}
-        ${cfg.wheels ? 'attribute float aWheel;' : ''}`,
+        ${cfg.wheels ? 'attribute float aWheel;' : ''}
+        ${cfg.cast ? 'attribute float aCast;' : ''}`,
       )
       .replace(
         '#include <begin_vertex>',
@@ -1116,6 +1153,31 @@ export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
           transformed.y = 1.47 + nv.x * nc - nv.y * ns;
           transformed.z = nv.x * ns + nv.y * nc;
         }` : ''}
+        ${cfg.cast ? `
+        if (limb > 19.5) {
+          // OVERHAUL PHASE 2: archetype accessory fins — each tag
+          // shows only for the archetypes that wear it (aCast index
+          // into NEPALI_CAST), everything else collapses to a point
+          // inside the torso. No extra draw calls.
+          float show = 0.0;
+          if (limb < 20.5) show = step(abs(aCast - 1.0), 0.5) + step(abs(aCast - 3.0), 0.5) + step(abs(aCast - 5.0), 0.5) + step(abs(aCast - 8.0), 0.5);
+          else if (limb < 21.5) show = step(abs(aCast - 4.0), 0.5);
+          else if (limb < 22.5) show = step(abs(aCast - 9.0), 0.5);
+          else if (limb < 23.5) show = step(abs(aCast - 5.0), 0.5);
+          else if (limb < 24.5) show = step(abs(aCast - 4.0), 0.5);
+          else if (limb < 25.5) show = step(abs(aCast - 10.0), 0.5);
+          else if (limb < 26.5) show = step(abs(aCast - 3.0), 0.5);
+          else if (limb < 27.5) show = step(abs(aCast - 0.0), 0.5);
+          else if (limb < 28.5) show = step(abs(aCast - 1.0), 0.5) + step(abs(aCast - 5.0), 0.5) + step(abs(aCast - 6.0), 0.5) + step(abs(aCast - 11.0), 0.5);
+          else if (limb < 29.5) show = step(abs(aCast - 0.0), 0.5) + step(abs(aCast - 11.0), 0.5);
+          else if (limb < 30.5) show = step(abs(aCast - 1.0), 0.5) + step(abs(aCast - 5.0), 0.5);
+          else show = step(abs(aCast - 7.0), 0.5);
+          transformed = mix(vec3(0.0, 1.05, 0.0), transformed, clamp(show, 0.0, 1.0));
+        }
+        // Elder stoop: upper body leans gently forward (+Z front).
+        if ((abs(aCast - 4.0) < 0.5 || abs(aCast - 5.0) < 0.5) && transformed.y > 0.85) {
+          transformed.z += (transformed.y - 0.85) * 0.11;
+        }` : ''}
         ${cfg.door ? `
         if (limb > 6.5 && limb < 7.5) {
           // Completion Round 3: kerb-side door swings on its front-edge
@@ -1128,7 +1190,7 @@ export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
         }` : ''}`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|limb2/${cfg.amp12}/${cfg.amp3}/${cfg.kneeAmp ?? 0}/${cfg.kneeY ?? 0}/${cfg.gait12 ?? '-'}/${cfg.gait3 ? 1 : 0}/${cfg.head ? 1 : 0}/${cfg.wheels ? 1 : 0}/${cfg.steer ? 1 : 0}/${cfg.door ? 1 : 0}/${cfg.elbows ? 1 : 0}`;
+  mat.customProgramCacheKey = () => `${prevKey}|limb2/${cfg.amp12}/${cfg.amp3}/${cfg.kneeAmp ?? 0}/${cfg.kneeY ?? 0}/${cfg.gait12 ?? '-'}/${cfg.gait3 ? 1 : 0}/${cfg.head ? 1 : 0}/${cfg.wheels ? 1 : 0}/${cfg.steer ? 1 : 0}/${cfg.door ? 1 : 0}/${cfg.elbows ? 1 : 0}/${cfg.cast ? 1 : 0}`;
   return mat;
 }
 
@@ -1138,7 +1200,7 @@ export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
  *  with the sign flipped by the tag assignment (left arm opposite the left
  *  leg); gait from aAnim (x legs, y arms with per-person variety), head
  *  (tag 6) yaws from aAnim.z. */
-export const WALKER_LIMBS: LimbMotionConfig = { amp12: 0.45, amp3: 0.38, kneeAmp: 0.85, kneeY: 0.45, gait12: 'y', gait3: true, head: true, elbows: true, ankle: true, bagSway: true };
+export const WALKER_LIMBS: LimbMotionConfig = { amp12: 0.45, amp3: 0.38, kneeAmp: 0.85, kneeY: 0.45, gait12: 'y', gait3: true, head: true, elbows: true, ankle: true, bagSway: true, cast: true };
 /** Bicycle limb config: legs pedal ±0.55 rad around the hip (y 0.88, z −0.05,
  *  pivot in geometry), gait-scaled; wheels spin (tags 4/5). In real mode
  *  this config is applied to every vehicle mesh — non-bicycle kinds simply
@@ -2259,6 +2321,8 @@ export class Traffic {
   private bodyAnim = new Map<string, THREE.InstancedBufferAttribute>();
   private bodyWheel = new Map<string, THREE.InstancedBufferAttribute>();
   private walkerAnim: (THREE.InstancedBufferAttribute | null)[] = [];
+  /** OVERHAUL PHASE 2: per-instance archetype index, packed order. */
+  private walkerCast: (THREE.InstancedBufferAttribute | null)[] = [];
   /** Animation Round 2: per-path polyline vertex turn angles (radians at
    *  each interior vertex, by path distance) for curvature slowdown. */
   private turns: { d: number; ang: number }[][] = [];
@@ -2323,6 +2387,8 @@ export class Traffic {
   private walk = 0.5;
   private r = rng(99);
   private tmp = new THREE.Object3D();
+  /** OVERHAUL PHASE 2: scratch for walker world positions. */
+  private scratchWorld = new THREE.Vector3();
   /** Scratch colour for per-frame brake-light writes (Animation Round 2). */
   private tmpColor = new THREE.Color();
   private pos = new THREE.Vector3();
@@ -2717,6 +2783,18 @@ export class Traffic {
       const hospitalRoad = hospitalRoadOf(p);
       const university = universityOf(p);
       const count = Math.floor(wWant[j] * wScale + r());
+      // OVERHAUL PHASE 2: cast context from the area bands; the
+      // per-path recent window stops the same character repeating
+      // along one visible street.
+      const castContext: CastContext = station ? 'station'
+        : municipal || districtAdmin || eye ? 'office'
+        : mahParks ? 'park'
+        : university ? 'education'
+        : residentialOf(p) ? 'residential'
+        : band ? 'shopfront'
+        : highway || airport || hospitalRoad || westernOf(p) || madanOf(p) || riverfrontOf(p) ? 'travel'
+        : 'street';
+      const recentCast: (typeof NEPALI_CAST)[number]['id'][] = [];
       for (let c = 0; c < count; c++) {
         const side = r() < 0.5 ? -1 : 1;
         const lateral = p.road.cls === 'path' ? (r() - 0.5) * 1.2 : side * (p.road.width / 2 + (band ? 0.3 + r() * 0.6 : 0.7 + r() * 1.1));
@@ -2724,7 +2802,21 @@ export class Traffic {
         // Detail Round 4: backpack carriers (~25%) from the spawn-index
         // hash, not the shared RNG stream — spawn sequence unchanged.
         const bag = (((this.people.length + 1) * 2246822519) >>> 9) % 4 === 0;
-        this.people.push({ path: i, d: r() * p.length, dir: r() < 0.5 ? 1 : -1, lateral, speed: 1.1 + r() * 0.5, threshold: r(), color: new THREE.Color(palette[Math.floor(r() * palette.length)]), skin: r() < 0.5 ? 0 : 1, bag, hScale: 0.92 + r() * 0.16, wScale: 0.9 + r() * 0.22, phase: (((this.people.length + 1) * 2246822519) >>> 10) % 628 / 100, yaw: NaN, curSpeed: -1, headYaw: 0, armVar: 0.75 + ((((this.people.length + 1) * 3266489917) >>> 8) % 51) / 100, latOff: 0, cross: 0, crossT: 0, waitTotal: 0, crossKey: '', crossFrom: 0, crossTo: 0, crossings: 0, pauseT: 0, sincePause: 0, pauseCount: 0, mate: -1, mateSide: 1 });
+        this.people.push({ path: i, d: r() * p.length, dir: r() < 0.5 ? 1 : -1, lateral, speed: 1.1 + r() * 0.5, threshold: r(), color: new THREE.Color(palette[Math.floor(r() * palette.length)]), skin: r() < 0.5 ? 0 : 1, bag, hScale: 0.92 + r() * 0.16, wScale: 0.9 + r() * 0.22, phase: (((this.people.length + 1) * 2246822519) >>> 10) % 628 / 100, yaw: NaN, curSpeed: -1, headYaw: 0, armVar: 0.75 + ((((this.people.length + 1) * 3266489917) >>> 8) % 51) / 100, latOff: 0, cross: 0, crossT: 0, waitTotal: 0, crossKey: '', crossFrom: 0, crossTo: 0, crossings: 0, pauseT: 0, sincePause: 0, pauseCount: 0, mate: -1, mateSide: 1, archetype: 0, greetT: 0, wx: NaN, wz: NaN });
+        // Phase 2 dressing override (after every RNG draw, so the
+        // spawn stream/positions/counts are unchanged): archetype
+        // height/build/pace/clothing colour/bag from the cast sheet.
+        const w = this.people[this.people.length - 1];
+        const arch = chooseArchetype(castContext, this.people.length, recentCast);
+        recentCast.push(arch.id);
+        w.archetype = NEPALI_CAST.indexOf(arch);
+        w.hScale = arch.height / 1.73;
+        w.wScale = arch.build;
+        w.speed *= arch.speed;
+        w.color.set(archetypeColour(arch, this.people.length).top);
+        w.bag = arch.accessory === 'backpack' || arch.accessory === 'uniform'
+          ? true
+          : arch.id === 'worker' || arch.id === 'shopkeeper' ? w.bag : false;
       }
     });
     // Animation Round 3: junction connections among walkable paths, and
@@ -2762,7 +2854,7 @@ export class Traffic {
       WALKER_SKINS.forEach((skin, si) => {
         for (const bag of [false, true]) {
           const mine = this.people.filter((w) => w.skin === si && w.bag === bag);
-          if (!mine.length) { this.walkers.push(null); this.walkerPhase.push(null); this.walkerAnim.push(null); continue; }
+          if (!mine.length) { this.walkers.push(null); this.walkerPhase.push(null); this.walkerAnim.push(null); this.walkerCast.push(null); continue; }
           // Animation Round 1: legs step and arms swing (limb shader + phase).
           // Animation Round 2: aAnim carries leg gait, arm gait (with
           // per-person variety) and head-lead yaw.
@@ -2775,6 +2867,10 @@ export class Traffic {
           anim.setUsage(THREE.DynamicDrawUsage);
           geo.setAttribute('aAnim', anim);
           this.walkerAnim.push(anim);
+          const cast = new THREE.InstancedBufferAttribute(new Float32Array(mine.length), 1);
+          cast.setUsage(THREE.DynamicDrawUsage);
+          geo.setAttribute('aCast', cast);
+          this.walkerCast.push(cast);
           const mesh = new THREE.InstancedMesh(geo, applyLimbMotion(applyTint(new THREE.MeshLambertMaterial({ vertexColors: true }), true), WALKER_LIMBS), mine.length);
           mesh.name = 'pedestrians';
           mesh.castShadow = false;
@@ -3677,7 +3773,8 @@ export class Traffic {
         if (Math.abs(remain) <= 0.02) this.finishCrossing(w);
       } else {
         // Brief idle pauses (generic standing — no invented activities).
-        if (w.pauseT > 0) {
+        if (w.greetT > 0) { w.greetT -= dt; target = 0; }
+        else if (w.pauseT > 0) {
           target = 0;
           w.pauseT -= dt;
         } else {
@@ -3708,6 +3805,18 @@ export class Traffic {
         }
         // Side-by-side with the companion when nothing needs avoiding.
         if (mateNear && latTarget === 0) latTarget = (mate.lateral + mate.latOff + w.mateSide * 0.75) - w.lateral;
+        // OVERHAUL PHASE 2: step aside for the player (focus, local
+        // coords) instead of walking through them; ease off close in.
+        if (focus && !Number.isNaN(w.wx) && !Number.isNaN(w.yaw)) {
+          const local = this.group.worldToLocal(this.scratchWorld.set(w.wx, 0, w.wz));
+          const heading = { x: Math.sin(w.yaw), z: Math.cos(w.yaw) };
+          const off = playerAvoidOffset({ x: local.x, z: local.z }, heading, { x: focus.x, z: focus.z });
+          if (off !== 0) {
+            latTarget = off * w.dir;
+            const ahead = (focus.x - local.x) * heading.x + (focus.z - local.z) * heading.z;
+            if (ahead < 1.1) target = Math.min(target, Math.max(0.15, ahead / 1.1) * w.speed);
+          }
+        }
         w.latOff = approachSpeed(w.latOff, latTarget, 1.6, 1.6, dt);
         // Stay on the footpath: never sidestep into the carriageway.
         if (p.road.cls !== 'path') {
@@ -3756,6 +3865,8 @@ export class Traffic {
           if (phaseAttr) (phaseAttr.array as Float32Array)[k] = c[16];
           const animAttr = this.walkerAnim[mi];
           if (animAttr) (animAttr.array as Float32Array).set(c.subarray(17, 20), k * 3);
+          const castAttr = this.walkerCast[mi];
+          if (castAttr) (castAttr.array as Float32Array)[k] = c[20];
           if (writeInstanceColor(mesh, k, w.color)) dirty[mi] = true;
           continue;
         }
@@ -3794,8 +3905,22 @@ export class Traffic {
       // the gait scales the shader stride so slowing into a turn shortens
       // steps instead of skating at full swing. Animation Round 3: at the
       // kerb the head scans both ways instead.
-      const headTarget = w.cross === 1 ? (w.crossT > 0.35 ? 0.55 : -0.55) : headYawFor(w.yaw, targetYaw);
+      let headTarget = w.cross === 1 ? (w.crossT > 0.35 ? 0.55 : -0.55) : headYawFor(w.yaw, targetYaw);
+      // OVERHAUL PHASE 2: notice the player — look toward them when
+      // close (focus is the player in ground modes, local coords).
+      if (focus && w.cross === 0) {
+        const dx = focus.x - this.pos.x, dz = focus.z - this.pos.z;
+        const pd = Math.hypot(dx, dz);
+        if (pd < 6.5 && pd > 0.01) {
+          const rel = angleDelta(w.yaw, Math.atan2(dx, dz));
+          const fade = Math.min(1, Math.max(0, (6.5 - pd) / 3));
+          headTarget = Math.max(-0.75, Math.min(0.75, rel)) * fade;
+        }
+      }
       w.headYaw = THREE.MathUtils.damp(w.headYaw, headTarget, 6, dt);
+      // Last packed world position for greeting/collision queries.
+      this.scratchWorld.copy(this.pos).applyMatrix4(this.group.matrixWorld);
+      w.wx = this.scratchWorld.x; w.wz = this.scratchWorld.z;
       const gait = Math.min(1, w.curSpeed / 1.2);
       t.position.copy(this.pos);
       t.position.y += Math.abs(Math.sin(w.phase)) * 0.035 * gait;
@@ -3827,13 +3952,16 @@ export class Traffic {
         a[k * 3 + 1] = legGait * w.armVar;
         a[k * 3 + 2] = w.headYaw;
       }
+      const castAttr = this.walkerCast[mi];
+      if (castAttr) (castAttr.array as Float32Array)[k] = w.archetype;
       if (writeInstanceColor(mesh, k, w.color)) dirty[mi] = true;
       if (!focus && tierFocus) {
-        const c = w.packedCache ??= new Float32Array(20);
+        const c = w.packedCache ??= new Float32Array(21);
         c.set((mesh.instanceMatrix.array as Float32Array).subarray(k * 16, k * 16 + 16), 0);
         c[16] = w.phase;
         const animAttr = this.walkerAnim[mi];
         if (animAttr) c.set((animAttr.array as Float32Array).subarray(k * 3, k * 3 + 3), 17);
+        c[20] = w.archetype;
       }
     }
     this.walkers.forEach((mesh, si) => {
@@ -3845,7 +3973,52 @@ export class Traffic {
       if (phaseAttr) markPackedUpdate(phaseAttr, counts[si]);
       const animAttr = this.walkerAnim[si];
       if (animAttr) markPackedUpdate(animAttr, counts[si] * 3);
+      const castAttr = this.walkerCast[si];
+      if (castAttr) markPackedUpdate(castAttr, counts[si]);
     });
+  }
+
+  /** OVERHAUL PHASE 2: cast mix of the instanced crowd (tests/QC). */
+  debugWalkerArchetypes(): string[] { return this.people.map((w) => NEPALI_CAST[w.archetype].id); }
+
+  /** Player body collision against instanced pedestrians. */
+  walkerBlocksCircle(x: number, z: number, radius: number): boolean {
+    for (const w of this.people) {
+      if (Number.isNaN(w.wx)) continue;
+      if (circlesCollide(x, z, radius, w.wx, w.wz, 0.32)) return true;
+    }
+    return false;
+  }
+
+  /** Nearest instanced pedestrian inside talking range. */
+  nearestWalkerTalk(player: { x: number; z: number }): { archetype: (typeof NEPALI_CAST)[number]; distance: number; prompt: string } | null {
+    let best: Walker | null = null;
+    let bestD = Infinity;
+    for (const w of this.people) {
+      if (Number.isNaN(w.wx)) continue;
+      const d = Math.hypot(w.wx - player.x, w.wz - player.z);
+      if (d < bestD) { best = w; bestD = d; }
+    }
+    if (!best) return null;
+    const arch = NEPALI_CAST[best.archetype];
+    const prompt = talkPrompt(arch, bestD);
+    return prompt ? { archetype: arch, distance: bestD, prompt } : null;
+  }
+
+  /** Greet the nearest instanced pedestrian: they pause, look at
+   * the player, and answer with a varied line + real place hint. */
+  interactWalker(player: { x: number; z: number }, places: readonly PlaceHint[] = []): string | null {
+    let best: Walker | null = null;
+    let bestD = Infinity;
+    for (const w of this.people) {
+      if (Number.isNaN(w.wx)) continue;
+      const d = Math.hypot(w.wx - player.x, w.wz - player.z);
+      if (d < bestD) { best = w; bestD = d; }
+    }
+    if (!best || bestD > TALK_RANGE) return null;
+    best.greetT = 2.4;
+    best.pauseT = Math.max(best.pauseT, 1.8);
+    return greetingFor(NEPALI_CAST[best.archetype], best.phase * 10, { x: best.wx, z: best.wz }, places);
   }
 
   /** Animation Round 3: is a visible vehicle bearing down on the path end

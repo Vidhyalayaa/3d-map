@@ -126,8 +126,9 @@ describe('PEAK DETAILING — walker foot roll + backpack sway', () => {
     }
     expect(bagVerts).toBeGreaterThan(0);
     // Tag-only change: the People-round tri pins still hold.
-    expect(tris(walkerGeometry('#b07a52', false))).toBe(66);
-    expect(tris(bagged)).toBe(70);
+    // OVERHAUL PHASE 2 re-pin: +48 cast accessory-fin tris (114/118).
+    expect(tris(walkerGeometry('#b07a52', false))).toBe(114);
+    expect(tris(bagged)).toBe(118);
     // Unbagged walkers have no tag-13 verts.
     const plain = walkerGeometry('#b07a52', false).getAttribute('limb');
     for (let i = 0; i < plain.count; i++) expect(plain.getX(i)).not.toBe(13);

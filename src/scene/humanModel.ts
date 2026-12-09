@@ -4,6 +4,8 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { APP_ROOT } from '../config';
 import { CHARACTER_MODELS, type CharacterModel } from './characterModels';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { GestureKind, NepaliArchetype } from './nepaliCast';
 export { CHARACTER_MODELS, type CharacterModel } from './characterModels';
 
 /**
@@ -185,7 +187,7 @@ export interface CharacterBody {
   /** Advance the animation: dt seconds, current ground speed in m/s.
    *  Animation Round 2: optional head-lead yaw (radians) applied to the
    *  head bone after the mixer, so walkers look into their turns. */
-  update: (dt: number, speed: number, headYaw?: number) => void;
+  update: (dt: number, speed: number, headYaw?: number, gesture?: GestureKind) => void;
   /** Dye one clothing part, or pass null to restore its
    * original colour. Only this body's own cloned materials
    * change; the template and other bodies are untouched. */
@@ -206,6 +208,127 @@ export interface CharacterBody {
    * the rig's leg bones cannot be found by name. */
   setSeated: (on: boolean) => void;
   dispose: () => void;
+}
+
+
+/**
+ * OVERHAUL PHASE 2: archetype clothing cues for the rigged cast,
+ * merged into at most one mesh per body anchor (head / chest /
+ * hips / wrist) with vertex colours — Dhaka topi + vest, kurta
+ * flare, school uniform skirt + tie, shawl drape, police cap +
+ * badge (no insignia/text invented), backpack, apron, hood,
+ * bun/ponytail, shopping bag and phone. Parametric dressing
+ * from FUry's Nepali character sheet; the meshes ride the real
+ * bones (positions re-anchored every update), so they walk,
+ * sit and turn with the body instead of floating.
+ */
+export type AccessoryAnchor = 'head' | 'chest' | 'hips' | 'wristR';
+export interface ArchetypeAccessory { mesh: THREE.Mesh; anchor: AccessoryAnchor; offset: THREE.Vector3 }
+
+function coloured(geo: THREE.BufferGeometry, hex: string): THREE.BufferGeometry {
+  const g = geo.index ? geo.toNonIndexed() : geo;
+  g.deleteAttribute('uv');
+  const c = new THREE.Color(hex);
+  const n = g.getAttribute('position').count;
+  const col = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return g;
+}
+const aBox = (w: number, h: number, d: number, x: number, y: number, z: number, hex: string, rx = 0, rz = 0) =>
+  coloured(new THREE.BoxGeometry(w, h, d).rotateX(rx).rotateZ(rz).translate(x, y, z), hex);
+const aCyl = (rt: number, rb: number, h: number, x: number, y: number, z: number, hex: string, seg = 10) =>
+  coloured(new THREE.CylinderGeometry(rt, rb, h, seg, 1, true).translate(x, y, z), hex);
+const aBall = (r: number, x: number, y: number, z: number, hex: string) =>
+  coloured(new THREE.SphereGeometry(r, 8, 6).translate(x, y, z), hex);
+
+export function buildArchetypeAccessories(
+  a: NepaliArchetype,
+  top: string,
+  bottom: string,
+  height: number,
+): ArchetypeAccessory[] {
+  const k = height / 1.7;
+  const byAnchor = new Map<AccessoryAnchor, THREE.BufferGeometry[]>();
+  const add = (anchor: AccessoryAnchor, geo: THREE.BufferGeometry) => {
+    const list = byAnchor.get(anchor) ?? [];
+    list.push(geo);
+    byAnchor.set(anchor, list);
+  };
+  const hairHex = a.age === 'older' ? '#b8b2a6' : '#1c1410';
+  // Hair reads (the GLTF hair itself is restyled by colour only).
+  if (a.hair === 'bun' || a.hair === 'greyBun') add('head', aBall(0.055 * k, 0, 0.15 * k, 0.105 * k, hairHex));
+  if (a.hair === 'ponytail') add('head', aBox(0.07 * k, 0.30 * k, 0.055 * k, 0, -0.01 * k, 0.125 * k, hairHex, 0.18));
+  switch (a.accessory) {
+    case 'hood':
+      add('head', aBox(0.24 * k, 0.20 * k, 0.07 * k, 0, -0.03 * k, 0.13 * k, top, 0.25));
+      add('chest', aBox(0.20 * k, 0.16 * k, 0.03 * k, 0, -0.34 * k, -0.155 * k, top)); // kangaroo pocket
+      break;
+    case 'kurta':
+      add('hips', aCyl(0.185 * k, 0.27 * k, 0.52 * k, 0, -0.20 * k, 0, top, 12));
+      add('chest', aBox(0.05 * k, 0.34 * k, 0.02 * k, 0, -0.10 * k, -0.16 * k, '#e8c476')); // embroidered placket
+      add('wristR', aBox(0.20 * k, 0.26 * k, 0.09 * k, 0.03 * k, -0.24 * k, 0, '#7c4a2d')); // shopping bag
+      break;
+    case 'backpack':
+      add('chest', aBox(0.30 * k, 0.42 * k, 0.16 * k, 0, -0.06 * k, 0.21 * k, '#334155'));
+      add('chest', aBox(0.24 * k, 0.18 * k, 0.05 * k, 0, -0.16 * k, 0.30 * k, '#b45309'));
+      break;
+    case 'uniform':
+      add('hips', aCyl(0.175 * k, 0.26 * k, 0.36 * k, 0, -0.14 * k, 0, bottom, 12));
+      add('chest', aBox(0.055 * k, 0.30 * k, 0.02 * k, 0, -0.13 * k, -0.16 * k, '#1d4e89', 0.06)); // tie
+      add('chest', aBox(0.28 * k, 0.40 * k, 0.15 * k, 0, -0.06 * k, 0.20 * k, '#7c2d3e')); // school bag
+      break;
+    case 'topiVest': {
+      // Dhaka topi: patterned band + crown (colours only, no text).
+      add('head', aCyl(0.105 * k, 0.115 * k, 0.075 * k, 0, 0.175 * k, 0, '#9a3b4f', 12));
+      add('head', aCyl(0.085 * k, 0.105 * k, 0.06 * k, 0, 0.235 * k, 0, '#c46a7d', 12));
+      add('chest', aBox(0.13 * k, 0.46 * k, 0.03 * k, -0.115 * k, -0.10 * k, -0.145 * k, '#4a4038'));
+      add('chest', aBox(0.13 * k, 0.46 * k, 0.03 * k, 0.115 * k, -0.10 * k, -0.145 * k, '#4a4038'));
+      add('chest', aBox(0.36 * k, 0.46 * k, 0.03 * k, 0, -0.10 * k, 0.145 * k, '#4a4038'));
+      break;
+    }
+    case 'shawl': {
+      const drape = aBox(0.42 * k, 0.52 * k, 0.035 * k, 0.03 * k, -0.14 * k, -0.15 * k, '#6d213c', 0, 0.22);
+      add('chest', drape);
+      add('chest', aBox(0.40 * k, 0.10 * k, 0.30 * k, 0, 0.10 * k, 0, '#7f1d3a')); // over the shoulders
+      add('hips', aCyl(0.19 * k, 0.27 * k, 0.46 * k, 0, -0.20 * k, 0, bottom, 12)); // patterned skirt read
+      add('wristR', aBox(0.18 * k, 0.24 * k, 0.08 * k, 0.03 * k, -0.23 * k, 0, '#8a6d3b'));
+      break;
+    }
+    case 'jersey':
+      add('chest', aBox(0.38 * k, 0.09 * k, 0.30 * k, 0, -0.02 * k, 0, '#f8fafc')); // chest band
+      add('chest', aBox(0.38 * k, 0.05 * k, 0.30 * k, 0, -0.30 * k, 0, '#f8fafc'));
+      break;
+    case 'dress':
+      add('hips', aCyl(0.17 * k, 0.28 * k, 0.42 * k, 0, -0.17 * k, 0, top, 12));
+      add('chest', aBox(0.30 * k, 0.06 * k, 0.26 * k, 0, -0.28 * k, 0, '#fff7ed')); // sash
+      break;
+    case 'police':
+      add('head', aCyl(0.115 * k, 0.12 * k, 0.07 * k, 0, 0.17 * k, 0, '#142f57', 12));
+      add('head', aBox(0.20 * k, 0.02 * k, 0.11 * k, 0, 0.135 * k, -0.14 * k, '#0f2444')); // cap brim
+      add('chest', aBox(0.07 * k, 0.09 * k, 0.02 * k, -0.11 * k, 0.02 * k, -0.16 * k, '#c9a227')); // plain badge, no insignia
+      add('hips', aBox(0.36 * k, 0.07 * k, 0.28 * k, 0, 0.02 * k, 0, '#1c1917')); // belt
+      break;
+    case 'apron':
+      add('chest', aBox(0.34 * k, 0.58 * k, 0.03 * k, 0, -0.28 * k, -0.16 * k, '#d6cdb8'));
+      add('chest', aBox(0.20 * k, 0.14 * k, 0.035 * k, 0, -0.42 * k, -0.165 * k, '#b8ab8f')); // apron pocket
+      break;
+    case 'phone':
+      add('wristR', aBox(0.075 * k, 0.15 * k, 0.018 * k, 0, -0.06 * k, -0.03 * k, '#111827', -0.5));
+      break;
+    case 'none':
+      add('wristR', aBox(0.19 * k, 0.25 * k, 0.09 * k, 0.03 * k, -0.24 * k, 0, '#5b4a36')); // work bag
+      break;
+  }
+  const out: ArchetypeAccessory[] = [];
+  for (const [anchor, parts] of byAnchor) {
+    const geo = mergeGeometries(parts)!;
+    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, side: THREE.DoubleSide }));
+    mesh.name = `cast-${a.id}-${anchor}`;
+    mesh.castShadow = true;
+    out.push({ mesh, anchor, offset: new THREE.Vector3() });
+  }
+  return out;
 }
 
 /** Hip drop (m, root space) from standing to a ~0.46 m bench seat. */
@@ -237,7 +360,7 @@ export function findLegBones(root: THREE.Object3D): { thighs: THREE.Bone[]; shin
 const WALK_NOMINAL = 1.27;
 const RUN_NOMINAL = 3.1;
 
-export function createCharacterBody(model: CharacterModel, targetHeight: number, tint: ClothingTint = {}): CharacterBody {
+export function createCharacterBody(model: CharacterModel, targetHeight: number, tint: ClothingTint = {}, archetype?: NepaliArchetype): CharacterBody {
   const tpl = templates.get(model);
   if (!tpl) throw new Error(`character template not loaded: ${model}`);
   const root = new THREE.Group();
@@ -255,6 +378,28 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
   // Realism Completion: leg bones for the seated pose (additive
   // rotations after the mixer, same pattern as the head yaw).
   const legBones = findLegBones(inner);
+  // OVERHAUL PHASE 2: anchor + gesture bones (names are consistent
+  // across the three rig families: Head/Chest/Torso/Hips/UpperArm/
+  // LowerArm/Wrist/Palm with .L/.R suffixes).
+  const boneNamed = (re: RegExp): THREE.Bone | null => {
+    let found: THREE.Bone | null = null;
+    inner.traverse((o) => {
+      if (!found && (o as THREE.Bone).isBone && re.test(o.name) && !/end/i.test(o.name)) found = o as THREE.Bone;
+    });
+    return found;
+  };
+  const chestBone = boneNamed(/^(chest|torso)$/i) ?? boneNamed(/chest|torso/i);
+  const hipsBone = boneNamed(/^hips$/i) ?? boneNamed(/hips|pelvis/i);
+  const upperArmL = boneNamed(/upperarm\.l$/i), upperArmR = boneNamed(/upperarm\.r$/i);
+  const lowerArmL = boneNamed(/lowerarm\.l$/i), lowerArmR = boneNamed(/lowerarm\.r$/i);
+  const wristR = boneNamed(/(wrist|palm)\.r$/i);
+  const anchorBones: Record<AccessoryAnchor, THREE.Bone | null> = {
+    head: headBone, chest: chestBone, hips: hipsBone, wristR,
+  };
+  const accessories = archetype
+    ? buildArchetypeAccessories(archetype, tint.top ?? archetype.tops[0], tint.trousers ?? archetype.bottoms[0], targetHeight)
+    : [];
+  let gesturePhase = 0;
   let seated = false;
   // Clone materials per body so clothing tints never leak
   // into the template or the other bodies sharing it.
@@ -281,6 +426,7 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
     mesh.material = Array.isArray(mesh.material) ? mesh.material.map(cloneMaterial) : cloneMaterial(mesh.material);
   });
   root.add(inner);
+  for (const acc of accessories) root.add(acc.mesh);
   const setTint = (part: ClothingPart, colour: string | null) => {
     for (const entry of partMaterials[part]) {
       if (colour) entry.material.color.set(colour);
@@ -319,9 +465,10 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
     setPhase(seconds: number) {
       // Advance every playing clip's clock once; weights are
       // untouched, so the body simply starts mid-stride.
+      gesturePhase += seconds;
       mixer.update(seconds);
     },
-    update(dt: number, speed: number, headYaw = 0) {
+    update(dt: number, speed: number, headYaw = 0, gesture: GestureKind = 'none') {
       const moving = speed > 0.12;
       const runW = THREE.MathUtils.clamp((speed - 3.0) / 1.2, 0, 1);
       const targets: [THREE.AnimationAction | null, number][] = [
@@ -348,6 +495,49 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
         for (const b of legBones.thighs) b.rotateX(-1.45);
         for (const b of legBones.shins) b.rotateX(1.45);
       }
+      // OVERHAUL PHASE 2: elder stoop + everyday gestures, additive
+      // after the mixer (rewritten every frame, never accumulates).
+      // Arm forward is rotateX negative in the native +Z-facing rig.
+      const t = performance.now() / 1000 + gesturePhase * 7;
+      if (archetype?.age === 'older' && chestBone) chestBone.rotateX(0.13);
+      if (gesture === 'talk') {
+        upperArmR?.rotateX(-0.30 + Math.sin(t * 2.7) * 0.16);
+        lowerArmR?.rotateX(-0.55 + Math.sin(t * 3.4 + 1) * 0.28);
+        upperArmL?.rotateX(-0.12 + Math.sin(t * 2.1 + 2) * 0.08);
+      } else if (gesture === 'phone') {
+        upperArmR?.rotateX(-0.52);
+        lowerArmR?.rotateX(-1.12 + Math.sin(t * 0.9) * 0.05);
+        if (headBone) headBone.rotateX(0.20); // eyes down to the phone
+      } else if (gesture === 'vendor') {
+        upperArmR?.rotateX(-0.48 + Math.sin(t * 2.2) * 0.18);
+        lowerArmR?.rotateX(-0.38 + Math.cos(t * 2.2) * 0.20);
+        upperArmL?.rotateX(-0.34 + Math.cos(t * 1.9) * 0.12);
+        lowerArmL?.rotateX(-0.42);
+      } else if (gesture === 'greet') {
+        upperArmR?.rotateX(-2.55);
+        lowerArmR?.rotateX(Math.sin(t * 7) * 0.45); // wave
+      } else if (gesture === 'carry') {
+        upperArmL?.rotateX(-0.16);
+        lowerArmL?.rotateX(-0.72);
+      }
+      // Re-anchor archetype accessories on their bones. Positions
+      // convert world -> root-local so root yaw/scale jitter and the
+      // seated hip drop are all honoured; orientation stays in the
+      // body frame (facing -Z), head pieces take the head yaw.
+      if (accessories.length) {
+        inner.updateWorldMatrix(true, true);
+        root.updateWorldMatrix(true, false);
+        const tmp = new THREE.Vector3();
+        for (const acc of accessories) {
+          const bone = anchorBones[acc.anchor];
+          if (!bone) { acc.mesh.visible = false; continue; }
+          bone.getWorldPosition(tmp);
+          root.worldToLocal(tmp);
+          acc.mesh.position.copy(tmp).add(acc.offset);
+          acc.mesh.rotation.set(0, acc.anchor === 'head' ? headYaw : 0, 0);
+          acc.mesh.visible = true;
+        }
+      }
     },
     setSeated(on: boolean) {
       seated = on;
@@ -355,6 +545,10 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
     },
     dispose() {
       mixer.stopAllAction();
+      for (const acc of accessories) {
+        acc.mesh.geometry.dispose();
+        (acc.mesh.material as THREE.Material).dispose();
+      }
       root.removeFromParent();
     },
   };

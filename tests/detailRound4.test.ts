@@ -106,8 +106,9 @@ describe('Detail Round 4 — pedestrian geometry', () => {
     // −4 sealed faces dropped (head top, upper-trouser top), sleeves
     // became crossed fins (−12), contact disc 4→2 tris, backpack fin
     // (−6) = net −6 plain / −12 bagged vs R6.
-    expect(tris(walkerGeometry('#b07a52', false))).toBe(66);
-    expect(tris(walkerGeometry('#b07a52', true))).toBe(70);
+    // OVERHAUL PHASE 2 re-pin: +48 cast accessory-fin tris (114/118).
+    expect(tris(walkerGeometry('#b07a52', false))).toBe(114);
+    expect(tris(walkerGeometry('#b07a52', true))).toBe(118);
     const g = walkerGeometry('#b07a52', false);
     g.computeBoundingBox();
     // Arms widen the silhouette past the 0.46 m torso.

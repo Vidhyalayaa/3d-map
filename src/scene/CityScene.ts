@@ -474,7 +474,27 @@ export class CityScene {
       this.flight = null;
     });
     this.exploration = new Explore(this.camera, this.controls, this.scene, this.renderer.domElement);
-    this.exploration.setDynamicCollision((x,z,radius)=>this.traffic?.blocksCircle(x,z,radius)??false);
+    // OVERHAUL PHASE 2: vehicles always solid; NPC bodies solid on
+    // foot only (a rider/driver must not be trapped by a pedestrian).
+    this.exploration.setDynamicCollision((x,z,radius)=>{
+      if (this.traffic?.blocksCircle(x,z,radius)) return true;
+      if (this.exploration.mode !== 'walk') return false;
+      return (this.people?.blocksCircle(x,z,radius) ?? false)
+        || (this.traffic?.walkerBlocksCircle(x,z,radius) ?? false);
+    });
+    // E-key greeting: nearest NPC (rigged cast or instanced crowd)
+    // answers; direction hints use real named places from the data.
+    this.exploration.onInteract = () => {
+      const player = this.exploration.position;
+      if (!player || this.exploration.mode !== 'walk') return null;
+      const at = { x: player.x, z: player.z };
+      const places = this.labels.map(l => ({ name: l.name, x: l.pos.x, z: l.pos.z }));
+      const rigged = this.people?.nearestTalk(at);
+      const crowd = this.traffic?.nearestWalkerTalk(at);
+      if (rigged && (!crowd || rigged.distance <= crowd.distance)) return this.people!.interact(at, places);
+      if (crowd) return this.traffic!.interactWalker(at, places);
+      return null;
+    };
 
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(4096, 4096);
@@ -1519,7 +1539,20 @@ export class CityScene {
         if (sig !== entry.sig) { entry.sig = sig; this.syncParkColliders(entry.group,sig); }
       }
     }
-    if (this.people) this.people.update(dt, this.camera.position);
+    // OVERHAUL PHASE 2: NPCs notice the walking player; the greet
+    // prompt appears only while someone is in talking range.
+    if (this.people) {
+      const p = this.exploration.mode === 'walk' ? this.exploration.position : null;
+      this.people.setPlayer(p ? { x: p.x, z: p.z } : null);
+      if (p) {
+        const at = { x: p.x, z: p.z };
+        const rigged = this.people.nearestTalk(at);
+        const crowd = this.traffic?.nearestWalkerTalk(at);
+        const near = rigged && crowd ? (rigged.distance <= crowd.distance ? rigged : crowd) : rigged ?? crowd;
+        this.exploration.setTalkPrompt(near?.prompt ?? '');
+      } else this.exploration.setTalkPrompt('');
+      this.people.update(dt, this.camera.position);
+    }
     if (this.flight) this.stepFlight(performance.now());
     // Ease towards the target colour mode over ~300 ms of wall-clock time (frame-rate independent).
     const u = colorModeUniforms.uMono;

@@ -18,6 +18,7 @@ import { createCharacterBody, charactersReady, type CharacterBody, type Characte
 import { findWalkSpawn, type WalkSpawn } from './walkSpawn';
 import { clampFov, clampPitch, clampZoom, closeScale, dampAngle, lookDelta, pinchFactor, wheelFactor, LOOK_DAMPING, WALK_FOV, ZOOM_DAMPING, ZOOM_MIN } from './lookMath';
 import { clipCityToBBox } from '../data/clip';
+import { ARCHETYPE_BY_ID, eyeHeightFor, EYE_HEIGHT, jumpStep, JUMP_VELOCITY, PLAYER_HEIGHT, type NepaliArchetypeId } from './nepaliCast';
 import { buildRoads } from './roads';
 
 export type ExploreMode = 'map' | 'walk' | 'fly' | 'helicopter' | 'jet' | 'race' | 'tuktuk' | 'bike';
@@ -92,6 +93,19 @@ export class Explore {
   setDynamicCollision(check:(x:number,z:number,radius:number)=>boolean){this.dynamicCollision=check;}
   private extraColliders: { ring: THREE.Vector2[]; height: number }[] = [];
   onExit?: () => void;
+  /** OVERHAUL PHASE 2: E-key greeting — CityScene answers with the
+   * nearest NPC's line (or null when nobody is in talking range). */
+  onInteract?: () => string | null;
+  private talkPromptText = '';
+  private talkMessage = '';
+  private talkMessageT = 0;
+  private jumpY = 0;
+  private jumpVy = 0;
+  private crouched = false;
+  private walkTime = 0;
+  /** Contextual prompt shown only while an NPC is in talking range. */
+  setTalkPrompt(text: string) { this.talkPromptText = text; }
+  get isCrouched() { return this.crouched; }
   private worldInside: ((x:number,z:number)=>boolean) | null = null;
   private worldReady: ((x:number,z:number)=>boolean) | null = null;
   private waitingForWorld = false;
@@ -172,6 +186,8 @@ export class Explore {
       if (this.mode === 'map' || editable()) return;
       if(e.code==='KeyC'&&this.helicopter){e.preventDefault();if(!e.repeat)this.toggleHelicopterView();return;}
       if(e.code==='KeyC'&&this.mode==='walk'){e.preventDefault();if(!e.repeat){this.walkView=this.walkView==='third'?'first':'third';this.walkSnap=true;}return;}
+      if(e.code==='KeyE'&&this.mode==='walk'){e.preventDefault();if(!e.repeat){const line=this.onInteract?.();if(line){this.talkMessage=line;this.talkMessageT=4.5;}}return;}
+      if(e.code==='KeyX'&&this.mode==='walk'){e.preventDefault();if(!e.repeat)this.crouched=!this.crouched;return;}
       if (['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyR','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','Space'].includes(e.code)) { e.preventDefault(); this.keys.add(e.code); }
     }, options);
     window.addEventListener('keyup', e => this.keys.delete(e.code), options);
@@ -296,7 +312,7 @@ export class Explore {
         built.group.traverse(o => { const m=o as THREE.Mesh; m.geometry?.dispose(); if(m.material) (Array.isArray(m.material)?m.material:[m.material]).forEach(v=>v.dispose()); });
       }
       const spawn = walkAt ?? findWalkSpawn(groundPaths,this.halfX,this.halfZ,(x,z)=>this.blocked(x,z,1.7,.32),this.worldInside?{x:entry.x,z:entry.z}:{x:0,z:0},this.worldInside?(x,z)=>this.worldInside!(x,z)&&(!this.worldReady||this.worldReady(x,z)):undefined);
-      if (spawn) { this.camera.position.copy(spawn.position); this.yaw=spawn.yaw; }
+      if (spawn) { this.camera.position.copy(spawn.position); this.camera.position.y=EYE_HEIGHT; this.yaw=spawn.yaw; }
       else if (this.blocked(0,0)) {
         // No safe street: fail visibly rather than leaving the player inside a building.
         this.stop(); this.status='No clear walking street here. Select another area.'; return;
@@ -305,7 +321,7 @@ export class Explore {
       this.walkEye=this.camera.position.clone();
       // Use the rigged character when available; the procedural walker
       // is replaced if the background model load finishes during a walk.
-      if (charactersReady()) { this.walkerBody = createCharacterBody(this.playerModel, 1.75, this.playerTint); this.walker = this.walkerBody.root; }
+      if (charactersReady()) { this.walkerBody = this.makePlayerBody(); this.walker = this.walkerBody.root; }
       else this.walker=createWalker();
       this.objects.add(this.walker);
       this.walkView='first'; this.walkSnap=true; this.walkerBlend=0;
@@ -606,7 +622,7 @@ export class Explore {
     const right=new THREE.Vector3(Math.cos(this.yaw),0,-Math.sin(this.yaw));
     const move=forward.multiplyScalar(THREE.MathUtils.clamp(this.walkAxes.forward+k('KeyW')-k('KeyS'),-1,1)).addScaledVector(right,THREE.MathUtils.clamp(this.walkAxes.lateral+k('KeyD')-k('KeyA'),-1,1));
     if(move.lengthSq()>1)move.normalize();
-    const running=!!k('ShiftLeft','ShiftRight');
+    const running=!!k('ShiftLeft','ShiftRight')&&!this.crouched;
     // First person drives the camera itself (the original contract); in
     // third person the chase camera is detached, so the eye is tracked.
     const base=this.walkView==='third'&&this.walkEye?this.walkEye:this.camera.position;
@@ -615,7 +631,7 @@ export class Explore {
     // Smooth starts/stops: velocity ramps toward the input instead of
     // snapping, and slides along walls via moveWalking's axis split.
     // Zoomed-in inspection also slows the pace (lookScale < 1 up close).
-    const pace=(running?5:2)*this.lookScale();
+    const pace=(running?5:this.crouched?0.9:2)*this.lookScale();
     this.walkMove.x=THREE.MathUtils.damp(this.walkMove.x,move.x*pace,10,seconds);
     this.walkMove.z=THREE.MathUtils.damp(this.walkMove.z,move.z*pace,10,seconds);
     const result=moveWalking({x:previous.x,z:previous.z},{x:this.walkMove.x*seconds,z:this.walkMove.z*seconds},(x,z,radius)=>{
@@ -623,9 +639,14 @@ export class Explore {
       if(this.worldReady&&!this.worldReady(x,z)){this.waitingForWorld=true;return true;}
       return this.blocked(x,z,1.7,radius);
     },.32);
-    const next=new THREE.Vector3(result.x,1.7,result.z);
-    // Head bob is a visual offset; never integrate it into ground movement.
-    next.y=1.7;
+    // OVERHAUL PHASE 2: grounded jump (Space) + crouch (X) + real
+    // eye height with breathing/stride bob. Head movement is a
+    // visual offset; never integrate it into ground movement.
+    this.walkTime+=seconds;
+    if(k('Space')&&this.jumpY===0&&!this.crouched)this.jumpVy=JUMP_VELOCITY;
+    [this.jumpY,this.jumpVy]=jumpStep(this.jumpY,this.jumpVy,seconds);
+    const eyeY=eyeHeightFor({time:this.walkTime,speed:Math.hypot(this.walkMove.x,this.walkMove.z),phase:this.walkPhase,crouched:this.crouched,jumpY:this.jumpY});
+    const next=new THREE.Vector3(result.x,eyeY,result.z);
     this.walkVelocity.copy(next).sub(previous).divideScalar(dt>0?dt:1);this.walkVelocity.y=0;
     (this.walkEye??(this.walkEye=new THREE.Vector3())).copy(next);
     const eye=this.walkEye;
@@ -634,7 +655,8 @@ export class Explore {
     if(moving) this.walkPhase+=dt*(running?13:9)*Math.min(1,speedNow/Math.max(pace,.1));
     this.walkerBlend=THREE.MathUtils.damp(this.walkerBlend,moving?1:0,10,dt);
     if(this.walker){
-      this.walker.position.set(eye.x,0,eye.z);
+      this.walker.position.set(eye.x,this.jumpY,eye.z);
+      this.walker.scale.y=THREE.MathUtils.damp(this.walker.scale.y,this.crouched?0.82:1,10,dt);
       this.walker.rotation.y=this.yaw;
       if (this.walkerBody) this.walkerBody.update(dt, Math.hypot(this.walkVelocity.x, this.walkVelocity.z));
       else animateWalker(this.walker,this.walkPhase,this.walkerBlend,running?1:0);
@@ -652,11 +674,15 @@ export class Explore {
       if(Math.abs(this.camera.fov-this.fovTarget)>.01){this.camera.fov=THREE.MathUtils.damp(this.camera.fov,this.fovTarget,ZOOM_DAMPING,dt);this.camera.updateProjectionMatrix();}
       this.camera.position.copy(eye);
       // Subtle head movement gives walking a sense of motion without rotating the horizon.
-      this.camera.position.y+=moving?Math.sin(this.walkPhase)*.025:0;
+      // (stride bob + breathing already ride in eye.y via eyeHeightFor)
       this.controls.target.copy(eye).add(new THREE.Vector3(-Math.sin(this.yaw)*Math.cos(this.pitch),Math.sin(this.pitch),-Math.cos(this.yaw)*Math.cos(this.pitch)));
       this.camera.lookAt(this.controls.target);
     }
-    this.status=this.waitingForWorld?'Loading nearby streets…':`Walking · WASD move · Shift run · C ${this.walkView==='third'?'first':'third'} person · Esc exit`;
+    this.talkMessageT=Math.max(0,this.talkMessageT-dt);
+    this.status=this.waitingForWorld?'Loading nearby streets…'
+      :this.talkMessageT>0?this.talkMessage
+      :this.talkPromptText?this.talkPromptText
+      :`Walking · WASD move · Shift run · Space jump · X crouch · E greet · C ${this.walkView==='third'?'first':'third'} person · Esc exit`;
   }
 
   /** Player Exit disembarks locally; stop() remains the internal teardown API. */
@@ -670,12 +696,24 @@ export class Explore {
         const angle=-yaw+i*Math.PI/8,x=origin.x+Math.cos(angle)*radius,z=origin.z+Math.sin(angle)*radius;
         if(this.worldInside&&!this.worldInside(x,z)||this.worldReady&&!this.worldReady(x,z))continue;
         if(this.blocked(x,z,1.7,.34))continue;
-        ground=new THREE.Vector3(x,1.7,z);break;
+        ground=new THREE.Vector3(x,EYE_HEIGHT,z);break;
       }
       if(ground)break;
     }
     if(!ground){this.status='No clear ground nearby · move away from buildings before exiting';return;}
     this.start('walk',this.latestWorld,this.latestPaths,{position:ground,yaw});
+  }
+
+  /** OVERHAUL PHASE 2: the player wears a Nepali cast archetype
+   * matching the chosen character (hoodie/kurta/topi/...). */
+  private makePlayerBody(): CharacterBody {
+    const byModel: Partial<Record<CharacterModel, NepaliArchetypeId>> = {
+      hoodie: 'hoodieYouth', casual: 'studentBoy', businessman: 'shopkeeper',
+      farmer: 'elderTopi', worker: 'worker', adventurer: 'worker',
+      'woman-casual': 'kurtaWoman', 'woman-dress': 'kurtaWoman', anne: 'kurtaWoman',
+    };
+    const arch = ARCHETYPE_BY_ID.get(byModel[this.playerModel] ?? 'hoodieYouth');
+    return createCharacterBody(this.playerModel, PLAYER_HEIGHT, this.playerTint, arch);
   }
 
   refreshWalkerModel() {
@@ -701,7 +739,7 @@ export class Explore {
       materials.forEach((material) => material.dispose());
     });
     this.objects.remove(previous);
-    this.walkerBody = createCharacterBody(this.playerModel, 1.75, this.playerTint);
+    this.walkerBody = this.makePlayerBody();
     this.walker = this.walkerBody.root;
     this.walker.position.copy(position);
     this.walker.rotation.copy(rotation);
@@ -730,6 +768,7 @@ export class Explore {
     const geometries=new Set<THREE.BufferGeometry>(),materials=new Set<THREE.Material>();
     this.objects.traverse(o=>{const m=o as THREE.Mesh;if(m.geometry)geometries.add(m.geometry);if(m.material){if(Array.isArray(m.material))m.material.forEach(x=>materials.add(x));else materials.add(m.material);}});
     this.cockpit?.userData.dispose?.();geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());this.objects.clear();
+    this.talkPromptText='';this.talkMessage='';this.talkMessageT=0;this.jumpY=0;this.jumpVy=0;this.crouched=false;
     this.vehicle=null;this.cockpit=null;this.helicopter=null;this.flight=null;this.car=null;this.ride=null;this.walker=null;this.walkEye=null;this.route=[];this.distances=[];this.roadSegments=[];this.footprintCells.clear();
     if(this.saved){this.camera.position.copy(this.saved.position);this.controls.target.copy(this.saved.target);this.camera.near=this.saved.near;this.camera.fov=this.saved.fov;this.camera.updateProjectionMatrix();this.saved=null;}
     this.controls.enabled=true;this.controls.update();

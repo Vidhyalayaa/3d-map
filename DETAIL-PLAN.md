@@ -1964,3 +1964,45 @@ re-baselined +30,400 documented (433,125 colour /
 PBR maps/ray-traced reflections/photo-true facades,
 micro-scatter hides past ~200 m. QC:
 hidden_files/OVERHAUL-P1-QC.md.
+
+OVERHAUL PHASE 2 (2026-12-08; Kanchanpur World overhaul
+spec §1/§2/§5/§22/§23: human characters, animation,
+player movement, collision, interaction). Built:
+Nepali cast of 12 archetypes from FUry's character
+sheet (hoodie youth, kurta woman, student + backpack,
+schoolgirl uniform + tie, elder Dhaka topi + vest,
+elder shawl + skirt, worker, jersey boy, floral girl,
+police blue uniform, vendor apron, shopkeeper phone)
+with age/height/build/pace/clothing/hair variety,
+context pools (street/park/station/office/education/
+residential/shopfront/group/seated/travel) and a
+no-duplicate-in-area assignment window, deterministic
+with no extra RNG draws (spawn positions/counts/
+densities unchanged). Rigged cast wears merged
+bone-anchored accessories (topi, kurta flare, uniform
+skirt/tie, shawl, police cap/badge, apron, hood,
+backpack, bags, phone, bun/ponytail) + additive
+gestures (talk, phone-check, vendor, carry, greeting
+wave) + elder stoop. Instanced crowd gains per-
+instance aCast, 12 shader-collapsed accessory fins
+(tags 20-31), elder stoop, archetype proportions/
+pace/colours; Smoothness tiering/packed cache kept
+(cache 20->21 floats). Interaction: NPCs notice the
+player (head look 6.5 m, step aside, ease off),
+contextual E-greet prompt inside 3.2 m, varied
+archetype greeting + direction hint from real named
+places only, NPC bodies solid on foot. Player: 1.60 m
+eye with breathing/stride bob, Space jump, X crouch,
+third-person archetype body; existing keys/modes kept.
+Parametric dressing flagged; no invented businesses/
+sign text/insignia; hand pumps/signboards/planting/
+MAH-001..016/Phase 1/snapshot untouched. Documented
+pin re-baselines: walker 66->114 / 70->118 tris,
+hair verts 30->42, limb tags +20..31, eye 1.7->1.60.
+Verification: typecheck/build clean (dist rebuilt);
+942/942 tests (+19 overhaulPhase2 guards); bench
+same-session 38/250,998 -> 37/251,334 (budget
+40/300k); GLSL 0 errors colour/mono/real. Limits:
+stylized Three.js ceiling, no motion capture/
+photoreal faces/GTA claimed; gestures additive, not
+authored clips. QC: hidden_files/OVERHAUL-P2-QC.md.

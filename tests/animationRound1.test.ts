@@ -166,7 +166,7 @@ describe('Animation Round 1 — traffic integration (densities pinned)', () => {
     const wLimb = t.walkers.find((m) => m)!.geometry.getAttribute('limb') as THREE.BufferAttribute;
     const wTags = new Set<number>();
     for (let i = 0; i < wLimb.count; i++) wTags.add(wLimb.getX(i));
-    expect(wTags).toEqual(new Set([0, 1, 2, 3, 6, 10, 11, 12])); // body + arms + trousers + head; People Realism Round adds forearms (10/11) + ponytail (12)
+    expect(wTags).toEqual(new Set([0, 1, 2, 3, 6, 10, 11, 12, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31])); // + OVERHAUL PHASE 2 cast accessory fins (20-31)
     dispose(t);
   });
 });

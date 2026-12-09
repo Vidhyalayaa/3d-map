@@ -148,7 +148,8 @@ describe('REALISM ROUND 6 — Part B: hair on procedural heads', () => {
     const g = walkerGeometry('#b07a52', false);
     // 8 tris = 24 verts of hair colour above y 1.55 (head top 1.73).
     // People Realism Round re-pin: +6 ponytail-fin verts above 1.55.
-    expect(countColoured(g, '#241812', (y) => y > 1.55)).toBe(30);
+    // OVERHAUL PHASE 2 re-pin: +12 bun-fin hair verts above 1.55.
+    expect(countColoured(g, '#241812', (y) => y > 1.55)).toBe(42);
     const limb = g.getAttribute('limb') as THREE.BufferAttribute;
     const col = g.getAttribute('color') as THREE.BufferAttribute;
     const hair = new THREE.Color('#241812');
@@ -159,7 +160,7 @@ describe('REALISM ROUND 6 — Part B: hair on procedural heads', () => {
     expect(tagged).toBe(24); // hair yaws with the head
     g.dispose();
     const g2 = walkerGeometry('#8a5a3b', true);
-    expect(countColoured(g2, '#120d0a', (y) => y > 1.55)).toBe(30); // People Realism Round: + ponytail fin verts
+    expect(countColoured(g2, '#120d0a', (y) => y > 1.55)).toBe(42); // Phase 2: + bun fin verts
     g2.dispose();
   });
 

@@ -49,7 +49,7 @@ describe('exploration lifecycle', () => {
       const data={bbox:{south:28.96,west:80.17,north:28.968,east:80.178},roads:[],buildings:[]} as unknown as CityData;
       explore.start('walk',data);const start=camera.position.clone();explore.hold('KeyW',true);explore.update(.1);
       // Walking now accelerates smoothly: the first step covers less than the full-speed 0.2 m.
-      expect(camera.position.distanceTo(start)).toBeGreaterThan(.08);expect(camera.position.distanceTo(start)).toBeLessThan(.2);expect(camera.position.y).toBeGreaterThanOrEqual(1.675);expect(camera.position.y).toBeLessThanOrEqual(1.725);
+      expect(camera.position.distanceTo(start)).toBeGreaterThan(.08);expect(camera.position.distanceTo(start)).toBeLessThan(.2);expect(camera.position.y).toBeGreaterThanOrEqual(1.575);expect(camera.position.y).toBeLessThanOrEqual(1.65); // OVERHAUL PHASE 2: 1.60 m eye + bob
       modal=true;const paused=camera.position.clone();explore.update(.1);expect(camera.position.equals(paused)).toBe(true);
       modal=false;explore.stop();expect(camera.position.equals(original)).toBe(true);expect(controls.enabled).toBe(true);
       expect(camera.fov).toBe(35);expect(camera.near).toBe(1);
@@ -154,7 +154,7 @@ describe('player exploration integration', () => {
       const arrived=explore.position!.clone();expect(arrived.y).toBeGreaterThan(10);
       explore.exit();expect(explore.mode).toBe('walk');
       expect(explore.position!.x).toBeCloseTo(arrived.x);expect(explore.position!.z).toBeCloseTo(arrived.z);
-      expect(explore.position!.y).toBeCloseTo(1.7);
+      expect(explore.position!.y).toBeCloseTo(1.6); // Phase 2 eye height
       const foot=explore.position!.clone();run(.5);expect(explore.position!.distanceTo(foot)).toBeCloseTo(0);
     } finally {explore.dispose();vi.unstubAllGlobals();}
   });
@@ -167,7 +167,7 @@ describe('player exploration integration', () => {
       const projection=new LocalProjection(data.bbox);
       data.buildings.push({id:'below',minHeight:0,height:5,polygon:[[[28,28],[32,28],[32,32],[28,32]].map(([x,z])=>projection.unproject(x,z))]} as CityData['buildings'][number]);
       explore.refreshWorld(data,[]);explore.exit();
-      expect(explore.mode).toBe('walk');expect(explore.position!.y).toBe(1.7);
+      expect(explore.mode).toBe('walk');expect(explore.position!.y).toBe(1.6); // Phase 2 eye height
       const distance=Math.hypot(explore.position!.x-30,explore.position!.z-30);
       expect(distance).toBeGreaterThan(2);expect(distance).toBeLessThanOrEqual(6);
     } finally {explore.dispose();vi.unstubAllGlobals();}

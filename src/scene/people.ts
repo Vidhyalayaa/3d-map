@@ -21,6 +21,11 @@ import { inResidentialBlocks, residentialBlockAnchors, residentialBlockLayout, r
 import { inWesternFrontage, westernFrontageAnchors, westernFrontageLayout, westernFrontageZone } from './westernFrontage';
 import { inMadanChowk, madanChowkAnchors, madanChowkLayout, madanChowkZone } from './madanChowk';
 import { inRiverfront, mahakaliRiverfrontAnchors, mahakaliRiverfrontLayout, mahakaliRiverfrontZone } from './mahakaliRiverfront';
+import {
+  archetypeColour, chooseArchetype, circlesCollide, greetingFor, noticeHeadYaw,
+  playerAvoidOffset, talkPrompt, TALK_RANGE,
+  type CastContext, type GestureKind, type NepaliArchetype, type PlaceHint,
+} from './nepaliCast';
 
 /**
  * Ambient people: locals who live in the scene — walking
@@ -45,7 +50,18 @@ import { inRiverfront, mahakaliRiverfrontAnchors, mahakaliRiverfrontLayout, maha
 type Body = CharacterBody;
 
 interface CastSpec { model: CharacterModel; height: number; speed?: number }
-function makeBody(spec: CastSpec, tint?: { top?: string; trousers?: string }): Body {
+
+/** OVERHAUL PHASE 2: which rigged template carries each Nepali
+ * archetype (accessories + colours + proportions do the rest). */
+export const ARCHETYPE_MODEL: Record<NepaliArchetype['id'], CharacterModel> = {
+  hoodieYouth: 'hoodie', kurtaWoman: 'woman-casual', studentBoy: 'casual',
+  schoolgirl: 'woman-casual', elderTopi: 'farmer', elderShawl: 'woman-dress',
+  worker: 'worker', jerseyBoy: 'casual', floralGirl: 'woman-dress',
+  police: 'worker', vendor: 'farmer', shopkeeper: 'businessman',
+};
+
+function makeBody(spec: CastSpec, tint?: { top?: string; trousers?: string }, archetype?: NepaliArchetype): Body {
+  if (archetype) return createCharacterBody(ARCHETYPE_MODEL[archetype.id], archetype.height, tint, archetype);
   return createCharacterBody(spec.model, spec.height, tint);
 }
 
@@ -117,6 +133,11 @@ interface Person {
   pos: THREE.Vector3;
   /** Realism Completion: seated on a bench (body pose via setSeated). */
   seated?: boolean;
+  /** OVERHAUL PHASE 2: Nepali cast archetype + spawn context. */
+  archetype: NepaliArchetype;
+  context: CastContext;
+  /** Greeting wave timer after the player talks to this person. */
+  greetT: number;
 }
 
 const PARK_CAST: CastSpec[] = [
@@ -325,6 +346,10 @@ export class PeopleManager {
    * null (default) keeps the old behaviour exactly.
    */
   trafficBlocks: ((x: number, z: number, r: number) => boolean) | null = null;
+  /** OVERHAUL PHASE 2: player ground position (scene coords) when
+   * walking, null otherwise — NPCs notice, look, step aside. */
+  private playerPos: { x: number; z: number } | null = null;
+  setPlayer(pos: { x: number; z: number } | null): void { this.playerPos = pos; }
 
   private addCollider(ring: XZ[], height: number): void {
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
@@ -702,20 +727,42 @@ export class PeopleManager {
     // new rnd() draws, so the cast stream is unchanged.
     const dress = (person: Person) => {
       person.body.setSkinTone(skinToneFor(person.seed));
-      person.body.setHairColour(hairColourFor(person.seed));
+      // Phase 2: elders read grey, children/youth near-black.
+      person.body.setHairColour(
+        person.archetype.age === 'older' ? '#a49a8c'
+          : person.archetype.age === 'child' || person.archetype.age === 'youth' ? '#17120e'
+            : hairColourFor(person.seed),
+      );
       person.body.setPhase(phaseFor(person.seed));
       const [w, h] = bodyScaleFor(person.seed);
-      person.body.root.scale.set(w, h, w);
+      person.body.root.scale.set(w * person.archetype.build, h, w * person.archetype.build);
     };
-    const addWalker = (spec: CastSpec, route: XZ[], speed: number) => {
+    // OVERHAUL PHASE 2: archetype assignment sequence — the recent
+    // window is excluded so no character repeats in one visible area.
+    let spawnIndex = 0;
+    const recentCast: NepaliArchetype['id'][] = [];
+    const nextArchetype = (context: CastContext): { archetype: NepaliArchetype; index: number } => {
+      const archetype = chooseArchetype(context, spawnIndex, recentCast);
+      recentCast.push(archetype.id);
+      return { archetype, index: spawnIndex++ };
+    };
+    const addWalker = (spec: CastSpec, route: XZ[], speed: number, context: CastContext = 'street') => {
       if (route.length < 2) return;
-      const body = makeBody(spec, { top: TOP_TINTS[Math.floor(rnd() * TOP_TINTS.length)], trousers: TROUSER_TINTS[Math.floor(rnd() * TROUSER_TINTS.length)] });
+      const { archetype, index } = nextArchetype(context);
+      // Tint draws still consumed (spawn stream unchanged); the
+      // archetype palette dresses the person.
+      void TOP_TINTS[Math.floor(rnd() * TOP_TINTS.length)];
+      void TROUSER_TINTS[Math.floor(rnd() * TROUSER_TINTS.length)];
+      const colours = archetypeColour(archetype, index);
+      const body = makeBody(spec, { top: colours.top, trousers: colours.bottom }, archetype);
+      speed *= archetype.speed;
       const cum = [0];
       for (let i = 1; i < route.length; i++) cum.push(cum[i - 1] + Math.hypot(route[i][0] - route[i - 1][0], route[i][1] - route[i - 1][1]));
       const person: Person = {
         body, mode: 'walk', route, cum, total: cum[cum.length - 1], dist: 0, dir: rnd() > .5 ? 1 : -1,
         speed, curSpeed: speed, headYaw: 0, blend: 0, offset: (rnd() - .5) * 1.1, avoidOff: 0,
         yaw: 0, baseYaw: 0, seed: rnd() * 10, pos: new THREE.Vector3(),
+        archetype, context, greetT: 0,
       };
       person.dist = rnd() * person.total;
       const start = m.sample(person, person.dist); // place at the start spot
@@ -727,8 +774,12 @@ export class PeopleManager {
       dress(person);
       m.group.add(body.root);
     };
-    const addIdler = (spec: CastSpec, at: XZ, face: XZ, seated = false) => {
-      const body = makeBody(spec, { top: TOP_TINTS[Math.floor(rnd() * TOP_TINTS.length)], trousers: TROUSER_TINTS[Math.floor(rnd() * TROUSER_TINTS.length)] });
+    const addIdler = (spec: CastSpec, at: XZ, face: XZ, seated = false, context: CastContext = 'street') => {
+      const { archetype, index } = nextArchetype(context);
+      void TOP_TINTS[Math.floor(rnd() * TOP_TINTS.length)];
+      void TROUSER_TINTS[Math.floor(rnd() * TROUSER_TINTS.length)];
+      const colours = archetypeColour(archetype, index);
+      const body = makeBody(spec, { top: colours.top, trousers: colours.bottom }, archetype);
       const yaw = Math.atan2(-(face[0] - at[0]), -(face[1] - at[1]));
       body.root.position.set(at[0], 0, at[1]);
       body.root.rotation.y = yaw;
@@ -736,6 +787,7 @@ export class PeopleManager {
       const person: Person = {
         body, mode: 'idle', route: [], cum: [0], total: 0, dist: 0, dir: 1, speed: 0, curSpeed: 0, headYaw: 0, blend: 0, avoidOff: 0,
         offset: 0, yaw, baseYaw: yaw, seed: rnd() * 10, pos: new THREE.Vector3(at[0], 0, at[1]), seated,
+        archetype, context, greetT: 0,
       };
       m.people.push(person);
       dress(person);
@@ -743,10 +795,10 @@ export class PeopleManager {
     };
 
     PARK_CAST.forEach((spec, i) => {
-      if (parkRoutes.length) addWalker(spec, parkRoutes[i % parkRoutes.length], spec.speed ?? .95 + rnd() * .35);
+      if (parkRoutes.length) addWalker(spec, parkRoutes[i % parkRoutes.length], spec.speed ?? .95 + rnd() * .35, 'park');
     });
     STREET_CAST.forEach((spec, i) => {
-      if (streetRoutes.length) addWalker(spec, streetRoutes[i % streetRoutes.length], spec.speed ?? 1.0 + rnd() * .35);
+      if (streetRoutes.length) addWalker(spec, streetRoutes[i % streetRoutes.length], spec.speed ?? 1.0 + rnd() * .35, 'street');
     });
     // Idlers at the real park's features (MAH-006 layout spots:
     // memorial, play area, avenue centre — the pavilion/obelisk/
@@ -757,7 +809,7 @@ export class PeopleManager {
     const idleSpots = [layoutSpots[3], layoutSpots[4], layoutSpots[5]].filter(Boolean);
     IDLE_CAST.forEach((spec, i) => {
       const s = idleSpots[i % idleSpots.length];
-      if (s) addIdler(spec, s.at, s.face);
+      if (s) addIdler(spec, s.at, s.face, false, 'park');
     });
 
     // MAH-003 station idlers: passengers waiting at the terminus —
@@ -769,7 +821,7 @@ export class PeopleManager {
       const lay = busStationLayout(stationCentre, busParkYaw(data, proj, stationCentre), station, 0x3b57a);
       STATION_IDLE_CAST.forEach((spec, i) => {
         const spot = lay.idlerSpots[i];
-        if (spot) addIdler(spec, spot.at, spot.face);
+        if (spot) addIdler(spec, spot.at, spot.face, false, 'station');
       });
     }
 
@@ -786,7 +838,7 @@ export class PeopleManager {
       else if (muAnchors.multipurpose) spots.push(...multipurposeLayout(muAnchors.multipurpose, municipalYaw(data, proj, muAnchors.multipurpose)).idlerSpots);
       MUNICIPAL_IDLE_CAST.forEach((spec, i) => {
         const spot = spots[i];
-        if (spot) addIdler(spec, spot.at, spot.face);
+        if (spot) addIdler(spec, spot.at, spot.face, false, 'office');
       });
     }
 
@@ -806,7 +858,7 @@ export class PeopleManager {
       if (daAnchors.trafficOffice) spots.push(...trafficOfficeLayout(daAnchors.trafficOffice, districtAdminYaw(data, proj, daAnchors.trafficOffice)).idlerSpots);
       DISTRICT_ADMIN_IDLE_CAST.forEach((spec, i) => {
         const spot = spots[i];
-        if (spot) addIdler(spec, spot.at, spot.face);
+        if (spot) addIdler(spec, spot.at, spot.face, false, 'office');
       });
     }
 
@@ -831,7 +883,7 @@ export class PeopleManager {
       }
       MAH_PARKS_IDLE_CAST.forEach((spec, i) => {
         const spot = spots[i];
-        if (spot) addIdler(spec, spot.at, spot.face);
+        if (spot) addIdler(spec, spot.at, spot.face, false, 'park');
       });
     }
 
@@ -845,7 +897,7 @@ export class PeopleManager {
       const spots = madannChowkLayout(chowkZone, 0x7007).idlerSpots;
       CHOWK_IDLE_CAST.forEach((spec, i) => {
         const spot = spots[i];
-        if (spot) addIdler(spec, spot.at, spot.face);
+        if (spot) addIdler(spec, spot.at, spot.face, false, 'street');
       });
     }
 
@@ -861,7 +913,7 @@ export class PeopleManager {
       const spots = eyeHospitalLayout(eyeZone, 0x8008).idlerSpots;
       EYE_IDLE_CAST.forEach((spec, i) => {
         const spot = spots[i];
-        if (spot) addIdler(spec, spot.at, spot.face);
+        if (spot) addIdler(spec, spot.at, spot.face, false, 'street');
       });
     }
 
@@ -876,7 +928,7 @@ export class PeopleManager {
       const spots = highwayLayout(hwZone, stationCentre, 0x9009).idlerSpots;
       HIGHWAY_IDLE_CAST.forEach((spec, i) => {
         const spot = spots[i];
-        if (spot) addIdler(spec, spot.at, spot.face);
+        if (spot) addIdler(spec, spot.at, spot.face, false, 'travel');
       });
     }
 
@@ -892,7 +944,7 @@ export class PeopleManager {
       const spots = airportRoadLayout(arZone).idlerSpots;
       AIRPORT_IDLE_CAST.forEach((spec, i) => {
         const spot = spots[i];
-        if (spot) addIdler(spec, spot.at, spot.face);
+        if (spot) addIdler(spec, spot.at, spot.face, false, 'shopfront');
       });
     }
 
@@ -908,7 +960,7 @@ export class PeopleManager {
       const spots = hospitalRoadLayout(hrZone).idlerSpots;
       HOSPITAL_ROAD_IDLE_CAST.forEach((spec, i) => {
         const spot = spots[i];
-        if (spot) addIdler(spec, spot.at, spot.face);
+        if (spot) addIdler(spec, spot.at, spot.face, false, 'street');
       });
     }
 
@@ -926,7 +978,7 @@ export class PeopleManager {
       const spots = universityRoadLayout(urZone).idlerSpots;
       UNIVERSITY_IDLE_CAST.forEach((spec, i) => {
         const spot = spots[i];
-        if (spot) addIdler(spec, spot.at, spot.face);
+        if (spot) addIdler(spec, spot.at, spot.face, false, 'education');
       });
     }
 
@@ -943,7 +995,7 @@ export class PeopleManager {
       const spots = residentialBlockLayout(rbZone).idlerSpots;
       RESIDENTIAL_IDLE_CAST.forEach((spec, i) => {
         const spot = spots[i];
-        if (spot) addIdler(spec, spot.at, spot.face);
+        if (spot) addIdler(spec, spot.at, spot.face, false, 'residential');
       });
     }
 
@@ -960,7 +1012,7 @@ export class PeopleManager {
       const spots = westernFrontageLayout(wfZone).idlerSpots;
       WESTERN_IDLE_CAST.forEach((spec, i) => {
         const spot = spots[i];
-        if (spot) addIdler(spec, spot.at, spot.face);
+        if (spot) addIdler(spec, spot.at, spot.face, false, 'shopfront');
       });
     }
 
@@ -974,7 +1026,7 @@ export class PeopleManager {
       const parkLay = triangularParkLayout(parkRing, 0x6006);
       SEATED_CAST.forEach((spec, i) => {
         const b = parkLay.benches[i % Math.max(1, parkLay.benches.length)];
-        if (b) addIdler(spec, [b.x, b.z], [b.x + Math.sin(b.yaw) * 2, b.z + Math.cos(b.yaw) * 2], true);
+        if (b) addIdler(spec, [b.x, b.z], [b.x + Math.sin(b.yaw) * 2, b.z + Math.cos(b.yaw) * 2], true, 'seated');
       });
       if (station && stationCentre) {
         const lay = busStationLayout(stationCentre, busParkYaw(data, proj, stationCentre), station, 0x3b57a);
@@ -983,7 +1035,7 @@ export class PeopleManager {
         STATION_SEATED_CAST.forEach((spec, i) => {
           const off = (i - 0.5) * 1.6;
           const at: XZ = [w.x + fx * off, w.z + fz * off];
-          addIdler(spec, at, [at[0] + Math.sin(w.yaw) * 2, at[1] + Math.cos(w.yaw) * 2], true);
+          addIdler(spec, at, [at[0] + Math.sin(w.yaw) * 2, at[1] + Math.cos(w.yaw) * 2], true, 'seated');
         });
       }
       // Conversation pairs: two people facing each other ~1.1 m
@@ -1000,7 +1052,7 @@ export class PeopleManager {
         const side = i % 2 === 0 ? -0.55 : 0.55;
         const at: XZ = [c[0] + side, c[1]];
         const face: XZ = [c[0] - side, c[1]];
-        addIdler(spec, at, face);
+        addIdler(spec, at, face, false, 'group');
       });
     }
 
@@ -1042,7 +1094,7 @@ export class PeopleManager {
         const flanks = shopfrontGroupFlanks(spot);
         const flank = flanks[i % 2];
         if (!flank) return;
-        addIdler(spec, flank.at, flank.face);
+        addIdler(spec, flank.at, flank.face, false, 'shopfront');
         m.shopfrontGroup++;
       });
     }
@@ -1055,7 +1107,7 @@ export class PeopleManager {
       const spots = madanChowkLayout(mdZone).idlerSpots;
       MADAN_IDLE_CAST.forEach((spec, i) => {
         const spot = spots[i];
-        if (spot) addIdler(spec, spot.at, spot.face);
+        if (spot) addIdler(spec, spot.at, spot.face, false, 'travel');
       });
     }
 
@@ -1067,7 +1119,7 @@ export class PeopleManager {
       const spots = mahakaliRiverfrontLayout(rfZone).idlerSpots;
       RIVERFRONT_IDLE_CAST.forEach((spec, i) => {
         const spot = spots[i];
-        if (spot) addIdler(spec, spot.at, spot.face);
+        if (spot) addIdler(spec, spot.at, spot.face, false, 'travel');
       });
     }
 
@@ -1088,6 +1140,60 @@ export class PeopleManager {
     return this.people.map((p) => ({ x: p.pos.x, z: p.pos.z, mode: p.mode }));
   }
 
+  /** OVERHAUL PHASE 2: cast archetypes in spawn order (tests/QC). */
+  debugArchetypes(): string[] { return this.people.map((p) => p.archetype.id); }
+
+  /** Player body collision: NPCs are solid circles, like props. */
+  blocksCircle(x: number, z: number, radius: number): boolean {
+    for (const person of this.people) {
+      if (circlesCollide(x, z, radius, person.pos.x, person.pos.z, 0.32)) return true;
+    }
+    return false;
+  }
+
+  /** Nearest person inside talking range, with its prompt. */
+  nearestTalk(player: { x: number; z: number }): { archetype: NepaliArchetype; distance: number; prompt: string } | null {
+    let best: Person | null = null;
+    let bestD = Infinity;
+    for (const person of this.people) {
+      const d = Math.hypot(person.pos.x - player.x, person.pos.z - player.z);
+      if (d < bestD) { best = person; bestD = d; }
+    }
+    if (!best) return null;
+    const prompt = talkPrompt(best.archetype, bestD);
+    return prompt ? { archetype: best.archetype, distance: bestD, prompt } : null;
+  }
+
+  /**
+   * Greet the nearest person: they turn to the player, wave, and
+   * answer with their archetype's varied line plus a direction
+   * hint from real named places in the data (passed in).
+   */
+  interact(player: { x: number; z: number }, places: readonly PlaceHint[] = []): string | null {
+    let best: Person | null = null;
+    let bestD = Infinity;
+    for (const person of this.people) {
+      const d = Math.hypot(person.pos.x - player.x, person.pos.z - player.z);
+      if (d < bestD) { best = person; bestD = d; }
+    }
+    if (!best || bestD > TALK_RANGE) return null;
+    best.greetT = 2.4;
+    const faceYaw = Math.atan2(-(player.x - best.pos.x), -(player.z - best.pos.z));
+    if (best.mode === 'idle' && !best.seated) best.baseYaw = faceYaw;
+    return greetingFor(best.archetype, best.seed, best.pos, places);
+  }
+
+  private gestureFor(person: Person): GestureKind {
+    if (person.greetT > 0) return 'greet';
+    if (person.context === 'group' || person.context === 'shopfront') {
+      return person.archetype.id === 'vendor' ? 'vendor' : 'talk';
+    }
+    if (person.mode === 'idle' && person.archetype.gesture === 'phone') return 'phone';
+    if (person.archetype.gesture === 'carry') return 'carry';
+    if (person.mode === 'idle' && person.context === 'seated') return 'talk';
+    return 'none';
+  }
+
   private blocked(x: number, z: number): boolean {
     const list = this.colliderGrid.get(`${Math.floor(x / COLLIDER_CELL)},${Math.floor(z / COLLIDER_CELL)}`);
     if (!list) return false;
@@ -1105,9 +1211,20 @@ export class PeopleManager {
     for (const person of this.people) {
       const root = person.body.root;
       const visible = camPos.distanceToSquared(person.pos) < 280 * 280;
+      person.greetT = Math.max(0, person.greetT - step);
+      // OVERHAUL PHASE 2: notice the player — head (and, for
+      // standing idlers, a slight body turn) toward them nearby.
+      let noticeYaw = 0;
+      let playerDist = Infinity;
+      if (this.playerPos) {
+        playerDist = Math.hypot(this.playerPos.x - person.pos.x, this.playerPos.z - person.pos.z);
+        const bodyYaw = person.mode === 'idle' ? person.baseYaw : person.yaw;
+        const toPlayer = Math.atan2(-(this.playerPos.x - person.pos.x), -(this.playerPos.z - person.pos.z));
+        noticeYaw = noticeHeadYaw(bodyYaw, toPlayer, playerDist);
+      }
       if (person.mode === 'idle') {
         person.blend = Math.max(0, person.blend - step * 3);
-        root.rotation.y = person.baseYaw + Math.sin(now * .3 + person.seed) * .05;
+        root.rotation.y = person.baseYaw + Math.sin(now * .3 + person.seed) * .05 + noticeYaw * 0.35;
         // Animation Round 1: subtle weight shift — a slow sway perpendicular
         // to facing plus a hint of roll, so idlers stand like people, not statues.
         const sway = Math.sin(now * .45 + person.seed * 1.7) * .022;
@@ -1120,14 +1237,17 @@ export class PeopleManager {
         // Skip the skeletal animation while off-screen; it resumes on return.
         // PEOPLE REALISM ROUND: idlers slowly look around (wandering
         // gaze, per-person phase) instead of staring dead ahead.
-        if (visible) person.body.update(step, 0, Math.sin(now * .23 + person.seed * 2.7) * .4 * (.5 + .5 * Math.sin(now * .061 + person.seed)));
+        const gaze = noticeYaw !== 0
+          ? noticeYaw * 0.65
+          : Math.sin(now * .23 + person.seed * 2.7) * .4 * (.5 + .5 * Math.sin(now * .061 + person.seed));
+        if (visible) person.body.update(step, 0, gaze, this.gestureFor(person));
       } else {
         person.blend = Math.min(1, person.blend + step * 3);
         this.advance(person, step);
         // The clip rate follows the ACTUAL eased pace, so feet stay planted
         // through starts, stops and turns. Animation Round 2: the head
         // leads into turns (damped in advance()).
-        if (visible) person.body.update(step, person.curSpeed, person.headYaw);
+        if (visible) person.body.update(step, person.curSpeed, noticeYaw !== 0 ? noticeYaw : person.headYaw, this.gestureFor(person));
         root.position.copy(person.pos);
         root.rotation.y = person.yaw;
       }
@@ -1180,6 +1300,18 @@ export class PeopleManager {
       if (Math.abs(latComp) >= 0.6) continue;
       target *= Math.max(0.15, ahead / 1.3);
       avoidTarget = Math.abs(latComp) > 0.1 ? -Math.sign(latComp) * 0.5 : -person.dir * 0.5;
+    }
+    // OVERHAUL PHASE 2: step aside for the player too, and ease
+    // off rather than walking through them.
+    if (this.playerPos) {
+      const off = playerAvoidOffset(person.pos, { x: tx, z: tz }, this.playerPos);
+      if (off !== 0) {
+        // playerAvoidOffset is signed in heading-lateral space;
+        // route offset space flips with travel direction.
+        avoidTarget = off * person.dir;
+        const ahead = (this.playerPos.x - person.pos.x) * tx + (this.playerPos.z - person.pos.z) * tz;
+        if (ahead < 1.1) target *= Math.max(0.15, ahead / 1.1);
+      }
     }
     const avoidStep = 1.2 * dt;
     person.avoidOff += Math.max(-avoidStep, Math.min(avoidStep, avoidTarget - person.avoidOff));
