@@ -22,6 +22,11 @@ import { ARCHETYPE_BY_ID, eyeHeightFor, EYE_HEIGHT, jumpStep, JUMP_VELOCITY, PLA
 import { buildRoads, roadSurfaceKind, type RoadSurfaceKind } from './roads';
 import { VehicleEntry, entryPrompt, DRIVE_PROFILES, type DriveKind, type EnterableVehicle, type SeatId } from './vehicleDrive';
 import { createDriveVehicle, updateDriveVehicle } from './driveVehicles';
+import {
+  InteriorStore, createDoorAssembly, createInteriorGroup, deriveEnterable, doorPrompt,
+  interiorCollides, interiorGroundY, layoutInterior, playDoorSound, toLocal, toWorld,
+  FLOOR_H, type EnterableBuilding, type InteriorGroup, type InteriorItem, type InteriorLayout,
+} from './interiors';
 
 export type ExploreMode = 'map' | 'walk' | 'fly' | 'helicopter' | 'jet' | 'race' | 'tuktuk' | 'bike' | 'drive';
 
@@ -73,7 +78,19 @@ export class Explore {
   private elapsed = 0;
   private finished = false;
   private crashed = false;
-  private footprints: { ring: THREE.Vector2[]; height: number }[] = [];
+  private footprints: { ring: THREE.Vector2[]; height: number; id?: string }[] = [];
+  /** OVERHAUL PHASE 4 (§8/§9): enterable buildings + persistent
+   *  door/lock/key/object state. The store survives stop()/start()
+   *  so the world remembers doors within the session. */
+  readonly interiorStore = new InteriorStore();
+  private enterables: EnterableBuilding[] = [];
+  private enterableCells = new Map<string, number[]>();
+  private activeInterior: { eb: EnterableBuilding; view: InteriorGroup; layout: InteriorLayout; greeted: boolean } | null = null;
+  private doorView: { eb: EnterableBuilding; view: InteriorGroup } | null = null;
+  private interiorPromptText = '';
+  private insideInterior = false;
+  private interiorGround = 0;
+  private seatedAt: { eb: EnterableBuilding; item: InteriorItem; x: number; z: number; yaw: number } | null = null;
   private footprintCells = new Map<string, number[]>();
   private abort = new AbortController();
   private canvas: HTMLCanvasElement;
@@ -147,9 +164,48 @@ export class Explore {
   refreshWorld(data:CityData,paths:RoadPath[]) {
     this.latestWorld=data;this.latestPaths=paths;
     const proj=new LocalProjection(data.bbox);
-    this.footprints=data.buildings.filter(b=>!b.isPart&&b.minHeight<2).map(b=>({ring:b.polygon[0].map(p=>new THREE.Vector2(...proj.project(p))),height:b.height}));
+    this.footprints=data.buildings.filter(b=>!b.isPart&&b.minHeight<2).map(b=>({ring:b.polygon[0].map(p=>new THREE.Vector2(...proj.project(p))),height:b.height,id:b.id}));
     this.footprints.push(...this.extraColliders);
     this.indexFootprints();
+    // OVERHAUL PHASE 4: derive enterable buildings (front = side
+    // nearest a road, via a coarse road-point grid).
+    const roadPts: [number, number][] = [];
+    for (const path of paths) for (let i = 0; i < path.pts.length; i++) {
+      roadPts.push(path.pts[i]);
+      const next = path.pts[i + 1];
+      if (next) {
+        const steps = Math.floor(Math.hypot(next[0] - path.pts[i][0], next[1] - path.pts[i][1]) / 12);
+        for (let k = 1; k < steps; k++) roadPts.push([path.pts[i][0] + (next[0] - path.pts[i][0]) * k / steps, path.pts[i][1] + (next[1] - path.pts[i][1]) * k / steps]);
+      }
+    }
+    const roadGrid = new Map<string, [number, number][]>();
+    for (const pt of roadPts) {
+      const key = `${Math.floor(pt[0] / 40)}:${Math.floor(pt[1] / 40)}`;
+      const cell = roadGrid.get(key) ?? []; cell.push(pt); roadGrid.set(key, cell);
+    }
+    const roadDistance = (x: number, z: number) => {
+      let best = 400;
+      for (let cx = Math.floor(x / 40) - 2; cx <= Math.floor(x / 40) + 2; cx++)
+        for (let cz = Math.floor(z / 40) - 2; cz <= Math.floor(z / 40) + 2; cz++)
+          for (const pt of roadGrid.get(`${cx}:${cz}`) ?? []) best = Math.min(best, Math.hypot(pt[0] - x, pt[1] - z));
+      return best;
+    };
+    this.enterables = [];
+    this.enterableCells.clear();
+    for (const b of data.buildings) {
+      const ring = b.polygon[0].map((pt) => proj.project(pt)) as [number, number][];
+      const eb = deriveEnterable(b, ring, roadDistance);
+      if (!eb) continue;
+      const idx = this.enterables.length;
+      this.enterables.push(eb);
+      const key = `${Math.floor(eb.door.x / 40)}:${Math.floor(eb.door.z / 40)}`;
+      const cell = this.enterableCells.get(key) ?? []; cell.push(idx); this.enterableCells.set(key, cell);
+    }
+    // A refresh while inside keeps the live interior (same building id).
+    if (this.activeInterior && !this.enterables.some((e) => e.id === this.activeInterior!.eb.id)) {
+      this.activeInterior.view.dispose(); this.objects.remove(this.activeInterior.view.group);
+      this.activeInterior = null; this.insideInterior = false; this.interiorGround = 0; this.seatedAt = null;
+    }
     this.roadSegments=paths.filter(p=>p.road.cls!=='path'&&!p.road.tunnel).flatMap(p=>p.pts.slice(1).map((b,i)=>({a:new THREE.Vector3(p.pts[i][0],p.heights[i],p.pts[i][1]),b:new THREE.Vector3(b[0],p.heights[i+1],b[1]),width:p.road.width||6,surface:roadSurfaceKind(p.road)})));
   }
 
@@ -206,7 +262,7 @@ export class Explore {
       if(e.code==='KeyF'&&this.mode==='drive'){e.preventDefault();if(!e.repeat)this.tryExitVehicle();return;}
       if(e.code==='KeyG'&&this.mode==='drive'){e.preventDefault();if(!e.repeat&&this.entry?.toggleEngine())this.status=this.entry.engineOn?'Engine started':'Engine off';return;}
       if(e.code==='KeyV'&&this.mode==='drive'){e.preventDefault();if(!e.repeat)this.entry?.switchSeat();return;}
-      if(e.code==='KeyE'&&this.mode==='walk'){e.preventDefault();if(!e.repeat){const line=this.onInteract?.();if(line){this.talkMessage=line;this.talkMessageT=4.5;}}return;}
+      if(e.code==='KeyE'&&this.mode==='walk'){e.preventDefault();if(!e.repeat){const line=this.tryInteriorInteract()??this.onInteract?.();if(line){this.talkMessage=line;this.talkMessageT=4.5;}}return;}
       if(e.code==='KeyX'&&this.mode==='walk'){e.preventDefault();if(!e.repeat)this.crouched=!this.crouched;return;}
       if (['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyR','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','Space'].includes(e.code)) { e.preventDefault(); this.keys.add(e.code); }
     }, options);
@@ -436,7 +492,8 @@ export class Explore {
       for(let cz=Math.floor((z-radius)/40);cz<=Math.floor((z+radius)/40);cz++)
         for(const index of this.footprintCells.get(`${cx}:${cz}`)??[])indices.add(index);
     for(const index of indices){
-      const {ring,height}=this.footprints[index];
+      const {ring,height,id}=this.footprints[index];
+      if(id&&this.activeInterior&&id===this.activeInterior.eb.id&&(this.insideInterior||this.nearDoorway(x,z)))continue;
       if(radius>0?height<.2:y>height+1)continue;
       let inside=false;
       for(let i=0,j=ring.length-1;i<ring.length;j=i++){
@@ -640,6 +697,7 @@ export class Explore {
     if(this.entry?.transitioning){this.updateEntryTransition(dt);return;}
     this.promptTimer-=dt;
     if(this.promptTimer<=0){this.promptTimer=.25;this.refreshVehiclePrompt();}
+    this.updateInterior(dt);
     this.lookYaw+=(k('ArrowLeft')-k('ArrowRight'))*dt*1.3;
     this.lookPitch=clampPitch(this.lookPitch+(k('ArrowUp')-k('ArrowDown'))*dt*.8);
     this.yaw=dampAngle(this.yaw,this.lookYaw,LOOK_DAMPING,dt);
@@ -660,10 +718,20 @@ export class Explore {
     const pace=(running?5:this.crouched?0.9:2)*this.lookScale();
     this.walkMove.x=THREE.MathUtils.damp(this.walkMove.x,move.x*pace,10,seconds);
     this.walkMove.z=THREE.MathUtils.damp(this.walkMove.z,move.z*pace,10,seconds);
-    const result=moveWalking({x:previous.x,z:previous.z},{x:this.walkMove.x*seconds,z:this.walkMove.z*seconds},(x,z,radius)=>{
+    const result=this.seatedAt?{x:previous.x,z:previous.z,blocked:false}
+    :moveWalking({x:previous.x,z:previous.z},{x:this.walkMove.x*seconds,z:this.walkMove.z*seconds},(x,z,radius)=>{
       if(this.worldInside?!this.worldInside(x,z):Math.abs(x)>this.halfX||Math.abs(z)>this.halfZ)return true;
       if(this.worldReady&&!this.worldReady(x,z)){this.waitingForWorld=true;return true;}
       if(this.parkedDrive&&this.insideParkedDrive(x,z,radius))return true;
+      // OVERHAUL PHASE 4: inside (or crossing the doorway) the
+      // interior walls/partitions/furniture are the collision.
+      if(this.activeInterior&&(this.insideInterior||this.nearDoorway(x,z))){
+        const l=toLocal(this.activeInterior.eb,x,z);
+        if(Math.abs(l.x)<this.activeInterior.eb.width/2+0.6&&l.z<this.activeInterior.eb.depth/2+0.6){
+          return interiorCollides(this.activeInterior.eb,this.activeInterior.layout,l.x,l.z,radius,
+            this.interiorStore.doorState(this.activeInterior.eb)==='open',this.interiorGround);
+        }
+      }
       return this.blocked(x,z,1.7,radius);
     },.32);
     // OVERHAUL PHASE 2: grounded jump (Space) + crouch (X) + real
@@ -672,7 +740,8 @@ export class Explore {
     this.walkTime+=seconds;
     if(k('Space')&&this.jumpY===0&&!this.crouched)this.jumpVy=JUMP_VELOCITY;
     [this.jumpY,this.jumpVy]=jumpStep(this.jumpY,this.jumpVy,seconds);
-    const eyeY=eyeHeightFor({time:this.walkTime,speed:Math.hypot(this.walkMove.x,this.walkMove.z),phase:this.walkPhase,crouched:this.crouched,jumpY:this.jumpY});
+    const eyeY=this.seatedAt?this.interiorGround+1.18
+      :this.interiorGround+eyeHeightFor({time:this.walkTime,speed:Math.hypot(this.walkMove.x,this.walkMove.z),phase:this.walkPhase,crouched:this.crouched,jumpY:this.jumpY});
     const next=new THREE.Vector3(result.x,eyeY,result.z);
     this.walkVelocity.copy(next).sub(previous).divideScalar(dt>0?dt:1);this.walkVelocity.y=0;
     (this.walkEye??(this.walkEye=new THREE.Vector3())).copy(next);
@@ -682,11 +751,15 @@ export class Explore {
     if(moving) this.walkPhase+=dt*(running?13:9)*Math.min(1,speedNow/Math.max(pace,.1));
     this.walkerBlend=THREE.MathUtils.damp(this.walkerBlend,moving?1:0,10,dt);
     if(this.walker){
-      this.walker.position.set(eye.x,this.jumpY,eye.z);
+      this.walker.position.set(eye.x,this.interiorGround+this.jumpY,eye.z);
       this.walker.scale.y=THREE.MathUtils.damp(this.walker.scale.y,this.crouched?0.82:1,10,dt);
       this.walker.rotation.y=this.yaw;
       if (this.walkerBody) this.walkerBody.update(dt, Math.hypot(this.walkVelocity.x, this.walkVelocity.z));
       else animateWalker(this.walker,this.walkPhase,this.walkerBlend,running?1:0);
+      if(this.seatedAt&&!this.walkerBody){
+        for(const name of ['leg-l','leg-r']){const leg=this.walker.getObjectByName(name);if(leg)leg.rotation.x=-1.45;}
+        for(const name of ['shin-l','shin-r']){const shin=this.walker.getObjectByName(name);if(shin)shin.rotation.x=1.45;}
+      }
       this.walker.visible=this.walkView==='third';
     }
     const snap=this.walkSnap;this.walkSnap=false;
@@ -708,9 +781,189 @@ export class Explore {
     this.talkMessageT=Math.max(0,this.talkMessageT-dt);
     this.status=this.waitingForWorld?'Loading nearby streets…'
       :this.talkMessageT>0?this.talkMessage
+      :this.interiorPromptText?this.interiorPromptText
       :this.vehiclePromptText?this.vehiclePromptText
       :this.talkPromptText?this.talkPromptText
       :`Walking · WASD move · Shift run · Space jump · X crouch · E greet · C ${this.walkView==='third'?'first':'third'} person · Esc exit`;
+  }
+
+
+  // ---------- OVERHAUL PHASE 4: enterable buildings (§8/§9/§10/§11) ----------
+
+  private nearDoorway(x: number, z: number): boolean {
+    if (!this.activeInterior) return false;
+    const eb = this.activeInterior.eb;
+    const l = toLocal(eb, x, z);
+    return Math.abs(l.x - eb.doorX) < 1.1 && l.z > eb.depth / 2 - 1.6 && l.z < eb.depth / 2 + 1.4;
+  }
+
+  private nearestEnterable(x: number, z: number, maxDist: number): EnterableBuilding | null {
+    let best: EnterableBuilding | null = null;
+    let bestD = maxDist;
+    for (let cx = Math.floor(x / 40) - 1; cx <= Math.floor(x / 40) + 1; cx++)
+      for (let cz = Math.floor(z / 40) - 1; cz <= Math.floor(z / 40) + 1; cz++)
+        for (const idx of this.enterableCells.get(`${cx}:${cz}`) ?? []) {
+          const eb = this.enterables[idx];
+          const d = Math.hypot(eb.door.x - x, eb.door.z - z);
+          if (d < bestD) { bestD = d; best = eb; }
+        }
+    return best;
+  }
+
+  /** Per-frame interior upkeep: door assembly near, full interior
+   *  only when opened/entered, disposed when the player leaves. */
+  private updateInterior(dt: number) {
+    if (!this.walkEye) { this.interiorPromptText = ''; return; }
+    const px = this.walkEye.x, pz = this.walkEye.z;
+    const near = this.nearestEnterable(px, pz, 30);
+    // Door assembly for the nearest building (LOD: nothing city-wide).
+    if (near && (!this.activeInterior || this.activeInterior.eb.id !== near.id)) {
+      if (!this.doorView || this.doorView.eb.id !== near.id) {
+        if (this.doorView) { this.doorView.view.dispose(); this.objects.remove(this.doorView.view.group); }
+        const view = createDoorAssembly(near, this.interiorStore);
+        this.objects.add(view.group);
+        this.doorView = { eb: near, view };
+      }
+    } else if (this.doorView && (!near || (this.activeInterior && this.activeInterior.eb.id === this.doorView.eb.id))) {
+      this.doorView.view.dispose(); this.objects.remove(this.doorView.view.group); this.doorView = null;
+    }
+    // Full interior when its door is open nearby or the player is inside.
+    const candidate = this.activeInterior?.eb ?? near;
+    if (candidate && !this.activeInterior
+      && this.interiorStore.doorState(candidate) === 'open'
+      && Math.hypot(candidate.door.x - px, candidate.door.z - pz) < 16) {
+      const view = createInteriorGroup(candidate, this.interiorStore);
+      this.objects.add(view.group);
+      this.activeInterior = { eb: candidate, view, layout: layoutInterior(candidate), greeted: false };
+      if (this.doorView?.eb.id === candidate.id) {
+        this.doorView.view.dispose(); this.objects.remove(this.doorView.view.group); this.doorView = null;
+      }
+    }
+    const act = this.activeInterior;
+    if (act) {
+      const l = toLocal(act.eb, px, pz);
+      const wasInside = this.insideInterior;
+      this.insideInterior = Math.abs(l.x) < act.eb.width / 2 && l.z < act.eb.depth / 2 - 0.15 && l.z > -act.eb.depth / 2;
+      if (this.insideInterior) {
+        this.interiorGround = interiorGroundY(act.eb, l.x, l.z, this.interiorGround);
+        if (!wasInside) {
+          this.interiorStore.markVisited(act.eb);
+          if (!act.greeted && act.layout.occupants.length) {
+            act.greeted = true;
+            this.talkMessage = act.layout.occupants[0].line;
+            this.talkMessageT = 4.5;
+          }
+        }
+      } else if (l.z > act.eb.depth / 2 + 0.4) {
+        this.interiorGround = 0;
+        act.greeted = false;
+      }
+      act.view.update(dt, this.walkTime, l, act.greeted && this.insideInterior);
+      const distDoor = Math.hypot(act.eb.door.x - px, act.eb.door.z - pz);
+      if (!this.insideInterior && distDoor > 45) {
+        act.view.dispose(); this.objects.remove(act.view.group);
+        this.activeInterior = null; this.interiorGround = 0; this.seatedAt = null;
+      }
+    } else {
+      this.insideInterior = false;
+      this.interiorGround = 0;
+    }
+    this.doorView?.view.update(dt, this.walkTime, near ? toLocal(near, px, pz) : null, false);
+    this.interiorPromptText = this.interiorPrompt();
+  }
+
+  private interiorPrompt(): string {
+    if (!this.walkEye) return '';
+    if (this.seatedAt) return 'E — stand up';
+    const px = this.walkEye.x, pz = this.walkEye.z;
+    const act = this.activeInterior;
+    if (act && this.insideInterior) {
+      const l = toLocal(act.eb, px, pz);
+      const floor = Math.max(0, Math.min(act.eb.floors - 1, Math.round(this.interiorGround / FLOOR_H)));
+      let best: { d: number; text: string } | null = null;
+      for (const it of act.layout.items) {
+        if (!it.interact || it.floor !== floor) continue;
+        const d = Math.hypot(it.x - l.x, it.z - l.z);
+        if (d < 2.1 && (!best || d < best.d)) {
+          const verb = it.interact === 'sit' ? `sit on the ${it.label}`
+            : it.interact === 'sleep' ? `rest on the ${it.label}`
+            : it.interact === 'buy' ? (act.eb.kind === 'restaurant' ? 'order food' : 'buy something')
+            : it.interact === 'tv' ? (this.interiorStore.objectOn(act.eb, it.id) ? 'switch the television off' : 'switch the television on')
+            : it.interact === 'fan' ? (this.interiorStore.objectOn(act.eb, it.id) ? 'switch the fan off' : 'switch the fan on')
+            : it.interact === 'lamp' ? (this.interiorStore.objectOn(act.eb, it.id) ? 'switch the light off' : 'switch the light on')
+            : it.interact === 'tap' ? (this.interiorStore.objectOn(act.eb, it.id) ? 'close the tap' : 'open the tap')
+            : `${this.interiorStore.objectOn(act.eb, it.id) ? 'close' : 'open'} the ${it.label}`;
+          best = { d, text: `E — ${verb}` };
+        }
+      }
+      if (best) return best.text;
+      if (Math.hypot(act.eb.door.x - px, act.eb.door.z - pz) < 2.8) return doorPrompt(act.eb, this.interiorStore, true);
+      const occ = act.layout.occupants.find((o) => o.floor === floor && Math.hypot(o.x - l.x, o.z - l.z) < 2.6);
+      if (occ) return `E — talk to the ${occ.role}`;
+      return '';
+    }
+    const near = this.nearestEnterable(px, pz, 3.4);
+    if (!near) return '';
+    if (near.locked && !this.interiorStore.hasKey(near)) {
+      const ks = this.interiorStore.keySpot(near);
+      if (Math.hypot(ks.x - px, ks.z - pz) < 2.2) return 'E — pick up the brass key by the planter';
+    }
+    return doorPrompt(near, this.interiorStore, false);
+  }
+
+  /** E inside/near a building: door, key, object, occupant. */
+  private tryInteriorInteract(): string | null {
+    if (!this.walkEye) return null;
+    const px = this.walkEye.x, pz = this.walkEye.z;
+    if (this.seatedAt) {
+      const s = this.seatedAt;
+      this.seatedAt = null;
+      const out = toWorld(s.eb, s.item.x, s.item.z + 0.85);
+      this.walkEye.x = out.x; this.walkEye.z = out.z;
+      return 'You stand up.';
+    }
+    const act = this.activeInterior;
+    if (act && this.insideInterior) {
+      const l = toLocal(act.eb, px, pz);
+      const floor = Math.max(0, Math.min(act.eb.floors - 1, Math.round(this.interiorGround / FLOOR_H)));
+      let best: InteriorItem | null = null;
+      let bestD = 2.1;
+      for (const it of act.layout.items) {
+        if (!it.interact || it.floor !== floor) continue;
+        const d = Math.hypot(it.x - l.x, it.z - l.z);
+        if (d < bestD) { bestD = d; best = it; }
+      }
+      if (best) {
+        if (best.interact === 'sit' || best.interact === 'sleep') {
+          const w = toWorld(act.eb, best.x, best.z);
+          this.seatedAt = { eb: act.eb, item: best, x: w.x, z: w.z, yaw: act.eb.yaw + best.yaw };
+          this.walkEye.x = w.x; this.walkEye.z = w.z;
+          this.yaw = act.eb.yaw + best.yaw + Math.PI;
+          this.lookYaw = this.yaw;
+          return best.interact === 'sleep' ? 'You lie down and rest a while. E to get up.' : `You sit on the ${best.label}. E to stand.`;
+        }
+        if (best.interact === 'buy') return this.interiorStore.buy(act.eb);
+        return this.interiorStore.toggleObject(act.eb, best);
+      }
+      if (Math.hypot(act.eb.door.x - px, act.eb.door.z - pz) < 2.8) {
+        const line = this.interiorStore.useDoor(act.eb);
+        playDoorSound(this.interiorStore.doorState(act.eb) === 'open');
+        return line;
+      }
+      const occ = act.layout.occupants.find((o) => o.floor === floor && Math.hypot(o.x - l.x, o.z - l.z) < 2.6);
+      if (occ) return occ.line;
+      return null;
+    }
+    const near = this.nearestEnterable(px, pz, 3.4);
+    if (!near) return null;
+    if (near.locked && !this.interiorStore.hasKey(near)) {
+      const ks = this.interiorStore.keySpot(near);
+      if (Math.hypot(ks.x - px, ks.z - pz) < 2.2) return this.interiorStore.pickupKey(near);
+    }
+    const before = this.interiorStore.doorState(near);
+    const line = this.interiorStore.useDoor(near);
+    playDoorSound(this.interiorStore.doorState(near) === 'open', before === 'locked' && this.interiorStore.doorState(near) === 'locked');
+    return line;
   }
 
 
@@ -1018,6 +1271,9 @@ export class Explore {
     this.objects.traverse(o=>{const m=o as THREE.Mesh;if(m.geometry)geometries.add(m.geometry);if(m.material){if(Array.isArray(m.material))m.material.forEach(x=>materials.add(x));else materials.add(m.material);}});
     this.cockpit?.userData.dispose?.();geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());this.objects.clear();
     this.talkPromptText='';this.talkMessage='';this.talkMessageT=0;this.jumpY=0;this.jumpVy=0;this.crouched=false;
+    if(this.activeInterior){this.activeInterior.view.dispose();this.activeInterior=null;}
+    if(this.doorView){this.doorView.view.dispose();this.doorView=null;}
+    this.interiorPromptText='';this.insideInterior=false;this.interiorGround=0;this.seatedAt=null;
     this.vehicle=null;this.cockpit=null;this.helicopter=null;this.flight=null;this.car=null;this.ride=null;this.walker=null;this.walkEye=null;this.route=[];this.distances=[];this.roadSegments=[];this.footprintCells.clear();this.entry=null;this.occupantFigure=null;this.parkedDrive=null;this.vehiclePromptText='';
     if(this.saved){this.camera.position.copy(this.saved.position);this.controls.target.copy(this.saved.target);this.camera.near=this.saved.near;this.camera.fov=this.saved.fov;this.camera.updateProjectionMatrix();this.saved=null;}
     this.controls.enabled=true;this.controls.update();

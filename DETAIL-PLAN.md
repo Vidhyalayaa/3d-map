@@ -2044,3 +2044,57 @@ sim/gears/damage (Phase 6)/vehicle audio (Phase 8),
 NPC chauffeur + reactions Phase 5, static parked
 set not enterable yet, no hands on wheel, GTA not
 claimed. QC: hidden_files/OVERHAUL-P3-QC.md.
+
+OVERHAUL PHASE 4 (2026-12-09; Kanchanpur World overhaul
+spec §8/§9/§10/§11: building interiors, doors, keys,
+furniture, object interactions). Built: enterable
+buildings derived from real footprints (min-area rect,
+fill >= 0.62, street front = side nearest a road;
+house/shop/restaurant/office/school/hospital from data
+kind/tags/archetype; temples/industrial excluded);
+real interiors generated per building from width/depth/
+floors (house sitting/kitchen/bedroom, shop counter/
+shelves/store, restaurant dining/kitchen, office desks/
+cabin, school classroom, hospital waiting/ward; upper
+floors with stairs where height supports; hash-varied
+palette/mirror/furniture so none generic-identical);
+interior walls with real window openings, frames,
+curtains, skirting, ceiling beams, tile seams, clock/
+calendar; Nepali furniture (sofa/TV, beds, cupboards,
+fridge, kitchen counter/stove/tap/water jar/gas
+cylinder, shop shelves with goods, classroom desks,
+ward beds, indoor plants, shoe rack, rugs); doors with
+frame/handle/lock plate/step/planters/plain signboard
+(no invented lettering), hinge animation + synthesized
+creak/click sound hook, dark entry reveal so a door
+never opens into a void; locked houses/offices (~1/6)
+with a discoverable brass key by the door planter,
+unlock/relock, door/object state persisted in-session
+(world remembers, survives mode exit); E interactions
+only when near (sit/sleep, TV, fan spin, lamp, cupboard/
+fridge opening doors, tap, buy at counter with wallet);
+interior life from the Phase 2 cast (shopkeeper behind
+counter, browsing customer, family on sofa watching TV,
+cook, student studying, teacher, health worker) with
+activity animation, head-look and greeting wave on
+entry; interior collision (walls/partitions/furniture/
+occupants, chair is not a wall), stair ground height.
+LOD: door assembly only within 30 m, full interior only
+when opened/entered, disposed beyond 45 m — zero
+city-wide cost outside; static interior merged into one
+vertex-coloured mesh. Parametric layouts flagged (from
+real footprints, not surveyed interiors); no invented
+business names/sign text; hand pumps/signboards/
+planting/people/MAH-001..016/Phase 1-3/snapshot
+untouched; no pin re-baselines. Verification:
+typecheck/build clean (dist rebuilt); 973/973 tests
+(+15 overhaulPhase4 guards); bench same-session
+37/251,334 -> 37/251,334 (budget 40/300k); no shader
+changes, bench render no page errors. Limits: exterior
+facade shader windows unchanged (real openings are on
+the interior walls; from the street the door reveal
+masks the solid facade), interiors are rect-derived so
+complex footprints are not enterable, occupants are
+low-mesh cast figures, no save-to-disk persistence
+(Phase 6), GTA not claimed. QC:
+hidden_files/OVERHAUL-P4-QC.md.

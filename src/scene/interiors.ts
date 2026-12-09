@@ -1,0 +1,1204 @@
+import * as THREE from 'three';
+import type { Building } from '../data/types';
+import { hashString } from '../data/rand';
+import { LEVEL_H } from '../data/buildings';
+import { minAreaRect, polygonArea } from './roofs';
+import type { XZ } from './geometry';
+import { ARCHETYPE_BY_ID, archetypeColour, type NepaliArchetypeId } from './nepaliCast';
+
+/**
+ * OVERHAUL PHASE 4 (§8 enterable buildings, §9 doors/keys/access,
+ * §10 interior life, §11 interactive objects).
+ *
+ * Every enterable building gets a real interior generated from its
+ * own footprint rectangle + archetype/kind: rooms partition the
+ * actual width/depth, floors follow the building height, furniture
+ * and occupants are placed per room, and the layout is hash-varied
+ * so no two buildings are generic-identical. Layouts are parametric
+ * dressing derived from real footprints — never surveyed interiors,
+ * never invented business names or sign text. Interiors exist only
+ * for the entered/near building (created on door open, disposed
+ * when the player leaves the area), so the city-wide cost outside
+ * is zero and the Smoothness systems are untouched.
+ *
+ * Local frame: origin at the footprint-rect centre, +z toward the
+ * street front (door wall at z = +depth/2), x along the frontage.
+ */
+
+export type InteriorKind = 'house' | 'shop' | 'restaurant' | 'office' | 'school' | 'hospital';
+
+export interface EnterableBuilding {
+  id: string;
+  kind: InteriorKind;
+  /** Real mapped name when the data has one (never invented). */
+  name?: string;
+  cx: number;
+  cz: number;
+  /** Rotation so local +z faces the street front. */
+  yaw: number;
+  width: number;
+  depth: number;
+  height: number;
+  floors: number;
+  /** Door centre in local x (front wall z = depth/2). */
+  doorX: number;
+  /** Door centre in world coords + outward normal. */
+  door: { x: number; z: number; outX: number; outZ: number };
+  locked: boolean;
+  keyId: string;
+  hash: number;
+}
+
+const RETAIL = new Set(['retail', 'commercial', 'shop', 'supermarket', 'kiosk', 'mall', 'department_store', 'convenience', 'market']);
+
+/** Interior kind from data kind/tags/archetype/name; null = not enterable. */
+export function classifyInterior(b: Building): InteriorKind | null {
+  const kind = (b.kind || '').toLowerCase();
+  const name = (b.name || '').toLowerCase();
+  const amenity = (b.tags?.amenity || '').toLowerCase();
+  const shop = (b.tags?.shop || '').toLowerCase();
+  if (['temple', 'church', 'cathedral', 'chapel', 'pagoda', 'shrine', 'mosque', 'religious', 'industrial', 'warehouse', 'shed', 'garage', 'stadium', 'grandstand', 'train_station', 'transportation'].includes(kind)) return null;
+  if (b.archetype === 'temple' || b.archetype === 'church' || b.archetype === 'industrial') return null;
+  if (kind === 'hospital' || amenity === 'hospital' || amenity === 'clinic' || /hospital|clinic|health post/.test(name)) return 'hospital';
+  if (['school', 'university', 'college', 'kindergarten'].includes(kind) || amenity === 'school' || /school|college|campus|vidyalaya/.test(name)) return 'school';
+  if (amenity === 'restaurant' || amenity === 'cafe' || amenity === 'fast_food' || /restaurant|hotel|cafe|khaja|bhojanalaya/.test(name)) return 'restaurant';
+  if (RETAIL.has(kind) || shop || b.archetype === 'shophouse') return 'shop';
+  if (b.archetype === 'office' || b.archetype === 'civic' || ['office', 'government', 'public', 'civic', 'townhall', 'library', 'police', 'fire_station'].includes(kind)) return 'office';
+  return 'house';
+}
+
+/**
+ * Derive the enterable record for a building from its projected
+ * outer ring. `roadDistance` picks the street front (the rect side
+ * nearest a road), mirroring the facade detailing pass.
+ */
+export function deriveEnterable(
+  b: Building,
+  ring: XZ[],
+  roadDistance?: (x: number, z: number) => number,
+): EnterableBuilding | null {
+  if (b.isPart || b.minHeight > 0.5 || ring.length < 3) return null;
+  const kind = classifyInterior(b);
+  if (!kind) return null;
+  const area = polygonArea(ring);
+  if (area < 24 || area > 2600 || b.height < 2.6) return null;
+  const rect = minAreaRect(ring);
+  if (rect.short < 3.6 || rect.long < 4) return null;
+  const fill = area / Math.max(rect.area, 1e-6);
+  if (fill < 0.62) return null; // L-shaped/complex: interior would not match footprint
+  const hash = hashString(b.id);
+  const [c0, c1, c2, c3] = rect.corners;
+  const sides: [XZ, XZ][] = [[c0, c1], [c1, c2], [c2, c3], [c3, c0]];
+  const mid = (s: [XZ, XZ]): XZ => [(s[0][0] + s[1][0]) / 2, (s[0][1] + s[1][1]) / 2];
+  let front = sides[0];
+  let bestD = Infinity;
+  for (const s of sides) {
+    const m = mid(s);
+    const d = roadDistance ? roadDistance(m[0], m[1]) : 0;
+    // Prefer the long frontage when distances are comparable (shops/houses front the street).
+    const len = Math.hypot(s[1][0] - s[0][0], s[1][1] - s[0][1]);
+    const score = d - Math.min(len, 14) * 0.12;
+    if (score < bestD) { bestD = score; front = s; }
+  }
+  const m = mid(front);
+  const width = Math.hypot(front[1][0] - front[0][0], front[1][1] - front[0][1]);
+  const depth = rect.area / Math.max(width, 1e-6);
+  if (width < 3.6 || depth < 3.6) return null;
+  // Outward normal: away from rect centre.
+  let outX = m[0] - rect.centre[0];
+  let outZ = m[1] - rect.centre[1];
+  const ol = Math.hypot(outX, outZ) || 1;
+  outX /= ol; outZ /= ol;
+  const yaw = Math.atan2(outX, outZ);
+  const doorX = ((hash % 41) / 40 - 0.5) * Math.max(0, width - 3.2) * 0.7;
+  // World door point: centre + rotated local (doorX, depth/2).
+  const cos = Math.cos(yaw), sin = Math.sin(yaw);
+  const door = {
+    x: rect.centre[0] + doorX * cos + (depth / 2) * sin,
+    z: rect.centre[1] - doorX * sin + (depth / 2) * cos,
+    outX, outZ,
+  };
+  const floors = Math.max(1, Math.min(3, Math.round(b.height / LEVEL_H)));
+  // A few houses/offices are locked; their key is discoverable nearby.
+  const locked = (kind === 'house' || kind === 'office') && hash % 6 === 0;
+  return {
+    id: b.id, kind, name: b.name, cx: rect.centre[0], cz: rect.centre[1],
+    yaw, width, depth, height: b.height, floors, doorX, door,
+    locked, keyId: `key:${b.id}`, hash,
+  };
+}
+
+export function toLocal(eb: EnterableBuilding, x: number, z: number): { x: number; z: number } {
+  const dx = x - eb.cx, dz = z - eb.cz;
+  const cos = Math.cos(eb.yaw), sin = Math.sin(eb.yaw);
+  return { x: dx * cos - dz * sin, z: dx * sin + dz * cos };
+}
+
+export function toWorld(eb: EnterableBuilding, lx: number, lz: number): { x: number; z: number } {
+  const cos = Math.cos(eb.yaw), sin = Math.sin(eb.yaw);
+  return { x: eb.cx + lx * cos + lz * sin, z: eb.cz - lx * sin + lz * cos };
+}
+
+// ------------------------------------------------------------------
+// Layout generation (pure, deterministic from the building hash)
+// ------------------------------------------------------------------
+
+export type InteractKind = 'sit' | 'tv' | 'fan' | 'lamp' | 'cupboard' | 'fridge' | 'tap' | 'buy' | 'sleep';
+
+export interface InteriorItem {
+  id: string;
+  type: string;
+  x: number;
+  z: number;
+  yaw: number;
+  w: number;
+  d: number;
+  floor: number;
+  solid: boolean;
+  interact?: InteractKind;
+  label?: string;
+}
+
+export interface InteriorRoom { name: string; x0: number; z0: number; x1: number; z1: number; floor: number }
+export interface WallSeg { x0: number; z0: number; x1: number; z1: number; floor: number; gapAt?: number; gapW?: number }
+
+export interface InteriorOccupant {
+  archetype: NepaliArchetypeId;
+  role: string;
+  x: number;
+  z: number;
+  yaw: number;
+  floor: number;
+  activity: 'counter' | 'browse' | 'sitTv' | 'cook' | 'study' | 'wait' | 'desk' | 'teach' | 'rest';
+  line: string;
+}
+
+export interface InteriorLayout {
+  rooms: InteriorRoom[];
+  walls: WallSeg[];
+  items: InteriorItem[];
+  occupants: InteriorOccupant[];
+  palette: { wall: string; accent: string; floor: string; curtain: string; sofa: string; wood: string };
+  mirror: boolean;
+}
+
+function rng(seed: number) {
+  let a = seed >>> 0 || 1;
+  return () => {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const WALLS = ['#f3e9d2', '#eef0e4', '#f6e3d3', '#e8eef2', '#f1e6ee', '#e6f0e2'];
+const ACCENTS = ['#b91c2e', '#176b5d', '#1d4e89', '#b45309', '#6d28d9', '#9d2c4a'];
+const FLOORS = ['#c9b18c', '#b7a6a0', '#a8b0a4', '#c4a484'];
+const CURTAINS = ['#b91c2e', '#176b5d', '#d97706', '#2563eb', '#7c3aed'];
+const SOFAS = ['#7c4a2d', '#5b3a29', '#33526b', '#6d213c', '#3f5a3a'];
+
+export function layoutInterior(eb: EnterableBuilding): InteriorLayout {
+  const r = rng(eb.hash * 2654435761);
+  const pick = <T,>(arr: readonly T[]) => arr[Math.floor(r() * arr.length) % arr.length];
+  const W = eb.width, D = eb.depth;
+  const hx = W / 2 - 0.35, hz = D / 2 - 0.35;
+  const mirror = r() < 0.5;
+  const sx = mirror ? -1 : 1;
+  const palette = {
+    wall: pick(WALLS), accent: pick(ACCENTS),
+    floor: pick(FLOORS), curtain: pick(CURTAINS),
+    sofa: pick(SOFAS), wood: pick(['#6b4a2f', '#7a5a3a', '#5a3d28']),
+  };
+  const rooms: InteriorRoom[] = [];
+  const walls: WallSeg[] = [];
+  const items: InteriorItem[] = [];
+  const occupants: InteriorOccupant[] = [];
+  let n = 0;
+  const add = (type: string, x: number, z: number, yaw: number, w: number, d: number,
+    opts: Partial<InteriorItem> = {}) => {
+    // Keep the entry corridor clear so the door never opens into furniture.
+    if ((opts.floor ?? 0) === 0 && z > hz - 1.6 && Math.abs(x - eb.doorX) < 1.0) x += x < eb.doorX ? -1.2 : 1.2;
+    x = THREE.MathUtils.clamp(x, -hx + w / 2, hx - w / 2);
+    z = THREE.MathUtils.clamp(z, -hz + d / 2, hz - d / 2);
+    items.push({ id: `${type}-${n++}`, type, x, z, yaw, w, d, floor: 0, solid: true, ...opts });
+  };
+  const room = (name: string, x0: number, z0: number, x1: number, z1: number, floor = 0) =>
+    rooms.push({ name, x0, z0, x1, z1, floor });
+  const wall = (x0: number, z0: number, x1: number, z1: number, gapAt?: number, floor = 0) =>
+    walls.push({ x0, z0, x1, z1, floor, gapAt, gapW: gapAt === undefined ? undefined : 0.95 });
+
+  const fanLamp = (x: number, z: number, floor = 0) => {
+    add('fan', x, z, 0, 1.2, 1.2, { floor, solid: false, interact: 'fan', label: 'ceiling fan' });
+    add('lamp', x + 0.9, z, 0, 0.3, 0.3, { floor, solid: false, interact: 'lamp', label: 'light switch' });
+  };
+  const plant = (x: number, z: number, floor = 0) => add('plant', x, z, r() * 3, 0.45, 0.45, { floor });
+
+  if (eb.kind === 'house') {
+    const splitZ = hz - Math.max(2.6, D * 0.42);
+    room('sitting room', -hx, splitZ, hx, hz);
+    room('kitchen', sx > 0 ? -hx : 0, -hz, sx > 0 ? 0 : hx, splitZ);
+    room('bedroom', sx > 0 ? 0 : -hx, -hz, sx > 0 ? hx : 0, splitZ);
+    wall(-hx, splitZ, hx, splitZ, eb.doorX * 0.4);
+    wall(0, -hz, 0, splitZ, -hz + 1.2);
+    // Sitting room: sofa facing TV, table, chairs, rug, cupboard.
+    const sofaX = -sx * hx * 0.45;
+    add('sofa', sofaX, splitZ + 1.0, Math.PI, 2.0, 0.9, { interact: 'sit', label: 'sofa' });
+    add('rug', sofaX, splitZ + 2.0, 0, 2.4, 1.6, { solid: false });
+    add('table', sofaX, splitZ + 2.0, 0, 1.1, 0.6);
+    add('tv', sofaX, hz - 0.45, Math.PI, 1.25, 0.4, { interact: 'tv', label: 'television' });
+    add('chair', sx * (hx - 0.55), splitZ + 1.1, -sx * Math.PI / 2, 0.5, 0.5, { interact: 'sit', label: 'chair' });
+    add('cupboard', sx * (hx - 0.4), hz - 1.1, -sx * Math.PI / 2, 0.5, 1.2, { interact: 'cupboard', label: 'cupboard' });
+    add('shoeRack', eb.doorX + (eb.doorX > 0 ? -1.3 : 1.3), hz - 0.35, 0, 0.9, 0.35);
+    plant(-sx * (hx - 0.5), hz - 0.6);
+    fanLamp(0, (splitZ + hz) / 2);
+    // Kitchen: counter run, stove, sink+tap, fridge, water jar, dining table.
+    const kx = sx > 0 ? -hx + 0.4 : hx - 0.4;
+    add('kitchenCounter', kx, -hz + 1.6, sx > 0 ? Math.PI / 2 : -Math.PI / 2, 0.65, 3.0);
+    add('stove', kx, -hz + 0.8, 0, 0.6, 0.6);
+    add('tap', kx, -hz + 2.5, 0, 0.55, 0.55, { interact: 'tap', label: 'water tap' });
+    add('fridge', sx > 0 ? -0.65 : 0.65, -hz + 0.45, 0, 0.75, 0.7, { interact: 'fridge', label: 'fridge' });
+    add('waterJar', kx + sx * 0.75, -hz + 0.45, 0, 0.45, 0.45);
+    add('gasCylinder', kx + sx * 0.7, -hz + 1.25, 0, 0.35, 0.35);
+    add('diningTable', sx > 0 ? -hx / 2 : hx / 2, splitZ - 1.1, 0, 1.2, 0.8);
+    add('chair', (sx > 0 ? -hx / 2 : hx / 2) - 0.85, splitZ - 1.1, Math.PI / 2, 0.5, 0.5, { interact: 'sit', label: 'chair' });
+    add('chair', (sx > 0 ? -hx / 2 : hx / 2) + 0.85, splitZ - 1.1, -Math.PI / 2, 0.5, 0.5, { interact: 'sit', label: 'chair' });
+    // Bedroom: bed, wardrobe, study desk.
+    const bx = sx > 0 ? hx - 1.0 : -hx + 1.0;
+    add('bed', bx, -hz + 1.25, 0, 1.5, 2.1, { interact: 'sleep', label: 'bed' });
+    add('wardrobe', sx > 0 ? 0.55 : -0.55, -hz + 0.4, 0, 1.1, 0.6, { interact: 'cupboard', label: 'wardrobe' });
+    add('desk', sx > 0 ? hx - 0.5 : -hx + 0.5, splitZ - 0.9, sx > 0 ? -Math.PI / 2 : Math.PI / 2, 0.6, 1.2);
+    add('chair', sx > 0 ? hx - 1.15 : -hx + 1.15, splitZ - 0.9, sx > 0 ? -Math.PI / 2 : Math.PI / 2, 0.5, 0.5, { interact: 'sit', label: 'chair' });
+    fanLamp(sx * hx / 2, -hz + 1.6);
+    occupants.push(
+      { archetype: pick(['kurtaWoman', 'elderShawl'] as const), role: 'family member', x: sofaX - 0.45, z: splitZ + 1.0, yaw: 0, floor: 0, activity: 'sitTv', line: 'Namaste! Come in, sit down. The television is on.' },
+      { archetype: pick(['elderTopi', 'worker', 'hoodieYouth'] as const), role: 'family member', x: sofaX + 0.5, z: splitZ + 1.0, yaw: 0, floor: 0, activity: 'sitTv', line: 'Namaste. Welcome to our home.' },
+      { archetype: 'kurtaWoman', role: 'cook', x: kx + sx * 0.85, z: -hz + 1.5, yaw: sx > 0 ? -Math.PI / 2 : Math.PI / 2, floor: 0, activity: 'cook', line: 'Namaste! Tea is almost ready.' },
+    );
+    if (W > 9) occupants.push({ archetype: 'studentBoy', role: 'student', x: sx > 0 ? hx - 1.15 : -hx + 1.15, z: splitZ - 0.9, yaw: sx > 0 ? Math.PI / 2 : -Math.PI / 2, floor: 0, activity: 'study', line: 'Namaste! I am finishing my homework.' });
+  } else if (eb.kind === 'shop' || eb.kind === 'restaurant') {
+    const backZ = -hz + Math.max(1.8, D * 0.28);
+    room(eb.kind === 'shop' ? 'shop floor' : 'dining room', -hx, backZ, hx, hz);
+    room(eb.kind === 'shop' ? 'store room' : 'kitchen', -hx, -hz, hx, backZ);
+    wall(-hx, backZ, hx, backZ, sx * hx * 0.55);
+    if (eb.kind === 'shop') {
+      add('counter', 0, backZ + 1.15, 0, Math.min(W - 2.2, 4.6), 0.75, { interact: 'buy', label: 'shop counter' });
+      const shelfRows = Math.max(2, Math.min(4, Math.floor(W / 3)));
+      for (let i = 0; i < shelfRows; i++) {
+        const x = -hx + 0.45 + i * ((W - 1.6) / Math.max(1, shelfRows - 1 || 1));
+        if (Math.abs(x - eb.doorX) < 1.1) continue;
+        add('shelf', x, hz - 1.5, Math.PI / 2, 0.5, 2.2);
+      }
+      add('shelf', -hx + 0.4, (backZ + hz) / 2, Math.PI / 2, 0.5, Math.max(1.6, D * 0.4));
+      add('shelf', hx - 0.4, (backZ + hz) / 2, Math.PI / 2, 0.5, Math.max(1.6, D * 0.4));
+      add('fridge', hx - 0.6, backZ + 0.55, 0, 0.8, 0.7, { interact: 'fridge', label: 'drinks fridge' });
+      add('crate', -hx + 0.7, hz - 0.6, 0.3, 0.7, 0.7);
+      add('crate', -hx + 1.45, hz - 0.55, -0.2, 0.7, 0.7);
+      add('stool', sx * (hx - 0.8), backZ + 0.55, 0, 0.45, 0.45, { interact: 'sit', label: 'stool' });
+      occupants.push(
+        { archetype: 'shopkeeper', role: 'shopkeeper', x: 0.4, z: backZ + 0.45, yaw: 0, floor: 0, activity: 'counter', line: 'Namaste! Welcome. Rice, tea, soap — tell me what you need.' },
+        { archetype: pick(['kurtaWoman', 'worker', 'hoodieYouth'] as const), role: 'customer', x: -hx * 0.4, z: hz - 2.3, yaw: Math.PI, floor: 0, activity: 'browse', line: 'Namaste. I am just looking for a few things.' },
+      );
+    } else {
+      const tables = Math.max(2, Math.min(6, Math.floor((W * D) / 22)));
+      for (let i = 0; i < tables; i++) {
+        const x = -hx + 1.4 + (i % 3) * Math.max(2.2, (W - 2.8) / 2);
+        const z = hz - 1.6 - Math.floor(i / 3) * 2.4;
+        if (z < backZ + 1.2) break;
+        add('diningTable', x, z, 0, 1.1, 0.8);
+        add('chair', x - 0.85, z, Math.PI / 2, 0.5, 0.5, { interact: 'sit', label: 'chair' });
+        add('chair', x + 0.85, z, -Math.PI / 2, 0.5, 0.5, { interact: 'sit', label: 'chair' });
+      }
+      add('counter', sx * (hx - 1.2), backZ + 0.7, 0, 2.0, 0.7, { interact: 'buy', label: 'counter' });
+      add('kitchenCounter', 0, -hz + 0.45, 0, Math.min(W - 2, 5), 0.65);
+      add('stove', -hx + 0.8, -hz + 0.5, 0, 0.7, 0.6);
+      add('tap', hx - 0.8, -hz + 0.5, 0, 0.55, 0.55, { interact: 'tap', label: 'water tap' });
+      add('fridge', hx - 0.6, backZ - 0.55, 0, 0.8, 0.7, { interact: 'fridge', label: 'fridge' });
+      occupants.push(
+        { archetype: 'vendor', role: 'cook', x: 0.6, z: -hz + 1.25, yaw: 0, floor: 0, activity: 'cook', line: 'Namaste! Dal bhat is hot and ready.' },
+        { archetype: pick(['worker', 'hoodieYouth'] as const), role: 'customer', x: -hx + 0.55, z: hz - 1.6, yaw: Math.PI / 2, floor: 0, activity: 'sitTv', line: 'Namaste. The food here is good.' },
+        { archetype: 'kurtaWoman', role: 'server', x: sx * (hx - 1.2), z: backZ + 1.5, yaw: 0, floor: 0, activity: 'counter', line: 'Namaste! Please sit, I will bring the menu.' },
+      );
+    }
+    plant(hx - 0.55, hz - 0.55);
+    fanLamp(0, (backZ + hz) / 2);
+  } else if (eb.kind === 'office') {
+    const cabinX = sx * hx * 0.35;
+    room('office', -hx, -hz, hx, hz);
+    room('cabin', sx > 0 ? cabinX : -hx, -hz, sx > 0 ? hx : cabinX, -hz + Math.max(2.4, D * 0.4));
+    wall(cabinX, -hz, cabinX, -hz + Math.max(2.4, D * 0.4), -hz + 1.1);
+    wall(sx > 0 ? cabinX : -hx, -hz + Math.max(2.4, D * 0.4), sx > 0 ? hx : cabinX, -hz + Math.max(2.4, D * 0.4));
+    const desks = Math.max(2, Math.min(6, Math.floor((W * D) / 26)));
+    for (let i = 0; i < desks; i++) {
+      const x = -hx + 1.5 + (i % 3) * Math.max(2.4, (W - 3) / 2);
+      const z = hz - 2.0 - Math.floor(i / 3) * 2.6;
+      if (z < -hz + 1.4) break;
+      add('desk', x, z, Math.PI, 1.4, 0.7);
+      add('chair', x, z - 0.75, 0, 0.5, 0.5, { interact: 'sit', label: 'office chair' });
+    }
+    add('cupboard', -sx * (hx - 0.4), -hz + 1.4, sx * Math.PI / 2, 0.5, 1.6, { interact: 'cupboard', label: 'file cupboard' });
+    add('bench', -hx + 1.2, hz - 0.55, 0, 1.8, 0.5, { interact: 'sit', label: 'waiting bench' });
+    add('waterJar', hx - 0.6, hz - 0.6, 0, 0.45, 0.45);
+    plant(-hx + 0.55, hz - 0.55);
+    fanLamp(0, 0);
+    occupants.push(
+      { archetype: pick(['worker', 'shopkeeper'] as const), role: 'clerk', x: -hx + 1.5, z: hz - 2.75, yaw: 0, floor: 0, activity: 'desk', line: 'Namaste. Please wait a moment, I will check the file.' },
+      { archetype: pick(['kurtaWoman', 'elderTopi'] as const), role: 'visitor', x: -hx + 0.8, z: hz - 0.55, yaw: Math.PI, floor: 0, activity: 'wait', line: 'Namaste. I am waiting for my turn.' },
+    );
+  } else if (eb.kind === 'school') {
+    room('classroom', -hx, -hz, hx, hz);
+    add('board', 0, -hz + 0.25, 0, Math.min(W - 2.4, 4.2), 0.18);
+    add('desk', 0, -hz + 1.15, 0, 1.3, 0.65);
+    const cols = Math.max(2, Math.min(4, Math.floor(W / 2.6)));
+    const rows = Math.max(2, Math.min(5, Math.floor(D / 1.7)));
+    for (let cxi = 0; cxi < cols; cxi++) for (let rz = 0; rz < rows; rz++) {
+      const x = -hx + 1.3 + cxi * ((W - 2.6) / Math.max(1, cols - 1));
+      const z = -hz + 2.4 + rz * 1.55;
+      if (z > hz - 0.9) continue;
+      add('schoolDesk', x, z, Math.PI, 1.15, 0.55);
+      add('chair', x, z + 0.55, Math.PI, 0.45, 0.45, { interact: 'sit', label: 'bench' });
+    }
+    add('cupboard', hx - 0.4, -hz + 1.2, -Math.PI / 2, 0.5, 1.4, { interact: 'cupboard', label: 'book cupboard' });
+    plant(-hx + 0.55, hz - 0.55);
+    fanLamp(0, 0);
+    occupants.push(
+      { archetype: pick(['kurtaWoman', 'worker'] as const), role: 'teacher', x: 0.8, z: -hz + 1.15, yaw: 0, floor: 0, activity: 'teach', line: 'Namaste. Class is going on, please come in quietly.' },
+      { archetype: 'studentBoy', role: 'student', x: -hx + 1.3, z: -hz + 2.95, yaw: Math.PI, floor: 0, activity: 'study', line: 'Namaste, sir/miss is teaching.' },
+      { archetype: 'schoolgirl', role: 'student', x: hx - 1.3, z: -hz + 2.95, yaw: Math.PI, floor: 0, activity: 'study', line: 'Namaste!' },
+    );
+  } else { // hospital
+    const backZ = -hz + Math.max(2.2, D * 0.36);
+    room('waiting area', -hx, backZ, hx, hz);
+    room('ward', -hx, -hz, hx, backZ);
+    wall(-hx, backZ, hx, backZ, sx * hx * 0.4);
+    add('counter', sx * (hx - 1.4), backZ + 0.75, 0, 2.4, 0.7, { interact: 'buy', label: 'reception counter' });
+    for (let i = 0; i < 3; i++) add('bench', -hx + 1.3 + i * 2.1, hz - 0.6, 0, 1.8, 0.5, { interact: 'sit', label: 'waiting bench' });
+    const beds = Math.max(2, Math.min(5, Math.floor(W / 2.6)));
+    for (let i = 0; i < beds; i++) {
+      const x = -hx + 1.1 + i * ((W - 2.2) / Math.max(1, beds - 1));
+      add('hospitalBed', x, -hz + 1.35, 0, 0.95, 2.1, { interact: 'sleep', label: 'ward bed' });
+      add('sideTable', x + 0.75, -hz + 0.55, 0, 0.45, 0.45);
+    }
+    add('cupboard', hx - 0.4, backZ - 0.9, -Math.PI / 2, 0.5, 1.3, { interact: 'cupboard', label: 'medicine cupboard' });
+    add('tap', -hx + 0.55, backZ - 0.55, 0, 0.55, 0.55, { interact: 'tap', label: 'wash basin' });
+    plant(-hx + 0.55, hz - 0.55);
+    fanLamp(0, (backZ + hz) / 2);
+    occupants.push(
+      { archetype: 'kurtaWoman', role: 'health worker', x: sx * (hx - 1.4), z: backZ + 0.15, yaw: 0, floor: 0, activity: 'counter', line: 'Namaste. Please take a seat, the doctor will see you.' },
+      { archetype: pick(['elderShawl', 'elderTopi'] as const), role: 'visitor', x: -hx + 1.0, z: hz - 0.6, yaw: Math.PI, floor: 0, activity: 'wait', line: 'Namaste. We are waiting for the check-up.' },
+    );
+  }
+
+  // Upper floors: bedrooms/desks reached by the stair along the side wall.
+  for (let f = 1; f < eb.floors; f++) {
+    room(eb.kind === 'house' ? `bedroom ${f + 1}` : `floor ${f + 1}`, -hx, -hz, hx, hz, f);
+    const bx = sx > 0 ? hx - 1.0 : -hx + 1.0;
+    if (eb.kind === 'house') {
+      add('bed', bx, -hz + 1.25, 0, 1.5, 2.1, { floor: f, interact: 'sleep', label: 'bed' });
+      add('wardrobe', -bx * 0.6, -hz + 0.4, 0, 1.2, 0.6, { floor: f, interact: 'cupboard', label: 'wardrobe' });
+      add('desk', -sx * (hx - 0.5), hz - 1.2, sx * Math.PI / 2, 0.6, 1.2, { floor: f });
+      add('sofa', 0, hz - 1.0, Math.PI, 1.9, 0.9, { floor: f, interact: 'sit', label: 'sofa' });
+    } else {
+      for (let i = 0; i < 3; i++) {
+        add('desk', -hx + 1.6 + i * Math.max(2.4, (W - 3.2) / 2), 0, Math.PI, 1.4, 0.7, { floor: f });
+        add('chair', -hx + 1.6 + i * Math.max(2.4, (W - 3.2) / 2), -0.75, 0, 0.5, 0.5, { floor: f, interact: 'sit', label: 'chair' });
+      }
+      add('cupboard', sx * (hx - 0.4), -hz + 1.2, -sx * Math.PI / 2, 0.5, 1.4, { floor: f, interact: 'cupboard', label: 'cupboard' });
+    }
+    fanLamp(0, 0, f);
+    plant(-hx + 0.55, hz - 0.55, f);
+  }
+  return { rooms, walls, items, occupants, palette, mirror };
+}
+
+// ------------------------------------------------------------------
+// Persistent in-session state: doors, locks, keys, objects, wallet
+// ------------------------------------------------------------------
+
+export type DoorState = 'closed' | 'open' | 'locked';
+
+interface BuildingState {
+  door: DoorState;
+  objects: Map<string, boolean>;
+  visited: boolean;
+}
+
+export const SHOP_GOODS = [
+  { name: 'rice (1 kg)', price: 95 }, { name: 'tea packet', price: 120 },
+  { name: 'soap', price: 60 }, { name: 'biscuits', price: 40 },
+  { name: 'cooking oil (1 l)', price: 210 }, { name: 'dal bhat plate', price: 180 },
+] as const;
+
+export class InteriorStore {
+  private states = new Map<string, BuildingState>();
+  readonly keys = new Set<string>();
+  wallet = 500;
+  private buyCount = 0;
+
+  private state(eb: EnterableBuilding): BuildingState {
+    let s = this.states.get(eb.id);
+    if (!s) {
+      s = { door: eb.locked ? 'locked' : 'closed', objects: new Map(), visited: false };
+      this.states.set(eb.id, s);
+    }
+    return s;
+  }
+
+  doorState(eb: EnterableBuilding): DoorState { return this.state(eb).door; }
+  visited(eb: EnterableBuilding): boolean { return this.state(eb).visited; }
+  markVisited(eb: EnterableBuilding) { this.state(eb).visited = true; }
+  hasKey(eb: EnterableBuilding): boolean { return this.keys.has(eb.keyId); }
+
+  /** Where the discoverable key lies: by the door planter/step. */
+  keySpot(eb: EnterableBuilding): { x: number; z: number } {
+    return toWorld(eb, eb.doorX + 1.15, eb.depth / 2 + 0.55);
+  }
+
+  pickupKey(eb: EnterableBuilding): string {
+    this.keys.add(eb.keyId);
+    return 'Picked up a brass key from beside the door planter.';
+  }
+
+  /** E on the door. Returns the status line to show. */
+  useDoor(eb: EnterableBuilding): string {
+    const s = this.state(eb);
+    if (s.door === 'locked') {
+      if (this.hasKey(eb)) {
+        s.door = 'open';
+        return 'The brass key turns — door unlocked and open.';
+      }
+      return 'Locked. The key must be kept somewhere nearby…';
+    }
+    s.door = s.door === 'open' ? 'closed' : 'open';
+    return s.door === 'open' ? 'Door opened.' : 'Door closed.';
+  }
+
+  lockDoor(eb: EnterableBuilding): string {
+    const s = this.state(eb);
+    if (!this.hasKey(eb)) return 'You need the key to lock this door.';
+    s.door = 'locked';
+    return 'Door locked with the brass key.';
+  }
+
+  objectOn(eb: EnterableBuilding, itemId: string): boolean {
+    return this.state(eb).objects.get(itemId) ?? false;
+  }
+
+  toggleObject(eb: EnterableBuilding, item: InteriorItem): string {
+    const s = this.state(eb);
+    const on = !(s.objects.get(item.id) ?? false);
+    s.objects.set(item.id, on);
+    switch (item.interact) {
+      case 'tv': return on ? 'Television on — a Nepali serial is playing.' : 'Television off.';
+      case 'fan': return on ? 'Ceiling fan spinning.' : 'Ceiling fan slowing to a stop.';
+      case 'lamp': return on ? 'Light on.' : 'Light off.';
+      case 'cupboard': return on ? `${cap(item.label ?? 'cupboard')} opened — folded clothes and blankets inside.` : `${cap(item.label ?? 'cupboard')} closed.`;
+      case 'fridge': return on ? 'Fridge opened — vegetables, milk and a water bottle inside.' : 'Fridge closed.';
+      case 'tap': return on ? 'Tap running — clean water splashes into the basin.' : 'Tap closed.';
+      default: return on ? 'Done.' : 'Done.';
+    }
+  }
+
+  buy(eb: EnterableBuilding): string {
+    const good = SHOP_GOODS[this.buyCount % SHOP_GOODS.length];
+    if (this.wallet < good.price) return `Not enough money for ${good.name} (Rs ${good.price}). Wallet: Rs ${this.wallet}.`;
+    this.wallet -= good.price;
+    this.buyCount++;
+    return eb.kind === 'restaurant'
+      ? `Ordered ${good.name} — Rs ${good.price}. Wallet: Rs ${this.wallet}.`
+      : `Bought ${good.name} — Rs ${good.price}. Wallet: Rs ${this.wallet}.`;
+  }
+}
+
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+export function doorPrompt(eb: EnterableBuilding, store: InteriorStore, inside: boolean): string {
+  const st = store.doorState(eb);
+  const what = eb.name ? eb.name : eb.kind === 'house' ? 'house' : eb.kind;
+  if (st === 'locked') return store.hasKey(eb) ? `E — unlock the ${what} door` : `Locked ${what} door`;
+  if (st === 'open') return inside ? 'E — close the door' : `Walk in to enter the ${what} · E closes the door`;
+  return `E — open the ${what} door`;
+}
+
+// ------------------------------------------------------------------
+// Collision (pure): walls, partitions, furniture, stairs
+// ------------------------------------------------------------------
+
+export const FLOOR_H = 3.05;
+/** Stair run along the -x wall: from z=stairZ0 (bottom) rising toward -z. */
+export function stairRun(eb: EnterableBuilding) {
+  const hz = eb.depth / 2 - 0.35;
+  return { x: -eb.width / 2 + 0.85, z0: hz - 0.4, z1: Math.max(-hz + 0.4, hz - 4.6), w: 0.95 };
+}
+
+/** Ground height for a local point given the player's current floor band. */
+export function interiorGroundY(eb: EnterableBuilding, lx: number, lz: number, currentY: number): number {
+  if (eb.floors < 2) return 0;
+  const s = stairRun(eb);
+  const onStair = Math.abs(lx - s.x) < s.w / 2 + 0.25 && lz <= s.z0 + 0.3 && lz >= s.z1 - 0.3;
+  const floor = Math.max(0, Math.min(eb.floors - 1, Math.round(currentY / FLOOR_H)));
+  if (onStair) {
+    const t = THREE.MathUtils.clamp((s.z0 - lz) / Math.max(0.1, s.z0 - s.z1), 0, 1);
+    // Stair connects the floor below/above the nearest band.
+    const base = currentY > FLOOR_H * 0.55 ? Math.max(0, floor - 1) : floor;
+    return (base + t) * FLOOR_H;
+  }
+  return floor * FLOOR_H;
+}
+
+export function interiorCollides(
+  eb: EnterableBuilding, layout: InteriorLayout,
+  lx: number, lz: number, radius: number,
+  doorOpen: boolean, groundY: number,
+): boolean {
+  const hx = eb.width / 2 - 0.18, hz = eb.depth / 2 - 0.18;
+  const floor = Math.max(0, Math.min(eb.floors - 1, Math.round(groundY / FLOOR_H)));
+  const onStair = eb.floors > 1 && Math.abs(lx - stairRun(eb).x) < 0.85 && lz < hz;
+  // Exterior walls (door gap on the front wall, ground floor only).
+  if (Math.abs(lx) > hx - radius) return true;
+  if (lz < -hz + radius) return true;
+  if (lz > hz - radius) {
+    const throughDoor = floor === 0 && doorOpen && Math.abs(lx - eb.doorX) < 0.52 - radius * 0.4;
+    if (!throughDoor) return true;
+  }
+  // Stairwell hole guard on upper floors: only the stair strip is open.
+  if (floor > 0 && !onStair) {
+    const s = stairRun(eb);
+    if (Math.abs(lx - s.x) < s.w / 2 + radius && lz > s.z1 - 0.4 && lz < s.z0 + 0.4 && groundY > FLOOR_H * floor - 0.4) {
+      // beside the well is railed
+      if (Math.abs(lx - s.x) > s.w / 2 - radius) return true;
+    }
+  }
+  for (const w of layout.walls) {
+    if (w.floor !== floor) continue;
+    const dx = w.x1 - w.x0, dz = w.z1 - w.z0;
+    const len2 = dx * dx + dz * dz || 1;
+    const t = THREE.MathUtils.clamp(((lx - w.x0) * dx + (lz - w.z0) * dz) / len2, 0, 1);
+    const px = w.x0 + dx * t, pz = w.z0 + dz * t;
+    if (Math.hypot(lx - px, lz - pz) < radius + 0.06) {
+      if (w.gapAt !== undefined) {
+        const along = Math.abs(dx) > Math.abs(dz) ? lx : lz;
+        if (Math.abs(along - w.gapAt) < (w.gapW ?? 0.95) / 2 - radius * 0.3) continue;
+      }
+      return true;
+    }
+  }
+  for (const it of layout.items) {
+    if (!it.solid || it.floor !== floor) continue;
+    const cos = Math.cos(-it.yaw), sin = Math.sin(-it.yaw);
+    const dx = lx - it.x, dz = lz - it.z;
+    const px = dx * cos - dz * sin, pz = dx * sin + dz * cos;
+    if (Math.abs(px) < it.w / 2 + radius * 0.8 && Math.abs(pz) < it.d / 2 + radius * 0.8) return true;
+  }
+  for (const o of layout.occupants) {
+    if (o.floor !== floor) continue;
+    if (Math.hypot(lx - o.x, lz - o.z) < radius + 0.30) return true;
+  }
+  return false;
+}
+
+// ------------------------------------------------------------------
+// Geometry: static interior merged into ONE vertex-coloured mesh;
+// only door/cupboard/fridge/fan/TV/occupants are dynamic nodes.
+// ------------------------------------------------------------------
+
+class BoxBatch {
+  private pos: number[] = [];
+  private nor: number[] = [];
+  private col: number[] = [];
+  private c = new THREE.Color();
+
+  box(x: number, y: number, z: number, w: number, h: number, d: number, color: string, yaw = 0) {
+    this.c.set(color);
+    const cos = Math.cos(yaw), sin = Math.sin(yaw);
+    const faces: [number, number, number, number[][]][] = [
+      [0, 1, 0, [[-1, 1, -1], [1, 1, -1], [1, 1, 1], [-1, 1, 1]]],
+      [0, -1, 0, [[-1, -1, 1], [1, -1, 1], [1, -1, -1], [-1, -1, -1]]],
+      [0, 0, 1, [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]]],
+      [0, 0, -1, [[1, -1, -1], [-1, -1, -1], [-1, 1, -1], [1, 1, -1]]],
+      [1, 0, 0, [[1, -1, 1], [1, -1, -1], [1, 1, -1], [1, 1, 1]]],
+      [-1, 0, 0, [[-1, -1, -1], [-1, -1, 1], [-1, 1, 1], [-1, 1, -1]]],
+    ];
+    for (const [nx, ny, nz, corners] of faces) {
+      const shade = ny === 1 ? 1 : ny === -1 ? 0.55 : nz !== 0 ? 0.86 : 0.74;
+      const idx = [0, 1, 2, 0, 2, 3];
+      for (const i of idx) {
+        const [cx, cy, cz] = corners[i];
+        const lx = cx * w / 2, lz = cz * d / 2;
+        this.pos.push(x + lx * cos + lz * sin, y + cy * h / 2, z - lx * sin + lz * cos);
+        this.nor.push(nx * cos + nz * sin, ny, -nx * sin + nz * cos);
+        this.col.push(this.c.r * shade, this.c.g * shade, this.c.b * shade);
+      }
+    }
+  }
+
+  build(name: string): THREE.Mesh {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
+    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 }));
+    m.name = name;
+    m.receiveShadow = true;
+    return m;
+  }
+}
+
+const GOODS = ['#b91c2e', '#d97706', '#176b5d', '#2563eb', '#e7e0cf', '#7c3aed', '#059669', '#f59e0b'];
+const BOOKS = ['#7f1d1d', '#1e3a5f', '#14532d', '#713f12', '#4a044e', '#e7e0cf'];
+
+function furniture(batch: BoxBatch, it: InteriorItem, pal: InteriorLayout['palette'], seed: number) {
+  const r = rng(seed + it.id.length * 131);
+  const y0 = it.floor * FLOOR_H;
+  const B = (dx: number, dy: number, dz: number, w: number, h: number, d: number, color: string, yaw = 0) => {
+    const cos = Math.cos(it.yaw), sin = Math.sin(it.yaw);
+    batch.box(it.x + dx * cos + dz * sin, y0 + dy, it.z - dx * sin + dz * cos, w, h, d, color, it.yaw + yaw);
+  };
+  const wood = pal.wood, darkWood = '#4a3421';
+  switch (it.type) {
+    case 'sofa':
+      B(0, 0.28, 0, it.w, 0.42, it.d, pal.sofa);
+      B(0, 0.62, -it.d / 2 + 0.14, it.w, 0.62, 0.28, pal.sofa);
+      B(-it.w / 2 + 0.14, 0.52, 0, 0.28, 0.55, it.d, pal.sofa);
+      B(it.w / 2 - 0.14, 0.52, 0, 0.28, 0.55, it.d, pal.sofa);
+      B(-it.w / 4, 0.52, 0.05, it.w / 2 - 0.2, 0.14, it.d - 0.35, pal.accent);
+      B(it.w / 4, 0.52, 0.05, it.w / 2 - 0.2, 0.14, it.d - 0.35, '#e7e0cf');
+      break;
+    case 'chair': case 'stool':
+      B(0, 0.45, 0, 0.46, 0.07, 0.44, wood);
+      if (it.type === 'chair') B(0, 0.78, -0.2, 0.46, 0.62, 0.06, wood);
+      for (const [lx, lz] of [[-0.19, -0.18], [0.19, -0.18], [-0.19, 0.18], [0.19, 0.18]] as const)
+        B(lx, 0.22, lz, 0.05, 0.45, 0.05, darkWood);
+      break;
+    case 'bench':
+      B(0, 0.45, 0, it.w, 0.08, it.d, wood);
+      B(0, 0.78, -it.d / 2 + 0.05, it.w, 0.5, 0.06, wood);
+      B(-it.w / 2 + 0.1, 0.22, 0, 0.08, 0.45, it.d - 0.1, darkWood);
+      B(it.w / 2 - 0.1, 0.22, 0, 0.08, 0.45, it.d - 0.1, darkWood);
+      break;
+    case 'table': case 'diningTable': case 'desk': case 'sideTable':
+      B(0, it.type === 'sideTable' ? 0.55 : 0.74, 0, it.w, 0.06, it.d, wood);
+      for (const [lx, lz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const)
+        B(lx * (it.w / 2 - 0.07), 0.36, lz * (it.d / 2 - 0.07), 0.06, 0.72, 0.06, darkWood);
+      if (it.type === 'desk') { B(-it.w / 4, 0.8, 0, 0.42, 0.04, 0.3, '#e7e0cf'); B(it.w / 4, 0.82, 0, 0.3, 0.1, 0.24, BOOKS[Math.floor(r() * 6)]); }
+      if (it.type === 'diningTable') { B(0, 0.8, 0, 0.34, 0.05, 0.34, '#e8e3d5'); B(0.3, 0.82, 0.15, 0.12, 0.09, 0.12, '#b45309'); }
+      break;
+    case 'schoolDesk':
+      B(0, 0.72, 0, it.w, 0.06, it.d, '#9a7b52');
+      B(-it.w / 2 + 0.06, 0.36, 0, 0.06, 0.72, it.d - 0.08, '#5a4632');
+      B(it.w / 2 - 0.06, 0.36, 0, 0.06, 0.72, it.d - 0.08, '#5a4632');
+      B(-0.25, 0.78, 0, 0.34, 0.04, 0.26, '#f1f5f9');
+      B(0.28, 0.79, 0, 0.26, 0.07, 0.2, BOOKS[Math.floor(r() * 6)]);
+      break;
+    case 'bed': case 'hospitalBed': {
+      const frame = it.type === 'hospitalBed' ? '#9db3ba' : wood;
+      B(0, 0.32, 0, it.w, 0.28, it.d, frame);
+      B(0, 0.52, 0, it.w - 0.08, 0.16, it.d - 0.08, '#f3efe4');
+      B(0, 0.56, it.d * 0.18, it.w - 0.1, 0.09, it.d * 0.58, it.type === 'hospitalBed' ? '#bcd3da' : pal.accent);
+      B(0, 0.62, -it.d / 2 + 0.32, it.w * 0.55, 0.13, 0.42, '#ffffff');
+      B(0, 0.62, -it.d / 2 + 0.05, it.w, 0.75, 0.09, frame);
+      break;
+    }
+    case 'counter':
+      B(0, 0.52, 0, it.w, 1.04, it.d, wood);
+      B(0, 1.07, 0, it.w + 0.1, 0.06, it.d + 0.1, '#3d2b1a');
+      B(-it.w / 2 + 0.5, 1.22, 0, 0.42, 0.24, 0.4, '#374151'); // till, no lettering
+      for (let i = 0; i < Math.floor(it.w); i++) B(-it.w / 2 + 0.9 + i * 0.55, 1.2, 0.1, 0.3, 0.2, 0.3, GOODS[Math.floor(r() * GOODS.length)]);
+      break;
+    case 'shelf':
+      for (let s = 0; s < 4; s++) {
+        B(0, 0.35 + s * 0.52, 0, it.w, 0.05, it.d, wood);
+        const jars = Math.floor(it.d / 0.34);
+        for (let j = 0; j < jars; j++) {
+          if (r() < 0.15) continue;
+          B(0, 0.52 + s * 0.52, -it.d / 2 + 0.22 + j * 0.34, 0.3, 0.34, 0.26, GOODS[Math.floor(r() * GOODS.length)]);
+        }
+      }
+      B(0, 1.05, -it.d / 2 + 0.04, it.w, 2.1, 0.07, darkWood);
+      B(0, 1.05, it.d / 2 - 0.04, it.w, 2.1, 0.07, darkWood);
+      break;
+    case 'cupboard': case 'wardrobe':
+      B(0, 1.0, 0, it.w, 2.0, it.d, wood); // carcass; doors are dynamic
+      B(0, 2.04, 0, it.w + 0.06, 0.08, it.d + 0.06, darkWood);
+      for (let s = 0; s < 3; s++) B(0, 0.45 + s * 0.55, 0.1, it.w - 0.25, 0.3, it.d - 0.35, GOODS[Math.floor(r() * GOODS.length)]);
+      break;
+    case 'fridge':
+      B(0, 0.85, 0, it.w, 1.7, it.d, '#d7dde2');
+      B(0, 1.15, 0.12, it.w - 0.18, 0.9, it.d - 0.3, '#eef4f2');
+      B(-0.15, 0.85, 0.14, 0.18, 0.5, 0.2, '#7fb069');
+      B(0.16, 0.7, 0.14, 0.16, 0.34, 0.18, '#e8e3d5');
+      break;
+    case 'kitchenCounter':
+      B(0, 0.45, 0, it.w, 0.9, it.d, '#8a6a4a');
+      B(0, 0.93, 0, it.w + 0.05, 0.06, it.d + 0.05, '#4b4f52');
+      for (let i = 0; i < Math.floor(it.d > it.w ? it.d : it.w); i++) {
+        const along = -Math.max(it.w, it.d) / 2 + 0.5 + i * 0.62;
+        if (it.d > it.w) B(0, 1.06, along, 0.34, 0.2, 0.34, GOODS[Math.floor(r() * GOODS.length)]);
+        else B(along, 1.06, 0, 0.34, 0.2, 0.34, GOODS[Math.floor(r() * GOODS.length)]);
+      }
+      break;
+    case 'stove':
+      B(0, 0.42, 0, it.w, 0.84, it.d, '#3a3f44');
+      B(-0.14, 0.88, -0.12, 0.24, 0.05, 0.24, '#17191c');
+      B(0.15, 0.88, 0.13, 0.2, 0.05, 0.2, '#17191c');
+      B(-0.14, 1.02, -0.12, 0.3, 0.22, 0.3, '#8d99a3'); // pot
+      break;
+    case 'tap':
+      B(0, 0.42, 0, it.w, 0.84, it.d, '#c8cfd4');
+      B(0, 0.88, 0, it.w - 0.12, 0.08, it.d - 0.12, '#eef2f4');
+      B(0, 1.08, -it.d / 2 + 0.1, 0.06, 0.34, 0.06, '#8d99a3');
+      B(0, 1.24, -it.d / 2 + 0.24, 0.06, 0.06, 0.34, '#8d99a3');
+      break;
+    case 'waterJar':
+      B(0, 0.3, 0, 0.42, 0.6, 0.42, '#9a5a34');
+      B(0, 0.66, 0, 0.26, 0.14, 0.26, '#7c4526');
+      break;
+    case 'gasCylinder':
+      B(0, 0.3, 0, 0.32, 0.6, 0.32, '#b91c2e');
+      B(0, 0.66, 0, 0.14, 0.12, 0.14, '#7f1d1d');
+      break;
+    case 'tv':
+      B(0, 0.3, 0, it.w, 0.55, it.d, wood);
+      B(0, 1.12, 0, 1.15, 0.68, 0.07, '#101216');
+      break;
+    case 'rug':
+      B(0, 0.03, 0, it.w, 0.035, it.d, pal.accent);
+      B(0, 0.045, 0, it.w - 0.4, 0.02, it.d - 0.4, '#e7dcc3');
+      break;
+    case 'plant':
+      B(0, 0.18, 0, 0.36, 0.36, 0.36, '#9a5a34');
+      B(0, 0.62, 0, 0.5, 0.55, 0.5, '#3f6b35');
+      B(0.12, 0.92, 0.08, 0.34, 0.4, 0.34, '#4d7d40');
+      break;
+    case 'crate':
+      B(0, 0.28, 0, it.w, 0.56, it.d, '#8a6a4a');
+      for (let i = 0; i < 6; i++) B(-0.2 + (i % 3) * 0.2, 0.62, -0.14 + Math.floor(i / 3) * 0.28, 0.17, 0.15, 0.17, i % 2 ? '#d97706' : '#7fb069');
+      break;
+    case 'shoeRack':
+      B(0, 0.22, 0, it.w, 0.44, it.d, wood);
+      for (let i = 0; i < 3; i++) B(-0.28 + i * 0.28, 0.5, 0, 0.2, 0.1, 0.28, GOODS[Math.floor(r() * GOODS.length)]);
+      break;
+    case 'board':
+      B(0, 1.55, 0, it.w, 1.15, 0.07, '#23483a');
+      B(0, 1.55, 0.05, it.w - 0.3, 0.85, 0.02, '#2c5a49');
+      break;
+    default:
+      B(0, 0.4, 0, it.w, 0.8, it.d, wood);
+  }
+}
+
+/** Low-mesh Phase-2 cast figure for interiors (~16 nodes). */
+function occupantFigure(o: InteriorOccupant, seed: number): THREE.Group {
+  const a = ARCHETYPE_BY_ID.get(o.archetype)!;
+  const { top, bottom } = archetypeColour(a, seed);
+  const g = new THREE.Group();
+  g.name = `occupant-${o.role}`;
+  const batch = new BoxBatch();
+  const skin = ['#b07a4f', '#8d5524', '#c68863', '#a0663a'][seed % 4];
+  const hairC = a.hair.startsWith('grey') ? '#c9c9c4' : '#1d150e';
+  const seated = o.activity === 'sitTv' || o.activity === 'study' || o.activity === 'wait' || o.activity === 'desk';
+  const hipY = seated ? 0.5 : 0.88;
+  const s = a.height / 1.72;
+  // Legs (bent when seated), torso, head, hair/accessory.
+  if (seated) {
+    batch.box(-0.11, 0.46, 0.22, 0.13, 0.13, 0.44, bottom);
+    batch.box(0.11, 0.46, 0.22, 0.13, 0.13, 0.44, bottom);
+    batch.box(-0.11, 0.22, 0.42, 0.11, 0.44, 0.11, bottom);
+    batch.box(0.11, 0.22, 0.42, 0.11, 0.44, 0.11, bottom);
+  } else {
+    batch.box(-0.11, 0.44, 0, 0.14, 0.88, 0.15, bottom);
+    batch.box(0.11, 0.44, 0, 0.14, 0.88, 0.15, bottom);
+  }
+  batch.box(-0.11, 0.035, seated ? 0.46 : 0.05, 0.12, 0.07, 0.26, '#3a332c');
+  batch.box(0.11, 0.035, seated ? 0.46 : 0.05, 0.12, 0.07, 0.26, '#3a332c');
+  if (a.accessory === 'kurta' || a.accessory === 'dress' || a.accessory === 'shawl') {
+    batch.box(0, hipY + 0.18, 0, 0.42, 0.62, 0.3, top); // kurta/dress flare
+  }
+  batch.box(0, hipY + 0.34, 0, 0.4, 0.58, 0.24, top);
+  if (a.accessory === 'apron') batch.box(0, hipY + 0.26, 0.14, 0.34, 0.52, 0.04, '#e7e0cf');
+  if (a.accessory === 'uniform') batch.box(0, hipY + 0.42, 0.13, 0.09, 0.4, 0.03, '#7f1d1d'); // tie
+  if (a.accessory === 'backpack') batch.box(0, hipY + 0.36, -0.2, 0.34, 0.44, 0.16, '#334155');
+  if (a.accessory === 'topiVest') batch.box(0, hipY + 0.34, 0.13, 0.42, 0.56, 0.03, '#4a3b2c'); // vest front
+  const body = batch.build('occupant-body');
+  g.add(body);
+  const head = new THREE.Group();
+  head.name = 'head';
+  head.position.set(0, hipY + 0.72, 0);
+  const hb = new BoxBatch();
+  hb.box(0, 0.1, 0, 0.23, 0.27, 0.24, skin);
+  hb.box(0, 0.26, -0.02, 0.25, 0.1, 0.26, hairC);
+  if (a.hair === 'ponytail') hb.box(0, 0.05, -0.17, 0.1, 0.34, 0.08, hairC);
+  if (a.hair === 'bun' || a.hair === 'greyBun') hb.box(0, 0.3, -0.14, 0.13, 0.13, 0.13, hairC);
+  if (a.accessory === 'topiVest') hb.box(0, 0.34, 0, 0.24, 0.13, 0.24, '#b98a5a'); // Dhaka topi (plain pattern colour)
+  if (a.accessory === 'police') { hb.box(0, 0.3, 0, 0.26, 0.09, 0.26, '#173a6b'); hb.box(0, 0.26, 0.17, 0.24, 0.03, 0.12, '#10294d'); }
+  if (a.accessory === 'hood') hb.box(0, 0.14, -0.1, 0.3, 0.34, 0.14, top);
+  head.add(hb.build('occupant-head'));
+  g.add(head);
+  for (const side of [-1, 1] as const) {
+    const arm = new THREE.Group();
+    arm.name = side < 0 ? 'arm-l' : 'arm-r';
+    arm.position.set(side * 0.26, hipY + 0.56, 0);
+    const ab = new BoxBatch();
+    ab.box(0, -0.24, 0, 0.11, 0.5, 0.12, top);
+    ab.box(0, -0.54, 0, 0.1, 0.14, 0.1, skin);
+    arm.add(ab.build('occupant-arm'));
+    arm.rotation.z = side * 0.08;
+    g.add(arm);
+  }
+  g.scale.setScalar(s);
+  g.position.set(o.x, o.floor * FLOOR_H, o.z);
+  g.rotation.y = o.yaw;
+  g.userData.occupant = o;
+  return g;
+}
+
+export interface InteriorGroup {
+  group: THREE.Group;
+  layout: InteriorLayout;
+  /** Animate door/fan/TV/occupants; playerLocal null when outside. */
+  update(dt: number, time: number, playerLocal: { x: number; z: number } | null, greeted: boolean): void;
+  setDoorAngle(a: number): void;
+  dispose(): void;
+}
+
+/** Door assembly only (frame, panel, handle, step, planter, key) for near buildings. */
+export function createDoorAssembly(eb: EnterableBuilding, store: InteriorStore): InteriorGroup {
+  const layout = layoutInterior(eb);
+  return buildInterior(eb, layout, store, true);
+}
+
+export function createInteriorGroup(eb: EnterableBuilding, store: InteriorStore): InteriorGroup {
+  const layout = layoutInterior(eb);
+  return buildInterior(eb, layout, store, false);
+}
+
+function buildInterior(eb: EnterableBuilding, layout: InteriorLayout, store: InteriorStore, doorOnly: boolean): InteriorGroup {
+  const group = new THREE.Group();
+  group.name = `interior-${eb.id}`;
+  group.position.set(eb.cx, 0, eb.cz);
+  group.rotation.y = eb.yaw;
+  const pal = layout.palette;
+  const W = eb.width, D = eb.depth, hx = W / 2, hz = D / 2;
+  const batch = new BoxBatch();
+  const dynamics: { update(dt: number, time: number, p: { x: number; z: number } | null, greeted: boolean): void }[] = [];
+
+  // --- Door assembly on the front wall (always present when near) ---
+  const doorPivot = new THREE.Group();
+  doorPivot.name = 'building-door';
+  doorPivot.position.set(eb.doorX - 0.5, 0, hz + 0.03);
+  const doorBatch = new BoxBatch();
+  const doorColor = ['#5a3d28', '#1d4e89', '#176b5d', '#7f1d1d'][eb.hash % 4];
+  doorBatch.box(0.5, 1.08, 0, 1.0, 2.16, 0.07, doorColor);
+  doorBatch.box(0.5, 1.55, 0.05, 0.72, 0.8, 0.03, '#00000022'.slice(0, 7) === '#000000' ? doorColor : doorColor);
+  doorBatch.box(0.5, 0.55, 0.05, 0.72, 0.7, 0.03, doorColor);
+  doorBatch.box(0.88, 1.05, 0.09, 0.16, 0.05, 0.05, '#c9a227'); // handle
+  doorBatch.box(0.88, 0.92, 0.07, 0.07, 0.12, 0.04, '#8a6d1f'); // lock plate
+  doorPivot.add(doorBatch.build('door-panel'));
+  group.add(doorPivot);
+  // Frame, step, porch light, planter with plants (signboard/plant rule:
+  // plain board only where the data names the place — no invented text).
+  batch.box(eb.doorX - 0.58, 1.12, hz + 0.02, 0.14, 2.3, 0.16, '#e7e0cf');
+  batch.box(eb.doorX + 0.58, 1.12, hz + 0.02, 0.14, 2.3, 0.16, '#e7e0cf');
+  batch.box(eb.doorX, 2.32, hz + 0.02, 1.3, 0.16, 0.16, '#e7e0cf');
+  batch.box(eb.doorX, 0.07, hz + 0.42, 1.5, 0.14, 0.8, '#9a958c'); // step
+  batch.box(eb.doorX + 0.85, 2.15, hz + 0.1, 0.16, 0.22, 0.12, '#f5d98b'); // porch lamp
+  batch.box(eb.doorX + 1.15, 0.22, hz + 0.55, 0.62, 0.44, 0.5, '#9a5a34'); // planter
+  batch.box(eb.doorX + 1.15, 0.62, hz + 0.55, 0.55, 0.42, 0.45, '#3f6b35');
+  batch.box(eb.doorX + 1.02, 0.9, hz + 0.48, 0.3, 0.3, 0.3, '#4d7d40');
+  batch.box(eb.doorX - 1.15, 0.22, hz + 0.55, 0.62, 0.44, 0.5, '#8a6a4a');
+  batch.box(eb.doorX - 1.15, 0.6, hz + 0.55, 0.5, 0.4, 0.42, '#466f3a');
+  if (eb.kind === 'shop' || eb.kind === 'restaurant') {
+    batch.box(eb.doorX, 2.62, hz + 0.09, Math.min(W - 1, 4.2), 0.5, 0.08, pal.accent); // plain signboard, no lettering
+  }
+  // Dark entry reveal behind the door so opening never shows a void;
+  // fades as the player crosses (real interior takes over).
+  const revealMat = new THREE.MeshBasicMaterial({ color: '#2a2118', transparent: true, opacity: 0.96 });
+  const reveal = new THREE.Mesh(new THREE.PlaneGeometry(1.0, 2.16), revealMat);
+  reveal.name = 'door-reveal';
+  reveal.position.set(eb.doorX, 1.08, hz - 0.06);
+  reveal.rotation.y = Math.PI;
+  group.add(reveal);
+  // Discoverable key by the planter (locked buildings only).
+  let keyMesh: THREE.Mesh | null = null;
+  if (eb.locked && !store.hasKey(eb)) {
+    const kb = new BoxBatch();
+    kb.box(0, 0, 0, 0.16, 0.03, 0.05, '#d4af37');
+    kb.box(0.09, 0, 0.04, 0.05, 0.03, 0.07, '#d4af37');
+    keyMesh = kb.build('door-key');
+    keyMesh.position.set(eb.doorX + 1.15, 0.47, hz + 0.55);
+    group.add(keyMesh);
+  }
+
+  let doorAngle = store.doorState(eb) === 'open' ? 1.85 : 0;
+  let doorTarget = doorAngle;
+
+  if (!doorOnly) {
+    const ihx = hx - 0.18, ihz = hz - 0.18;
+    for (let f = 0; f < eb.floors; f++) {
+      const y0 = f * FLOOR_H;
+      // Floor slab + tile seams + skirting; ceiling with beams.
+      batch.box(0, y0 + 0.03, 0, W - 0.2, 0.06, D - 0.2, pal.floor);
+      for (let tx = -ihx + 0.8; tx < ihx; tx += 0.8) batch.box(tx, y0 + 0.065, 0, 0.025, 0.012, D - 0.4, '#000000');
+      batch.box(0, y0 + FLOOR_H - 0.04, 0, W - 0.2, 0.08, D - 0.2, '#efe9dc');
+      for (let bx = -ihx + 1.2; bx < ihx; bx += 1.6) batch.box(bx, y0 + FLOOR_H - 0.14, 0, 0.14, 0.12, D - 0.4, pal.wood);
+      // Interior walls with real window openings (glass + curtains):
+      // from inside you see the street; frames sit in the opening.
+      const wallRun = (horizontal: boolean, fixed: number, from: number, to: number, outward: number) => {
+        const len = to - from;
+        const wins = Math.max(1, Math.floor(len / 2.6));
+        const winW = 1.05, sill = 0.95, top = 2.25;
+        const put = (a: number, y: number, l: number, h: number, color: string, thick = 0.14) => {
+          if (horizontal) batch.box((from + to) / 2 + a, y0 + y, fixed, l, h, thick, color);
+          else batch.box(fixed, y0 + y, (from + to) / 2 + a, thick, h, l, color);
+        };
+        put(0, sill / 2, len, sill, pal.wall);
+        put(0, (top + FLOOR_H) / 2, len, FLOOR_H - top, pal.wall);
+        let cursor = -len / 2;
+        for (let i = 0; i < wins; i++) {
+          const centre = -len / 2 + (len / wins) * (i + 0.5);
+          const segLen = centre - winW / 2 - cursor;
+          if (segLen > 0.02) put(cursor + segLen / 2, (sill + top) / 2, segLen, top - sill, pal.wall);
+          // Frame + mullions + sill + curtains.
+          put(centre, top - 0.04, winW + 0.1, 0.08, pal.wood, 0.18);
+          put(centre, sill + 0.02, winW + 0.16, 0.07, pal.wood, 0.24);
+          put(centre - winW / 2, (sill + top) / 2, 0.07, top - sill, pal.wood, 0.18);
+          put(centre + winW / 2, (sill + top) / 2, 0.07, top - sill, pal.wood, 0.18);
+          put(centre, (sill + top) / 2, 0.05, top - sill, pal.wood, 0.1);
+          put(centre - winW / 2 + 0.14, (sill + top) / 2, 0.26, top - sill - 0.05, pal.curtain, 0.05);
+          put(centre + winW / 2 - 0.14, (sill + top) / 2, 0.26, top - sill - 0.05, pal.curtain, 0.05);
+          cursor = centre + winW / 2;
+        }
+        const tail = len / 2 - cursor;
+        if (tail > 0.02) put(cursor + tail / 2, (sill + top) / 2, tail, top - sill, pal.wall);
+        void outward;
+      };
+      // Front wall: door opening on ground floor, windows elsewhere.
+      if (f === 0) {
+        const leftW = (eb.doorX - 0.55) - (-ihx);
+        const rightW = ihx - (eb.doorX + 0.55);
+        if (leftW > 0.1) batch.box(-ihx + leftW / 2, y0 + FLOOR_H / 2, ihz, leftW, FLOOR_H, 0.14, pal.wall);
+        if (rightW > 0.1) batch.box(ihx - rightW / 2, y0 + FLOOR_H / 2, ihz, rightW, FLOOR_H, 0.14, pal.wall);
+        batch.box(eb.doorX, y0 + (2.2 + FLOOR_H) / 2, ihz, 1.1, FLOOR_H - 2.2, 0.14, pal.wall);
+        // Windows punched visually into the solid runs via frame+glass insets.
+        for (const wx of [-ihx + 1.2, ihx - 1.2]) {
+          if (Math.abs(wx - eb.doorX) < 1.3) continue;
+          batch.box(wx, y0 + 1.6, ihz - 0.09, 1.05, 1.3, 0.05, '#b9d4de');
+          batch.box(wx, y0 + 2.28, ihz - 0.1, 1.15, 0.08, 0.08, pal.wood);
+          batch.box(wx - 0.42, y0 + 1.6, ihz - 0.12, 0.24, 1.25, 0.04, pal.curtain);
+          batch.box(wx + 0.42, y0 + 1.6, ihz - 0.12, 0.24, 1.25, 0.04, pal.curtain);
+        }
+      } else {
+        wallRun(true, ihz, -ihx, ihx, 1);
+      }
+      wallRun(true, -ihz, -ihx, ihx, -1);
+      wallRun(false, -ihx, -ihz, ihz, -1);
+      wallRun(false, ihx, -ihz, ihz, 1);
+      // Skirting + wall clock + plain calendar/photo frames.
+      batch.box(0, y0 + 0.09, ihz - 0.09, W - 0.4, 0.18, 0.04, pal.wood);
+      batch.box(0, y0 + 0.09, -ihz + 0.09, W - 0.4, 0.18, 0.04, pal.wood);
+      batch.box(-ihx + 1.4, y0 + 2.25, -ihz + 0.1, 0.42, 0.42, 0.05, '#f8f5ec');
+      batch.box(-ihx + 1.4, y0 + 2.25, -ihz + 0.14, 0.05, 0.3, 0.02, '#222222');
+      batch.box(ihx - 1.3, y0 + 1.95, -ihz + 0.1, 0.5, 0.68, 0.04, '#e7e0cf');
+      batch.box(ihx - 1.3, y0 + 2.05, -ihz + 0.13, 0.4, 0.4, 0.02, pal.accent);
+    }
+    // Partition walls with door gaps + lintels.
+    for (const w of layout.walls) {
+      const y0 = w.floor * FLOOR_H;
+      const horiz = Math.abs(w.x1 - w.x0) > Math.abs(w.z1 - w.z0);
+      const a0 = horiz ? Math.min(w.x0, w.x1) : Math.min(w.z0, w.z1);
+      const a1 = horiz ? Math.max(w.x0, w.x1) : Math.max(w.z0, w.z1);
+      const fixed = horiz ? w.z0 : w.x0;
+      const gap = w.gapAt ?? Infinity;
+      const gw = (w.gapW ?? 0.95) / 2;
+      const seg = (s: number, e: number) => {
+        if (e - s < 0.03) return;
+        if (horiz) batch.box((s + e) / 2, y0 + FLOOR_H / 2, fixed, e - s, FLOOR_H, 0.12, pal.wall);
+        else batch.box(fixed, y0 + FLOOR_H / 2, (s + e) / 2, 0.12, FLOOR_H, e - s, pal.wall);
+      };
+      seg(a0, gap - gw);
+      seg(gap + gw, a1);
+      if (Number.isFinite(gap)) {
+        if (horiz) batch.box(gap, y0 + (2.15 + FLOOR_H) / 2, fixed, gw * 2, FLOOR_H - 2.15, 0.12, pal.wall);
+        else batch.box(fixed, y0 + (2.15 + FLOOR_H) / 2, gap, 0.12, FLOOR_H - 2.15, gw * 2, pal.wall);
+      }
+    }
+    // Stairs between floors along the -x wall.
+    if (eb.floors > 1) {
+      const s = stairRun(eb);
+      for (let f = 0; f < eb.floors - 1; f++) {
+        const steps = 14;
+        for (let i = 0; i < steps; i++) {
+          const t = (i + 0.5) / steps;
+          const z = s.z0 + (s.z1 - s.z0) * t;
+          batch.box(s.x, f * FLOOR_H + t * FLOOR_H - 0.09, z, s.w, 0.18, Math.abs(s.z1 - s.z0) / steps + 0.04, i % 2 ? '#b7a6a0' : '#c9b18c');
+        }
+        for (let i = 0; i <= 6; i++) {
+          const t = i / 6;
+          const z = s.z0 + (s.z1 - s.z0) * t;
+          batch.box(s.x + s.w / 2 + 0.04, f * FLOOR_H + t * FLOOR_H + 0.45, z, 0.06, 0.9, 0.06, pal.wood);
+        }
+      }
+    }
+    for (const it of layout.items) furniture(batch, it, pal, eb.hash);
+    // Warm interior light (only exists while the interior does).
+    const light = new THREE.PointLight('#ffe2b0', 14, Math.max(W, D) * 1.6, 1.6);
+    light.position.set(0, FLOOR_H - 0.5, 0);
+    light.name = 'interior-light';
+    group.add(light);
+    dynamics.push({
+      update() {
+        const lampOn = layout.items.some((i) => i.interact === 'lamp' && store.objectOn(eb, i.id));
+        light.intensity = lampOn ? 26 : 13;
+      },
+    });
+    // Dynamic object parts: cupboard/fridge doors, fan, TV screen.
+    for (const it of layout.items) {
+      const y0 = it.floor * FLOOR_H;
+      if (it.interact === 'cupboard' || it.interact === 'fridge') {
+        const pivot = new THREE.Group();
+        pivot.name = `object-door-${it.id}`;
+        const cos = Math.cos(it.yaw), sin = Math.sin(it.yaw);
+        const lx = -it.w / 2, lz = it.d / 2;
+        pivot.position.set(it.x + lx * cos + lz * sin, y0, it.z - lx * sin + lz * cos);
+        pivot.rotation.y = it.yaw;
+        const db = new BoxBatch();
+        const h = it.interact === 'fridge' ? 1.68 : 1.96;
+        db.box(it.w / 2, h / 2 + 0.02, 0, it.w, h, 0.05, it.interact === 'fridge' ? '#e3e9ed' : pal.wood);
+        db.box(it.w - 0.12, 1.05, 0.06, 0.05, 0.3, 0.05, '#c9a227');
+        pivot.add(db.build('object-door-panel'));
+        group.add(pivot);
+        let ang = store.objectOn(eb, it.id) ? 1.7 : 0;
+        dynamics.push({
+          update(dt) {
+            const target = store.objectOn(eb, it.id) ? 1.7 : 0;
+            ang += (target - ang) * Math.min(1, dt * 7);
+            pivot.rotation.y = it.yaw + ang;
+          },
+        });
+      } else if (it.interact === 'fan') {
+        const fan = new THREE.Group();
+        fan.name = `fan-${it.id}`;
+        fan.position.set(it.x, y0 + FLOOR_H - 0.32, it.z);
+        const fb = new BoxBatch();
+        fb.box(0, 0.16, 0, 0.07, 0.32, 0.07, '#5a4632');
+        fb.box(0, 0, 0, 0.3, 0.16, 0.3, '#8a6a4a');
+        fan.add(fb.build('fan-motor'));
+        const blades = new THREE.Group();
+        blades.name = 'fan-blades';
+        const bb = new BoxBatch();
+        for (let i = 0; i < 3; i++) {
+          const a = (i / 3) * Math.PI * 2;
+          bb.box(Math.cos(a) * 0.42, 0, Math.sin(a) * 0.42, 0.62, 0.025, 0.2, '#c9b18c', -a);
+        }
+        blades.add(bb.build('fan-blade-mesh'));
+        fan.add(blades);
+        group.add(fan);
+        let speed = 0;
+        dynamics.push({
+          update(dt) {
+            const target = store.objectOn(eb, it.id) ? 14 : 0;
+            speed += (target - speed) * Math.min(1, dt * 1.5);
+            blades.rotation.y += speed * dt;
+          },
+        });
+      } else if (it.interact === 'tv') {
+        const screenMat = new THREE.MeshBasicMaterial({ color: '#0b0e13' });
+        const screen = new THREE.Mesh(new THREE.PlaneGeometry(1.05, 0.58), screenMat);
+        screen.name = `tv-screen-${it.id}`;
+        const cos = Math.cos(it.yaw), sin = Math.sin(it.yaw);
+        screen.position.set(it.x + 0.045 * sin, y0 + 1.12, it.z + 0.045 * cos);
+        screen.rotation.y = it.yaw;
+        group.add(screen);
+        dynamics.push({
+          update(_dt, time) {
+            if (store.objectOn(eb, it.id)) {
+              const hue = 0.55 + 0.25 * Math.sin(time * 0.7);
+              screenMat.color.setHSL(hue, 0.65, 0.42 + 0.12 * Math.sin(time * 3.1));
+            } else screenMat.color.set('#0b0e13');
+          },
+        });
+      }
+    }
+    // Occupants: activity animation + look at the player on entry.
+    layout.occupants.forEach((o, i) => {
+      const fig = occupantFigure(o, eb.hash + i * 17);
+      group.add(fig);
+      const head = fig.getObjectByName('head');
+      const armL = fig.getObjectByName('arm-l');
+      const armR = fig.getObjectByName('arm-r');
+      const baseX = o.x;
+      dynamics.push({
+        update(_dt, time, p, greeted) {
+          const t = time + i * 1.7;
+          if (o.activity === 'browse') {
+            fig.position.x = baseX + Math.sin(t * 0.22) * 1.1;
+            fig.rotation.y = o.yaw + Math.cos(t * 0.22) * 0.9;
+          }
+          if (armR) armR.rotation.x = o.activity === 'cook' ? -0.7 + Math.sin(t * 2.6) * 0.28
+            : o.activity === 'study' || o.activity === 'desk' ? -0.85 + Math.sin(t * 3.4) * 0.12
+            : o.activity === 'teach' ? -0.5 + Math.sin(t * 1.4) * 0.35
+            : greeted && p ? -2.4 + Math.sin(t * 6) * 0.35 // greeting wave
+            : -0.12 + Math.sin(t * 0.9) * 0.08;
+          if (armL) armL.rotation.x = o.activity === 'cook' ? -0.55 + Math.cos(t * 2.6) * 0.2 : -0.12 + Math.cos(t * 0.8) * 0.08;
+          if (head && p) {
+            const want = Math.atan2(p.x - fig.position.x, p.z - fig.position.z) - fig.rotation.y;
+            const wrapped = Math.atan2(Math.sin(want), Math.cos(want));
+            head.rotation.y += (THREE.MathUtils.clamp(wrapped, -0.85, 0.85) - head.rotation.y) * 0.08;
+          } else if (head) head.rotation.y = Math.sin(t * 0.4) * 0.25;
+          fig.position.y = o.floor * FLOOR_H + Math.sin(t * 1.6) * 0.008; // breathing
+        },
+      });
+    });
+  }
+
+  group.add(batch.build(doorOnly ? 'door-assembly' : 'interior-static'));
+
+  return {
+    group,
+    layout,
+    setDoorAngle(a: number) { doorTarget = a; },
+    update(dt, time, playerLocal, greeted) {
+      const target = store.doorState(eb) === 'open' ? 1.85 : 0;
+      doorTarget = target;
+      doorAngle += (doorTarget - doorAngle) * Math.min(1, dt * 5.5);
+      doorPivot.rotation.y = doorAngle;
+      if (keyMesh) keyMesh.visible = !store.hasKey(eb);
+      // Reveal plane fades once the player is at/through the threshold.
+      const nearDoor = playerLocal !== null && Math.abs(playerLocal.x - eb.doorX) < 1.2 && playerLocal.z > hz - 1.6;
+      const open = store.doorState(eb) === 'open';
+      revealMat.opacity += (((open && nearDoor) ? 0 : 0.96) - revealMat.opacity) * Math.min(1, dt * 8);
+      reveal.visible = revealMat.opacity > 0.02;
+      for (const d of dynamics) d.update(dt, time, playerLocal, greeted);
+    },
+    dispose() {
+      group.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.geometry) m.geometry.dispose();
+        const mats = Array.isArray(m.material) ? m.material : m.material ? [m.material] : [];
+        mats.forEach((mm) => mm.dispose());
+      });
+    },
+  };
+}
+
+/** Short synthesized door creak/click (sound hook; no assets). */
+export function playDoorSound(open: boolean, locked = false) {
+  try {
+    const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AC) return;
+    const ctx = new AC();
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = locked ? 'square' : 'sawtooth';
+    osc.frequency.setValueAtTime(locked ? 140 : open ? 90 : 120, t);
+    osc.frequency.exponentialRampToValueAtTime(locked ? 90 : open ? 55 : 70, t + 0.28);
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(locked ? 0.05 : 0.035, t + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.32);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.34);
+    osc.onended = () => void ctx.close();
+  } catch { /* audio is a hook only */ }
+}
