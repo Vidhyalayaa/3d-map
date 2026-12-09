@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { RegionProfile } from '../regions';
 import { MovingObstacleIndex, shouldYieldToPlayerAt, type TrafficPlayer } from './movingObstacles';
 import { vehiclePathOffset } from './trafficSide';
+import type { DriveKind, EnterableVehicle } from './vehicleDrive';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { rng } from '../data/rand';
 import type { RoadClass } from '../data/types';
@@ -131,6 +132,10 @@ interface Vehicle {
   /** Realism Round 11: brake-light hold timer (s) — set while braking
    *  hard, held while the car waits in traffic, decays once rolling. */
   brakeHold: number;
+  /** OVERHAUL PHASE 3: claimed by the player (entry/takeover) —
+   *  the instanced copy fades out and never rejoins traffic; the
+   *  detailed player model becomes this vehicle in the world. */
+  claimed?: boolean;
 }
 
 interface Walker {
@@ -1695,6 +1700,17 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
               float hnd = 0.0;
               ${handleGLSL}
               diffuseColor.rgb *= 1.0 - 0.5 * hnd;` : ''}
+              ${P.sillY > 0 ? `
+              // OVERHAUL PHASE 3: side rubbing strip + pressed
+              // character crease + lower stone-chip band, so the
+              // flank reads as layered panels close up (shader-only,
+              // zero triangles, distance-faded by micro).
+              float rubStrip = (1.0 - smoothstep(0.028, 0.05, abs(vp.y - ${f(P.sillY * 0.62)}))) * step(0.34, vp.y);
+              diffuseColor.rgb *= 1.0 - 0.34 * rubStrip * micro;
+              float crease = 1.0 - smoothstep(0.0, 0.02, abs(vp.y - ${f(P.sillY * 0.84)}));
+              diffuseColor.rgb *= 1.0 + 0.07 * crease * micro;
+              float chip = (1.0 - smoothstep(0.3, 0.48, vp.y)) * step(0.62, vehNoise(vp.yz * 46.0));
+              diffuseColor.rgb *= 1.0 - 0.16 * chip * micro;` : ''}
               ${P.cargoSeams ? `
               float cd = abs(fract((vp.z + 3.8) / 1.3 + 0.5) - 0.5) * 1.3;
               float cs = (1.0 - smoothstep(0.0, 0.02, cd)) * step(vp.z, 1.4) * step(0.55, vp.y);
@@ -2409,6 +2425,40 @@ export class Traffic {
   private obstacles=new MovingObstacleIndex();
 
   blocksCircle(x:number,z:number,radius:number):boolean {return this.obstacles.blocksCircle(x,z,radius);}
+  /** OVERHAUL PHASE 3 (§4): nearest vehicle the player could enter
+   *  — kerb-parked cars (empty) or vehicles stopped in traffic
+   *  (driver aboard, takeover/passenger). Bicycles excluded.
+   *  Positions are world XZ (traffic group transform applied);
+   *  yaw is converted to the player convention (forward -Z). */
+  nearestEnterable(x:number,z:number,maxDist=14): EnterableVehicle | null {
+    let best: EnterableVehicle | null = null;
+    const pos=new THREE.Vector3(), dir=new THREE.Vector3();
+    for(let i=0;i<this.vehicles.length;i++){
+      const v=this.vehicles[i];
+      if(v.claimed||!v.shown||v.fade<.6||v.kind==='bicycle')continue;
+      const p=this.paths[v.path];
+      pointAt(p,v.d,vehiclePathOffset(v.latCur,v.dir,this.drivingSide),pos,dir);
+      pos.applyMatrix4(this.group.matrixWorld);
+      const distance=Math.hypot(pos.x-x,pos.z-z);
+      if(distance>maxDist||(best&&distance>=best.distance))continue;
+      if(v.dir<0)dir.negate();
+      const parked=v.parkState===2;
+      best={id:i,kind:v.kind as DriveKind,x:pos.x,z:pos.z,
+        yaw:Math.atan2(dir.x,dir.z)+Math.PI,
+        speed:parked?0:Math.max(0,v.speed),parked,occupied:!parked,distance};
+    }
+    return best;
+  }
+  /** OVERHAUL PHASE 3: hand a vehicle to the player. The instanced
+   *  copy fades out, stops claiming junctions/obstacles, and never
+   *  rejoins — the detailed model the player drives IS this vehicle
+   *  from now on (it stays where the player leaves it). */
+  claimVehicle(id:number):boolean {
+    const v=this.vehicles[id];
+    if(!v||v.claimed)return false;
+    v.claimed=true;v.shown=false;v.speed=0;v.parkState=2;v.parkT=1e9;v.ind=0;v.door=0;
+    return true;
+  }
   /** Animation Round 3: additive debug views for behaviour tests
    *  (precedent: PeopleManager.debugPositions). Read-only snapshots. */
   debugVehicles() {
@@ -3043,7 +3093,7 @@ export class Traffic {
     const byKind = Object.fromEntries(VEHICLE_KINDS.map((k) => [k, 0])) as Record<VehicleKind, number>;
     let visible = 0;
     for (const v of this.vehicles) {
-      v.shown = v.threshold < this.ratio[v.path] * this.densityScale;
+      v.shown = !v.claimed && v.threshold < this.ratio[v.path] * this.densityScale;
       if (v.shown) (visible++, byKind[v.kind]++);
     }
     this.stats.vehicles = visible;
@@ -3083,7 +3133,7 @@ export class Traffic {
     const jump = first || Math.abs(hour - prev) > 0.75;
     for (const v of this.vehicles) {
       if (jump) {
-        v.shown = v.threshold < this.ratio[v.path] * this.densityScale;
+        v.shown = !v.claimed && v.threshold < this.ratio[v.path] * this.densityScale;
         if (first) v.fade = v.shown ? 1 : 0;
       }
       if (v.threshold < this.ratio[v.path] * this.densityScale) (visible++, byKind[v.kind]++);
@@ -4163,7 +4213,7 @@ export class Traffic {
       v.path = o.path;
       v.dir = ndir as 1 | -1;
       v.d = nd;
-      v.shown = v.threshold < this.ratio[v.path] * this.densityScale;
+      v.shown = !v.claimed && v.threshold < this.ratio[v.path] * this.densityScale;
       this.placeInLane(v);
     } else if (!p.road.oneway) {
       // Dead end: U-turn. Animation Round 1: slow right down for it — the
@@ -4178,7 +4228,7 @@ export class Traffic {
       // One-way dead end (usually the edge of the model): leave, and come back in at the start.
       v.d = v.dir > 0 ? 0.01 : p.length - 0.01;
       v.fade = 0;
-      v.shown = v.threshold < this.ratio[v.path] * this.densityScale;
+      v.shown = !v.claimed && v.threshold < this.ratio[v.path] * this.densityScale;
     }
     return true;
   }

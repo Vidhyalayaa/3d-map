@@ -484,6 +484,10 @@ export class CityScene {
     });
     // E-key greeting: nearest NPC (rigged cast or instanced crowd)
     // answers; direction hints use real named places from the data.
+    // OVERHAUL PHASE 3 (§4): walk up to a parked/stopped vehicle
+    // and press F to get in (Shift+F passenger seat).
+    this.exploration.findVehicle = (x, z) => this.traffic?.nearestEnterable(x, z) ?? null;
+    this.exploration.claimVehicle = (id) => this.traffic?.claimVehicle(id) ?? false;
     this.exploration.onInteract = () => {
       const player = this.exploration.position;
       if (!player || this.exploration.mode !== 'walk') return null;
@@ -1563,7 +1567,7 @@ export class CityScene {
       this.applySky();
     }
     const player=this.exploration.position,mode=this.exploration.mode;
-    const groundPlayer=player&&['walk','bike','tuktuk','race'].includes(mode)?{x:player.x,z:player.z,y:player.y,radius:mode==='tuktuk'?.9:mode==='bike'?.45:mode==='race'?1:.35}:undefined;
+    const groundPlayer=player&&['walk','bike','tuktuk','race','drive'].includes(mode)?{x:player.x,z:player.z,y:player.y,radius:mode==='tuktuk'?.9:mode==='bike'?.45:(mode==='race'||mode==='drive')?1:.35}:undefined;
     // SMOOTHNESS ROUND: in map mode there is no player focus, so traffic
     // used to integrate every vehicle/walker every frame. Tier by
     // distance from the view centre instead, with radii scaled to the

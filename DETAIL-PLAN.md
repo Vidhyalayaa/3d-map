@@ -2006,3 +2006,41 @@ same-session 38/250,998 -> 37/251,334 (budget
 stylized Three.js ceiling, no motion capture/
 photoreal faces/GTA claimed; gestures additive, not
 authored clips. QC: hidden_files/OVERHAUL-P2-QC.md.
+
+OVERHAUL PHASE 3 (2026-12-09; Kanchanpur World overhaul
+spec §3/§4/§6/§7: vehicles, interiors, entry/exit,
+driving physics). Built: per-kind drive profiles
+(car/moto/tempu/bus/truck mass, wheelbase, accel/
+brake curves, steering lock, roll/pitch/lean, RHD
+seats) + road-surface grip table (asphalt..offroad
+from OSM surface data); entry/exit/takeover state
+machine (contextual F prompt, door opens, continuous
+seating arc no teleport, G engine, V seat switch,
+exit refused while rolling, occupant yields and
+remains at the kerb — never vanishes); detailed
+drivable models with interiors (dash, live cluster
+needle, turning wheel, seats, mirrors, console/gear
+selector, pedals, opening doors, working lamp
+states; bus rows, truck cargo bed; tempu/moto ride
+models) existing only for the player's vehicle;
+first-person cockpit + passenger views with free
+look, chase camera; Traffic nearestEnterable/
+claimVehicle (claimed copy fades, never rejoins,
+detailed model persists where left, re-enterable);
+traffic flank shader micro-detail (rubbing strip,
+crease, stone-chip band, +0 tris). Car profile
+preserves pre-Phase-3 physics numbers; ride offroad
+looser for surface consistency (documented).
+Parametric dressing flagged; no invented badges/
+plate text/emergency vehicles; hand pumps/
+signboards/planting/people/MAH-001..016/Phase 1-2/
+snapshot untouched; no pin re-baselines.
+Verification: typecheck/build clean (dist rebuilt);
+958/958 tests (+16 overhaulPhase3 guards); bench
+same-session 37/251,334 -> 37/251,334 (budget
+40/300k); shader variants 48/48 string-checked,
+bench render no page errors. Limits: no rigid-body
+sim/gears/damage (Phase 6)/vehicle audio (Phase 8),
+NPC chauffeur + reactions Phase 5, static parked
+set not enterable yet, no hands on wheel, GTA not
+claimed. QC: hidden_files/OVERHAUL-P3-QC.md.

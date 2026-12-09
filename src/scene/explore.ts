@@ -19,9 +19,11 @@ import { findWalkSpawn, type WalkSpawn } from './walkSpawn';
 import { clampFov, clampPitch, clampZoom, closeScale, dampAngle, lookDelta, pinchFactor, wheelFactor, LOOK_DAMPING, WALK_FOV, ZOOM_DAMPING, ZOOM_MIN } from './lookMath';
 import { clipCityToBBox } from '../data/clip';
 import { ARCHETYPE_BY_ID, eyeHeightFor, EYE_HEIGHT, jumpStep, JUMP_VELOCITY, PLAYER_HEIGHT, type NepaliArchetypeId } from './nepaliCast';
-import { buildRoads } from './roads';
+import { buildRoads, roadSurfaceKind, type RoadSurfaceKind } from './roads';
+import { VehicleEntry, entryPrompt, DRIVE_PROFILES, type DriveKind, type EnterableVehicle, type SeatId } from './vehicleDrive';
+import { createDriveVehicle, updateDriveVehicle } from './driveVehicles';
 
-export type ExploreMode = 'map' | 'walk' | 'fly' | 'helicopter' | 'jet' | 'race' | 'tuktuk' | 'bike';
+export type ExploreMode = 'map' | 'walk' | 'fly' | 'helicopter' | 'jet' | 'race' | 'tuktuk' | 'bike' | 'drive';
 
 /** Player vehicles and a road-following race; procedural models are gameplay objects. */
 export class Explore {
@@ -67,7 +69,7 @@ export class Explore {
   setRideJoystick(forward:number,lateral:number){this.rideAxes={forward:THREE.MathUtils.clamp(Number.isFinite(forward)?forward:0,-1,1),lateral:THREE.MathUtils.clamp(Number.isFinite(lateral)?lateral:0,-1,1)};}
   private checkpointIndex = 0;
   private raceStarted = false;
-  private roadSegments: { a: THREE.Vector3; b: THREE.Vector3; width: number }[] = [];
+  private roadSegments: { a: THREE.Vector3; b: THREE.Vector3; width: number; surface: RoadSurfaceKind }[] = [];
   private elapsed = 0;
   private finished = false;
   private crashed = false;
@@ -97,6 +99,19 @@ export class Explore {
    * nearest NPC's line (or null when nobody is in talking range). */
   onInteract?: () => string | null;
   private talkPromptText = '';
+  /** OVERHAUL PHASE 3 (§4): vehicle entry/exit/takeover. CityScene
+   *  provides the nearest enterable traffic vehicle + claim hook. */
+  findVehicle?: (x: number, z: number) => EnterableVehicle | null;
+  claimVehicle?: (id: number) => boolean;
+  private entry: VehicleEntry | null = null;
+  private driveView: 'cockpit' | 'chase' = 'cockpit';
+  private vehiclePromptText = '';
+  private promptTimer = 0;
+  private occupantFigure: THREE.Group | null = null;
+  /** The detailed vehicle left parked in the world after exit —
+   *  re-enterable; never teleports or vanishes. */
+  private parkedDrive: { kind: DriveKind; x: number; z: number; yaw: number } | null = null;
+  private driveTime = 0;
   private talkMessage = '';
   private talkMessageT = 0;
   private jumpY = 0;
@@ -135,7 +150,7 @@ export class Explore {
     this.footprints=data.buildings.filter(b=>!b.isPart&&b.minHeight<2).map(b=>({ring:b.polygon[0].map(p=>new THREE.Vector2(...proj.project(p))),height:b.height}));
     this.footprints.push(...this.extraColliders);
     this.indexFootprints();
-    this.roadSegments=paths.filter(p=>p.road.cls!=='path'&&!p.road.tunnel).flatMap(p=>p.pts.slice(1).map((b,i)=>({a:new THREE.Vector3(p.pts[i][0],p.heights[i],p.pts[i][1]),b:new THREE.Vector3(b[0],p.heights[i+1],b[1]),width:p.road.width||6})));
+    this.roadSegments=paths.filter(p=>p.road.cls!=='path'&&!p.road.tunnel).flatMap(p=>p.pts.slice(1).map((b,i)=>({a:new THREE.Vector3(p.pts[i][0],p.heights[i],p.pts[i][1]),b:new THREE.Vector3(b[0],p.heights[i+1],b[1]),width:p.road.width||6,surface:roadSurfaceKind(p.road)})));
   }
 
   private indexFootprints() {
@@ -186,6 +201,11 @@ export class Explore {
       if (this.mode === 'map' || editable()) return;
       if(e.code==='KeyC'&&this.helicopter){e.preventDefault();if(!e.repeat)this.toggleHelicopterView();return;}
       if(e.code==='KeyC'&&this.mode==='walk'){e.preventDefault();if(!e.repeat){this.walkView=this.walkView==='third'?'first':'third';this.walkSnap=true;}return;}
+      if(e.code==='KeyC'&&(this.mode==='drive'||this.mode==='race')){e.preventDefault();if(!e.repeat)this.driveView=this.driveView==='cockpit'?'chase':'cockpit';return;}
+      if(e.code==='KeyF'&&this.mode==='walk'){e.preventDefault();if(!e.repeat)this.tryEnterVehicle(e.shiftKey?'passenger':'driver');return;}
+      if(e.code==='KeyF'&&this.mode==='drive'){e.preventDefault();if(!e.repeat)this.tryExitVehicle();return;}
+      if(e.code==='KeyG'&&this.mode==='drive'){e.preventDefault();if(!e.repeat&&this.entry?.toggleEngine())this.status=this.entry.engineOn?'Engine started':'Engine off';return;}
+      if(e.code==='KeyV'&&this.mode==='drive'){e.preventDefault();if(!e.repeat)this.entry?.switchSeat();return;}
       if(e.code==='KeyE'&&this.mode==='walk'){e.preventDefault();if(!e.repeat){const line=this.onInteract?.();if(line){this.talkMessage=line;this.talkMessageT=4.5;}}return;}
       if(e.code==='KeyX'&&this.mode==='walk'){e.preventDefault();if(!e.repeat)this.crouched=!this.crouched;return;}
       if (['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyR','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','Space'].includes(e.code)) { e.preventDefault(); this.keys.add(e.code); }
@@ -202,21 +222,21 @@ export class Explore {
     let downTravel = 0;
     let pinch = 0;
     canvas.addEventListener('pointerdown', e => {
-      if (this.mode !== 'walk') return;
+      if (this.mode !== 'walk' && this.mode !== 'drive' && this.mode !== 'race') return;
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       canvas.setPointerCapture(e.pointerId);
       if (pointers.size === 1) { downAt = { x: e.clientX, y: e.clientY }; downTravel = 0; }
       if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch = Math.hypot(a.x - b.x, a.y - b.y); }
     }, options);
     canvas.addEventListener('pointermove', e => {
-      if (this.mode === 'walk' && document.pointerLockElement === canvas) {
+      if ((this.mode === 'walk' || this.mode === 'drive' || this.mode === 'race') && document.pointerLockElement === canvas) {
         const d = lookDelta(e.movementX, e.movementY, this.lookScale());
         this.lookYaw += d.dyaw;
         this.lookPitch = clampPitch(this.lookPitch + d.dpitch);
         return;
       }
       const prev = pointers.get(e.pointerId);
-      if (!prev || this.mode !== 'walk') return;
+      if (!prev || (this.mode !== 'walk' && this.mode !== 'drive' && this.mode !== 'race')) return;
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pointers.size === 2) {
         // Two fingers: pinch dollies the camera; look is suspended
@@ -248,7 +268,7 @@ export class Explore {
     }, { ...options, passive: false });
     canvas.addEventListener('click', e => {
       const travelled = downTravel; downTravel = 0;
-      if (this.mode !== 'walk' || document.pointerLockElement === canvas) return;
+      if ((this.mode !== 'walk' && this.mode !== 'drive' && this.mode !== 'race') || document.pointerLockElement === canvas) return;
       canvas.focus();
       // A click that ends a look-drag must not capture the mouse:
       // only a clean click asks for pointer lock.
@@ -336,7 +356,7 @@ export class Explore {
       this.distances = [0];
       for (let i=1; i<this.route.length; i++) this.distances.push(this.distances[i-1]+this.route[i].distanceTo(this.route[i-1]));
       if (this.route.length < 2) { this.stop(); this.status = 'No connected driving course here. Choose an area with roads.'; return; }
-      this.vehicle = createPlayerVehicle('car');
+      this.vehicle = createDriveVehicle('car');
       this.objects.add(this.vehicle);
       const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(this.route.map(p => p.clone().add(new THREE.Vector3(0,.08,0)))), new THREE.LineBasicMaterial({ color: '#b1a4ff', transparent:true, opacity:.65 }));
       this.objects.add(line);
@@ -532,14 +552,14 @@ export class Explore {
   }
 
   private roadSurface(position: THREE.Vector3) {
-    let distance=Infinity, height=0, width=6;
+    let distance=Infinity, height=0, width=6, surface: RoadSurfaceKind='asphalt';
     for(const s of this.roadSegments) {
       const dx=s.b.x-s.a.x,dz=s.b.z-s.a.z;
       const t=THREE.MathUtils.clamp(((position.x-s.a.x)*dx+(position.z-s.a.z)*dz)/(dx*dx+dz*dz||1),0,1);
       const d=Math.hypot(position.x-s.a.x-dx*t,position.z-s.a.z-dz*t);
-      if(d<distance){distance=d;height=THREE.MathUtils.lerp(s.a.y,s.b.y,t);width=s.width;}
+      if(d<distance){distance=d;height=THREE.MathUtils.lerp(s.a.y,s.b.y,t);width=s.width;surface=s.surface;}
     }
-    return {onRoad:distance<width/2, height:distance<width/2+1?height:0};
+    return {onRoad:distance<width/2, height:distance<width/2+1?height:0, surface:distance<width/2?surface:'offroad' as const};
   }
 
   private updateCar(dt:number, throttle:number, steering:number, handbrake=false, snap=false) {
@@ -549,7 +569,7 @@ export class Explore {
     if(!this.finished) {
       if(throttle>0 || car.velocity.lengthSq()>.1)this.raceStarted=true;
       if(this.raceStarted)this.elapsed+=dt;
-      car.update(dt,{throttle,steer:steering,handbrake},surface.onRoad?'road':'offroad',(x,z)=>{
+      car.update(dt,{throttle,steer:steering,handbrake},surface.surface,(x,z)=>{
         if(this.worldInside ? !this.worldInside(x,z) : Math.abs(x)>this.halfX-2 || Math.abs(z)>this.halfZ-2)return true;
         if(this.worldReady && !this.worldReady(x,z)){this.waitingForWorld=true;return true;}
         const y=car.position.y+1;
@@ -566,11 +586,11 @@ export class Explore {
       }
     }
     this.vehicle.position.copy(car.position);
-    this.vehicle.rotation.y=car.yaw;
-    this.vehicle.rotation.z=car.steering*Math.min(.1,Math.abs(car.speed)*.004);
-    this.vehicle.traverse(o=>{if(o.name.startsWith('wheel-')) {o.rotation.x-=car.speed*dt/.4;if(o.name.includes('front'))o.rotation.y=-car.steering;}});
+    this.vehicle.rotation.set(car.pitch,car.yaw,car.roll,'YXZ');
+    updateDriveVehicle(this.vehicle,{steering:car.steering,speed:car.speed,brake:car.accel<-2,reverse:car.speed<-.1,indicator:Math.abs(car.steering)>.12?(car.steering>0?1:-1):0,engineOn:true,doorOpen:0,time:this.elapsed},dt);
     this.objects.children.forEach(o=>{if(o.userData.checkpoint!=null)o.visible=o.userData.checkpoint>this.progress;});
-    this.chase(car.position,car.yaw,8+Math.min(4,Math.abs(car.speed)*.1),3.5,dt,snap);
+    if(this.driveView==='cockpit')this.cockpitCamera(car.position,car.yaw,DRIVE_PROFILES.car.seats.driver,dt);
+    else this.chase(car.position,car.yaw,8+Math.min(4,Math.abs(car.speed)*.1),3.5,dt,snap);
     const target=this.routePoint(Math.min((this.checkpointIndex+1)*80,this.routeLength)).position;
     const targetYaw=Math.atan2(-(target.x-car.position.x),-(target.z-car.position.z));
     const angle=THREE.MathUtils.euclideanModulo(targetYaw-car.yaw+Math.PI,Math.PI*2)-Math.PI;
@@ -582,7 +602,7 @@ export class Explore {
     const ride=this.ride!,vehicle=this.vehicle!;
     const k=(...codes:string[])=>codes.some(c=>this.keys.has(c))?1:0;
     const surface=this.roadSurface(ride.position),kind=this.mode as RideKind;
-    ride.update(dt,{throttle:THREE.MathUtils.clamp(this.rideAxes.forward+k('KeyW','ArrowUp')-k('KeyS','ArrowDown'),-1,1),steer:THREE.MathUtils.clamp(this.rideAxes.lateral+k('KeyD','ArrowRight')-k('KeyA','ArrowLeft'),-1,1),brake:!!k('Space')},surface.onRoad?'road':'offroad',(x,z)=>{
+    ride.update(dt,{throttle:THREE.MathUtils.clamp(this.rideAxes.forward+k('KeyW','ArrowUp')-k('KeyS','ArrowDown'),-1,1),steer:THREE.MathUtils.clamp(this.rideAxes.lateral+k('KeyD','ArrowRight')-k('KeyA','ArrowLeft'),-1,1),brake:!!k('Space')},surface.surface,(x,z)=>{
       const front=kind==='tuktuk'?.7:.68,radius=kind==='tuktuk'?.88:.43;
       for(const offset of [0,front,-front]){
         const px=x-Math.sin(ride.yaw)*offset,pz=z-Math.cos(ride.yaw)*offset;
@@ -610,10 +630,16 @@ export class Explore {
     if(document.querySelector('dialog[open]')||document.hidden){this.keys.clear();this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);this.walkMove.set(0,0,0);return;}
     this.zoomScale=THREE.MathUtils.damp(this.zoomScale,this.zoomTarget,ZOOM_DAMPING,dt);
     const k=(...codes:string[])=>codes.some(c=>this.keys.has(c))?1:0;
+    if(this.mode==='drive'){this.updateDrive(dt);return;}
     if(this.ride){this.updateRide(dt);return;}
     if(this.mode==='race'){this.updateCar(dt,k('KeyW','ArrowUp')-k('KeyS','ArrowDown'),k('KeyD','ArrowRight')-k('KeyA','ArrowLeft'),!!k('Space'));if(this.waitingForWorld)this.status+=' · Loading nearby streets…';return;}
     if(this.helicopter){this.updateHelicopter(dt);return;}
     if(this.flight){this.updateAircraft(dt,k('KeyW')-k('KeyS'),k('KeyA','ArrowLeft')-k('KeyD','ArrowRight'),k('ArrowUp')-k('ArrowDown'),k('KeyE')-k('KeyQ'),!!k('ShiftLeft','ShiftRight'));if(this.waitingForWorld)this.status+=' · Loading nearby world…';return;}
+    // OVERHAUL PHASE 3: entry transition runs inside walk mode —
+    // door opens, player arcs to the seat, then mode flips to drive.
+    if(this.entry?.transitioning){this.updateEntryTransition(dt);return;}
+    this.promptTimer-=dt;
+    if(this.promptTimer<=0){this.promptTimer=.25;this.refreshVehiclePrompt();}
     this.lookYaw+=(k('ArrowLeft')-k('ArrowRight'))*dt*1.3;
     this.lookPitch=clampPitch(this.lookPitch+(k('ArrowUp')-k('ArrowDown'))*dt*.8);
     this.yaw=dampAngle(this.yaw,this.lookYaw,LOOK_DAMPING,dt);
@@ -637,6 +663,7 @@ export class Explore {
     const result=moveWalking({x:previous.x,z:previous.z},{x:this.walkMove.x*seconds,z:this.walkMove.z*seconds},(x,z,radius)=>{
       if(this.worldInside?!this.worldInside(x,z):Math.abs(x)>this.halfX||Math.abs(z)>this.halfZ)return true;
       if(this.worldReady&&!this.worldReady(x,z)){this.waitingForWorld=true;return true;}
+      if(this.parkedDrive&&this.insideParkedDrive(x,z,radius))return true;
       return this.blocked(x,z,1.7,radius);
     },.32);
     // OVERHAUL PHASE 2: grounded jump (Space) + crouch (X) + real
@@ -681,8 +708,230 @@ export class Explore {
     this.talkMessageT=Math.max(0,this.talkMessageT-dt);
     this.status=this.waitingForWorld?'Loading nearby streets…'
       :this.talkMessageT>0?this.talkMessage
+      :this.vehiclePromptText?this.vehiclePromptText
       :this.talkPromptText?this.talkPromptText
       :`Walking · WASD move · Shift run · Space jump · X crouch · E greet · C ${this.walkView==='third'?'first':'third'} person · Esc exit`;
+  }
+
+
+  // ---------- OVERHAUL PHASE 3: vehicle entry / driving (§4/§6/§7) ----------
+
+  private nearestVehicle(): EnterableVehicle | null {
+    if (!this.walkEye) return null;
+    const { x, z } = this.walkEye;
+    // The detailed vehicle left parked earlier wins when closest.
+    if (this.parkedDrive) {
+      const d = Math.hypot(this.parkedDrive.x - x, this.parkedDrive.z - z);
+      const traffic = this.findVehicle?.(x, z) ?? null;
+      if (!traffic || d <= traffic.distance) {
+        return { id: -1, kind: this.parkedDrive.kind, x: this.parkedDrive.x, z: this.parkedDrive.z, yaw: this.parkedDrive.yaw, speed: 0, parked: true, occupied: false, distance: d };
+      }
+      return traffic;
+    }
+    return this.findVehicle?.(x, z) ?? null;
+  }
+
+  private refreshVehiclePrompt() {
+    this.vehiclePromptText = this.mode === 'walk' && !this.entry ? entryPrompt(this.nearestVehicle()) : '';
+  }
+
+  private insideParkedDrive(x: number, z: number, radius: number): boolean {
+    const v = this.parkedDrive!;
+    const P = DRIVE_PROFILES[v.kind];
+    const dx = x - v.x, dz = z - v.z;
+    const lx = dx * Math.cos(v.yaw) - dz * Math.sin(v.yaw);
+    const lz = dx * Math.sin(v.yaw) + dz * Math.cos(v.yaw);
+    return Math.abs(lx) < P.width / 2 + radius && Math.abs(lz) < P.length / 2 + radius;
+  }
+
+  /** F in walk mode: enter the nearest stopped/parked vehicle. */
+  tryEnterVehicle(seat: SeatId = 'driver'): boolean {
+    if (this.mode !== 'walk' || this.entry || !this.walkEye) return false;
+    const found = this.nearestVehicle();
+    if (!found) { this.status = 'No vehicle nearby — walk up to a parked or stopped vehicle'; return false; }
+    const entry = new VehicleEntry(found);
+    const player = { x: this.walkEye.x, z: this.walkEye.z };
+    if (!entry.beginEnter(player, seat)) {
+      this.status = entry.refusal(player) ?? 'Cannot get in right now';
+      return false;
+    }
+    // Claim first: the instanced traffic copy fades out while the
+    // detailed model takes its place at the same pose.
+    if (found.id >= 0) this.claimVehicle?.(found.id);
+    if (this.parkedDrive && found.id === -1) this.parkedDrive = null;
+    else if (this.vehicle) { /* previous detailed vehicle stays parked in the world */ }
+    if (!this.vehicle || found.id >= 0) {
+      if (this.vehicle) this.objects.remove(this.vehicle);
+      this.vehicle = createDriveVehicle(found.kind);
+      this.objects.add(this.vehicle);
+    }
+    this.vehicle.position.set(found.x, this.roadSurface(new THREE.Vector3(found.x, 0, found.z)).height, found.z);
+    this.vehicle.rotation.set(0, found.yaw, 0);
+    this.entry = entry;
+    this.vehiclePromptText = '';
+    if (entry.occupantOut && entry.occupantAt) {
+      // The yielding driver remains present at the kerb.
+      this.occupantFigure = createWalker();
+      this.occupantFigure.position.set(entry.occupantAt.x, 0, entry.occupantAt.z);
+      this.occupantFigure.rotation.y = found.yaw + Math.PI / 2;
+      this.objects.add(this.occupantFigure);
+    }
+    this.status = entry.reaction || `Getting in the ${DRIVE_PROFILES[found.kind].label.toLowerCase()}…`;
+    return true;
+  }
+
+  /** F in drive mode: stop, engine off, step out at the door. */
+  tryExitVehicle(): boolean {
+    if (this.mode !== 'drive' || !this.entry || !this.car) return false;
+    this.syncEntryVehicle();
+    if (!this.entry.beginExit()) {
+      this.status = 'Stop the vehicle before getting out';
+      return false;
+    }
+    this.status = 'Getting out…';
+    return true;
+  }
+
+  private syncEntryVehicle() {
+    if (!this.entry || !this.car) return;
+    this.entry.vehicle.x = this.car.position.x;
+    this.entry.vehicle.z = this.car.position.z;
+    this.entry.vehicle.yaw = this.car.yaw;
+    this.entry.vehicle.speed = this.car.speed;
+  }
+
+  private updateEntryTransition(dt: number) {
+    const entry = this.entry!;
+    const done = entry.update(dt);
+    const eyeY = entry.seatEyeY(EYE_HEIGHT);
+    if (this.walker) {
+      this.walker.position.set(entry.playerAt.x, Math.max(0, eyeY - EYE_HEIGHT), entry.playerAt.z);
+      this.walker.rotation.y = entry.vehicle.yaw;
+      this.walker.visible = true;
+    }
+    if (this.vehicle) {
+      updateDriveVehicle(this.vehicle, {
+        steering: 0, speed: 0, brake: false, reverse: false, indicator: 0,
+        engineOn: entry.engineOn,
+        doorOpen: entry.seat === 'driver' ? entry.doorOpen : 0,
+        passengerDoorOpen: entry.seat === 'passenger' ? entry.doorOpen : 0,
+        time: this.driveTime += dt,
+      }, dt);
+    }
+    // Watch the transition from a step back, then settle into the seat.
+    const v = entry.vehicle;
+    const back = new THREE.Vector3(entry.playerAt.x - Math.sin(v.yaw) * -3.2, eyeY + 1.1, entry.playerAt.z - Math.cos(v.yaw) * -3.2);
+    this.camera.position.lerp(back, 1 - Math.exp(-6 * dt));
+    this.camera.lookAt(entry.playerAt.x, eyeY - 0.2, entry.playerAt.z);
+    if (done && entry.seated) {
+      // Seated: hand over to drive mode with per-kind physics.
+      this.mode = 'drive';
+      this.car = CarPhysics.forKind(v.kind);
+      this.car.position.set(v.x, this.vehicle?.position.y ?? 0, v.z);
+      this.car.yaw = v.yaw;
+      this.lookYaw = 0; this.lookPitch = 0; this.yaw = 0; this.pitch = 0;
+      this.driveView = 'cockpit';
+      if (this.walker) this.walker.visible = false;
+      this.status = `${DRIVE_PROFILES[v.kind].label} · G start engine · C camera · V switch seat · F get out`;
+    }
+  }
+
+  /** First-person cockpit camera at a seat eye point, with free
+   *  look around the interior (drag / arrow keys), like the
+   *  reference cockpit view. */
+  private cockpitCamera(vehiclePos: THREE.Vector3, vehicleYaw: number, seat: [number, number, number], dt: number) {
+    const k = (...codes: string[]) => codes.some(c => this.keys.has(c)) ? 1 : 0;
+    this.lookYaw = THREE.MathUtils.clamp(this.lookYaw + (k('ArrowLeft') - k('ArrowRight')) * dt * 1.3, -2.4, 2.4);
+    this.lookPitch = clampPitch(this.lookPitch + (k('ArrowUp') - k('ArrowDown')) * dt * .8);
+    this.yaw = dampAngle(this.yaw, this.lookYaw, LOOK_DAMPING, dt);
+    this.pitch = THREE.MathUtils.damp(this.pitch, this.lookPitch, LOOK_DAMPING, dt);
+    const eye = new THREE.Vector3(seat[0], seat[1], seat[2])
+      .applyAxisAngle(new THREE.Vector3(0, 1, 0), vehicleYaw)
+      .add(vehiclePos);
+    this.camera.position.copy(eye);
+    const heading = vehicleYaw + this.yaw;
+    this.controls.target.copy(eye).add(new THREE.Vector3(
+      -Math.sin(heading) * Math.cos(this.pitch), Math.sin(this.pitch), -Math.cos(heading) * Math.cos(this.pitch)));
+    this.camera.lookAt(this.controls.target);
+    if (Math.abs(this.camera.fov - 68) > .01) { this.camera.fov = THREE.MathUtils.damp(this.camera.fov, 68, ZOOM_DAMPING, dt); this.camera.updateProjectionMatrix(); }
+  }
+
+  private updateDrive(dt: number) {
+    const entry = this.entry, car = this.car, vehicle = this.vehicle;
+    if (!entry || !car || !vehicle) { this.mode = 'walk'; return; }
+    this.driveTime += dt;
+    if (entry.transitioning) {
+      // Exit transition: door opens, player steps to the kerb,
+      // vehicle stays parked in the world, re-enterable.
+      const done = entry.update(dt);
+      const eyeY = entry.seatEyeY(EYE_HEIGHT);
+      if (this.walker) {
+        this.walker.position.set(entry.playerAt.x, Math.max(0, eyeY - EYE_HEIGHT), entry.playerAt.z);
+        this.walker.visible = true;
+      }
+      updateDriveVehicle(vehicle, {
+        steering: car.steering, speed: 0, brake: false, reverse: false, indicator: 0,
+        engineOn: false,
+        doorOpen: entry.seat === 'driver' ? entry.doorOpen : 0,
+        passengerDoorOpen: entry.seat === 'passenger' ? entry.doorOpen : 0,
+        time: this.driveTime,
+      }, dt);
+      this.camera.position.set(entry.playerAt.x, eyeY, entry.playerAt.z);
+      this.camera.lookAt(car.position.x, 1, car.position.z);
+      if (done && entry.phase === 'onFoot') {
+        this.parkedDrive = { kind: entry.vehicle.kind, x: car.position.x, z: car.position.z, yaw: car.yaw };
+        this.mode = 'walk';
+        this.walkEye = new THREE.Vector3(entry.playerAt.x, EYE_HEIGHT, entry.playerAt.z);
+        this.yaw = Math.atan2(-(car.position.x - entry.playerAt.x), -(car.position.z - entry.playerAt.z));
+        this.lookYaw = this.yaw; this.lookPitch = -0.06; this.pitch = -0.06;
+        this.walkView = 'first'; this.walkSnap = true;
+        this.entry = null; this.car = null;
+        this.status = 'On foot · F to get back in';
+      }
+      return;
+    }
+    const k = (...codes: string[]) => codes.some(c => this.keys.has(c)) ? 1 : 0;
+    const driving = entry.seat === 'driver' && entry.engineOn;
+    const throttle = driving ? k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown') : 0;
+    const steer = entry.seat === 'driver' ? k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft') : 0;
+    const surface = this.roadSurface(car.position);
+    car.update(dt, { throttle, steer, handbrake: !!k('Space') }, surface.surface, (x, z) => {
+      if (this.worldInside ? !this.worldInside(x, z) : Math.abs(x) > this.halfX - 2 || Math.abs(z) > this.halfZ - 2) return true;
+      if (this.worldReady && !this.worldReady(x, z)) { this.waitingForWorld = true; return true; }
+      const y = car.position.y + 1;
+      const r = Math.min(1.6, DRIVE_PROFILES[entry.vehicle.kind].width * 0.55);
+      return this.blocked(x, z, y, r) || this.blocked(x + r, z, y) || this.blocked(x - r, z, y) || this.blocked(x, z + r, y) || this.blocked(x, z - r, y);
+    });
+    car.position.y = THREE.MathUtils.damp(car.position.y, this.roadSurface(car.position).height + .02, 12, dt);
+    this.syncEntryVehicle();
+    vehicle.position.copy(car.position);
+    vehicle.rotation.set(car.pitch, car.yaw, car.roll, 'YXZ');
+    updateDriveVehicle(vehicle, {
+      steering: car.steering, speed: car.speed,
+      brake: throttle < 0 && car.speed > .1 || !!k('Space'),
+      reverse: car.speed < -.1,
+      indicator: Math.abs(steer) > 0 && Math.abs(car.speed) > .5 ? (steer > 0 ? 1 : -1) : 0,
+      engineOn: entry.engineOn, doorOpen: 0, passengerDoorOpen: 0,
+      time: this.driveTime,
+    }, dt);
+    const P = DRIVE_PROFILES[entry.vehicle.kind];
+    if (this.driveView === 'cockpit') {
+      this.cockpitCamera(car.position, car.yaw, P.seats[entry.seat], dt);
+      // Hide the built-in rider head/body from inside tempu/moto.
+      const rider = vehicle.getObjectByName('rider');
+      if (rider) rider.visible = false;
+    } else {
+      const rider = vehicle.getObjectByName('rider');
+      if (rider) rider.visible = true;
+      this.chase(car.position, car.yaw, Math.max(6, P.length * 1.5), Math.max(2.6, P.height + 1.2), dt);
+    }
+    const label = P.label;
+    this.status = entry.seat === 'passenger'
+      ? `${label} passenger seat · V switch to driver seat · C camera · F get out`
+      : !entry.engineOn
+        ? `${label} · G start engine · C camera · V switch seat · F get out`
+        : `${label} · ${Math.round(Math.abs(car.speed) * 3.6)} km/h${car.speed < -.1 ? ' · Reverse' : ''}${surface.onRoad ? ` · ${surface.surface}` : ' · Off-road'}${car.collided ? ' · Barrier: brake or reverse' : ''} · C camera · F get out`;
+    if (this.waitingForWorld) this.status += ' · Loading nearby streets…';
   }
 
   /** Player Exit disembarks locally; stop() remains the internal teardown API. */
@@ -769,7 +1018,7 @@ export class Explore {
     this.objects.traverse(o=>{const m=o as THREE.Mesh;if(m.geometry)geometries.add(m.geometry);if(m.material){if(Array.isArray(m.material))m.material.forEach(x=>materials.add(x));else materials.add(m.material);}});
     this.cockpit?.userData.dispose?.();geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());this.objects.clear();
     this.talkPromptText='';this.talkMessage='';this.talkMessageT=0;this.jumpY=0;this.jumpVy=0;this.crouched=false;
-    this.vehicle=null;this.cockpit=null;this.helicopter=null;this.flight=null;this.car=null;this.ride=null;this.walker=null;this.walkEye=null;this.route=[];this.distances=[];this.roadSegments=[];this.footprintCells.clear();
+    this.vehicle=null;this.cockpit=null;this.helicopter=null;this.flight=null;this.car=null;this.ride=null;this.walker=null;this.walkEye=null;this.route=[];this.distances=[];this.roadSegments=[];this.footprintCells.clear();this.entry=null;this.occupantFigure=null;this.parkedDrive=null;this.vehiclePromptText='';
     if(this.saved){this.camera.position.copy(this.saved.position);this.controls.target.copy(this.saved.target);this.camera.near=this.saved.near;this.camera.fov=this.saved.fov;this.camera.updateProjectionMatrix();this.saved=null;}
     this.controls.enabled=true;this.controls.update();
   }

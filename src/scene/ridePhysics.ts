@@ -1,4 +1,5 @@
 import { MathUtils, Vector3 } from 'three';
+import { SURFACE_GRIP, type DriveSurface } from './vehicleDrive';
 
 export type RideKind = 'tuktuk' | 'bike';
 export interface RideInput {
@@ -8,7 +9,9 @@ export interface RideInput {
   steer:number;
   brake:boolean;
 }
-export type RideSurface='road'|'offroad';
+/** Legacy two-value surface, still accepted ('road' = asphalt).
+ *  PHASE 3: full road-surface kinds scale grip/accel/brake. */
+export type RideSurface='road'|'offroad'|DriveSurface;
 const STEP=1/120;
 
 /** True when moving from (x,z) to (nx,nz) does not deepen the
@@ -58,18 +61,19 @@ export class RidePhysics {
   }
 
   update(dt:number,raw:RideInput,surface:RideSurface='road',collision?:(x:number,z:number)=>boolean):void {
+    const surf:DriveSurface=surface==='road'?'asphalt':surface;
     this.collided=false;
     if(!Number.isFinite(dt)||dt<=0)return;
     const input={throttle:clampInput(raw.throttle),steer:clampInput(raw.steer),brake:!!raw.brake};
     this.accumulator+=Math.min(dt,.25);
     while(this.accumulator+1e-10>=STEP){
-      this.step(input,surface,collision);
+      this.step(input,surf,collision);
       this.accumulator=Math.max(0,this.accumulator-STEP);
     }
   }
 
-  private step(input:RideInput,surface:RideSurface,collision?: (x:number,z:number)=>boolean):void {
-    const config=SETTINGS[this.kind],road=surface==='road';
+  private step(input:RideInput,surface:DriveSurface,collision?: (x:number,z:number)=>boolean):void {
+    const config=SETTINGS[this.kind],road=surface!=='offroad',mul=SURFACE_GRIP[surface];
     const fx=-Math.sin(this.yaw),fz=-Math.cos(this.yaw),rx=Math.cos(this.yaw),rz=-Math.sin(this.yaw);
     let longitudinal=this.velocity.x*fx+this.velocity.z*fz;
     let lateral=this.velocity.x*rx+this.velocity.z*rz;
@@ -82,12 +86,12 @@ export class RidePhysics {
     this.drive=MathUtils.damp(this.drive,input.throttle,7,STEP);
     let acceleration=0;
     if(input.brake){
-      acceleration=-Math.sign(longitudinal)*config.braking;
+      acceleration=-Math.sign(longitudinal)*config.braking*mul.brake;
       this.drive=0;
     }else if(input.throttle>0){
-      acceleration=longitudinal<-.05?config.braking:Math.max(0,this.drive)*config.acceleration*(road?1:.65);
+      acceleration=longitudinal<-.05?config.braking*mul.brake:Math.max(0,this.drive)*config.acceleration*mul.accel;
     }else if(input.throttle<0){
-      acceleration=longitudinal>.05?-config.braking:Math.min(0,this.drive)*config.reverseAcceleration;
+      acceleration=longitudinal>.05?-config.braking*mul.brake:Math.min(0,this.drive)*config.reverseAcceleration*mul.accel;
     }
     const previous=longitudinal;
     longitudinal+=acceleration*STEP;
@@ -95,7 +99,7 @@ export class RidePhysics {
     const drag=(road?.15:.55)+.0025*longitudinal*longitudinal;
     longitudinal=Math.sign(longitudinal)*Math.max(0,Math.abs(longitudinal)-drag*STEP);
     longitudinal=MathUtils.clamp(longitudinal,-config.reverseMax,limit);
-    lateral*=Math.exp(-(road?config.grip:config.grip*.48)*STEP);
+    lateral*=Math.exp(-config.grip*mul.grip*STEP);
     this.velocity.set(fx*longitudinal+rx*lateral,0,fz*longitudinal+rz*lateral);
     const yawRate=-longitudinal/config.wheelbase*Math.tan(this.steering);
     this.yaw=Math.atan2(Math.sin(this.yaw+yawRate*STEP),Math.cos(this.yaw+yawRate*STEP));
