@@ -555,6 +555,24 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
             float edgeWeed = step(0.93, vpHash(floor(gp * 7.0) + 577.0)) * smoothstep(0.6, 0.95, vpFbm(gp * 0.08 + 587.0));
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.42, 0.20), edgeWeed * daMask * daFade * 0.5);
           }` : ''}
+          // OVERHAUL PHASE 1 (§15/§16 environment, §21 materials) —
+          // city-wide ground micro-detail outside the MAH bands
+          // (parametric dressing, never surveyed scatter): small
+          // stones and soil clods showing through bare earth, dry
+          // straw flecks and seed-head speckle in grass, and worn
+          // aggregate speckle on plaza paving. AA/distance faded.
+          float p1Fade = clamp(1.0 - length(vViewPosition) / 260.0, 0.0, 1.0);
+          float earthMask = (1.0 - greenish) * (1.0 - plazaMask) * (1.0 - parkMask);
+          float p1Stone = mix(0.14, step(0.86, vpHash(floor(gp * 9.0) + 601.0)), vpCellAA(gp * 9.0));
+          diffuseColor.rgb *= 1.0 + (p1Stone - 0.14) * 0.22 * earthMask * p1Fade;
+          float p1Clod = vpNoise(gp * 3.2 + 607.0);
+          diffuseColor.rgb *= 1.0 + (p1Clod - 0.5) * 0.16 * earthMask * p1Fade;
+          float p1DryFleck = mix(0.10, step(0.90, vpHash(floor(gp * 11.0) + 613.0)), vpCellAA(gp * 11.0)) * smoothstep(0.4, 0.75, vpFbm(gp * 0.09 + 617.0));
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.22, 1.08, 0.62), p1DryFleck * greenish * p1Fade * 0.6);
+          float p1Seed = mix(0.05, step(0.95, vpHash(floor(gp * 16.0) + 619.0)), vpCellAA(gp * 16.0));
+          diffuseColor.rgb *= 1.0 + p1Seed * 0.20 * greenish * p1Fade;
+          float p1PlazaAgg = mix(0.5, vpHash(floor(gp * 13.0) + 631.0), vpCellAA(gp * 13.0));
+          diffuseColor.rgb *= 1.0 + (p1PlazaAgg - 0.5) * 0.15 * plazaMask * p1Fade;
           ${groundAOSampleGLSL('gp')}
           ${waterDampSampleGLSL('gp')}
         }`,

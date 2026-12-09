@@ -121,7 +121,11 @@ export function lighting(s: SunState, cloud = 0) {
   return {
     sky,
     sunColor,
-    sunIntensity: Math.max(0, smooth(-0.02, 0.2, elev)) * 2.7 * (1 - cloud * 0.6),
+    // Overhaul Phase 1 (§21 lighting): a touch more sun against the
+    // same hemisphere fill, so shadows and facade modelling read
+    // crisper in daylight (the sunny-street reference feel) without
+    // lifting the night or overcast balance.
+    sunIntensity: Math.max(0, smooth(-0.02, 0.2, elev)) * 2.95 * (1 - cloud * 0.6),
     hemiIntensity: 1.15 + (1 - s.night) * 0.42,
     hemiSky: new THREE.Color('#bcd8ff').lerp(new THREE.Color('#4b5bb0'), s.night).lerp(new THREE.Color('#f2c9a0'), dusk * 0.3 * (1 - s.night)),
     hemiGround: new THREE.Color('#dcc7a0').lerp(new THREE.Color('#2b2540'), s.night),

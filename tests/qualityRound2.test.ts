@@ -235,13 +235,16 @@ describe('QUALITY ROUND 2 — coverage parity (every place)', () => {
     expect(bad).toBe(0);
   });
 
-  it('budget: demo unculled total freed vs Vehicle R1 baseline (426691)', () => {
+  it('budget: demo unculled total pinned (Overhaul Phase 1 micro-scatter re-baseline)', () => {
     const { group } = buildCity(generateDemoCity(bbox));
-    expect(unculledTris(group)).toBeLessThan(426691);
+    // Overhaul Phase 1: +30,400 micro-scatter tris in the small-detail
+    // LOD tier (hidden at bench framing; bench calls/tris unchanged),
+    // taking the unculled total past the old Vehicle R1 baseline.
+    expect(unculledTris(group)).toBeLessThan(433126);
     // Vehicle Round 2 re-pin (+348): bus AC pods + car antenna fins in
     // the parked/detail vehicle sets (see vegetationRound1 re-baseline).
     // Vehicle Completion re-pin (+1,680): mirrors + interiors in the
     // parked/detail vehicle sets (see vegetationRound1 re-baseline).
-    expect(unculledTris(group)).toBe(402725); // MAH-016: +15,044 (riverfront mesh in demo — piers/parapets/groynes/bank stones/plain sign/planting/corner trees — plus OR'd street/power density inside the 420 m disc); MAH-015 signboards+planting extension: +2,344 (refined direction sign, 2 route markers, canal-bank/verge shrubs+grass, corner trees in demo); MAH-015: +2,416 (canal-bridge mesh in demo — parapets/wing walls/kerbs/sign/floodlight/apron/piles/bank stones); Completion R3: +5,864 (parked-car variants + door panels; noon bench unaffected — parked cars cull at bench framing); Realism R4: +968 (lane divider dashes on 4+ lane roads); Realism R5: +258 (demo infrastructure fixture — towers/wires/walls); Realism R6: −6,848 (3-sided trunks, slimmer lamp posts/arms, moto leg fins in parked sets); Realism R7: −23,582 (crown interior-face cull −22,178, lamp poles 4→3 −1,020, wheel caps 8→6 −384 — see vegetationRound1 re-baseline)
+    expect(unculledTris(group)).toBe(433125); // Overhaul Phase 1 re-baseline (+30,400): city-wide micro-scatter in the small-detail LOD tier (1,800 micro-stones x8 + 1,000 micro-litter discs x10 + 1,200 micro-tufts x5, caps saturated in demo; bench framing hides the tier, bench unchanged); MAH-016: +15,044 (riverfront mesh in demo — piers/parapets/groynes/bank stones/plain sign/planting/corner trees — plus OR'd street/power density inside the 420 m disc); MAH-015 signboards+planting extension: +2,344 (refined direction sign, 2 route markers, canal-bank/verge shrubs+grass, corner trees in demo); MAH-015: +2,416 (canal-bridge mesh in demo — parapets/wing walls/kerbs/sign/floodlight/apron/piles/bank stones); Completion R3: +5,864 (parked-car variants + door panels; noon bench unaffected — parked cars cull at bench framing); Realism R4: +968 (lane divider dashes on 4+ lane roads); Realism R5: +258 (demo infrastructure fixture — towers/wires/walls); Realism R6: −6,848 (3-sided trunks, slimmer lamp posts/arms, moto leg fins in parked sets); Realism R7: −23,582 (crown interior-face cull −22,178, lamp poles 4→3 −1,020, wheel caps 8→6 −384 — see vegetationRound1 re-baseline)
   });
 });

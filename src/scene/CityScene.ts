@@ -165,6 +165,11 @@ const SMALL_DETAILS = new Set([
   // hide past ~200 m like the other small street dressing.
   'detail-telecom-boxes',
   'detail-meter-boxes',
+  // Overhaul Phase 1 micro-scatter (small stones, leaf litter, grass
+  // tufts): street-level dressing, hidden past ~200 m like the rest.
+  'detail-micro-stones',
+  'detail-micro-litter',
+  'detail-micro-tufts',
 ]);
 
 interface WorldSceneChunk {

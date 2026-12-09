@@ -49,6 +49,12 @@ export const MAX_PLOT_SHRUBS = 900;
 export const MAX_PLOT_POTS = 400;
 /** Detail Round 5: house meter boxes on walled-plot houses (capped). */
 export const MAX_METER_BOXES = 700;
+/** Overhaul Phase 1 city-wide micro-scatter caps (own lists/meshes). */
+export const MAX_MICRO_STONES = 1800;
+export const MAX_MICRO_LITTER = 1000;
+export const MAX_MICRO_TUFTS = 1200;
+/** Dry/green grass-tuft tones for the Phase 1 micro-scatter. */
+const TUFT_COLORS = ['#7fae56', '#a8a95c', '#8ab864', '#b5a86a', '#6f9d4e', '#c2b078'] as const;
 /** Meter-box greys (Detail Round 5): weathered utility-cabinet tones. */
 export const METER_COLORS = ['#8a8f94', '#7d848c', '#9aa0a3', '#6e7a72'] as const;
 /** Dry soil / gravel yard tones for walled-plot ground surfaces. */
@@ -230,6 +236,13 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
   // Round 5 house meter boxes (own cap, filled by the appended pass below).
   const meterBoxes: THREE.Matrix4[] = [];
   const meterColors: THREE.Color[] = [];
+  // Overhaul Phase 1 micro-scatter lists (own caps, appended pass below).
+  const microStones: THREE.Matrix4[] = [];
+  const microStoneColors: THREE.Color[] = [];
+  const microLitter: THREE.Matrix4[] = [];
+  const microLitterColors: THREE.Color[] = [];
+  const microTufts: THREE.Matrix4[] = [];
+  const microTuftColors: THREE.Color[] = [];
 
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
@@ -839,6 +852,66 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
     }
   }
 
+  // --- OVERHAUL PHASE 1 (§15/§16 environment micro-detail): city-wide
+  //     small-stone scatter, fallen-leaf litter under every mature tree
+  //     (the MAH bands keep their own anchored litter above; this pass
+  //     runs on its own rng streams, appended last, so every existing
+  //     placement stays byte-identical), and dry/green grass tufts near
+  //     trees and on open ground. Parametric dressing matching verified
+  //     Terai character as a class — positions are hash-scattered, never
+  //     claimed surveyed. Kept off carriageways and footprints; own
+  //     caps; 'detail-micro-*' names join the small-detail LOD tier in
+  //     CityScene so the bench framing pays nothing for them. ---
+  {
+    const r = rng(0x9e3779);
+    for (let i = 0; i < MAX_MICRO_STONES * 4 && microStones.length < MAX_MICRO_STONES; i++) {
+      const x = (r() - 0.5) * (width - 6);
+      const z = (r() - 0.5) * (depth - 6);
+      if (!free(x, z, 0.3) || onRoad(x, z)) continue;
+      const s = 0.3 + r() * 0.75;
+      place(microStones, x, 0.1 * s, z, r() * Math.PI * 2, s, s * 0.5, s * (0.7 + r() * 0.5));
+      microStoneColors.push(new THREE.Color(pick(r, ROCK_COLORS)));
+    }
+  }
+  {
+    const r = rng(0x1eaf01);
+    for (const [x, z, s] of treeSpots) {
+      if (microLitter.length >= MAX_MICRO_LITTER) break;
+      if (s < 0.8) continue;
+      if (Math.abs(x) > width / 2 - 2 || Math.abs(z) > depth / 2 - 2) continue;
+      // Slightly smaller and lower than the band litter discs, so the
+      // two layers nest instead of z-fighting where they overlap.
+      place(microLitter, x, 0.012, z, r() * Math.PI * 2, s * 1.45, 1, s * 1.45);
+      microLitterColors.push(new THREE.Color(pick(r, LITTER_COLORS)));
+    }
+  }
+  {
+    const r = rng(0x7f7a11);
+    for (const [tx, tz] of treeSpots) {
+      if (microTufts.length >= MAX_MICRO_TUFTS) break;
+      if (r() > 0.55) continue;
+      const count = 1 + Math.floor(r() * 3);
+      for (let i = 0; i < count && microTufts.length < MAX_MICRO_TUFTS; i++) {
+        const a = r() * Math.PI * 2;
+        const d = 1.4 + r() * 2.8;
+        const x = tx + Math.cos(a) * d;
+        const z = tz + Math.sin(a) * d;
+        if (!free(x, z, 0.2) || onRoad(x, z)) continue;
+        const s = 0.7 + r() * 0.9;
+        place(microTufts, x, 0, z, r() * Math.PI * 2, s, s * (0.8 + r() * 0.6), s);
+        microTuftColors.push(new THREE.Color(pick(r, TUFT_COLORS)));
+      }
+    }
+    for (let i = 0; i < MAX_MICRO_TUFTS * 3 && microTufts.length < MAX_MICRO_TUFTS; i++) {
+      const x = (r() - 0.5) * (width - 6);
+      const z = (r() - 0.5) * (depth - 6);
+      if (!free(x, z, 0.2) || onRoad(x, z)) continue;
+      const s = 0.7 + r() * 0.9;
+      place(microTufts, x, 0, z, r() * Math.PI * 2, s, s * (0.8 + r() * 0.6), s);
+      microTuftColors.push(new THREE.Color(pick(r, TUFT_COLORS)));
+    }
+  }
+
   const add = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[], colors?: THREE.Color[], renderOrder?: number) => {
     if (!list.length) return;
     const inst = new THREE.InstancedMesh(geo, mat, list.length);
@@ -890,6 +963,12 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
   add('detail-plot-pots', plotPotGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), plotPots, plotPotColors);
   // Round 5 house meter boxes ride the unit wall box (see the appended pass).
   add('detail-meter-boxes', wallBox, new THREE.MeshLambertMaterial(), meterBoxes, meterColors);
+  // Overhaul Phase 1 micro-scatter: pebbles ride the rock octahedron,
+  // litter the flat disc, tufts a 5-tri open cone — all instanced,
+  // all in the small-detail LOD tier (CityScene SMALL_DETAILS).
+  add('detail-micro-stones', rock, new THREE.MeshLambertMaterial({ flatShading: true }), microStones, microStoneColors);
+  add('detail-micro-litter', new THREE.CircleGeometry(1, 10).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ depthWrite: false }), microLitter, microLitterColors, -8);
+  add('detail-micro-tufts', new THREE.ConeGeometry(0.22, 0.42, 5, 1, true).translate(0, 0.21, 0), new THREE.MeshLambertMaterial({ flatShading: true, side: THREE.DoubleSide }), microTufts, microTuftColors);
 
   return group;
 }

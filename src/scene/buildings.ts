@@ -754,6 +754,17 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
             float peelAmt = 0.55 * h21(vec2(rndB * 23.0, 9.4));
             float peel = smoothstep(0.66, 0.82, fbm3(vec2(u2, vWPos.y) * 0.45 + seedOff + 41.0)) * peelAmt;
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.60, 0.57, 0.50), peel * (1.0 - winMask));
+            // OVERHAUL PHASE 1 (§15 facades / §21 materials): plaster
+            // micro-grain and hairline shrinkage cracks at close
+            // range (parametric weathering, never over glass),
+            // AA-faded so distant facades stay clean and sharp.
+            float p1GrainAA = clamp(1.0 - max(fwidth(u2), fwidth(vWPos.y)) * 18.0 * 1.4, 0.0, 1.0);
+            float p1Grain = mix(0.5, h21(floor(vec2(u2, vWPos.y) * 18.0) + seedOff), p1GrainAA);
+            diffuseColor.rgb *= 1.0 + (p1Grain - 0.5) * 0.10 * (1.0 - winMask);
+            float p1CrackN = abs(fbm3(vec2(u2 * 0.8, vWPos.y * 0.35) + seedOff + 701.0) - 0.5);
+            float p1Crack = (1.0 - smoothstep(0.0, 0.018, p1CrackN)) * smoothstep(0.45, 0.75, fbm3(vec2(u2, vWPos.y) * 0.12 + seedOff + 709.0));
+            float p1CrackFade = clamp(1.0 - length(vWPos - cameraPosition) / 140.0, 0.0, 1.0);
+            diffuseColor.rgb *= 1.0 - 0.20 * p1Crack * p1CrackFade * (1.0 - winMask);
           } else if (bN.y > 0.97) {
             diffuseColor.rgb *= 0.8 + 0.3 * fbm3(vWPos.xz * 0.3 + seedOff);
             // Damp stains pooling on flat concrete roofs.
@@ -773,6 +784,14 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
             float roofTint = h21(vec2(floor(vSeed * 5.0), 7.7));
             diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.07, 0.98, 0.86), step(0.62, roofTint) * 0.5);
             diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.91, 0.97, 1.06), (1.0 - step(0.30, roofTint)) * 0.5);
+            // OVERHAUL PHASE 1: flat-roof gravel aggregate speckle
+            // and shallow ponding sheen in the low spots (parametric
+            // dressing; AA/distance faded).
+            float p1RoofAA = clamp(1.0 - max(fwidth(vWPos.x), fwidth(vWPos.z)) * 12.0 * 1.4, 0.0, 1.0);
+            float p1Gravel = mix(0.5, h21(floor(vWPos.xz * 12.0) + seedOff), p1RoofAA);
+            diffuseColor.rgb *= 1.0 + (p1Gravel - 0.5) * 0.18;
+            float p1Pond = smoothstep(0.66, 0.82, fbm3(vWPos.xz * 0.16 + seedOff + 719.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.6 + vec3(0.10, 0.13, 0.17), p1Pond * 0.45);
           } else {
             // Pitched roofs: corrugated tin / tile rows with rust weathering
             // (satellite: blue tin dominant, rust patches and down-slope streaks).

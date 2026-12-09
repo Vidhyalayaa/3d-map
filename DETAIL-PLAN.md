@@ -1931,3 +1931,36 @@ construction still one synchronous slice behind
 the loading overlay; tiered far leader-clamp and
 indicator/brake refresh on integrate frames only.
 QC: hidden_files/SMOOTHNESS-QC.md.
+
+OVERHAUL PHASE 1 (2026-12-08; Kanchanpur World overhaul
+spec §15/§16/§21/§24: rendering, geometry, materials,
+lighting, roads, environmental detail). Built:
+city-wide micro-scatter geometry in the small-detail
+LOD tier (detail-micro-stones cap 1,800 small stones,
+detail-micro-litter cap 1,000 leaf-litter discs under
+every mature tree, detail-micro-tufts cap 1,200
+dry/green grass tufts; appended last on own rng
+streams, existing placements byte-identical, off
+carriageways/footprints); roads shader city-wide
+aggregate stones, glossy tar-sealed cracks, centre
+oil staining, puddle sheen spots (sky tint at grazing
+angles), kerb-line weeds, sidewalk speckle; ground
+shader earth stones/clods, dry straw flecks, seed
+speckle, plaza aggregate; building shader plaster
+micro-grain, hairline cracks, flat-roof gravel +
+ponding sheen; real-mode asphalt puddle spots
+(roughness 0.06, uWet-scaled) + tar seams; daylight
+sun factor 2.7 -> 2.95 (night/cloud unchanged). All
+parametric dressing, AA/distance faded, no invented
+signs/landmarks, hand pumps/signboards/planting/
+people/vehicles untouched, MAH-001..016 unchanged,
+snapshot untouched. Verification: typecheck/build
+clean (dist rebuilt); 923/923 tests (+8
+overhaulPhase1 guards); bench same-session
+38/250,998 -> 38/250,998 (budget 40/300k,
+micro-scatter hidden at bench framing); unculled pin
+re-baselined +30,400 documented (433,125 colour /
+700,967 real). Limits: stylized Three.js ceiling, no
+PBR maps/ray-traced reflections/photo-true facades,
+micro-scatter hides past ~200 m. QC:
+hidden_files/OVERHAUL-P1-QC.md.

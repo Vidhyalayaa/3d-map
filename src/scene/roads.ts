@@ -434,6 +434,31 @@ export function patchRoadWear(mat: THREE.Material, bazaarCentre: XZ | null = nul
           diffuseColor.rgb *= 1.0 + (stone - 0.5) * 0.14 * dirt * crackFade;
           float crumble = smoothstep(0.85, 1.0, abs(vRoadLat)) * step(0.8, roadHash(floor(rp * 9.0) + 3.0));
           diffuseColor.rgb *= 1.0 - 0.12 * crumble * crackFade;
+          // OVERHAUL PHASE 1 (§16 roads / §21 materials) — city-wide
+          // micro-surface, parametric dressing (never surveyed wear):
+          // exposed aggregate stones in the asphalt at close range,
+          // glossy tar-sealed cracks, centre oil staining, standing-
+          // water puddle sheen spots that catch the sky at grazing
+          // angles, and sparse kerb-line weeds everywhere (the MAH
+          // bands keep their stronger versions). All AA/distance
+          // faded so distant carriageways stay clean and sharp.
+          float aggAA = clamp(1.0 - max(fwidth(rp.x), fwidth(rp.y)) * 14.0 * 1.4, 0.0, 1.0);
+          float agg = mix(0.5, roadHash(floor(rp * 14.0) + 401.0), aggAA);
+          diffuseColor.rgb *= 1.0 + (agg - 0.5) * 0.20 * pavedDark * crackFade;
+          float aggBig = mix(0.5, step(0.88, roadHash(floor(rp * 6.0) + 409.0)), clamp(1.0 - max(fwidth(rp.x), fwidth(rp.y)) * 6.0 * 1.4, 0.0, 1.0));
+          diffuseColor.rgb *= 1.0 + (aggBig - 0.12) * 0.16 * (pavedDark + dirt * 0.7) * crackFade;
+          float tarN = abs(roadFbm(rp * 0.55 + 419.0) - 0.5);
+          float tarSeam = (1.0 - smoothstep(0.0, 0.028, tarN)) * smoothstep(0.45, 0.75, roadFbm(rp * 0.04 + 421.0));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.035, 0.033, 0.032), tarSeam * pavedDark * crackFade * 0.75);
+          float oilCity = smoothstep(0.62, 0.85, roadFbm(rp * 0.16 + 431.0)) * (1.0 - smoothstep(0.35, 0.75, abs(vRoadLat)));
+          diffuseColor.rgb *= 1.0 - 0.17 * oilCity * pavedDark;
+          float puddle = smoothstep(0.70, 0.80, roadFbm(rp * 0.10 + 439.0)) * smoothstep(0.45, 0.72, roadFbm(rp * 0.03 + 443.0)) * (1.0 - smoothstep(0.75, 0.98, abs(vRoadLat)));
+          float pudGraze = pow(1.0 - abs(normalize(vViewPosition).y), 2.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.55 + vec3(0.16, 0.20, 0.26) * pudGraze, puddle * pavedDark * 0.8);
+          float kerbWeed = mix(0.06, step(0.94, roadHash(floor(rp * 8.0) + 449.0)), clamp(1.0 - max(fwidth(rp.x), fwidth(rp.y)) * 8.0 * 1.4, 0.0, 1.0)) * smoothstep(0.86, 0.99, abs(vRoadLat));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.28, 0.40, 0.19), kerbWeed * (1.0 - pathMask) * crackFade * 0.55);
+          float walkSpeck = mix(0.5, roadHash(floor(rp * 12.0) + 457.0), clamp(1.0 - max(fwidth(rp.x), fwidth(rp.y)) * 12.0 * 1.4, 0.0, 1.0));
+          diffuseColor.rgb *= 1.0 + (walkSpeck - 0.5) * 0.14 * max(walkMask, concMask) * crackFade;
           ${bazaarCentre ? `
           // Bazaar core streets: cracked and potholed carriageways, crumbling
           // edges, weeds in the kerb line, wet open drains, dusty tyre tracks

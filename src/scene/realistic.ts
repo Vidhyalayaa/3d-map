@@ -353,6 +353,20 @@ const SURFACES = {
     float potCity = smoothstep(0.70, 0.76, rFbm(p * 0.55 + 311.0)) * smoothstep(0.42, 0.7, rFbm(p * 0.04 + 313.0)) * (1.0 - dirtM) * (1.0 - concM);
     diffuseColor.rgb *= 1.0 - 0.16 * potCity * rAA(p.x * 0.55);
     rH -= potCity * 0.02 * rAA(p.x * 0.55);
+    // OVERHAUL PHASE 1 (§16/§21): standing-water puddle spots on
+    // paved asphalt — dark, near-mirror roughness so they catch
+    // sky/lamp reflections like the wet-road reference; stronger
+    // and larger as uWet rises. Parametric dressing, screen-faded.
+    float puddleP1 = smoothstep(0.72 - uWet * 0.10, 0.82 - uWet * 0.10, rFbm(p * 0.10 + 439.0)) * smoothstep(0.45, 0.72, rFbm(p * 0.03 + 443.0)) * (1.0 - dirtM) * (1.0 - concM);
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.5, puddleP1 * (0.45 + uWet * 0.4));
+    rRough = mix(rRough, 0.06, puddleP1 * (0.55 + uWet * 0.4));
+    rH -= puddleP1 * 0.008;
+    // Tar-sealed cracks (glossy black seams) distinct from the
+    // matte crack network above.
+    float tarN = abs(rFbm(p * 0.55 + 419.0) - 0.5);
+    float tarSeam = (1.0 - smoothstep(0.0, 0.028, tarN)) * smoothstep(0.45, 0.75, rFbm(p * 0.04 + 421.0)) * (1.0 - dirtM);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03, 0.03, 0.03), tarSeam * 0.7 * rAA(p.x * 0.55));
+    rRough = mix(rRough, 0.3, tarSeam * 0.6);
   `,
   pavers: /* glsl */ `
     vec2 p = vWPos.xz / 0.42;
