@@ -14,9 +14,12 @@ import { createRideVehicle } from './rideVehicles';
 import { CarPhysics } from './carPhysics';
 import { buildRaceRoute } from './raceRoute';
 import { createWalker, animateWalker } from './walker';
-import { createCharacterBody, charactersReady, type CharacterBody, type CharacterModel, type ClothingPart, type ClothingTint } from './humanModel';
+import { createCharacterBody, charactersReady, type CharacterBody, type ClothingPart, type ClothingTint } from './humanModel';
+import { createPradipBody, pradipReady, pradipFailed } from './pradipCharacter';
+import type { PlayerCharacter } from './characterModels';
 import { findWalkSpawn, type WalkSpawn } from './walkSpawn';
 import { clipCityToBBox } from '../data/clip';
+import { smoothTurnRate, smoothWalkVelocity, stridePhaseAdvance, WALK } from './motion';
 import { buildRoads } from './roads';
 
 export type ExploreMode = 'map' | 'walk' | 'fly' | 'helicopter' | 'jet' | 'race' | 'tuktuk' | 'bike';
@@ -74,13 +77,15 @@ export class Explore {
   private canvas: HTMLCanvasElement;
   private walkPhase = 0;
   private walkVelocity = new THREE.Vector3();
+  private walkSmooth = {x:0,z:0}; // smoothed human velocity (motion.ts WALK)
+  private walkTurnRate = 0;
   private walker: THREE.Group | null = null;
   private walkerBody: CharacterBody | null = null;
   /** Player customisation (Settings panel): which cast
    * member the player is, and clothing tints. Applied at
    * walk start, on the model-load swap, and live through
    * the setters below. */
-  playerModel: CharacterModel = 'casual';
+  playerModel: PlayerCharacter = 'pradip';
   playerTint: Required<ClothingTint> = { top: null, trousers: null };
   private walkEye: THREE.Vector3 | null = null;
   private walkGroundY = 0;
@@ -237,8 +242,8 @@ export class Explore {
       if (['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyR','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','Space'].includes(e.code)) { e.preventDefault(); this.keys.add(e.code); }
     }, options);
     window.addEventListener('keyup', e => this.keys.delete(e.code), options);
-    window.addEventListener('blur', () => {this.keys.clear();this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);}, options);
-    document.addEventListener('visibilitychange', () => {this.keys.clear();this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);}, options);
+    window.addEventListener('blur', () => {this.keys.clear();this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);this.walkSmooth={x:0,z:0};this.walkTurnRate=0;}, options);
+    document.addEventListener('visibilitychange', () => {this.keys.clear();this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);this.walkSmooth={x:0,z:0};this.walkTurnRate=0;}, options);
     let drag: { x: number; y: number } | null = null;
     let orbitDrag: { id: number; x: number; y: number } | null = null;
     window.addEventListener('contextmenu', e => {
@@ -248,11 +253,14 @@ export class Explore {
     // transparent HUD/control layer sits above the WebGL canvas. Right-drag
     // works directly; Ctrl + left-drag is the single-button alternative.
     window.addEventListener('pointerdown', e => {
+      const onHud = !!(e.target as Element | null)?.closest?.('button, a, input, select, textarea, label, dialog');
       if (this.mode === 'walk' && e.button === 2) {
         drag = { x: e.clientX, y: e.clientY };
         e.preventDefault();
       }
-      else if ((this.mode === 'race' || this.mode === 'bike' || this.mode === 'tuktuk') && (e.button === 2 || (e.button === 0 && e.ctrlKey))) {
+      else if ((this.mode === 'race' || this.mode === 'bike' || this.mode === 'tuktuk') && !onHud && (e.button === 2 || e.button === 0)) {
+        // Plain left-drag orbits the ride camera too: drag right to look
+        // around the taxi, back over the shoulder, or from the front.
         orbitDrag = { id: e.pointerId, x: e.clientX, y: e.clientY };
         e.preventDefault();
       }
@@ -323,9 +331,11 @@ export class Explore {
       this.pitch=-.06; this.walkPhase=0;
       this.walkGroundY=Math.max(0,this.camera.position.y-1.7);
       this.walkEye=this.camera.position.clone();
-      // Use the rigged character when available; the procedural walker
-      // is replaced if the background model load finishes during a walk.
-      if (charactersReady()) { this.walkerBody = createCharacterBody(this.playerModel, 1.75, this.playerTint); this.walker = this.walkerBody.root; }
+      // Use the rigged character (or the static Pradip scan) when
+      // available; the procedural walker is replaced if the
+      // background model load finishes during a walk.
+      const body = this.buildPlayerBody();
+      if (body) { this.walkerBody = body; this.walker = body.root; }
       else this.walker=createWalker();
       this.objects.add(this.walker);
       this.walkView='first'; this.walkSnap=true; this.walkerBlend=0;
@@ -783,20 +793,21 @@ export class Explore {
     const steering=vehicle.getObjectByName('steering');if(steering)steering.rotation.y=-ride.steering;
     vehicle.traverse(o=>{if(o.type==='Group'&&o.name.startsWith('wheel-'))o.rotation.x-=ride.speed*dt/(Number(vehicle.userData.wheelRadius)||(kind==='bike'?.32:.29));});
     this.chase(ride.position,ride.yaw,kind==='bike'?5.5:7,kind==='bike'?2.7:3.7,dt,snap,this.rideCameraYaw,this.rideCameraHeight);
-    this.status=`${kind==='bike'?'Motorbike':'Tuk-tuk'} · ${Math.round(Math.abs(ride.speed)*3.6)} km/h${ride.speed<-.1?' · Reverse':''}${surface.onRoad?'':' · Off-road'}${ride.collided?' · Barrier: brake or reverse':''}${this.waitingForWorld?' · Loading nearby streets…':''}`;
+    this.status=`${kind==='bike'?'Motorbike':'Tuk-tuk'} · ${Math.round(Math.abs(ride.speed)*3.6)} km/h${ride.speed<-.1?' · Reverse':''}${surface.onRoad?'':' · Off-road'}${ride.collided?' · Barrier: brake or reverse':''}${this.waitingForWorld?' · Loading nearby streets…':''} · Drag to look`;
   }
 
   update(dt: number) {
     if(this.mode==='map')return;
     this.waitingForWorld=false;
-    if(document.querySelector('dialog[open]')||document.hidden){this.keys.clear();this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);return;}
+    if(document.querySelector('dialog[open]')||document.hidden){this.keys.clear();this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);this.walkSmooth={x:0,z:0};this.walkTurnRate=0;return;}
     const k=(...codes:string[])=>codes.some(c=>this.keys.has(c))?1:0;
     if(this.ride){this.updateRide(dt);return;}
     if(this.mode==='race'){this.updateCar(dt,k('KeyW','ArrowUp')-k('KeyS','ArrowDown'),k('KeyD','ArrowRight')-k('KeyA','ArrowLeft'),!!k('Space'));if(this.waitingForWorld)this.status+=' · Loading nearby streets…';return;}
     if(this.helicopter){this.updateHelicopter(dt);return;}
     if(this.flight){this.updateAircraft(dt,k('KeyW')-k('KeyS'),k('KeyA','ArrowLeft')-k('KeyD','ArrowRight'),k('ArrowUp')-k('ArrowDown'),k('KeyE')-k('KeyQ'),!!k('ShiftLeft','ShiftRight'));if(this.waitingForWorld)this.status+=' · Loading nearby world…';return;}
-    this.yaw+=(k('ArrowLeft')-k('ArrowRight'))*dt*1.3;
-    this.pitch=THREE.MathUtils.clamp(this.pitch+(k('ArrowUp')-k('ArrowDown'))*dt*.8,-1.2,1.2);
+    this.walkTurnRate=smoothTurnRate(this.walkTurnRate,k('ArrowLeft')-k('ArrowRight'),dt);
+    this.yaw+=this.walkTurnRate*dt;
+    this.pitch=THREE.MathUtils.clamp(this.pitch+(k('ArrowUp')-k('ArrowDown'))*dt*WALK.pitchRate,-1.2,1.2);
     const forward=new THREE.Vector3(-Math.sin(this.yaw),0,-Math.cos(this.yaw));
     const right=new THREE.Vector3(Math.cos(this.yaw),0,-Math.sin(this.yaw));
     const move=forward.multiplyScalar(THREE.MathUtils.clamp(this.walkAxes.forward+k('KeyW')-k('KeyS'),-1,1)).addScaledVector(right,THREE.MathUtils.clamp(this.walkAxes.lateral+k('KeyD')-k('KeyA'),-1,1));
@@ -816,8 +827,12 @@ export class Explore {
         if(clearStatic&&(!this.worldInside||this.worldInside(px,pz))){previous.x=px;previous.z=pz;}
       }
     }
-    const seconds=THREE.MathUtils.clamp(dt,0,.25),distance=(running?5:2)*seconds;
-    const result=moveWalking({x:previous.x,z:previous.z},{x:move.x*distance,z:move.z*distance},(x,z,radius)=>{
+    const seconds=THREE.MathUtils.clamp(dt,0,.25);
+    // Human pace with gentle start/stop: velocity approaches the held
+    // direction instead of switching instantly (user: too much movement).
+    const targetSpeed=running?WALK.runSpeed:WALK.speed;
+    this.walkSmooth=smoothWalkVelocity(this.walkSmooth,{x:move.x*targetSpeed,z:move.z*targetSpeed},seconds);
+    const result=moveWalking({x:previous.x,z:previous.z},{x:this.walkSmooth.x*seconds,z:this.walkSmooth.z*seconds},(x,z,radius)=>{
       if(this.worldInside?!this.worldInside(x,z):Math.abs(x)>this.halfX||Math.abs(z)>this.halfZ)return true;
       if(this.worldReady&&!this.worldReady(x,z)){this.waitingForWorld=true;return true;}
       if(this.resolveBridgeEdge(x,z,walkGroundY,radius))return true;
@@ -831,8 +846,9 @@ export class Explore {
     this.walkVelocity.copy(next).sub(previous).divideScalar(dt>0?dt:1);this.walkVelocity.y=0;
     (this.walkEye??(this.walkEye=new THREE.Vector3())).copy(next);
     const eye=this.walkEye;
-    const moving=move.lengthSq()>0 && next.distanceToSquared(previous)>.00001;
-    if(moving) this.walkPhase+=dt*(running?13:9)*Math.min(1,move.length());
+    const groundSpeed=Math.hypot(this.walkVelocity.x,this.walkVelocity.z);
+    const moving=groundSpeed>.05 && next.distanceToSquared(previous)>.00001;
+    if(moving) this.walkPhase+=stridePhaseAdvance(groundSpeed,dt);
     this.walkerBlend=THREE.MathUtils.damp(this.walkerBlend,moving?1:0,10,dt);
     if(this.walker){
       this.walker.position.set(eye.x,Math.max(0,eye.y-1.7),eye.z);
@@ -848,7 +864,7 @@ export class Explore {
     } else {
       this.camera.position.copy(eye);
       // Subtle head movement gives walking a sense of motion without rotating the horizon.
-      this.camera.position.y+=moving?Math.sin(this.walkPhase)*.025:0;
+      this.camera.position.y+=Math.sin(this.walkPhase)*WALK.bobAmplitude*this.walkerBlend;
       this.controls.target.copy(eye).add(new THREE.Vector3(-Math.sin(this.yaw)*Math.cos(this.pitch),Math.sin(this.pitch),-Math.cos(this.yaw)*Math.cos(this.pitch)));
       this.camera.lookAt(this.controls.target);
     }
@@ -874,8 +890,22 @@ export class Explore {
     this.start('walk',this.latestWorld,this.latestPaths,{position:ground,yaw});
   }
 
+  /** Build the body for the current player model; null while its
+   * GLB is still downloading (the procedural walker covers the gap). */
+  private buildPlayerBody(): CharacterBody | null {
+    if (this.playerModel === 'pradip') {
+      if (pradipReady()) return createPradipBody(1.75);
+      // A missing/broken Pradip GLB must not leave the player
+      // body-less: fall back to the rigged default cast.
+      return pradipFailed() && charactersReady() ? createCharacterBody('casual', 1.75, this.playerTint) : null;
+    }
+    return charactersReady() ? createCharacterBody(this.playerModel, 1.75, this.playerTint) : null;
+  }
+
   refreshWalkerModel() {
-    if (this.mode !== 'walk' || this.walkerBody || !this.walker || !charactersReady()) return;
+    if (this.mode !== 'walk' || this.walkerBody || !this.walker) return;
+    const ready = this.playerModel === 'pradip' ? pradipReady() || (pradipFailed() && charactersReady()) : charactersReady();
+    if (!ready) return;
     this.replaceWalkerBody();
   }
 
@@ -883,7 +913,9 @@ export class Explore {
    * the current player customisation, keeping position,
    * facing and visibility. No-op outside walk mode. */
   private replaceWalkerBody() {
-    if (this.mode !== 'walk' || !this.walker || !charactersReady()) return;
+    if (this.mode !== 'walk' || !this.walker) return;
+    const body = this.buildPlayerBody();
+    if (!body) return;
     const previous = this.walker;
     const position = previous.position.clone();
     const rotation = previous.rotation.clone();
@@ -897,8 +929,8 @@ export class Explore {
       materials.forEach((material) => material.dispose());
     });
     this.objects.remove(previous);
-    this.walkerBody = createCharacterBody(this.playerModel, 1.75, this.playerTint);
-    this.walker = this.walkerBody.root;
+    this.walkerBody = body;
+    this.walker = body.root;
     this.walker.position.copy(position);
     this.walker.rotation.copy(rotation);
     this.walker.visible = visible;
@@ -906,7 +938,7 @@ export class Explore {
   }
 
   /** Settings panel: switch the player's character live. */
-  setPlayerCharacter(model: CharacterModel) {
+  setPlayerCharacter(model: PlayerCharacter) {
     this.playerModel = model;
     if (this.walkerBody) this.replaceWalkerBody();
   }
@@ -920,7 +952,7 @@ export class Explore {
 
   stop() {
     if(document.pointerLockElement === this.canvas) document.exitPointerLock?.();
-    this.keys.clear();this.cyclic={forward:0,lateral:0};this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);this.mode='map';
+    this.keys.clear();this.cyclic={forward:0,lateral:0};this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);this.walkSmooth={x:0,z:0};this.walkTurnRate=0;this.mode='map';
     this.walkerBody?.dispose();
     this.walkerBody=null;
     const geometries=new Set<THREE.BufferGeometry>(),materials=new Set<THREE.Material>();

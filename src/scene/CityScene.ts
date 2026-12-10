@@ -1,4 +1,5 @@
 import { labelPolicy, labelAllowed } from './labelVisibility';
+import { MOTION, smootherstep, stableDt } from './motion';
 import { ParkCollisionRegistry } from './parkCollisionRegistry';
 import { collectPropColliders } from './propColliders';
 import * as THREE from 'three';
@@ -19,6 +20,9 @@ import { applyFwuTextures, FwuGateController, FWU_GATE_REAL } from './fwu';
 import { buildCentralPark, centralParkColliders, centralParkGateBands, updateParkGates } from './park';
 import { PeopleManager } from './people';
 import { loadCharacters } from './humanModel';
+import { loadRideTukTuk } from './rideVehicles';
+import { loadPradipCharacter } from './pradipCharacter';
+import { spawnCameo, type Cameo } from './cameoCharacter';
 import { bakeMono, type ColorMode, colorModeUniforms, monoSky, patchObject } from './colorMode';
 import type { RailPath, RoadPath } from './roads';
 import { Realism, realUniforms } from './realistic';
@@ -94,6 +98,7 @@ export class CityScene {
   roadPaths: RoadPath[] = [];
   private parkGateWatch: { group: THREE.Group; sig: string }[] = [];
   private people: PeopleManager | null = null;
+  private cameo: Cameo | null = null;
   private parkCollisions=new ParkCollisionRegistry<THREE.Object3D>();
   private spatialGraphics: SpatialGraphics | null = null;
   graphicsStats = { visible: 0, total: 0 };
@@ -169,6 +174,7 @@ export class CityScene {
   private sourceView = false;
   private rain: THREE.Points | null = null;
   private timer = new THREE.Timer();
+  private smoothedDt = 0; // stable frame dt (motion.ts)
   private size = { width: 1000, depth: 1000 };
   private proj: LocalProjection | null = null;
   private pin = new LocationPin();
@@ -275,7 +281,7 @@ export class CityScene {
     const f = this.flight;
     if (!f) return;
     const t = Math.min(1, (now - f.t0) / f.dur);
-    const e = t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; // easeInOutCubic
+    const e = smootherstep(t);
     this.controls.target.lerpVectors(f.fromTg, f.toTg, e);
     this.camera.position.lerpVectors(f.fromPos, f.toPos, e);
     this.camera.position.y += Math.sin(Math.PI * e) * f.arc;
@@ -380,7 +386,10 @@ export class CityScene {
     this.camera = new THREE.PerspectiveCamera(35, 1, 1, 20000);
     this.controls = new MapControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
-    this.controls.dampingFactor = 0.08;
+    this.controls.dampingFactor = MOTION.dampingFactor;
+    this.controls.rotateSpeed = MOTION.rotateSpeed;
+    this.controls.panSpeed = MOTION.panSpeed;
+    this.controls.zoomSpeed = MOTION.zoomSpeed;
     this.controls.maxPolarAngle = Math.PI * 0.47;
     this.controls.screenSpacePanning = false;
     // Google Maps style: left-drag pans, right-drag rotates. A toolbar toggle
@@ -480,6 +489,7 @@ export class CityScene {
     this.exploration.stop();
     const t0 = performance.now();
     this.clear();
+    this.cameo = null;
     this.mainThreadSlices = {};
     this.data = data;
     const proj = (this.proj = new LocalProjection(data.bbox));
@@ -488,6 +498,8 @@ export class CityScene {
     // geometry build below; the await further down only waits
     // for whatever is still in flight by then.
     const characters = loadCharacters().catch(() => undefined);
+    const pradipCharacter = loadPradipCharacter().catch(() => undefined);
+    void loadRideTukTuk().catch(() => undefined);
 
     // Geometry is generated off the main thread when module workers are available (#8).
     let built: { group: THREE.Group; paths: RoadPath[]; railPaths: RailPath[]; buildings: number; trees: number; buildingIds: string[] };
@@ -513,6 +525,8 @@ export class CityScene {
     }
     applyFwuTextures(built.group); // canvas maps/signs stripped by worker serialisation
     this.city.add(built.group);
+    // Pradip hero cameo inside the FWU gate (only when the campus is in view).
+    this.cameo = spawnCameo(built.group, proj, data.bbox);
     const buildingsMesh = built.group.getObjectByName('buildings') as THREE.Mesh | undefined;
     this.buildingUniforms = (buildingsMesh?.material as THREE.Material | undefined)?.userData.uniforms ?? null;
     this.buildingIds = built.buildingIds;
@@ -552,6 +566,12 @@ export class CityScene {
       } catch {
         this.people = null;
       }
+    });
+    void pradipCharacter.then(() => {
+      if (this.data !== data) return;
+      // The default player body is the static Pradip scan; its GLB
+      // may still be landing when a walk starts.
+      this.exploration.refreshWalkerModel();
     });
 
     onProgress('build', 0.92, 'Traffic');
@@ -1090,7 +1110,7 @@ export class CityScene {
     return new Promise((done) => {
       const step = () => {
         const k = Math.min(1, (performance.now() - start) / ms);
-        const e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+        const e = smootherstep(k);
         this.camera.position.lerpVectors(p0, pos, e);
         this.controls.target.lerpVectors(t0, target, e);
         this.controls.update();
@@ -1199,7 +1219,7 @@ export class CityScene {
   private loop = () => {
     this.raf = requestAnimationFrame(this.loop);
     this.timer.update();
-    const dt = Math.min(this.timer.getDelta(), 0.1);
+    const dt = (this.smoothedDt = stableDt(this.timer.getDelta(), this.smoothedDt));
     const prevPlayer = this.exploration.position;
     const mode = this.exploration.mode;
     const groundPlayer = prevPlayer && ['walk', 'bike', 'tuktuk', 'race'].includes(mode)
@@ -1220,6 +1240,7 @@ export class CityScene {
       }
     }
     if (this.people) this.people.update(dt, this.camera.position);
+    this.cameo?.update(dt);
     if (this.flight) this.stepFlight(performance.now());
     // Ease towards the target colour mode over ~300 ms of wall-clock time (frame-rate independent).
     const u = colorModeUniforms.uMono;

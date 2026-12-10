@@ -1,6 +1,35 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { APP_ROOT } from '../config';
 
 export type RideVehicleKind='tuktuk'|'bike';
+
+/**
+ * Real tuk-tuk body (user-supplied STL, Dec 2026). The source was one
+ * connected 610k-triangle shell (no separate wheels), so it is painted
+ * by height bands (black tyres / blue body / yellow canopy), decimated
+ * with gltfpack to ~18k triangles and 65 KB at public/models/taxi.glb.
+ * It replaces the procedural model for ride mode; physics constants
+ * (wheelRadius/wheelbase) still come from the group userData below.
+ */
+let tukTukTemplate: THREE.Group | null = null;
+let tukTukLoad: Promise<void> | null = null;
+
+export function loadRideTukTuk(): Promise<void> {
+  if (!tukTukLoad) {
+    tukTukLoad = (async () => {
+      const loader = new GLTFLoader();
+      loader.setMeshoptDecoder(MeshoptDecoder);
+      const gltf = await loader.loadAsync(new URL('models/taxi.glb', APP_ROOT).href);
+      tukTukTemplate = gltf.scene as THREE.Group;
+    })().catch((error: unknown) => {
+      tukTukLoad = null;
+      throw error;
+    });
+  }
+  return tukTukLoad;
+}
 
 /** Local ride models in metres, forward -Z, up +Y, wheel contact at ground Y=0. */
 export function createRideVehicle(kind:RideVehicleKind):THREE.Group {
@@ -41,6 +70,13 @@ export function createRideVehicle(kind:RideVehicleKind):THREE.Group {
   }
 
   if(kind==='tuktuk'){
+    if(tukTukTemplate){
+      const body=tukTukTemplate.clone(true);
+      body.traverse(o=>{if((o as THREE.Mesh).isMesh){o.castShadow=true;o.receiveShadow=true;}});
+      root.add(body);
+      return root;
+    }
+    void loadRideTukTuk().catch(()=>undefined);
     box(1.26,.15,2.35,frame,0,.4,.08);
     box(1.31,.45,1.35,green,0,.67,.54);
     box(1.27,.16,.95,green,0,.61,-.61);

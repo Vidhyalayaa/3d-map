@@ -163,6 +163,27 @@ export const FWU_FIX19 = {
   redRoofKeptPhotoVerified: true, guardHouseKeptPhotoVerified: true,
 } as const;
 
+/** Gate-detail pass (user 10 Dec 2026 evening: movable confirmed, gate
+ * detailing not good enough). Both faces stay light sky-blue brick with
+ * exact text (outside WELCOME / inside THANKS FOR VISIT); older navy/gold
+ * gate remains reference-only. All added parts reuse existing material
+ * buckets so mergeStatic draw calls stay under the 260 bound. */
+export const FWU_GATE_DETAIL = {
+  gateSkyBlueBothFaces: true, gateOldNavyGold: 'reference-only',
+  brickTextureJoints: true, brickMortarContrast: true,
+  pillarSteppedCaps: 2, pillarPlinths: 2, pillarPilasters: 8,
+  archEmblemBothFaces: 2, emblemGoldRing: true, emblemStarSpikes: 16,
+  rosetteGoldSpikes: 32, rosetteWhiteDots: 32, rosetteRedCentres: 4,
+  kalashLeafCrowns: 2, kalashCoconuts: 2, kalashBands: 2,
+  flagClothWave: true, flagPoleFinials: 3,
+  leafSpearFinials: 22, leafHingeBarrels: 6, leafDiagonalBraces: 2,
+  leafMedallionRings: 2, leafLatchPlates: 2, leafScrollCurls: 16,
+  signLetteringDepth: true, signBackingBoards: 6, signBrickCourses: true,
+  guardHouseDoor: true, guardHouseWindowFrames: 4, guardHouseEaves: true,
+  guardHousePlinth: true, guardHouseStep: true, guardHouseDownpipe: true,
+  gateContactShadows: 3, gateWeatheringStreaks: 16, gateBaseGrime: true,
+} as const;
+
 export function fwuInBBox(b: BBox): boolean {
   // Overlap, not centre-in-bbox: selecting the gate/entry area (centre
   // outside the picked bbox) must still build the campus, otherwise FWU
@@ -209,20 +230,37 @@ function proceduralTexture(_color: string, kind: TexKind): THREE.CanvasTexture |
   // every FWU surface white in 'real' mode).
   ctx.fillStyle = '#f4f4f4'; ctx.fillRect(0, 0, S, S);
   // Large soft tonal patches (weathering / uneven paint / dry patches).
-  for (let i = 0; i < 26; i++) {
-    ctx.fillStyle = rnd() < 0.5 ? 'rgba(0,0,0,0.07)' : 'rgba(255,255,255,0.06)';
-    ctx.beginPath(); ctx.ellipse(rnd() * S, rnd() * S, 18 + rnd() * 55, 10 + rnd() * 34, rnd() * 3, 0, 7); ctx.fill();
+  // Radial gradients only: hard-edged ellipses read as oval wallpaper
+  // blotches on walls and polka dots on dirt (visual audit 10 Dec 22:57).
+  for (let i = 0; i < 22; i++) {
+    const x = rnd() * S, y = rnd() * S, r = 26 + rnd() * 64;
+    const grad = ctx.createRadialGradient(x, y, 0, x, y, r);
+    const dark = rnd() < 0.5;
+    grad.addColorStop(0, dark ? 'rgba(0,0,0,0.055)' : 'rgba(255,255,255,0.05)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
   }
   // Fine grain.
   for (let i = 0; i < 2600; i++) {
     ctx.fillStyle = rnd() < 0.5 ? 'rgba(0,0,0,0.10)' : 'rgba(255,255,255,0.08)';
     ctx.fillRect(rnd() * S, rnd() * S, 1.6, 1.6);
   }
-  if (kind === 'brick') { // courses + staggered joints + mortar
-    ctx.strokeStyle = 'rgba(235,225,205,0.55)'; ctx.lineWidth = 2;
+  if (kind === 'brick') { // courses + staggered joints + mortar (visible:
+    // pale mortar on a near-white modulation map was invisible, gate read
+    // as flat painted plastic instead of sky-blue brick)
+    for (let row = 0; row < S / 21; row++) // per-brick tonal variation
+      for (let x = (row % 2) * 32 - 64; x <= S; x += 64) {
+        ctx.fillStyle = rnd() < 0.5 ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.09)';
+        ctx.fillRect(x + 1, row * 21 + 1, 62, 19);
+        if (rnd() < 0.3) { ctx.fillStyle = 'rgba(70,60,45,0.20)'; ctx.fillRect(x + 6 + rnd() * 44, row * 21 + 4 + rnd() * 10, 3 + rnd() * 6, 2.5); } // chip/spall
+      }
+    ctx.strokeStyle = 'rgba(88,78,66,0.50)'; ctx.lineWidth = 2.4;
     for (let y = 0; y <= S; y += 21) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(S, y); ctx.stroke(); }
     for (let row = 0; row < S / 21; row++)
       for (let x = (row % 2) * 32; x <= S; x += 64) { ctx.beginPath(); ctx.moveTo(x, row * 21); ctx.lineTo(x, row * 21 + 21); ctx.stroke(); }
+    ctx.strokeStyle = 'rgba(255,255,255,0.30)'; ctx.lineWidth = 1; // mortar top-light
+    for (let y = 1.6; y <= S; y += 21) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(S, y); ctx.stroke(); }
   } else if (kind === 'grass' || kind === 'foliage') { // blade/leaf strokes
     for (let i = 0; i < 1500; i++) {
       ctx.strokeStyle = rnd() < 0.45 ? 'rgba(20,45,15,0.35)' : rnd() < 0.5 ? 'rgba(190,205,120,0.28)' : 'rgba(90,120,55,0.35)';
@@ -231,7 +269,7 @@ function proceduralTexture(_color: string, kind: TexKind): THREE.CanvasTexture |
     }
   } else if (kind === 'dirt') { // stones + dry cracks
     for (let i = 0; i < 220; i++) {
-      ctx.fillStyle = rnd() < 0.5 ? 'rgba(120,105,85,0.5)' : 'rgba(235,225,200,0.4)';
+      ctx.fillStyle = rnd() < 0.5 ? 'rgba(120,105,85,0.22)' : 'rgba(235,225,200,0.18)';
       ctx.beginPath(); ctx.ellipse(rnd() * S, rnd() * S, 1 + rnd() * 3.4, 1 + rnd() * 2.2, rnd() * 3, 0, 7); ctx.fill();
     }
     ctx.strokeStyle = 'rgba(90,70,45,0.35)';
@@ -244,9 +282,9 @@ function proceduralTexture(_color: string, kind: TexKind): THREE.CanvasTexture |
       ctx.fillRect(rnd() * S, rnd() * S * 0.5, 2 + rnd() * 5, 40 + rnd() * 130);
     }
   } else { // plaster/concrete: vertical rain streaks + hairline cracks
-    for (let i = 0; i < 34; i++) {
-      ctx.fillStyle = 'rgba(70,65,55,0.10)';
-      ctx.fillRect(rnd() * S, rnd() * S * 0.6, 1.5 + rnd() * 4, 30 + rnd() * 110);
+    for (let i = 0; i < 20; i++) {
+      ctx.fillStyle = 'rgba(70,65,55,0.055)';
+      ctx.fillRect(rnd() * S, rnd() * S * 0.6, 1 + rnd() * 2.4, 24 + rnd() * 80);
     }
     ctx.strokeStyle = 'rgba(60,55,45,0.22)';
     for (let i = 0; i < 9; i++) { const x = rnd() * S, y = rnd() * S; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + (rnd() - 0.5) * 30, y + 18 + rnd() * 40); ctx.stroke(); }
@@ -314,13 +352,21 @@ const FWU_SIGN_TEXTURES: { lines: readonly string[]; bg: string; fg: string }[] 
   { lines: ['स्वा', 'ग', 'तम्'], bg: '#a9cfe8', fg: '#10294f' },
   { lines: ['SCHOOL OF ENGINEERING'], bg: '#5b3a8e', fg: '#f4f2ec' },
 ];
-function signTexture(lines: readonly string[], bg: string, fg: string): THREE.CanvasTexture | null {
+function signTexture(lines: readonly string[], bg: string, fg: string, aspect = 0.24): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
-  canvas.width = 1024; canvas.height = Math.max(96, Math.round(1024 * 0.24));
+  canvas.width = 1024; canvas.height = Math.max(96, Math.round(1024 * aspect));
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
   ctx.fillStyle = bg; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  // Brick courses behind the lettering: gate signs are painted/raised on
+  // sky-blue brick, not on a flat board.
+  const rndS = seededRand(bg + lines.join('|'));
+  ctx.strokeStyle = 'rgba(70,95,120,0.35)'; ctx.lineWidth = 2;
+  for (let y = 0; y <= canvas.height; y += 34) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); ctx.stroke(); }
+  for (let row = 0; row * 34 <= canvas.height; row++)
+    for (let x = (row % 2) * 64; x <= canvas.width; x += 128) { ctx.beginPath(); ctx.moveTo(x, row * 34); ctx.lineTo(x, row * 34 + 34); ctx.stroke(); }
+  for (let i = 0; i < 40; i++) { ctx.fillStyle = 'rgba(80,70,55,0.10)'; ctx.fillRect(rndS() * canvas.width, rndS() * canvas.height, 3 + rndS() * 22, 2 + rndS() * 5); } // weathering flecks
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   const lineH = canvas.height / lines.length;
   lines.forEach((line, i) => {
@@ -328,10 +374,14 @@ function signTexture(lines: readonly string[], bg: string, fg: string): THREE.Ca
     ctx.font = `700 ${size}px "Noto Sans Devanagari", sans-serif`;
     const measured = ctx.measureText(line).width;
     if (measured > canvas.width * 0.94) { size *= (canvas.width * 0.94) / measured; ctx.font = `700 ${size}px "Noto Sans Devanagari", sans-serif`; }
-    ctx.fillStyle = 'rgba(40,26,4,0.85)';
-    ctx.fillText(line, canvas.width / 2 + size * 0.045, lineH * (i + 0.5) + size * 0.06);
-    ctx.fillStyle = 'rgba(255,240,180,0.55)';
-    ctx.fillText(line, canvas.width / 2 - size * 0.02, lineH * (i + 0.5) - size * 0.03);
+    // Lettering depth: stacked extrusion offsets (raised navy letters
+    // catching light on top, shadowed side wall below-right).
+    for (let d = 6; d >= 1; d--) {
+      ctx.fillStyle = d > 3 ? 'rgba(16,28,48,0.90)' : 'rgba(38,62,96,0.90)';
+      ctx.fillText(line, canvas.width / 2 + size * 0.012 * d, lineH * (i + 0.5) + size * 0.014 * d);
+    }
+    ctx.fillStyle = 'rgba(255,246,200,0.65)';
+    ctx.fillText(line, canvas.width / 2 - size * 0.018, lineH * (i + 0.5) - size * 0.026);
     ctx.fillStyle = fg;
     ctx.fillText(line, canvas.width / 2, lineH * (i + 0.5));
   });
@@ -359,6 +409,18 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   };
   const flat = (x: number, z: number, w: number, d: number, color: string, ry = 0, y = 0.06, kind?: TexKind) =>
     box(x, z, w, d, 0.12, color, y, ry, kind ?? (new THREE.Color(color).g > new THREE.Color(color).r ? 'grass' : 'dirt'));
+  // Soft elliptical ground patch (dry grass / bare earth): rectangular
+  // patches read as a quilt from above and at eye level (visual audit).
+  const patchDisc = (x: number, z: number, w: number, d: number, color: string, ry = 0, y = 0.07) => {
+    const m = new THREE.Mesh(new THREE.CircleGeometry(0.5, 18),
+      mat(color, false, new THREE.Color(color).g > new THREE.Color(color).r ? 'grass' : 'dirt'));
+    m.rotation.set(-Math.PI / 2, 0, ry);
+    m.scale.set(w, d, 1);
+    m.position.set(x, y, z);
+    m.receiveShadow = true;
+    g.add(m);
+    return m;
+  };
 
   // Sign plane with exact photo text as a canvas texture. Excluded from
   // mergeStatic (uvs/texture must survive); without a DOM canvas (tests)
@@ -370,42 +432,19 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
     let material: THREE.Material = mat(bg);
     const signId = FWU_SIGN_TEXTURES.findIndex((t) => t.lines.join('|') === lines.join('|') && t.bg === bg) + 1;
     if (typeof document !== 'undefined') {
-      const canvas = document.createElement('canvas');
-      canvas.width = 1024;
-      canvas.height = Math.max(96, Math.round(1024 * h / w));
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.fillStyle = bg;
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.fillStyle = fg;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        const lineH = canvas.height / lines.length;
-        lines.forEach((line, i) => {
-          let size = lineH * 0.72;
-          ctx.font = `700 ${size}px "Noto Sans Devanagari", sans-serif`;
-          const measured = ctx.measureText(line).width;
-          if (measured > canvas.width * 0.94) {
-            size *= (canvas.width * 0.94) / measured;
-            ctx.font = `700 ${size}px "Noto Sans Devanagari", sans-serif`;
-          }
-          // Raised-letter effect: dark drop shadow + pale top highlight
-          // under the letter face, as on the max-zoom gate photo.
-          ctx.fillStyle = 'rgba(40,26,4,0.85)';
-          ctx.fillText(line, canvas.width / 2 + size * 0.045, lineH * (i + 0.5) + size * 0.06);
-          ctx.fillStyle = 'rgba(255,240,180,0.55)';
-          ctx.fillText(line, canvas.width / 2 - size * 0.02, lineH * (i + 0.5) - size * 0.03);
-          ctx.fillStyle = fg;
-          ctx.fillText(line, canvas.width / 2, lineH * (i + 0.5));
-        });
-        const tex = new THREE.CanvasTexture(canvas);
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.anisotropy = 4;
+      const tex = signTexture(lines, bg, fg, h / w);
+      if (tex) {
         material = new THREE.MeshLambertMaterial({ map: tex });
         if (signId) material.userData.fwuSign = signId;
       }
     }
     if (signId && !material.userData.fwuSign) material = Object.assign(material.clone(), { userData: { fwuSign: signId } });
+    // Raised backing board + frame trim: the lettering panel stands proud
+    // of the brick face instead of reading as a flat decal.
+    const backDz = Math.cos(ry) * -0.07;
+    box(x, z + backDz, w + 0.22, 0.1, h + 0.22, '#10294f', y);
+    box(x, z + backDz * 0.4, w + 0.34, 0.06, 0.14, '#8fb8d8', y + h / 2 + 0.1);
+    box(x, z + backDz * 0.4, w + 0.34, 0.06, 0.14, '#8fb8d8', y - h / 2 - 0.1);
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), material);
     m.position.set(x, y, z);
     m.rotation.y = ry;
@@ -1052,14 +1091,25 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   // English lettering, SAME colours/pillars inside and outside; navy/gold
   // Devanagari was the older gate (reference only). WELCOME + स्वागतम्
   // pillars, flower+star relief, kalash, silver scroll gates, brick wall.
-  box(23.6, -163, 1.9, 1.9, 5.4, '#a9cfe8'); box(36.4, -163, 1.9, 1.9, 5.4, '#a9cfe8');
-  box(23.6, -163, 2.5, 2.5, 0.55, '#f4f2ec', 5.65); box(36.4, -163, 2.5, 2.5, 0.55, '#f4f2ec', 5.65);
-  box(30, -163, 17.5, 1.15, 3.3, '#a9cfe8', 7.35); // updated sky-blue arch beam, both faces
+  box(23.6, -163, 1.9, 1.9, 5.4, '#a9cfe8', 2.7, 0, 'brick'); box(36.4, -163, 1.9, 1.9, 5.4, '#a9cfe8', 2.7, 0, 'brick');
+  for (const px of [23.6, 36.4]) { // stepped plinth + stepped pillar cap + moulding
+    box(px, -163, 2.7, 2.7, 0.5, '#8fb8d8', 0.25);
+    box(px, -163, 2.35, 2.35, 0.42, '#a9cfe8', 0.71, 0, 'brick');
+    box(px, -163, 2.5, 2.5, 0.55, '#f4f2ec', 5.65);
+    box(px, -163, 2.15, 2.15, 0.34, '#8fb8d8', 6.08);
+    box(px, -163, 1.8, 1.8, 0.26, '#f4f2ec', 6.36);
+    for (const fz of [-164.02, -161.98]) for (const sgn of [-1, 1]) // corner pilasters, both faces
+      box(px + sgn * 0.82, fz, 0.26, 0.14, 4.9, '#8fb8d8', 2.85);
+    box(px, -163, 2.05, 2.05, 0.3, '#7fa8c9', 4.62); // string course below medallion
+  }
+  box(30, -163, 17.5, 1.15, 3.3, '#a9cfe8', 7.35, 0, 'brick'); // updated sky-blue arch beam, both faces
   box(30, -163, 17.5, 1.35, 0.4, '#8fb8d8', 9.2); // sky-blue beam cap
+  box(30, -163, 17.9, 1.5, 0.22, '#f4f2ec', 9.5); // pale coping slab over cap
+  box(30, -163, 17.5, 1.3, 0.34, '#7fa8c9', 5.62); // beam underside band
   // Both faces: light sky-blue brick + navy English lettering. Outside
   // fourth line WELCOME; inside fourth line THANKS FOR VISIT (verbatim).
   for (const faceZ of [-163.64, -162.36]) {
-    box(30, faceZ, 17.5, 0.12, 3.3, '#a9cfe8', 7.35);
+    box(30, faceZ, 17.5, 0.12, 3.3, '#a9cfe8', 7.35, 0, 'brick');
     const courseZ = faceZ + (faceZ < -163 ? -0.07 : 0.07);
     for (let i = 0; i < 8; i++) box(30, courseZ, 17.5, 0.05, 0.09, '#7fa8c9', 5.95 + i * 0.42); // brick courses
     for (let i = 0; i < 12; i++) box(22.2 + i * 1.42, courseZ, 0.09, 0.05, 3.3, '#8fb8d8', 7.35); // brick joints
@@ -1068,7 +1118,7 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   signPlane(FWU_SIGNS.gateArchInside, 30, 7.35, -162.26, 16.6, 2.95, '#a9cfe8', '#10294f', 0);
   // Pillar faces, inside AND outside: same light sky-blue brick.
   for (const px of [23.6, 36.4]) for (const faceZ of [-164.0, -162.0]) {
-    box(px, faceZ, 1.9, 0.12, 5.4, '#a9cfe8');
+    box(px, faceZ, 1.9, 0.12, 5.4, '#a9cfe8', 2.7, 0, 'brick');
     const courseZ = faceZ + (faceZ < -163 ? -0.07 : 0.07);
     for (let i = 0; i < 11; i++) box(px, courseZ, 1.9, 0.05, 0.09, '#7fa8c9', 0.35 + i * 0.5);
     for (let i = 0; i < 3; i++) box(px - 0.55 + i * 0.55, courseZ, 0.09, 0.05, 5.4, '#8fb8d8');
@@ -1087,6 +1137,39 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
     neck.position.set(px, 7.32, -163); g.add(neck);
     const finial = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.85, 9), mat('#e8c85a'));
     finial.position.set(px, 7.95, -163); finial.castShadow = true; g.add(finial);
+    // Painted kalash detail: pot ridge bands, mango-leaf crown, coconut.
+    for (const [ry2, rr] of [[6.45, 0.6], [6.95, 0.52]] as const) {
+      const band = new THREE.Mesh(new THREE.TorusGeometry(rr, 0.055, 6, 18), mat('#c22e2e'));
+      band.rotation.x = Math.PI / 2; band.position.set(px, ry2, -163); g.add(band);
+    }
+    for (let leafI = 0; leafI < 5; leafI++) {
+      const a = (leafI / 5) * Math.PI * 2;
+      const leaf = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.72, 6), mat('#2e7d4f'));
+      leaf.position.set(px + Math.cos(a) * 0.34, 7.62, -163 + Math.sin(a) * 0.34);
+      leaf.rotation.set(Math.sin(a) * 0.55, 0, -Math.cos(a) * 0.55);
+      leaf.castShadow = true; g.add(leaf);
+    }
+    const coconut = new THREE.Mesh(new THREE.SphereGeometry(0.3, 10, 8), mat('#6b3a32'));
+    coconut.position.set(px, 7.78, -163); coconut.castShadow = true; g.add(coconut);
+  }
+  // Arch emblem, both faces: dark disc + gold ring + 8-point star on a
+  // pedestal at the beam apex (photo apex emblem), sky-blue gate kept.
+  box(30, -163, 1.5, 1.2, 0.5, '#8fb8d8', 9.85);
+  for (const fz of [-163.78, -162.22]) {
+    const out = fz < -163 ? -1 : 1;
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.78, 0.78, 0.16, 24), mat('#22303c'));
+    disc.rotation.x = Math.PI / 2; disc.position.set(30, 10.85, fz); disc.castShadow = true; g.add(disc);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.78, 0.07, 6, 28), mat('#e8c85a'));
+    ring.position.set(30, 10.85, fz + out * 0.08); g.add(ring);
+    for (let spike = 0; spike < 8; spike++) {
+      const a = (spike / 8) * Math.PI * 2;
+      const sMesh = new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.52, 5), mat('#e8c85a'));
+      sMesh.scale.z = 0.45;
+      sMesh.position.set(30 + Math.cos(a) * 0.42, 10.85 + Math.sin(a) * 0.42, fz + out * 0.14);
+      sMesh.rotation.z = a - Math.PI / 2; g.add(sMesh);
+    }
+    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(0.24, 0), mat('#c22e2e'));
+    core.scale.z = 0.5; core.position.set(30, 10.85, fz + out * 0.16); g.add(core);
   }
   // Pillar text: WELCOME (west) + स्वागतम् (east), vertical navy on
   // sky blue, same on both faces (updated gate).
@@ -1109,6 +1192,22 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
       p.position.set(px + Math.cos(a) * 0.68, 5.05 + Math.sin(a) * 0.68, fz + (fz < -163 ? -0.1 : 0.1));
       g.add(p);
     }
+    // Eight-pointed gold star spikes + white dot ring + red centre, so the
+    // medallion reads as flower+star relief, not a plain disc.
+    const out = fz < -163 ? -1 : 1;
+    for (let spike = 0; spike < 8; spike++) {
+      const a = (spike / 8) * Math.PI * 2 + Math.PI / 8;
+      const sMesh = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.44, 5), mat('#e8c85a'));
+      sMesh.scale.z = 0.45;
+      sMesh.position.set(px + Math.cos(a) * 0.38, 5.05 + Math.sin(a) * 0.38, fz + out * 0.16);
+      sMesh.rotation.z = a - Math.PI / 2; g.add(sMesh);
+      const dot = new THREE.Mesh(new THREE.IcosahedronGeometry(0.07, 0), mat('#f4f6f8'));
+      dot.scale.z = 0.5;
+      dot.position.set(px + Math.cos(a) * 0.86, 5.05 + Math.sin(a) * 0.86, fz + out * 0.12);
+      g.add(dot);
+    }
+    const centre = new THREE.Mesh(new THREE.IcosahedronGeometry(0.17, 0), mat('#c22e2e'));
+    centre.scale.z = 0.55; centre.position.set(px, 5.05, fz + out * 0.2); g.add(centre);
   }
   // Nepal flag on the RIGHT pillar (east, x=36.4, inside view): double
   // pennant, blue border behind crimson, white moon/sun dots, on a pole.
@@ -1119,9 +1218,17 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
       new THREE.Vector2(0.55 * scale, -0.78 * scale), new THREE.Vector2(1.7 * scale, -1.28 * scale),
       new THREE.Vector2(0, -1.85 * scale),
     ]);
-    const flag = new THREE.Mesh(new THREE.ShapeGeometry(flagShape), mat(color, true));
-    flag.position.set(37.96, 6.55, fz); g.add(flag);
+    const flagGeo = new THREE.ShapeGeometry(flagShape);
+    { // cloth wave: bend the pennant out of plane toward the fly end
+      const pos = flagGeo.attributes.position;
+      for (let vi = 0; vi < pos.count; vi++) pos.setZ(vi, Math.sin(pos.getX(vi) * 3.1) * 0.09 * (pos.getX(vi) / 1.7));
+      flagGeo.computeVertexNormals();
+    }
+    const flag = new THREE.Mesh(flagGeo, mat(color, true));
+    flag.position.set(37.96, 6.55, fz); flag.castShadow = true; g.add(flag);
   }
+  { const ball = new THREE.Mesh(new THREE.IcosahedronGeometry(0.14, 0), mat('#e8c85a'));
+    ball.position.set(37.9, 6.85, -161.7); g.add(ball); } // pole finial
   for (const [fy, r] of [[6.05, 0.17], [5.15, 0.21]] as const) {
     const dot = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.06, 12), mat('#f4f6f8'));
     dot.rotation.x = Math.PI / 2; dot.position.set(38.45, fy, -161.6); g.add(dot);
@@ -1151,6 +1258,30 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
     for (let i = 0; i < 4; i++) { // silver scrollwork curls along gate top
       const curl = new THREE.TorusGeometry(0.42, 0.07, 5, 14).toNonIndexed();
       curl.translate(dir * (0.8 + i * 1.3), 3.55, 0); leafGeos.push(curl);
+      const curl2 = new THREE.TorusGeometry(0.26, 0.055, 5, 12).toNonIndexed(); // second smaller row
+      curl2.translate(dir * (1.45 + i * 1.3), 2.62, 0); leafGeos.push(curl2);
+    }
+    for (let i = 0; i <= 10; i++) { // spear finials on every vertical bar
+      const spear = new THREE.ConeGeometry(0.11, 0.42, 6).toNonIndexed();
+      spear.translate(dir * (0.15 + i * 0.52), 3.52, 0); leafGeos.push(spear);
+    }
+    for (const hy of [0.6, 1.75, 2.9]) { // hinge barrels on the pillar edge
+      const barrel = new THREE.CylinderGeometry(0.14, 0.14, 0.55, 8).toNonIndexed();
+      barrel.translate(dir * 0.02, hy, 0); leafGeos.push(barrel);
+      const strap = new THREE.BoxGeometry(0.85, 0.16, 0.06).toNonIndexed(); // hinge strap
+      strap.translate(dir * 0.45, hy, 0.1); leafGeos.push(strap);
+    }
+    { // diagonal brace, centre medallion ring, meeting-edge latch plate
+      const brace = new THREE.BoxGeometry(5.9, 0.14, 0.07).toNonIndexed();
+      brace.rotateZ(dir * Math.atan2(2.5, 5.3)); brace.translate(dir * 2.75, 1.75, -0.09); leafGeos.push(brace);
+      const ring = new THREE.TorusGeometry(0.62, 0.08, 6, 20).toNonIndexed();
+      ring.translate(dir * 2.75, 1.78, 0.1); leafGeos.push(ring);
+      const hub = new THREE.IcosahedronGeometry(0.2, 0).toNonIndexed();
+      hub.scale(1, 1, 0.5); hub.translate(dir * 2.75, 1.78, 0.12); leafGeos.push(hub);
+      const latch = new THREE.BoxGeometry(0.34, 0.9, 0.1).toNonIndexed();
+      latch.translate(dir * 5.32, 1.6, 0.12); leafGeos.push(latch);
+      const kick = new THREE.BoxGeometry(5.5, 0.34, 0.08).toNonIndexed(); // bottom kick rail
+      kick.translate(dir * 2.75, 0.55, 0.09); leafGeos.push(kick);
     }
     const leafMesh = new THREE.Mesh(mergeGeometries(leafGeos, false)!, leafMat('#ccd1d5'));
     leafMesh.name = 'fwu-gate-leaf'; leafMesh.userData.keep = true; leafMesh.castShadow = true;
@@ -1220,10 +1351,30 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   spots.push([35, 133, 1.25]); // donut courtyard tree
   spots.push([-225, 96, 1.05], [-245, 118, 0.9], [-205, 118, 0.9]); // U courtyard trees
   spots.push([30, -96, 0.95], [2, -46, 0.9], [58, -46, 0.9]); // triangular garden corners, outside hedges
+  // Entrance axes stay clear: no random tree in front of Engineering
+  // sign/steps (x 14-46, z 140-182) or the main gate drive.
+  for (let i = spots.length - 1; i >= 0; i--) {
+    const [sx, sz] = spots[i];
+    if (sx > 14 && sx < 46 && sz > 140 && sz < 182) spots.splice(i, 1);
+  }
   spots.push([244, -44, 1.15], [244, -8, 1.1], [244, 34, 1.15], [280, 2, 1.05]); // east pair in dense trees
   spots.push([-115, 92, 1.1], [-132, 140, 1.0], [-88, 146, 1.0]);
   const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.28, 0.42, 3.4, 6), mat('#5d4630'), spots.length);
-  const crown = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(4.2, 1), mat('#41663a', false, 'foliage'), spots.length);
+  // Irregular canopy: seeded radial displacement so crowns are lumpy
+  // broadleaf masses, not identical lollipop spheres (visual audit).
+  const crownGeo = new THREE.IcosahedronGeometry(4.2, 1);
+  {
+    const pos = crownGeo.attributes.position, v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i);
+      const h = Math.sin(v.x * 12.9898 + v.y * 78.233 + v.z * 37.719) * 43758.5453;
+      v.multiplyScalar(0.84 + (h - Math.floor(h)) * 0.34);
+      pos.setXYZ(i, v.x, v.y, v.z);
+    }
+    crownGeo.computeVertexNormals();
+  }
+  const crown = new THREE.InstancedMesh(crownGeo, mat('#e8f0e2', false, 'foliage'), spots.length); // near-white: instance tint carries colour
+  const crown2 = new THREE.InstancedMesh(crownGeo, mat('#e8f0e2', false, 'foliage'), spots.length);
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s = new THREE.Vector3(), p = new THREE.Vector3();
   spots.forEach(([x, z, sc], i) => {
     e.set(0, rnd() * Math.PI, 0); q.setFromEuler(e);
@@ -1232,11 +1383,17 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
     p.set(x, (3.4 + 3.1) * sc, z); s.set(sc * (0.95 + rnd() * 0.3), sc * (0.72 + rnd() * 0.28), sc * (0.95 + rnd() * 0.3));
     crown.setMatrixAt(i, m4.compose(p, q, s));
     // Per-tree canopy tint: dusty olive to deep green, no two alike.
-    crown.setColorAt(i, new THREE.Color().setHSL(0.26 + rnd() * 0.05, 0.32 + rnd() * 0.22, 0.20 + rnd() * 0.13));
+    crown.setColorAt(i, new THREE.Color().setHSL(0.25 + rnd() * 0.06, 0.30 + rnd() * 0.20, 0.23 + rnd() * 0.13));
+    // Second offset lobe: multi-lobe crown silhouette, one extra draw call.
+    p.set(x + (rnd() - 0.5) * 4.4 * sc, (3.4 + 2.2) * sc, z + (rnd() - 0.5) * 4.4 * sc);
+    s.set(sc * 0.58, sc * 0.46, sc * 0.58);
+    crown2.setMatrixAt(i, m4.compose(p, q, s));
+    crown2.setColorAt(i, new THREE.Color().setHSL(0.25 + rnd() * 0.06, 0.30 + rnd() * 0.20, 0.25 + rnd() * 0.13));
   });
-  trunk.castShadow = crown.castShadow = true;
+  trunk.castShadow = crown.castShadow = crown2.castShadow = true;
   if (crown.instanceColor) crown.instanceColor.needsUpdate = true;
-  g.add(trunk, crown);
+  if (crown2.instanceColor) crown2.instanceColor.needsUpdate = true;
+  g.add(trunk, crown, crown2);
   // Contact shadow discs under canopy trees (instanced, one draw call).
   const discs = new THREE.InstancedMesh(new THREE.CircleGeometry(4.6, 14),
     new THREE.MeshBasicMaterial({ color: '#2e2a1e', transparent: true, opacity: 0.16, depthWrite: false }), spots.length);
@@ -1251,7 +1408,7 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   const patchCols = ['#97a35f', '#b3a878', '#7d8f52', '#c0af7e'];
   for (let i = 0; i < 90; i++) {
     const px = -285 + rnd() * 570, pz = -155 + rnd() * 205;
-    flat(px, pz, 14 + rnd() * 34, 9 + rnd() * 22, patchCols[i % 4], rnd() * 0.6, 0.07);
+    patchDisc(px, pz, 14 + rnd() * 34, 9 + rnd() * 22, patchCols[i % 4], rnd() * 0.6, 0.07);
   }
   // Poplar-like row, south-central field: slim tall cones.
   const poplars = new THREE.InstancedMesh(new THREE.ConeGeometry(1.7, 11, 7), mat('#4a7040'), 16);
@@ -1398,7 +1555,7 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   // 6) Centre/east field: patchy grass, weed tufts, stones, slender trees.
   for (let i = 0; i < 36; i++) {
     const px = -18 + ((i * 53) % 228), pz = -108 + ((i * 37) % 104);
-    flat(px, pz, 10 + (i % 4) * 5, 7 + (i % 3) * 4,
+    patchDisc(px, pz, 10 + (i % 4) * 5, 7 + (i % 3) * 4,
       ['#a9a06b', '#7d8f52', '#97a35f', '#b3a878'][i % 4], (i % 5) * 0.14, 0.085);
   }
   for (let i = 0; i < 48; i++)
@@ -1539,14 +1696,20 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   // flag already modelled; add arch + left pillar, same double pennant).
   const nepalFlag = (fx: number, fy: number, fz: number) => {
     box(fx - 0.06, fz, 0.12, 0.12, 3.4, '#8a8f94', fy - 1.2); // pole
+    const ball = new THREE.Mesh(new THREE.IcosahedronGeometry(0.13, 0), mat('#e8c85a'));
+    ball.position.set(fx - 0.06, fy + 0.58, fz); g.add(ball); // pole finial
     for (const [scale, color, dz] of [[1.12, '#003893', -0.05], [1, '#dc143c', 0.02]] as const) {
       const shape = new THREE.Shape([
         new THREE.Vector2(0, 0), new THREE.Vector2(1.5 * scale, -0.4 * scale),
         new THREE.Vector2(0.53 * scale, -0.75 * scale), new THREE.Vector2(1.64 * scale, -1.24 * scale),
         new THREE.Vector2(0, -1.8 * scale),
       ]);
-      const flag = new THREE.Mesh(new THREE.ShapeGeometry(shape), mat(color, true));
-      flag.position.set(fx, fy, fz + dz); g.add(flag);
+      const flagGeo = new THREE.ShapeGeometry(shape);
+      const pos = flagGeo.attributes.position; // cloth wave toward fly end
+      for (let vi = 0; vi < pos.count; vi++) pos.setZ(vi, Math.sin(pos.getX(vi) * 3.1) * 0.09 * (pos.getX(vi) / 1.7));
+      flagGeo.computeVertexNormals();
+      const flag = new THREE.Mesh(flagGeo, mat(color, true));
+      flag.position.set(fx, fy, fz + dz); flag.castShadow = true; g.add(flag);
     }
     for (const [dy, r] of [[-0.5, 0.16], [-1.35, 0.2]] as const) {
       const dot = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.06, 12), mat('#f4f6f8'));
@@ -1568,6 +1731,38 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
       g.add(p);
     }
 
+
+  // Guard house detail: door to drive, framed windows, eaves, plinth.
+  box(48, -140, 14.6, 10.6, 0.45, '#cfc4ae', 0.22); // plinth
+  box(48, -140, 15.2, 11.2, 0.3, '#10294f', 4.62); // eaves fascia under blue roof
+  box(48, -140, 15.0, 0.5, 0.34, '#22384c', 6.05); // ridge cap
+  box(40.8, -137.5, 0.18, 1.15, 2.35, '#33424a', 1.35); // door facing drive (west)
+  box(40.68, -137.5, 0.1, 1.35, 2.55, '#f4f2ec', 1.4); // door frame
+  box(40.55, -136.75, 0.14, 0.14, 0.14, '#e8c85a', 1.25); // door handle
+  box(39.9, -137.5, 1.6, 2.2, 0.28, '#d8cfc0', 0.14); // entrance step
+  for (const [wx, wz, ww, wd] of [[44, -145.25, 2.2, 0.16], [52, -145.25, 2.2, 0.16], [44, -134.75, 2.2, 0.16], [55.3, -140, 0.16, 2.4]] as const) {
+    box(wx, wz, ww + 0.3, wd, 1.7, '#f4f2ec', 2.0); // window frame
+    box(wx, wz, ww, wd + 0.06, 1.45, '#33424a', 2.0); // glass
+    box(wx, wz, ww > 1 ? 0.1 : ww + 0.1, wd + 0.1, 1.45, '#f4f2ec', 2.0); // mullion
+    box(wx, wz, ww + 0.44, wd + 0.22, 0.14, '#cfc4ae', 1.08); // sill
+  }
+  box(55.35, -136.5, 0.16, 0.16, 4.4, '#55606a', 2.2); // downpipe
+  box(43, -145.4, 2.6, 0.12, 0.7, '#10294f', 3.1); // small guard sign board
+  // Gate contact shadows + weathering: dark skirts ground the pillars,
+  // rain streaks/grime run down both sky-blue faces.
+  for (const [sx, sz, sw, sd] of [[23.6, -163, 5.2, 5.2], [36.4, -163, 5.2, 5.2], [30, -163, 19, 4.6]] as const) {
+    const skirt = new THREE.Mesh(new THREE.PlaneGeometry(sw, sd), SKIRT_MAT);
+    skirt.rotation.x = -Math.PI / 2; skirt.position.set(sx, 0.05, sz); skirt.renderOrder = 1;
+    g.add(skirt);
+  }
+  for (const fz of [-164.14, -161.86]) {
+    for (let i = 0; i < 8; i++) { // rain streaks under beam/pillar caps
+      const sx = 22.6 + i * 2.1 + (i % 3) * 0.4;
+      box(sx, fz, 0.34, 0.04, 1.5 + (i % 4) * 0.45, '#7fa8c9', 4.9 - (i % 4) * 0.2);
+    }
+    box(30, fz, 17.5, 0.04, 0.55, '#a99a7e', 0.3); // base grime/splash zone
+    box(23.6, fz, 1.9, 0.04, 0.8, '#a99a7e', 0.42); box(36.4, fz, 1.9, 0.04, 0.8, '#a99a7e', 0.42);
+  }
 
   mergeStatic(g);
   return g;
@@ -1614,12 +1809,25 @@ function mergeStatic(g: THREE.Group): void {
     const detail = dims[1] <= 1.2; // thin/small minute detail
     // receiveShadow not in key: merged meshes all receive (cheap, correct
     // look) — splitting on it only multiplied draw calls per colour.
-    const key = `${(m.material as THREE.Material).uuid}|${detail ? false : m.castShadow}|${detail}`; // detail tier: cast flag not worth a bucket
+    const mm = m.material as THREE.MeshLambertMaterial;
+    const spec = `${mm.type}|${mm.color?.getHex() ?? 0}|${mm.userData?.fwuTex ?? 0}|${mm.side}|${mm.transparent ? mm.opacity : 1}`;
+    // Cast flag not in key either: same-spec parts merge, bucket casts if
+    // any part did (shadow look preserved, fewer draw calls).
+    const key = `${spec}|${detail}`;
     let b = buckets.get(key);
-    if (!b) buckets.set(key, (b = { geos: [], material: m.material as THREE.Material, cast: detail ? false : m.castShadow, receive: m.receiveShadow, detail }));
+    if (!b) buckets.set(key, (b = { geos: [], material: m.material as THREE.Material, cast: false, receive: m.receiveShadow, detail }));
+    if (!detail && m.castShadow) b.cast = true;
     b.geos.push(geo);
   });
   for (const m of originals) { m.removeFromParent(); m.geometry.dispose(); }
+  // Fold detail-tier buckets into the main bucket when the same material
+  // spec already draws there: one draw call instead of two, triangles
+  // unchanged. Detail-only specs stay in the LOD tier hidden beyond 700 m.
+  for (const [key, b] of [...buckets]) {
+    if (!b.detail) continue;
+    const main = buckets.get(key.replace(/\|true$/, '|false'));
+    if (main) { main.geos.push(...b.geos); buckets.delete(key); }
+  }
   const detailGroup = new THREE.Group();
   detailGroup.name = 'detail-fwu';
   for (const b of buckets.values()) {

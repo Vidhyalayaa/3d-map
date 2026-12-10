@@ -9,7 +9,7 @@ import { loadCity } from './data/loader';
 import type { BBox, Building, CityData, FootprintSource, HeightSource, ProgressStep } from './data/types';
 import { bboxAreaKm2, bboxAround, pointInRing, LocalProjection } from './geo/projection';
 import type { CityScene } from './scene/CityScene';
-import { CHARACTER_MODELS, type CharacterModel } from './scene/characterModels';
+import { CHARACTER_MODELS, type CharacterModel, type PlayerCharacter } from './scene/characterModels';
 import type { ColorMode } from './scene/colorMode';
 import { cardinalDirection } from './scene/navigation';
 import { compassLabel } from './scene/compass';
@@ -25,6 +25,7 @@ import { WorldStreamer } from './world/WorldStreamer';
 import { computeStats } from './data/enrich';
 import { icon, type IconName } from './ui/icons';
 import { searchWorldPlaces } from './world/placeSearch';
+import { famousMatches, famousPlaceRow, famousPlacesHeader, installFamousSearchStyles, type FamousPlace } from './ui/famousPlaces';
 import { WORLD_NAME, WORLD_SPAWN, WORLD_TILE_METRES, WORLD_BBOX, START_BBOX, districtContains, filterDistrictData, parseWorldLocationHash, worldLocationHash, type DistrictFeature, type WorldLocation } from './world/kanchanpur';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -70,13 +71,14 @@ let longTaskObserverAvailable = false;
 // the player is, plus clothing tints. Persisted in local
 // storage and applied to the exploration before any walk
 // starts; the panel's controls call the live setters.
-const PLAYER_PREFS_KEY = 'player-customisation-v1';
-interface PlayerPrefs { model: CharacterModel; top: string | null; trousers: string | null; }
-const DEFAULT_PLAYER_PREFS: PlayerPrefs = { model: 'casual', top: null, trousers: null };
+const PLAYER_PREFS_KEY = 'player-customisation-v2';
+interface PlayerPrefs { model: PlayerCharacter; top: string | null; trousers: string | null; }
+const DEFAULT_PLAYER_PREFS: PlayerPrefs = { model: 'pradip', top: null, trousers: null };
 function loadPlayerPrefs(): PlayerPrefs {
   try {
     const raw = JSON.parse(localStorage.getItem(PLAYER_PREFS_KEY) ?? 'null') as Partial<PlayerPrefs> | null;
-    if (raw && CHARACTER_MODELS.includes(raw.model as CharacterModel)) return { model: raw.model as CharacterModel, top: typeof raw.top === 'string' ? raw.top : null, trousers: typeof raw.trousers === 'string' ? raw.trousers : null };
+    const saved = raw?.model;
+    if (raw && (saved === 'pradip' || CHARACTER_MODELS.includes(saved as CharacterModel))) return { model: saved as PlayerCharacter, top: typeof raw.top === 'string' ? raw.top : null, trousers: typeof raw.trousers === 'string' ? raw.trousers : null };
   } catch { /* fall through to defaults */ }
   return { ...DEFAULT_PLAYER_PREFS };
 }
@@ -134,6 +136,15 @@ function localWorldPlaces() {
     ...data.roads.filter(r=>r.name).map(r=>({id:'street/'+r.id,name:r.name!,kind:'street',pos:r.line[Math.floor(r.line.length/2)]})),
     ...data.buildings.filter(b=>b.name).map(b=>({id:'building/'+b.id,name:b.name!,kind:b.kind,pos:b.polygon[0][0]}))];
 }
+installFamousSearchStyles();
+function showFamousPlaces() {
+  const famous=famousMatches(placeQuery.value);
+  if(!famous.length)return false;
+  placeList.replaceChildren(famousPlacesHeader(),...famous.map(p=>famousPlaceRow(p,(f:FamousPlace)=>pinDestination({name:`${f.name} gate, ${f.detail}`,lat:f.lat,lon:f.lon}))));
+  $('place-search-status').textContent='Famous places · tap to go to the gate';
+  placePanel.hidden=false;
+  return true;
+}
 function showPlaceResults(matches:Place[],message:string) {
   placeList.replaceChildren();
   $('place-search-status').textContent=message;
@@ -146,10 +157,11 @@ function showPlaceResults(matches:Place[],message:string) {
   }
   placePanel.hidden=false;
 }
+placeQuery.addEventListener('focus',()=>{if(placeQuery.value.trim().length<2)showFamousPlaces();});
 placeQuery.addEventListener('input',()=>{
   queryAbort?.abort();querySequence++;
   const q=placeQuery.value.trim().toLocaleLowerCase();
-  if(q.length<2){placePanel.hidden=true;return;}
+  if(q.length<2){showFamousPlaces();return;}
   // Ranked local autocomplete (loaded world only; the remote district
   // search stays on Enter, per Nominatim policy). Strong name matches
   // first; among equals, curated landmarks and POIs before buildings,
@@ -168,6 +180,8 @@ placeQuery.addEventListener('input',()=>{
   }
   const local=[...scored.values()].sort((a,b)=>b.score-a.score||a.name.length-b.name.length||a.name.localeCompare(b.name)).slice(0,8).map(({name,lon,lat})=>({name,lon,lat}));
   showPlaceResults(local,local.length?'Nearby matches · Enter searches the whole district':'Press Enter to search the whole Kanchanpur district.');
+  const famous=famousMatches(q);
+  if(famous.length)placeList.prepend(famousPlacesHeader(),...famous.map(p=>famousPlaceRow(p,(f:FamousPlace)=>pinDestination({name:`${f.name} gate, ${f.detail}`,lat:f.lat,lon:f.lon}))));
 });
 $('world-search').addEventListener('submit',async e=>{
   e.preventDefault();const q=placeQuery.value.trim();if(q.length<2||!worldDistrict)return;
@@ -297,50 +311,71 @@ $('btn-fullscreen').addEventListener('click', () => {
   else document.documentElement.requestFullscreen().catch(() => {});
 });
 
-// Search (debounced, Nominatim).
+// Search: famous places first (click flies to that place's GATE), then
+// debounced Nominatim results below them.
 const input = $<HTMLInputElement>('search');
 const results = $<HTMLUListElement>('search-results');
 let searchTimer = 0;
 let searchAbort: AbortController | null = null;
 let places: Place[] = [];
+function chooseFamous(p: FamousPlace) {
+  results.hidden = true;
+  input.value = p.name;
+  void goTo(p.lat, p.lon, `${p.name} gate`);
+}
+function renderResults() {
+  const famous = famousMatches(input.value);
+  results.innerHTML = '';
+  if (famous.length) {
+    results.appendChild(famousPlacesHeader());
+    for (const p of famous) results.appendChild(famousPlaceRow(p, chooseFamous));
+  }
+  for (const [i, p] of places.entries()) {
+    const li = document.createElement('li');
+    li.textContent = p.name;
+    li.dataset.i = String(i);
+    results.appendChild(li);
+  }
+  results.hidden = famous.length === 0 && places.length === 0;
+}
+input.addEventListener('focus', renderResults);
 input.addEventListener('input', () => {
   clearTimeout(searchTimer);
+  places = [];
+  renderResults();
   const q = input.value.trim();
-  if (q.length < 3) {
-    results.hidden = true;
-    return;
-  }
+  if (q.length < 3) return;
   searchTimer = window.setTimeout(async () => {
     searchAbort?.abort();
     searchAbort = new AbortController();
     try {
       places = await searchPlaces(q, searchAbort.signal);
-      results.innerHTML = '';
-      for (const [i, p] of places.entries()) {
-        const li = document.createElement('li');
-        li.textContent = p.name;
-        li.dataset.i = String(i);
-        results.appendChild(li);
-      }
-      results.hidden = places.length === 0;
+      renderResults();
     } catch {
       /* aborted or offline */
     }
   }, 450);
 });
 input.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && places[0]) choosePlace(places[0]);
+  if (e.key === 'Enter') {
+    const famous = famousMatches(input.value)[0];
+    if (famous) chooseFamous(famous);
+    else if (places[0]) choosePlace(places[0]);
+  }
   if (e.key === 'Escape') results.hidden = true;
 });
 results.addEventListener('click', (e) => {
-  const li = (e.target as HTMLElement).closest('li');
-  if (li) choosePlace(places[Number(li.dataset.i)]);
+  const li = (e.target as HTMLElement).closest('li[data-i]');
+  if (li) choosePlace(places[Number((li as HTMLElement).dataset.i)]);
 });
 function choosePlace(p: Place) {
   results.hidden = true;
   input.value = p.name.split(',')[0];
-  void ensureMapView().then((mv) => mv.flyTo(p.lon, p.lat, input.value));
+  void goTo(p.lat, p.lon, input.value);
 }
+document.addEventListener('pointerdown', (e) => {
+  if (!(e.target as HTMLElement).closest('.search')) results.hidden = true;
+});
 document.addEventListener('keydown', (e) => {
   if (e.key === '/' && document.activeElement !== input && !$('map-view').hidden) {
     e.preventDefault();
@@ -1264,7 +1299,7 @@ function syncSettingsPanel() {
 $('btn-settings').addEventListener('click', () => { syncSettingsPanel(); if (!settingsDialog.open) settingsDialog.showModal(); });
 $('btn-settings-close').addEventListener('click', () => settingsDialog.close());
 document.querySelectorAll<HTMLButtonElement>('#settings-characters [data-character]').forEach(b => b.addEventListener('click', () => {
-  playerPrefs.model = b.dataset.character as CharacterModel;
+  playerPrefs.model = b.dataset.character as PlayerCharacter;
   savePlayerPrefs(); syncSettingsPanel();
   city?.exploration.setPlayerCharacter(playerPrefs.model);
 }));

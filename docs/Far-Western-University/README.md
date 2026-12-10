@@ -389,3 +389,57 @@ with the user's login; no force push, no main merge without the user.
 - Bank-like block INSIDE perimeter only: Management/Library local z~122 inside campus, 50x21x9.6 m. Actual Rastriya Banijya Bank is 1.23 km north in bazaar (~25-30x18-22 m), not FWU — do not model at gate.
 - East road Street View: asphalt 5.6 m, faded yellow edges, black-white kerb block sections, open drains, pale blue wall east, poles/wires, no centre line/pavement.
 - Engineering perimeter small gate: blue-wall compound opening axis x=30 (local z=175), blue pillars/caps/finials, SCHOOL OF ENGINEERING sign beam both faces, silver leaves open inward, movable (`fwu-eng-gate-leaf`, second FwuGateController, hinge offset 4.1 m, `cityScene.hitFwuEngGate()`), concrete path south road -> gate -> forecourt -> marble-step entrance.
+
+## Update 10 Dec 2026 21:51 — search bar famous places, go to gate
+- Search bar polished (rounded, focus ring, icon-chip rows) via `src/ui/famousPlaces.ts` (styles injected, so Mac needs no style.css/index.html copy).
+- Famous places list on search focus/empty + matched while typing, above normal results: Far Western University (main gate 28.9555481, 80.1777107), School of Engineering (small perimeter gate 28.9525093, 80.1777103, derived model local 30,175 + offset), Central Library (compound gate 28.9533447, 80.1767863), Central Park (28.96355, 80.17825), Mahendranagar Bazaar (28.964, 80.178).
+- Click flies/pins to the GATE of that place, not centre. Mac world search: pinDestination gate (flies if loaded, else Travel here). Map search: goTo gate + area.
+- Recopy to Mac: `src/main.ts`, `src/ui/famousPlaces.ts` (new), this README. Mac main preserves world/explore features + realistic default.
+- Movement smoothing (10 Dec 2026, user: too much/jerky): `src/scene/motion.ts` stable dt (cap 1/30, EMA-smoothed) feeds camera/vehicles/gates/exploration; camera rotate/pan/zoom speeds 0.55/0.8/0.7, damping 0.07; flights smootherstep; traffic accel cap 2.0 m/s², brake 3.2, heading turn cap 1.1 rad/s. Recopy Mac: `src/scene/motion.ts` (new), `src/scene/CityScene.ts`, plus search files above. Mac Explore vehicle internals not in integrated set — it receives the stable capped dt.
+
+## Update 10 Dec 2026 21:53 — main gate detailing pass
+- User: gate movable confirmed, detailing not good enough. Both faces stay light sky-blue brick, exact text outside WELCOME / inside THANKS FOR VISIT; older navy/gold gate reference-only. Export `FWU_GATE_DETAIL` in fwu.ts.
+- Brick texture joints: gate pillars/beam/faces now use brick kind; procedural brick mortar darkened (pale mortar on near-white map was invisible), per-brick tonal variation, chips/spalls, mortar top-light.
+- Pillar caps: stepped plinths, stepped caps + moulding, corner pilasters both faces, string course below medallion, beam coping slab + underside band.
+- Emblem: arch apex emblem both faces — dark disc, gold ring, 8 gold star spikes, red core, on pedestal.
+- Flower/star rosettes: gold 8-point spikes, white dot ring, red centre added to existing dark disc + red/pink petal rings, both pillars both faces.
+- Kalash: red pot ridge bands, 5-leaf mango crown, coconut, kept green/orange paint + gold finial.
+- Flags: cloth wave bent toward fly end (all 3 Nepal flags), gold pole finials, cast shadows.
+- Scroll leaves (still movable, one merged mesh/leaf): spear finials on all 22 bars, hinge barrels + straps (6), diagonal brace, centre medallion ring + hub, latch plate, kick rail, second smaller scroll-curl row (16 curls total).
+- Sign lettering depth: stacked extrusion shadow + top highlight in canvas, brick courses behind lettering, navy backing board + frame trim so panels stand proud of brick (all signPlanes).
+- Guard house: plinth, eaves fascia, ridge cap, framed door to drive + handle + step, 4 framed/mullioned windows with sills, downpipe, guard sign board.
+- Shadows/weathering: contact-shadow skirts under pillars/beam, rain streaks + base grime on both faces.
+- Optimisation: mergeStatic buckets by material spec (not instance), cast flag OR-merged, detail buckets folded into main bucket when same spec already draws. Meshes 273 -> 220 (<260 bound, not raised), triangles/detail kept.
+- Recopy to Mac: `src/scene/fwu.ts`, `docs/Far-Western-University/README.md`. No Mac visual proof yet — screenshot gate both faces vs Nov/Dec 2026 photos.
+
+## Update 10 Dec 2026 22:57 — human walking smoothness
+- Verified on Mac by size match: search-to-gate (famousPlaces.ts 5,649 B,
+  main.ts 80,308 B), motion.ts (2,376 B), CityScene.ts (65,827 B) and gate
+  detail fwu.ts (110,036 B) all present on Mac. Tests 82/82 before this pass.
+- Human walk was still instant-velocity (2.0/5.0 m/s start/stop, arrow turn
+  1.3 rad/s snap, head bob 0.025 m popping on/off). Now `WALK` in motion.ts:
+  1.6 m/s walk, 4.2 m/s run, velocity exponentially smoothed (accel rate 6,
+  stop rate 8, full settle), arrow turn damped to 1.05 rad/s, pitch 0.65,
+  bob 0.016 m faded by walkerBlend, stride phase from actual ground speed.
+- Mac `src/scene/explore.ts` ported (new in mac-integrated set); syntax
+  checked with esbuild, full typecheck only possible on Mac (Mac-only
+  modules). Tests 85/85, build ok in realism clone.
+- Recopy to Mac: `src/scene/motion.ts`, `src/scene/explore.ts`, this README.
+
+## Update 10 Dec 2026 23:20 — visual-proof audit + texture/canopy fixes
+- New dev-only harness `fwu-preview.html` + `src/fwuPreview.ts` renders the
+  FWU monument alone in daylight: `npm run dev`, then
+  `/fwu-preview.html?view=gate-out|gate-in|engineering|library|aerial`.
+  Own model screenshots saved in `screenshots/model-*.png` (5 views).
+- Audit findings fixed: hard-edged oval texture blotches (now radial
+  gradients), dirt polka dots (alpha cut), plaster streaks softened,
+  rectangular ground-patch quilt (now elliptical discs), identical dark
+  lollipop crowns (seeded irregular geometry + second offset lobe;
+  instance tint was multiplying a dark base colour, crowns near-black —
+  base now near-white), random tree blocking Engineering sign (entrance
+  axis x14-46 z140-182 cleared).
+- Search UI visually verified: famous places list, tap-to-gate rows.
+  Live OSM/Overture fetch fails in the VM (proxy), demo build works;
+  Mac preview remains the real-data proof.
+- Tests 85/85, typecheck clean. Recopy to Mac: `src/scene/fwu.ts`,
+  `fwu-preview.html`, `src/fwuPreview.ts`, README + screenshots.
