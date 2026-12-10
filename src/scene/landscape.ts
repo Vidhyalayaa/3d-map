@@ -7,14 +7,15 @@ import type { RoadPath } from './roads';
 import type { SpatialGrid } from './spatial';
 
 const AREA_COLORS: Record<AreaFeature['kind'], string> = {
-  water: '#5fa8d8',
-  park: '#8cc66b',
-  grass: '#9fd07a',
-  forest: '#6aa752',
-  plaza: '#e2d8c2',
-  parking: '#b9b4aa',
+  water: '#4d7d96',
+  park: '#5d8a48',
+  grass: '#74985a',
+  forest: '#40683a',
+  plaza: '#cbbfa4',
+  parking: '#a49d90',
 };
-export const GROUND_COLOR = '#e8dcc0';
+/** Dusty Terai ground: dry earth / packed dirt, not cream diorama. */
+export const GROUND_COLOR = '#c9b995';
 
 export interface LandscapeResult {
   group: THREE.Group;
@@ -104,8 +105,9 @@ export function buildLandscape(
     const step = c === 'residential' ? 16 : 12;
     sampleAlong(p.pts, step, (x, z, dx, dz) => {
       for (const side of [-1, 1]) {
-        if (r() < 0.25) continue;
-        const off = side * (p.road.width / 2 + 1.6);
+        // Irregular gaps: real Mahendranagar roadsides are not a planted avenue grid.
+        if (r() < 0.38) continue;
+        const off = side * (p.road.width / 2 + 1.4 + r() * 2.2);
         const tx = x - dz * off;
         const tz = z + dx * off;
         if (free(tx, tz) && !onRoad(tx, tz)) spots.push([tx, tz, 0.7 + r() * 0.5]);
@@ -167,32 +169,83 @@ function roadMask(roads: RoadPath[]): (x: number, z: number) => boolean {
   return (x, z) => set.has(`${Math.round(x / cell)},${Math.round(z / cell)}`);
 }
 
+/**
+ * Crown geometry with a position-keyed radial jitter: a perfect icosahedron reads as a cut gem — identical
+ * silhouette at every rotation. Displacing each vertex along its own
+ * radius by a hash of its position (shared corners move together, so
+ * no cracks) gives an organic blob; per-instance rotation and scale
+ * then make every tree read differently. Same face count as before.
+ */
+function jitteredCrown(radius: number): THREE.IcosahedronGeometry {
+  const geo = new THREE.IcosahedronGeometry(radius, 0);
+  const pos = geo.attributes.position;
+  const v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    const key = Math.round(v.x * 500) * 73856093 ^ Math.round(v.y * 500) * 19349663 ^ Math.round(v.z * 500) * 83492791;
+    const h = ((key >>> 0) % 1000) / 1000;
+    v.multiplyScalar(1 + (h - 0.5) * 0.36);
+    pos.setXYZ(i, v.x, v.y, v.z);
+  }
+  return geo;
+}
+
+/**
+ * Terai tree species mix (realism pass, 10 Dec 2026, Google Earth-style
+ * tilted satellite reference): Mahendranagar is not one lollipop tree
+ * repeated. Yards and roadsides mix broad mango/peepal shade crowns,
+ * round neem-like crowns, slim eucalyptus/ashoka columns and small
+ * banana/papaya-scale trees, in deep dusty greens. Four instanced
+ * crown geometries keep the draw-call count flat.
+ */
 function buildTrees(spots: [number, number, number][], r: () => number): THREE.Group | null {
   if (!spots.length) return null;
   const g = new THREE.Group();
   g.name = 'trees';
-  const crown = new THREE.IcosahedronGeometry(1.9, 0).translate(0, 4.2, 0);
-  const trunk = new THREE.CylinderGeometry(0.18, 0.25, 2.8, 5).translate(0, 1.4, 0);
-  const crowns = new THREE.InstancedMesh(crown, new THREE.MeshLambertMaterial({ flatShading: true }), spots.length);
-  const trunks = new THREE.InstancedMesh(trunk, new THREE.MeshLambertMaterial({ color: '#7a5a3c' }), spots.length);
+  // kind: 0 broad shade (mango/peepal), 1 round (neem), 2 slim column, 3 small yard tree
+  const kinds = spots.map(() => {
+    const v = r();
+    return v < 0.34 ? 0 : v < 0.68 ? 1 : v < 0.84 ? 2 : 3;
+  });
+  const crownGeos = [
+    jitteredCrown(2.6).scale(1.25, 0.62, 1.25).translate(0, 5.2, 0),
+    jitteredCrown(2.0).scale(1, 0.88, 1).translate(0, 4.6, 0),
+    jitteredCrown(1.35).scale(0.72, 1.5, 0.72).translate(0, 5.6, 0),
+    jitteredCrown(1.25).scale(1.1, 0.8, 1.1).translate(0, 2.9, 0),
+  ];
+  const trunk = new THREE.CylinderGeometry(0.16, 0.28, 3.4, 5).translate(0, 1.7, 0);
+  const trunks = new THREE.InstancedMesh(trunk, new THREE.MeshLambertMaterial({ color: '#5d4630' }), spots.length);
+  const greens = ['#2e5d2a', '#386b31', '#447a38', '#527f3d', '#2a5228', '#5d8a45', '#6b8f4a', '#3d6b35'].map((c) => new THREE.Color(c));
+  const crownMeshes = crownGeos.map((geo, kind) => {
+    const n = kinds.filter((k) => k === kind).length;
+    const mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ flatShading: true }), Math.max(n, 1));
+    mesh.name = kind === 0 ? 'crowns' : `crowns-${kind}`;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.count = n;
+    return mesh;
+  });
+  const counters = [0, 0, 0, 0];
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const s = new THREE.Vector3();
   const p = new THREE.Vector3();
-  const greens = ['#4f9d3a', '#5cae45', '#69b84d', '#3f8a35', '#78c25a'].map((c) => new THREE.Color(c));
   spots.forEach(([x, z, k], i) => {
+    const kind = kinds[i];
     q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), r() * Math.PI * 2);
-    s.set(k, k * (0.9 + r() * 0.3), k);
+    // Broad shade trees grow genuinely large; small yard trees stay small.
+    const base = kind === 0 ? k * (1.05 + r() * 0.55) : kind === 3 ? k * 0.75 : k;
+    const kx = base * (0.9 + r() * 0.25);
+    s.set(kx, base * (0.9 + r() * 0.35), kx * (0.9 + r() * 0.25));
     p.set(x, 0, z);
     m.compose(p, q, s);
-    crowns.setMatrixAt(i, m);
     trunks.setMatrixAt(i, m);
-    crowns.setColorAt(i, greens[Math.floor(r() * greens.length)]);
+    const idx = counters[kind]++;
+    crownMeshes[kind].setMatrixAt(idx, m);
+    crownMeshes[kind].setColorAt(idx, greens[Math.floor(r() * greens.length)]);
   });
-  crowns.name = 'crowns';
   trunks.name = 'trunks';
-  crowns.castShadow = trunks.castShadow = true;
-  crowns.receiveShadow = true;
-  g.add(trunks, crowns);
+  trunks.castShadow = true;
+  g.add(trunks, ...crownMeshes.filter((mesh) => mesh.count > 0));
   return g;
 }

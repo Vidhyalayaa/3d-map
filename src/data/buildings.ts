@@ -4,15 +4,24 @@ import type { Archetype, Building, FacadeMaterial, LngLat, Polygon, RoofShape } 
 
 export const LEVEL_H = 3.3;
 
-/** Pastel facade palette reminiscent of Hanoi tube houses. */
+/**
+ * Mahendranagar / Terai facade palette (realism pass, 10 Dec 2026).
+ * Evidence: Google Earth-style tilted satellite + street photos of
+ * Bhimdatta bazaar show low-rise brick/plaster houses in cream, white,
+ * pale yellow, faded pink and light blue, earthy not candy pastel.
+ * The old palette was Hanoi tube-house pastel and read as toy-like.
+ */
 export const FACADE_COLORS = [
-  '#f4b6c2', '#c9b6f0', '#f7e08a', '#b9e4c9', '#f5ecd7', '#a9d4f5', '#f7c59f',
-  '#e8e8e8', '#fde2a7', '#d7c4f2', '#f2a7a7', '#c5e3a5', '#fff4d6', '#b6d0e2',
+  '#efe6d0', '#f2ead8', '#e9dcc0', '#f0dfae', '#e8c9a8', '#dfb49a', '#e5b7b0',
+  '#d9e2e2', '#cdd9d4', '#e3d5c2', '#d8c8ae', '#cbb59a', '#e6d7b8', '#d5dde0',
+  '#e9e2d4', '#dcc7a8',
 ];
-export const ROOF_COLORS = ['#d9533b', '#e0663f', '#c44536', '#4f9a6a', '#e07a3f', '#b8453a'];
-export const FLAT_ROOF_COLORS = ['#d8d2c4', '#cfc8b8', '#bdb7ab', '#e4dccb', '#c9c2b5'];
-/** Corrugated metal ("mái tôn") colours common on workshops and suburban houses. */
-export const TON_COLORS = ['#3f7fbf', '#2f6aa3', '#c0473a', '#a83a32', '#4f8f6a', '#8a9099'];
+/** Pitched roofs in the Terai are mostly CGI tin: blue, red, grey, green. */
+export const ROOF_COLORS = ['#3a6ea8', '#2f5f96', '#a83a32', '#8f8f8f', '#4f7d5a', '#7a7f85', '#b04a3a'];
+/** Flat RCC roofs: weathered concrete grey/beige, often with parapet. */
+export const FLAT_ROOF_COLORS = ['#b8b2a4', '#a9a294', '#c2bba9', '#9d968a', '#b0a894', '#8f8a7e'];
+/** Corrugated metal (CGI) colours common on workshops and suburban houses. */
+export const TON_COLORS = ['#3a6ea8', '#2f5f96', '#a83a32', '#8f8f8f', '#4f7d5a', '#7a7f85'];
 const TOWER_COLORS = ['#7d9bbd', '#9fb6c9', '#e8d98a', '#c9d3dc', '#a9b8c6', '#d8d0c0'];
 
 export function parseNumber(v: string | undefined): number | undefined {
@@ -86,9 +95,9 @@ export function heuristicLevels(id: string, arch: Archetype, m: { area: number }
   switch (arch) {
     case 'tube':
     case 'shophouse':
-      return 3 + Math.floor(r() * 3); // 3–5: typical nhà ống
+      return 2 + Math.floor(r() * 2); // 2–3: Mahendranagar bazaar shop-houses are low-rise
     case 'villa':
-      return 2 + Math.floor(r() * 2);
+      return 1 + Math.floor(r() * 2); // 1–2: detached Terai homes
     case 'apartment':
       return m.area > 3000 ? 15 + Math.floor(r() * 15) : 6 + Math.floor(r() * 12);
     case 'office':
@@ -101,7 +110,7 @@ export function heuristicLevels(id: string, arch: Archetype, m: { area: number }
     case 'church':
       return 2;
     default:
-      return m.area < 400 ? 2 + Math.floor(r() * 3) : 3 + Math.floor(r() * 5);
+      return m.area < 400 ? 1 + Math.floor(r() * 3) : 2 + Math.floor(r() * 3);
   }
 }
 
@@ -174,17 +183,19 @@ function styleFor(id: string, arch: Archetype, height: number, polygon: Polygon,
     const quad = polygon.length === 1 && polygon[0].length <= 6;
     if (arch === 'temple') roof = 'pagoda';
     else if (arch === 'industrial') roof = quad ? 'gabled' : 'flat';
-    // Vietnamese tube houses: mostly flat concrete roofs with a stair hut, some low metal sheets.
-    else if (arch === 'tube' || arch === 'shophouse') roof = quad && r() < 0.25 ? 'gabled' : 'flat';
-    else if (arch === 'villa' && quad) roof = r() < 0.6 ? 'hipped' : 'gabled';
-    else if (height <= LEVEL_H * 3.2 && quad && r() < 0.5) roof = r() < 0.5 ? 'gabled' : 'hipped';
+    // Terai homes: flat RCC roof is the urban norm (parapet, future floor);
+    // low single-storey houses often carry a low-pitch CGI gable instead.
+    else if (arch === 'tube' || arch === 'shophouse') roof = quad && height <= LEVEL_H * 1.6 && r() < 0.35 ? 'gabled' : 'flat';
+    else if (arch === 'villa' && quad) roof = height <= LEVEL_H * 1.6 && r() < 0.55 ? 'gabled' : 'flat';
+    else if (height <= LEVEL_H * 1.6 && quad && r() < 0.45) roof = 'gabled';
+    else if (height <= LEVEL_H * 3.2 && quad && r() < 0.18) roof = 'gabled';
     else roof = 'flat';
   }
   const tall = height > 30;
   const color = t.color ?? (tall && arch !== 'apartment' ? pick(r, TOWER_COLORS) : pick(r, FACADE_COLORS));
   const roofColor =
     t.roofColor ??
-    (arch === 'industrial' || ((arch === 'tube' || arch === 'shophouse') && roof !== 'flat') ? pick(r, TON_COLORS) : arch === 'temple' ? pick(r, ['#c4462f', '#b8562f', '#d9a441']) : roof === 'flat' ? pick(r, FLAT_ROOF_COLORS) : pick(r, ROOF_COLORS));
+    (roof !== 'flat' && arch !== 'temple' ? pick(r, TON_COLORS) : arch === 'temple' ? pick(r, ['#c4462f', '#b8562f', '#d9a441']) : roof === 'flat' ? pick(r, FLAT_ROOF_COLORS) : pick(r, ROOF_COLORS));
   const material = t.material ?? (tall && (arch === 'office' || r() < 0.3) ? 'glass' : undefined);
   return { roof, color, roofColor, material };
 }

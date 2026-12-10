@@ -97,8 +97,8 @@ describe('archetypes & heuristics', () => {
     expect(archetypeOf('yes', {}, { area: 2500, elongation: 1.5 })).toBe('apartment');
     expect(archetypeOf('yes', { amenity: 'place_of_worship', religion: 'buddhist' }, m)).toBe('temple');
     const lv = heuristicLevels('way/9', 'tube', m);
-    expect(lv).toBeGreaterThanOrEqual(3);
-    expect(lv).toBeLessThanOrEqual(5);
+    expect(lv).toBeGreaterThanOrEqual(2);
+    expect(lv).toBeLessThanOrEqual(3);
   });
 });
 
