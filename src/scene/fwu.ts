@@ -38,7 +38,11 @@ export const FWU_LAYOUT = {
  * as canvas textures in the browser; headless/test runs fall back to motif
  * bands, with these strings kept verbatim here and in FWU-REFERENCE.md. */
 export const FWU_SIGNS = {
+  // Outside (north) face: navy arch, gold Devanagari — unchanged/correct.
   gateArch: ['सुदूरपश्चिमाञ्चल विश्वविद्यालय', 'केन्द्रीय क्याम्पस', 'महेन्द्रनगर, कञ्चनपुर', 'भीम द्वार', 'सु.वि.वि. २०७४ द्वारा निर्मित'],
+  // Inside (south, campus-facing) face is a SEPARATE light sky-blue brick
+  // face with English lettering, verbatim incl. "THANKS FOR VISIT".
+  gateArchInside: ['FAR WESTERN UNIVERSITY', 'CENTRAL CAMPUS', 'MAHENDRANAGAR, KANCHANPUR', 'THANKS FOR VISIT'],
   gatePillars: ['WELCOME', 'स्वागतम्'],
   library: ['LIBRARY', 'केन्द्रीय पुस्तकालय'],
 } as const;
@@ -61,6 +65,20 @@ export const FWU_SCENES = {
   eastGreySheds: 2, eastDitch: true, herringbonePavers: 72, redFlowerRows: 2,
   entrancePots: 12, wallTufts: 78, untrimmedFacadeShrubs: 16,
   utilityPoles: 15, southDitchWaterSegments: 8,
+} as const;
+
+/** Inside-gate + Engineering uploaded-photo pass. Engineering photo colours
+ * look edited/saturated, so turquoise is modelled muted, not photo-bright. */
+export const FWU_GATE_ENG_PHOTO = {
+  gateInsideFace: 'light-sky-blue-brick', gateOutsideFace: 'navy-gold',
+  pillarRedFlowers: 2, pillarGoldStars: 2, pillarDarkCircles: 2,
+  kalashPaintedGreenOrange: 2, nepalFlagRightPillar: true,
+  silverScrollGatesOpenInward: 2, guardHouse: 'white-dark-blue-roof',
+  engineeringTurquoise: 'muted-edited-photo-caution',
+  engineeringSecondGlassLeftWing: true, engineeringBackPlainFins: true,
+  engineeringBackSparseWindows: 6, entranceWideSteps: true,
+  stainlessRailingBallFinials: 6, entranceRamp: true, brickPaving: true,
+  motorcycles: 3,
 } as const;
 
 export function fwuInBBox(b: BBox): boolean {
@@ -417,20 +435,20 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   // ---- Engineering: walled complex, south donut + north U/E, grey roofs ----
   flat(45, 118, 140, 112, '#c9b489', 0, 0.05);
   // South donut ~60x50 around courtyard.
-  building(35, 152, 60, 13, 12, '#a8d3d8', '#8d9299'); // pale turquoise, photo-verified
-  building(35, 115, 60, 13, 12, '#a8d3d8', '#8d9299');
-  building(8.5, 133.5, 13, 24, 12, '#9fcbd2', '#8d9299');
-  building(61.5, 133.5, 13, 24, 12, '#9fcbd2', '#8d9299');
+  building(35, 152, 60, 13, 12, '#8fb4b6', '#8d9299'); // pale turquoise, photo-verified
+  building(35, 115, 60, 13, 12, '#8fb4b6', '#8d9299');
+  building(8.5, 133.5, 13, 24, 12, '#87aeb2', '#8d9299');
+  building(61.5, 133.5, 13, 24, 12, '#87aeb2', '#8d9299');
   flat(35, 133.5, 40, 24, '#a8a06a', 0, 0.09); // courtyard
   // North U/E ~50x35.
-  building(35, 82, 50, 12, 11, '#aed6da', '#969ca3');
-  building(13, 97, 12, 20, 11, '#aed6da', '#969ca3');
-  building(57, 97, 12, 20, 11, '#aed6da', '#969ca3');
-  building(35, 97, 26, 9, 11, '#aed6da', '#969ca3'); // E middle bar
+  building(35, 82, 50, 12, 11, '#93b8ba', '#969ca3');
+  building(13, 97, 12, 20, 11, '#93b8ba', '#969ca3');
+  building(57, 97, 12, 20, 11, '#93b8ba', '#969ca3');
+  building(35, 97, 26, 9, 11, '#93b8ba', '#969ca3'); // E middle bar
   // Connecting link between north U/E block and south donut: long
   // DARK-BLUE roof strip (8-angle close pass), not grey like the wings.
   const link = FWU_LAYOUT.engineeringLink;
-  building(link.x, link.z, link.w, link.d, link.h, '#9fcbd2', link.roof);
+  building(link.x, link.z, link.w, link.d, link.h, '#87aeb2', link.roof);
   box(link.x, link.z, link.w + 1, link.d + 0.6, 0.55, link.roof, link.h + 0.55); // dark-blue link roof cap
   building(92, 150, 22, 14, 6, '#e5ddca', '#2563a8', 'gable'); // blue annex SE
   // Mottled beige stepped roofs (close Earth): patch tones + stepped tiers
@@ -453,13 +471,15 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   // Photo-verified Engineering detail (user-uploaded place photos, reference
   // only): dark-blue glass curtain corner, purple sign band, entrance steps,
   // brick walkway, metal gate in low turquoise wall, arched walkway columns.
+  // Uploaded photos look edited/saturated: turquoise above is MUTED
+  // (#8fb4b6 family), deliberately not the bright cyan of the edited shots.
   box(9, 158.8, 13, 0.7, 12, '#173a5e'); // glass curtain, south facade west end
   box(2.2, 152, 0.7, 13, 12, '#1d4568'); // glass curtain wraps west corner
   // Glass grid 5 cols x 4 rows over the curtain (photo front).
   for (let i = 0; i <= 5; i++) box(2.5 + i * 2.6, 159.25, 0.22, 0.22, 12, '#7fa8c9'); // vertical mullions
   for (let i = 0; i <= 4; i++) box(9, 159.3, 13, 0.25, 0.35, '#7fa8c9', 0.4 + i * 3.1); // horizontal bands
   // Vertical fins shading the turquoise south facade east of the glass.
-  for (let i = 0; i < 17; i++) box(19 + i * 2.7, 159.1, 0.45, 1.1, 12, '#6fa8b2');
+  for (let i = 0; i < 17; i++) box(19 + i * 2.7, 159.1, 0.45, 1.1, 12, '#5f8f96');
   // Weather streaks: pale grime runs below the south window bands.
   for (let i = 0; i < 14; i++)
     box(20 + i * 3.3, 158.95, 0.8, 0.14, 2.6 + (i % 3) * 1.1, i % 2 ? '#8aa8a2' : '#7d9a94', 8.6 - (i % 3) * 0.55);
@@ -479,6 +499,18 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   }
   box(35, 158.9, 61.5, 1.5, 0.65, '#e8e2d2', 12.45); // parapet slab, south roof edge
   box(35, 158.9, 61.5, 1.1, 0.4, '#b8ab90', 12.95);
+  // Second dark-glass panel on the LEFT (west) wing of the north block,
+  // south face, smaller grid than the main 5x4 curtain.
+  box(13, 107.25, 9.5, 0.55, 9.6, '#173a5e', 5.6);
+  for (let i = 0; i <= 3; i++) box(8.6 + i * 2.95, 107.58, 0.2, 0.2, 9.6, '#7fa8c9', 5.6);
+  for (let i = 0; i <= 3; i++) box(13, 107.6, 9.5, 0.22, 0.32, '#7fa8c9', 1.1 + i * 3.05);
+  for (let cx = 0; cx < 3; cx++) for (let cy = 0; cy < 3; cy++)
+    box(10.1 + cx * 2.95, 107.55, 2.6, 0.12, 2.7, skyPanes[(cx + cy * 2) % 5], 2.6 + cy * 3.05);
+  // Back (north exterior) is PLAIN: muted fins, only sparse small windows,
+  // no glass curtain / sign / AC clutter as on the photo front.
+  for (let i = 0; i < 15; i++) box(12 + i * 3.3, 75.75, 0.45, 0.9, 11, '#5f8f96');
+  for (let i = 0; i < 6; i++)
+    box(16 + i * 7.6, 75.7, 1.7, 0.25, 1.5, '#22333c', 3.1 + (i % 3) * 3.1); // sparse windows
   // Blue front wall lawn + shrubs inside the compound gate.
   flat(45, 169, 120, 7, '#6f9250', 0, 0.1);
   for (let i = 0; i < 18; i++) {
@@ -489,8 +521,37 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
     g.add(shrub);
   }
   box(38, 158.9, 26, 0.5, 1.7, '#5b3a8e', 10.6); // purple School of Engineering sign band
-  for (let i = 0; i < 4; i++) box(30, 161.5 + i * 0.9, 16 - i * 1.6, 0.9, 0.32, '#cbbfa8', 0.16 + i * 0.3); // entrance steps
-  flat(30, 168, 5, 10, '#a9705a', 0, 0.12); // brick walkway to compound gate
+  // Wide entrance steps with stainless railing + ball finials, side ramp,
+  // brick paving (photo entrance detail).
+  for (let i = 0; i < 5; i++) box(30, 160.6 + i * 0.95, 20 - i * 1.4, 0.95, 0.34, '#cbbfa8', 0.17 + i * 0.3);
+  for (const sx of [20.6, 39.4]) {
+    for (let i = 0; i < 3; i++) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 1.15, 8), mat('#c9cdd1'));
+      post.position.set(sx, 0.75 + i * 0.42, 164.2 - i * 1.9); g.add(post);
+      const ball = new THREE.Mesh(new THREE.SphereGeometry(0.17, 10, 8), mat('#dfe3e6'));
+      ball.position.set(sx, 1.42 + i * 0.42, 164.2 - i * 1.9); g.add(ball); // ball finial
+    }
+    const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 4.6, 8), mat('#c9cdd1'));
+    rail.position.set(sx, 1.85, 162.3); rail.rotation.x = Math.PI / 2 - 0.22; g.add(rail);
+  }
+  const ramp = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.28, 6.4), mat('#b8a888'));
+  ramp.position.set(43.5, 0.62, 162.6); ramp.rotation.x = 0.19; ramp.castShadow = true; g.add(ramp);
+  box(41.8, 162.6, 0.18, 6.4, 0.5, '#9a8f78', 0.55); // ramp kerb
+  flat(30, 169.5, 9, 8, '#a9705a', 0, 0.12); // brick paving to compound gate
+  for (let i = 0; i < 7; i++) flat(30, 166.2 + i * 1.1, 9, 0.14, '#7d4f3c', 0, 0.2); // paver joints
+  for (let i = 0; i < 5; i++) flat(26.4 + i * 1.8, 169.5, 0.14, 8, '#7d4f3c', 0, 0.2);
+  // Parked motorcycles motif by the entrance (generic, no plate/rider).
+  for (let i = 0; i < 3; i++) {
+    const mx = 49 + i * 3.4, mz = 163.8, body = ['#7a2e2e', '#2e4a7a', '#3c444a'][i];
+    for (const wx of [-0.85, 0.85]) {
+      const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.11, 6, 14), mat('#22262a'));
+      wheel.position.set(mx + wx, 0.45, mz); g.add(wheel);
+    }
+    box(mx, mz, 1.7, 0.34, 0.42, body, 0.78);
+    box(mx - 0.25, mz, 0.95, 0.4, 0.18, '#22262a', 1.08); // seat
+    box(mx + 0.82, mz, 0.14, 0.62, 0.14, '#8a8f94', 1.18); // handlebar stem
+    box(mx + 0.82, mz, 0.12, 0.78, 0.1, '#8a8f94', 1.5);
+  }
   box(24.5, 175, 0.35, 0.35, 3.2, '#3c444a'); box(35.5, 175, 0.35, 0.35, 3.2, '#3c444a'); // gate posts
   for (let i = 0; i < 9; i++) box(25.8 + i * 1.1, 175, 0.14, 0.14, 2.6, '#55606a', 1.3); // metal gate bars
   box(30, 175, 11, 0.18, 0.3, '#55606a', 2.75);
@@ -537,7 +598,7 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   flat(-2, 58, 58, 7, '#b9a888', 0, 0.09); // spur west toward library/engineering
   // Approach road outside north gate, curving in from north-east.
   flat(78, -172, 96, 8, '#a89a80', -0.18, 0.08);
-  building(48, -140, 14, 10, 4.5, '#f0e8d8', '#2563a8', 'gable'); // guard building east of drive
+  building(48, -140, 14, 10, 4.5, '#f7f7f2', '#10294f', 'gable'); // guard house: white, dark-blue roof
   box(41, -140, 0.5, 4, 2.6, '#33424a', 1.3); // guard window facing drive
   // Formal TRIANGULAR entrance garden: apex (30,-92), base (6,-50)-(54,-50).
   // ShapeGeometry y maps to -z after the -90 degree x rotation (as grounds).
@@ -585,9 +646,21 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   box(23.6, -163, 2.5, 2.5, 0.55, '#f4f2ec', 5.65); box(36.4, -163, 2.5, 2.5, 0.55, '#f4f2ec', 5.65);
   box(30, -163, 17.5, 1.15, 3.3, '#10294f', 7.35); // navy arch beam, 5 text lines incl. निर्मित
   box(30, -163, 17.5, 1.35, 0.4, '#c9a227', 9.2); // gold beam cap
-  // Gold lettering, canvas texture, both faces (outside face rotated pi).
+  // Outside face only: navy + gold Devanagari (correct, keep).
   signPlane(FWU_SIGNS.gateArch, 30, 7.35, -163.62, 17.2, 3.2, '#10294f', '#e8c85a', Math.PI);
-  signPlane(FWU_SIGNS.gateArch, 30, 7.35, -162.38, 17.2, 3.2, '#10294f', '#e8c85a', 0);
+  // Inside face is SEPARATE: light sky-blue brick panel + English lettering
+  // FAR WESTERN UNIVERSITY / CENTRAL CAMPUS / MAHENDRANAGAR, KANCHANPUR /
+  // THANKS FOR VISIT (verbatim), navy text on sky blue.
+  box(30, -162.36, 17.5, 0.12, 3.3, '#a9cfe8', 7.35);
+  for (let i = 0; i < 8; i++) box(30, -162.29, 17.5, 0.05, 0.09, '#7fa8c9', 5.95 + i * 0.42); // brick courses
+  for (let i = 0; i < 12; i++) box(22.2 + i * 1.42, -162.29, 0.09, 0.05, 3.3, '#8fb8d8', 7.35); // brick joints
+  signPlane(FWU_SIGNS.gateArchInside, 30, 7.35, -162.26, 16.6, 2.95, '#a9cfe8', '#10294f', 0);
+  // Pillar inside faces: same light sky-blue brick.
+  for (const px of [23.6, 36.4]) {
+    box(px, -162.0, 1.9, 0.12, 5.4, '#a9cfe8');
+    for (let i = 0; i < 11; i++) box(px, -161.93, 1.9, 0.05, 0.09, '#7fa8c9', 0.35 + i * 0.5);
+    for (let i = 0; i < 3; i++) box(px - 0.55 + i * 0.55, -161.93, 0.09, 0.05, 5.4, '#8fb8d8');
+  }
   // Brick inner pillar faces (red/orange) with pale mortar courses.
   for (const [px, dir] of [[23.6, 1], [36.4, -1]] as const) {
     box(px + dir * 1.0, -163, 0.18, 1.85, 5.4, '#a85438');
@@ -595,10 +668,10 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   }
   // Kalash relief bases on pillar heads: stepped gold/red pot + finial.
   for (const px of [23.6, 36.4]) {
-    box(px, -163, 1.5, 1.5, 0.35, '#8e2f22', 6.05); // relief base plinth
-    const pot = new THREE.Mesh(new THREE.SphereGeometry(0.62, 12, 9), mat('#c9a227'));
+    box(px, -163, 1.5, 1.5, 0.35, '#2e7d4f', 6.05); // painted kalash base: green
+    const pot = new THREE.Mesh(new THREE.SphereGeometry(0.62, 12, 9), mat('#d97a26')); // painted orange pot
     pot.scale.y = 0.82; pot.position.set(px, 6.72, -163); pot.castShadow = true; g.add(pot);
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.46, 0.42, 10), mat('#a85438'));
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.46, 0.42, 10), mat('#2e7d4f')); // green neck band
     neck.position.set(px, 7.32, -163); g.add(neck);
     const finial = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.85, 9), mat('#e8c85a'));
     finial.position.set(px, 7.95, -163); finial.castShadow = true; g.add(finial);
@@ -607,27 +680,55 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   signPlane([...'WELCOME'], 23.6, 3.4, -164.0, 1.7, 3.6, '#10294f', '#e8c85a', Math.PI);
   signPlane(['स्वा', 'ग', 'तम्'], 36.4, 3.4, -164.0, 1.7, 3.6, '#10294f', '#e8c85a', Math.PI);
   // Star/flower relief medallions on both pillars, both faces.
-  for (const px of [23.6, 36.4]) for (const fz of [-164.05, -161.95]) {
-    const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.55), mat('#c9a227'));
-    star.scale.set(1, 1, 0.28);
-    star.position.set(px, 5.05, fz);
-    g.add(star);
-    for (let petal = 0; petal < 6; petal++) {
-      const a = (petal / 6) * Math.PI * 2;
-      const p = new THREE.Mesh(new THREE.IcosahedronGeometry(0.2, 0), mat('#e8c85a'));
-      p.scale.z = 0.35;
-      p.position.set(px + Math.cos(a) * 0.62, 5.05 + Math.sin(a) * 0.62, fz);
+  for (const px of [23.6, 36.4]) for (const fz of [-164.05, -161.88]) {
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 0.14, 20), mat('#22303c'));
+    disc.rotation.x = Math.PI / 2; disc.position.set(px, 5.05, fz); g.add(disc); // dark circle
+    const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.5), mat('#e8c85a'));
+    star.scale.set(1, 1, 0.3);
+    star.position.set(px, 5.05, fz + (fz < -163 ? -0.12 : 0.12));
+    g.add(star); // gold star centre
+    for (let petal = 0; petal < 8; petal++) { // red flower ring
+      const a = (petal / 8) * Math.PI * 2;
+      const p = new THREE.Mesh(new THREE.IcosahedronGeometry(0.19, 0), mat('#c22e2e'));
+      p.scale.z = 0.4;
+      p.position.set(px + Math.cos(a) * 0.68, 5.05 + Math.sin(a) * 0.68, fz + (fz < -163 ? -0.1 : 0.1));
       g.add(p);
     }
   }
-  for (const leafX of [27.1, 32.9]) { // double WHITE metal-mesh gate leaves
-    box(leafX, -163, 5.5, 0.16, 0.28, '#eef0f2', 3.15); box(leafX, -163, 5.5, 0.16, 0.28, '#eef0f2', 0.35);
-    for (let i = 0; i <= 10; i++) box(leafX - 2.6 + i * 0.52, -163, 0.09, 0.09, 2.9, '#f4f6f8', 1.75);
-    for (let i = 0; i < 5; i++) box(leafX, -163, 5.5, 0.09, 0.12, '#f4f6f8', 0.8 + i * 0.55);
-    for (let i = 0; i < 4; i++) { // scrollwork curls along gate top
-      const curl = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.07, 5, 14), mat('#eef0f2'));
-      curl.position.set(leafX - 1.95 + i * 1.3, 3.55, -163); g.add(curl);
+  // Nepal flag on the RIGHT pillar (east, x=36.4, inside view): double
+  // pennant, blue border behind crimson, white moon/sun dots, on a pole.
+  box(37.9, -161.7, 0.12, 0.12, 4.6, '#8a8f94', 4.4);
+  for (const [scale, color, fz] of [[1.12, '#003893', -161.72], [1, '#dc143c', -161.66]] as const) {
+    const flagShape = new THREE.Shape([
+      new THREE.Vector2(0, 0), new THREE.Vector2(1.55 * scale, -0.42 * scale),
+      new THREE.Vector2(0.55 * scale, -0.78 * scale), new THREE.Vector2(1.7 * scale, -1.28 * scale),
+      new THREE.Vector2(0, -1.85 * scale),
+    ]);
+    const flag = new THREE.Mesh(new THREE.ShapeGeometry(flagShape), mat(color, true));
+    flag.position.set(37.96, 6.55, fz); g.add(flag);
+  }
+  for (const [fy, r] of [[6.05, 0.17], [5.15, 0.21]] as const) {
+    const dot = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.06, 12), mat('#f4f6f8'));
+    dot.rotation.x = Math.PI / 2; dot.position.set(38.45, fy, -161.6); g.add(dot);
+  }
+  // SILVER scroll gates, OPEN INWARD (into campus, south): each leaf hinged
+  // at its pillar and swung ~66 degrees inward, as in the inside photo.
+  for (const [hingeX, dir] of [[24.8, 1], [35.2, -1]] as const) {
+    const leaf = new THREE.Group();
+    leaf.position.set(hingeX, 0, -163);
+    leaf.rotation.y = -dir * 1.15; // swing toward +z (inward)
+    const lbox = (lx: number, w: number, d: number, h: number, color: string, y: number) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(color));
+      m.position.set(dir * lx, y, 0); leaf.add(m);
+    };
+    lbox(2.75, 5.5, 0.16, 0.28, '#c9cdd1', 3.15); lbox(2.75, 5.5, 0.16, 0.28, '#c9cdd1', 0.35);
+    for (let i = 0; i <= 10; i++) lbox(0.15 + i * 0.52, 0.09, 0.09, 2.9, '#d4d8db', 1.75);
+    for (let i = 0; i < 5; i++) lbox(2.75, 5.5, 0.09, 0.12, '#d4d8db', 0.8 + i * 0.55);
+    for (let i = 0; i < 4; i++) { // silver scrollwork curls along gate top
+      const curl = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.07, 5, 14), mat('#c9cdd1'));
+      curl.position.set(dir * (0.8 + i * 1.3), 3.55, 0); leaf.add(curl);
     }
+    g.add(leaf);
   }
   // Dark brick wall flanking gate + barbed-wire strands on angled posts.
   wallRun(-90, -163, 22.4, -163, '#6b3a32', 2.7); wallRun(37.6, -163, 130, -163, '#6b3a32', 2.7);
