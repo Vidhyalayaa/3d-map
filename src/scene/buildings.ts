@@ -127,6 +127,16 @@ export function buildBuildings(list: Building[], proj: LocalProjection, opts: Bu
     const y0 = b.minHeight;
     const y1 = b.height;
     facade.set(b.color ?? '#f0e6d2');
+    // Facade deepening (quality audit, 2026-11-29): the palest,
+    // least saturated facade colours washed the whole town out to
+    // pastel at overview range. Lift only those (light + dull) a
+    // step in saturation and depth; strong colours stay untouched,
+    // and roof colours keep their calibrated values.
+    {
+      const hsl = { h: 0, s: 0, l: 0 };
+      facade.getHSL(hsl);
+      if (hsl.l > 0.72 && hsl.s < 0.38) facade.offsetHSL(0, 0.13, -0.07);
+    }
     roofCol.set(b.roofColor ?? '#d2cbbb');
     mb.setColor(facade).setSeed(seed).setBid(bid);
     footprints.insert(rings[0], rings[0]);
@@ -193,6 +203,21 @@ export function buildBuildings(list: Building[], proj: LocalProjection, opts: Bu
       if (b.roof === 'flat') details.rooftop(rect.centre, mid(rear), Math.atan2(-rect.axis[1], rect.axis[0]), y1, facade, h);
     } else if (arch === 'generic' && b.roof === 'flat' && y1 < 25 && area < 400 && rect.short > 3) {
       details.rooftop(rect.centre, rect.corners[2], Math.atan2(-rect.axis[1], rect.axis[0]), y1, facade, h);
+    }
+    // Terai signature (realism pass 2): parapet on flat RCC roofs, and a
+    // compound wall + gate around detached homes. Rect corners only when
+    // the footprint is boxy enough that the rect is the house.
+    if (!b.isPart && fill > 0.78 && rect.short > 3) {
+      if (b.roof === 'flat' && y1 < 30 && arch !== 'industrial') details.parapet(rect.corners, y1, facade, h);
+      if (arch === 'generic' && y1 <= 13 && area >= 35 && area < 420 && !isLandmark(b, area)) {
+        let front = 0, best = Infinity;
+        for (let i = 0; i < 4; i++) {
+          const a = rect.corners[i], c = rect.corners[(i + 1) % 4];
+          const d = opts.roadDistance?.((a[0] + c[0]) / 2, (a[1] + c[1]) / 2) ?? i;
+          if (d < best) { best = d; front = i; }
+        }
+        details.compound(rect.corners, rect.centre, front, facade, h);
+      }
     }
   });
 
