@@ -157,18 +157,33 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   // ---- Engineering: walled complex, south donut + north U/E, grey roofs ----
   flat(45, 118, 140, 112, '#c9b489', 0, 0.05);
   // South donut ~60x50 around courtyard.
-  building(35, 152, 60, 13, 12, '#eee6d4', '#8d9299');
-  building(35, 115, 60, 13, 12, '#eee6d4', '#8d9299');
-  building(8.5, 133.5, 13, 24, 12, '#eee6d4', '#8d9299');
-  building(61.5, 133.5, 13, 24, 12, '#eee6d4', '#8d9299');
+  building(35, 152, 60, 13, 12, '#a8d3d8', '#8d9299'); // pale turquoise, photo-verified
+  building(35, 115, 60, 13, 12, '#a8d3d8', '#8d9299');
+  building(8.5, 133.5, 13, 24, 12, '#9fcbd2', '#8d9299');
+  building(61.5, 133.5, 13, 24, 12, '#9fcbd2', '#8d9299');
   flat(35, 133.5, 40, 24, '#a8a06a', 0, 0.09); // courtyard
   // North U/E ~50x35.
-  building(35, 82, 50, 12, 11, '#f0e8d8', '#969ca3');
-  building(13, 97, 12, 20, 11, '#f0e8d8', '#969ca3');
-  building(57, 97, 12, 20, 11, '#f0e8d8', '#969ca3');
-  building(35, 97, 26, 9, 11, '#f0e8d8', '#969ca3'); // E middle bar
+  building(35, 82, 50, 12, 11, '#aed6da', '#969ca3');
+  building(13, 97, 12, 20, 11, '#aed6da', '#969ca3');
+  building(57, 97, 12, 20, 11, '#aed6da', '#969ca3');
+  building(35, 97, 26, 9, 11, '#aed6da', '#969ca3'); // E middle bar
   building(92, 150, 22, 14, 6, '#e5ddca', '#2563a8', 'gable'); // blue annex SE
-  walledRect(45, 118, 142, 114);
+  wallRun(-26, 61, 116, 61); wallRun(-26, 61, -26, 175); wallRun(116, 61, 116, 175);
+  // Photo-verified Engineering detail (user-uploaded place photos, reference
+  // only): dark-blue glass curtain corner, purple sign band, entrance steps,
+  // brick walkway, metal gate in low turquoise wall, arched walkway columns.
+  box(9, 158.8, 13, 0.7, 12, '#173a5e'); // glass curtain, south facade west end
+  box(2.2, 152, 0.7, 13, 12, '#1d4568'); // glass curtain wraps west corner
+  for (let i = 0; i < 4; i++) box(9, 159.3, 13, 0.25, 0.35, '#7fa8c9', 2.6 + i * 3.1); // glass floor bands
+  box(38, 158.9, 26, 0.5, 1.7, '#5b3a8e', 10.6); // purple School of Engineering sign band
+  for (let i = 0; i < 4; i++) box(30, 161.5 + i * 0.9, 16 - i * 1.6, 0.9, 0.32, '#cbbfa8', 0.16 + i * 0.3); // entrance steps
+  flat(30, 168, 5, 10, '#a9705a', 0, 0.12); // brick walkway to compound gate
+  box(24.5, 175, 0.35, 0.35, 3.2, '#3c444a'); box(35.5, 175, 0.35, 0.35, 3.2, '#3c444a'); // gate posts
+  for (let i = 0; i < 9; i++) box(25.8 + i * 1.1, 175, 0.14, 0.14, 2.6, '#55606a', 1.3); // metal gate bars
+  box(30, 175, 11, 0.18, 0.3, '#55606a', 2.75);
+  wallRun(-26, 175, 24, 175, '#7fb6bd', 1.5); wallRun(36, 175, 116, 175, '#7fb6bd', 1.5); // low turquoise front wall
+  for (let i = 0; i < 7; i++) box(14 + i * 7, 106.5, 0.8, 0.8, 4.6, '#e8e2d2'); // arched walkway columns, north block
+  box(35, 106.5, 46, 2.6, 0.5, '#d8d2c2', 4.85); // walkway canopy slab
   // Cricket nets east of complex: pale strips + posts.
   for (let i = 0; i < 3; i++) flat(128, 105 + i * 16, 20, 3.4, '#d9c9a3', 0, 0.1);
 
