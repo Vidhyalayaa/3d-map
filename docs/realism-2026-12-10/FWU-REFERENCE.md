@@ -22,3 +22,5 @@ Gate arch is NAVY with GOLD lettering, 4 lines verbatim: सुदूरपश�
 Library sign verbatim: LIBRARY / केन्द्रीय पुस्तकालय. Pale/mid-blue front, window bands, AC units, porch pots, brick forecourt.
 Engineering front: vertical fins, dark-blue glass grid 5 cols x 4 rows, weather streaks below window bands, blue front wall with lawn + shrubs inside.
 Modelled as canvas-texture sign planes (exact strings in FWU_SIGNS in fwu.ts); headless fallback is motif bands.
+
+Every-scene small-plant/detail pass (10 Dec 2026): gate garden triangular plots + pale path edging + round shrubs + guard porch/pots/hedge; Engineering sapling lawn, bare west yard, 3 leafless SW trees; Management cylindrical shrubs; U-block hedge row; Siddhanath broken wall segments, white shed NW, orange-roof shed SE (no goalposts — not resolved); centre field patchy grass/weed tufts/stones/slender edge trees; east grey sheds + ditch; herringbone paver path with red flower rows; entrance pots, wall-base tufts, untrimmed facade shrubs; utility poles/wires south+east, south ditch water/culverts, east/west wall pillars. Generic plant forms only — no species or drums claimed.

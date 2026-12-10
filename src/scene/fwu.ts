@@ -49,6 +49,20 @@ export const FWU_MAXZOOM = {
   libraryChainLink: true, libraryHedges: 2, managementCones: 9, managementFlag: true,
 } as const;
 
+/** Every-scene small-plant/detail pass (zoomed scene-by-scene reference).
+ * Generic forms only: no species, drums or goalposts are claimed where the
+ * imagery/photos cannot identify them. */
+export const FWU_SCENES = {
+  gateGardenPlots: 2, gateRoundShrubs: 10, guardBuildingDetail: true,
+  engineeringSaplings: 12, engineeringBareWestYard: true, leaflessSwTrees: 3,
+  managementCylindricalShrubs: 8, uBlockHedgeShrubs: 10,
+  siddhanathWallSegments: 6, siddhanathWhiteShed: true, siddhanathOrangeSeShed: true,
+  centreFieldPatches: 36, centreFieldWeedTufts: 48, centreFieldStones: 28, slenderTrees: 10,
+  eastGreySheds: 2, eastDitch: true, herringbonePavers: 72, redFlowerRows: 2,
+  entrancePots: 12, wallTufts: 78, untrimmedFacadeShrubs: 16,
+  utilityPoles: 15, southDitchWaterSegments: 8,
+} as const;
+
 export function fwuInBBox(b: BBox): boolean {
   return FWU_CENTER.lon >= b.west && FWU_CENTER.lon <= b.east && FWU_CENTER.lat >= b.south && FWU_CENTER.lat <= b.north;
 }
@@ -689,6 +703,211 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   }
   poplars.castShadow = true;
   g.add(poplars);
+
+  // ---- Every-scene small-plant/detail pass ----
+  // Generic plant forms only (round/cylindrical/conical/untrimmed, tufts,
+  // saplings, leafless/slender trees): species are not identifiable at
+  // reference resolution and are never claimed. No drums, no goalposts.
+  const shrubBall = (x: number, z: number, r: number, color = '#41663a', squash = 0.82) => {
+    const s = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), mat(color));
+    s.scale.y = squash;
+    s.position.set(x, r * squash * 0.92, z);
+    s.castShadow = true;
+    g.add(s);
+    return s;
+  };
+  const tuft = (x: number, z: number, h = 0.55, color = '#6d7f45') => {
+    const t = new THREE.Mesh(new THREE.ConeGeometry(0.34, h, 6), mat(color));
+    t.position.set(x, h / 2, z);
+    g.add(t);
+  };
+  const potPlant = (x: number, z: number) => {
+    const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.36, 0.72, 9), mat('#b05a38'));
+    pot.position.set(x, 0.36, z); pot.castShadow = true; g.add(pot);
+    shrubBall(x, z, 0.62, '#4d7342').position.y = 1.12;
+  };
+  const sapling = (x: number, z: number, h = 2.1) => {
+    box(x, z, 0.13, 0.13, h, '#5d4630');
+    box(x + 0.45, z, 0.09, 0.09, h * 0.82, '#8a6f4d'); // support stake
+    box(x + 0.22, z, 0.55, 0.07, 0.09, '#8a6f4d', h * 0.62); // tie bar
+    shrubBall(x, z, 0.85, '#5a7f46', 0.95).position.y = h + 0.55;
+  };
+  const leaflessTree = (x: number, z: number, h = 6.5) => {
+    const trunkMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.42, h, 7), mat('#6b5138'));
+    trunkMesh.position.set(x, h / 2, z); trunkMesh.castShadow = true; g.add(trunkMesh);
+    for (let i = 0; i < 7; i++) { // bare branches, no crown blob
+      const a = (i / 7) * Math.PI * 2 + x * 0.01;
+      const len = 2.4 - (i % 3) * 0.45;
+      const br = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.13, len, 5), mat('#6b5138'));
+      br.position.set(x + Math.cos(a) * len * 0.32, h - 0.5 + (i % 3) * 0.55, z + Math.sin(a) * len * 0.32);
+      br.rotation.z = Math.cos(a) * 0.85;
+      br.rotation.x = -Math.sin(a) * 0.85;
+      br.castShadow = true;
+      g.add(br);
+    }
+  };
+  const slenderTree = (x: number, z: number, h = 8.5) => {
+    box(x, z, 0.24, 0.24, h * 0.62, '#5d4630');
+    const crownMesh = new THREE.Mesh(new THREE.IcosahedronGeometry(1.55, 1), mat('#4d7342'));
+    crownMesh.scale.set(0.78, 1.9, 0.78);
+    crownMesh.position.set(x, h * 0.82, z);
+    crownMesh.castShadow = true;
+    g.add(crownMesh);
+  };
+  const utilityPole = (x: number, z: number, ry = 0) => {
+    box(x, z, 0.34, 0.34, 8.6, '#7a7d80');
+    box(x, z, 2.6, 0.18, 0.22, '#5a5e62', 8.05, ry); // crossarm
+    box(x, z, 1.9, 0.16, 0.2, '#5a5e62', 7.25, ry);
+    for (const off of [-1.1, 0, 1.1])
+      box(x + Math.cos(ry) * off, z - Math.sin(ry) * off, 0.2, 0.2, 0.42, '#e8e2d2', 8.35); // insulators
+  };
+
+  // 1) Gate garden: two triangular planting plots flanking the pale spine
+  // path, pale gravel edging, round shrubs, guard-building detail.
+  for (const sgn of [-1, 1]) {
+    const plot = new THREE.Shape([
+      new THREE.Vector2(30 + sgn * 1.9, 87),
+      new THREE.Vector2(30 + sgn * 16.5, 54.5),
+      new THREE.Vector2(30 + sgn * 1.9, 54.5),
+    ]);
+    const plotMesh = new THREE.Mesh(new THREE.ShapeGeometry(plot), mat(sgn < 0 ? '#7da35a' : '#74994f'));
+    plotMesh.rotation.x = -Math.PI / 2;
+    plotMesh.position.y = 0.225;
+    plotMesh.receiveShadow = true;
+    g.add(plotMesh);
+  }
+  flat(28.1, -71, 0.55, 40, '#e6dcc2', 0, 0.27); flat(31.9, -71, 0.55, 40, '#e6dcc2', 0, 0.27); // pale path edging
+  flat(30, -60.1, 29, 0.55, '#e6dcc2', 0, 0.27); flat(30, -63.9, 29, 0.55, '#e6dcc2', 0, 0.27);
+  for (let i = 0; i < 5; i++) for (const sgn of [-1, 1]) // round shrubs, rows widen toward base
+    shrubBall(30 + sgn * (4.6 + i * 1.7), -83 + i * 6.4, 0.72, i % 2 ? '#3f6b35' : '#4d7342');
+  // Guard building (48,-140): west door/window bars, porch, pots, hedge, path.
+  box(40.85, -136.5, 0.35, 2.2, 2.7, '#4a3524', 1.35); // door facing drive
+  for (let i = 0; i < 4; i++) box(40.8, -142.6 + i * 0.85, 0.16, 0.14, 2.4, '#55606a', 1.7); // window bars
+  box(39.6, -139, 2.6, 7.5, 0.32, '#8d9299', 3.05); // porch slab
+  for (const pz of [-142.2, -135.8]) box(38.6, pz, 0.34, 0.34, 3.0, '#d8cfc0');
+  flat(36.5, -139, 6, 3.4, '#d8c49a', 0, 0.13); // pale path guard -> drive
+  potPlant(39.2, -134.6); potPlant(39.2, -143.4);
+  for (let i = 0; i < 5; i++) shrubBall(43 + i * 2.6, -133.6, 0.68, '#41663a'); // hedge row, north side
+
+  // 2) Engineering: sapling lawn (north strip inside compound), bare west
+  // yard, leafless trees at the SW corner.
+  flat(45, 67.5, 128, 8, '#7d9a55', 0, 0.1); // sapling lawn inside north wall
+  for (let i = 0; i < 12; i++) sapling(-14 + i * 10.5, 67.5 + (i % 2) * 2.2 - 1.1, 1.9 + (i % 3) * 0.3);
+  flat(-13, 118, 22, 104, '#c2a87e', 0, 0.085); // bare-earth west yard
+  for (let i = 0; i < 10; i++) {
+    flat(-20 + ((i * 13) % 15), 76 + i * 9.5, 5 + (i % 3) * 2, 4.5, i % 2 ? '#b39a6e' : '#cdb088', i * 0.17, 0.1);
+    tuft(-21 + ((i * 7) % 16), 80 + i * 9, 0.5);
+  }
+  leaflessTree(-19, 163, 7.2); leaflessTree(-8, 169, 6.1); leaflessTree(-21, 148, 5.6);
+
+  // 3) Management cylindrical shrubs between the conical row and facade.
+  for (let i = 0; i < 8; i++) {
+    const cx = -124 + i * 6.8 + (i > 3 ? 3.4 : 0); // gap at central entrance
+    const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.8, 1.7, 10), mat(i % 2 ? '#356030' : '#3f6b35'));
+    cyl.position.set(cx, 0.85, 106.3);
+    cyl.castShadow = true;
+    g.add(cyl);
+    shrubBall(cx, 106.3, 0.72, '#41663a', 0.45).position.y = 1.78; // rounded top
+  }
+
+  // 4) U-block hedge row across the courtyard north edge + pots/tufts.
+  for (let i = 0; i < 11; i++) {
+    if (i === 5) continue; // centre path gap
+    shrubBall(-250 + i * 5, 88.5, 1.05, i % 2 ? '#3f6b35' : '#356030', 0.75);
+  }
+  box(-237.5, 88.5, 21, 1.3, 0.8, '#356030', 0.4); box(-212.5, 88.5, 21, 1.3, 0.8, '#356030', 0.4); // hedge body
+  potPlant(-231, 93); potPlant(-219, 93);
+  for (let i = 0; i < 8; i++) tuft(-252 + i * 7.5, 92.5, 0.5);
+
+  // 5) Siddhanath: broken wall segments, white shed NW, orange-roof shed SE.
+  // (Pitch markings already modelled; goalposts are NOT added — not resolved.)
+  const siddWalls: [number, number, number, number][] = [
+    [-292, -112, -238, -112], [-226, -112, -160, -112], // north, with gap
+    [-292, -112, -292, -62], [-292, -48, -292, 8], // west, with gap
+    [-292, 18, -238, 18], [-150, 18, -104, 18], // south segments
+  ];
+  for (const [x1, z1, x2, z2] of siddWalls) {
+    wallRun(x1, z1, x2, z2, '#c9bda2', 1.9);
+    box(x1, z1, 0.85, 0.85, 2.3, '#b8a888'); box(x2, z2, 0.85, 0.85, 2.3, '#b8a888'); // segment end pillars
+  }
+  building(-274, -100, 13, 8, 3.6, '#f4f2ec', '#8d9299', 'gable'); // white shed, NW
+  box(-274, -95.8, 2.4, 0.3, 2.5, '#4a3524', 1.25); // shed door
+  building(-112, 10, 12, 8, 3.8, '#f3ead8', '#d96f26', 'gable'); // orange-roof shed, SE
+  box(-112, 5.8, 2.6, 0.3, 2.6, '#4a3524', 1.3);
+  for (let i = 0; i < 10; i++) tuft(-286 + i * 18, -108.5, 0.55); // weeds along north wall
+
+  // 6) Centre/east field: patchy grass, weed tufts, stones, slender trees.
+  for (let i = 0; i < 36; i++) {
+    const px = -18 + ((i * 53) % 228), pz = -108 + ((i * 37) % 104);
+    flat(px, pz, 10 + (i % 4) * 5, 7 + (i % 3) * 4,
+      ['#a9a06b', '#7d8f52', '#97a35f', '#b3a878'][i % 4], (i % 5) * 0.14, 0.085);
+  }
+  for (let i = 0; i < 48; i++)
+    tuft(-14 + ((i * 41) % 224), -106 + ((i * 29) % 100), 0.45 + (i % 3) * 0.16, i % 2 ? '#6d7f45' : '#7d8f52');
+  for (let i = 0; i < 28; i++) {
+    const stone = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32 + (i % 3) * 0.14, 0), mat(i % 2 ? '#9a958c' : '#b0aa9e'));
+    stone.scale.y = 0.62;
+    stone.position.set(-10 + ((i * 47) % 216), 0.2, -102 + ((i * 31) % 94));
+    stone.rotation.y = i * 0.7;
+    g.add(stone);
+  }
+  for (let i = 0; i < 10; i++) // slender trees along field edges, clear of tracks
+    slenderTree(i < 5 ? -24 + i * 4 : 196 + (i - 5) * 6, i < 5 ? -96 + i * 22 : -88 + (i - 5) * 21, 7.6 + (i % 3) * 0.9);
+
+  // 7) East: grey sheds west of the east pair + ditch along the east edge.
+  building(238, -52, 14, 9, 4.2, '#c9cdd1', '#7d8288', 'gable');
+  building(238, 56, 14, 9, 4.2, '#bfc4c9', '#6f757c', 'gable');
+  box(238, -47.3, 2.6, 0.3, 2.7, '#4a545c', 1.35); box(238, 51.3, 2.6, 0.3, 2.7, '#4a545c', 1.35); // shed doors
+  flat(279, -4, 3.6, 150, '#4f6440', 0, 0.09); // east ditch line
+  for (let i = 0; i < 6; i++) flat(279, -62 + i * 23, 2.2, 13, '#5f7f7a', 0, 0.12); // ditch water glints
+  for (let i = 0; i < 16; i++) tuft(276.6, -72 + i * 9.2, 0.6);
+  box(262, 46, 30, 3.2, 0.5, '#b8a888', 0.25); // culvert crossing over ditch line
+
+  // 8) Herringbone paver path (gate garden base -> south drive) with red
+  // flower rows flanking. Alternating +/-45 degree pavers.
+  flat(30, -28, 5.2, 40, '#cbbfa8', 0, 0.12); // paver bed
+  for (let row = 0; row < 18; row++) for (let col = 0; col < 4; col++) {
+    const px = 28.35 + col * 1.1 + (row % 2) * 0.3, pz = -46.5 + row * 2.05;
+    box(px, pz, 1.45, 0.72, 0.16, (row + col) % 2 ? '#a9705a' : '#b98a6e', 0.19, (row + col) % 2 ? Math.PI / 4 : -Math.PI / 4);
+  }
+  for (let i = 0; i < 14; i++) for (const sgn of [-1, 1]) {
+    shrubBall(30 + sgn * 3.6, -46 + i * 2.8, 0.5, '#41663a', 0.7);
+    box(30 + sgn * 3.6, -46 + i * 2.8, 0.55, 0.55, 0.4, '#c94f4f', 0.72); // red flowers
+  }
+
+  // 9) Small plants everywhere: entrance pots, wall-base tufts, untrimmed
+  // irregular facade shrubs (varied scale/rotation, not clipped shapes).
+  for (const [px, pz] of [[22, 163], [38, 163], [24, 166], [36, 166]] as const) potPlant(px, pz); // Engineering
+  for (const [px, pz] of [[-108, 105], [-92, 105], [-106, 102.8], [-94, 102.8]] as const) potPlant(px, pz); // Management
+  for (const [px, pz] of [[-70, 86], [-50, 86], [-70, 106], [-50, 106]] as const) potPlant(px, pz); // Library compound
+  for (let i = 0; i < 40; i++) { // tufts along compound/boundary wall bases
+    const along = -280 + i * 14.5;
+    if (Math.abs(along - 30) > 12) tuft(along, -159.8, 0.5);
+    tuft(-24 + (i % 12) * 12, 172.2, 0.48);
+  }
+  for (let i = 0; i < 16; i++) { // untrimmed facade shrubs, Engineering + Management
+    const eng = i < 10;
+    const s = shrubBall(eng ? 12 + i * 5.4 : -122 + (i - 10) * 9, eng ? 161.2 : 107.6,
+      0.95 + (i % 4) * 0.28, i % 2 ? '#4d7342' : '#3f6b35', 0.68 + (i % 3) * 0.14);
+    s.scale.x = 1 + (i % 3) * 0.35;
+    s.rotation.y = i * 0.83;
+  }
+
+  // 10) Walls/roads/ditch/utility poles: poles + wires along south road and
+  // east edge, south ditch water, wall pillars on east/west segments.
+  for (let i = 0; i < 8; i++) utilityPole(-262 + i * 74, 181.5, 0);
+  for (let i = 0; i < 7; i++) utilityPole(304, -138 + i * 46, Math.PI / 2);
+  for (const wy of [8.32, 7.5]) { // sagging-look straight wire runs between poles
+    box(-3, 181.5, 522, 0.06, 0.06, '#3c4044', wy);
+    box(304, 0, 0.06, 282, 0.06, '#3c4044', wy);
+  }
+  for (let i = 0; i < 8; i++) flat(-252 + i * 72, 171, 42, 2.0, '#5f7f7a', 0, 0.12); // south ditch water
+  for (let i = 0; i < 24; i++) tuft(-284 + i * 24.5, 168.6, 0.58); // ditch bank grass
+  box(30, 171, 12, 4.2, 0.55, '#b8a888', 0.28); // culvert where drive meets south road
+  for (let z = -140; z <= 150; z += 29) { // east/west wall pillars
+    if (z < 40 || z > 90) box(298, z, 0.9, 0.9, 2.7, '#cfc4ae');
+    if (z < -30 || z > 60) box(-298, z, 0.9, 0.9, 2.7, '#cfc4ae');
+  }
 
   mergeStatic(g);
   return g;

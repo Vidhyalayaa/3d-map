@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LocalProjection } from '../src/geo/projection';
-import { buildFwu, FWU_CENTER, FWU_LANDCOVER, FWU_LAYOUT, FWU_MAXZOOM, FWU_SIGNS, FWU_SIZE_M, fwuInBBox } from '../src/scene/fwu';
+import { buildFwu, FWU_CENTER, FWU_LANDCOVER, FWU_LAYOUT, FWU_MAXZOOM, FWU_SCENES, FWU_SIGNS, FWU_SIZE_M, fwuInBBox } from '../src/scene/fwu';
 
 const fwuBBox = { south: 28.948, west: 80.170, north: 28.962, east: 80.186 };
 const hanoiBBox = { south: 20.9992, west: 105.8152, north: 21.0068, east: 105.8238 };
@@ -69,6 +69,20 @@ describe('Far Western University monument', () => {
     expect(FWU_SIGNS.gateArch).toContain(FWU_MAXZOOM.gateBuiltLine);
     expect(FWU_MAXZOOM).toMatchObject({ raisedGold: true, kalashBases: 2, scrollCurls: 8, engineeringFins: 17, acFanGrilles: 8, parapetSlab: true, libraryChainLink: true, managementFlag: true });
     expect(FWU_MAXZOOM.glassGrid).toEqual([5, 4]);
+  });
+
+  it('every-scene small-plant/detail pass is present, generic forms only', () => {
+    expect(FWU_SCENES).toMatchObject({
+      gateGardenPlots: 2, gateRoundShrubs: 10, guardBuildingDetail: true,
+      engineeringSaplings: 12, engineeringBareWestYard: true, leaflessSwTrees: 3,
+      managementCylindricalShrubs: 8, uBlockHedgeShrubs: 10,
+      siddhanathWallSegments: 6, siddhanathWhiteShed: true, siddhanathOrangeSeShed: true,
+      centreFieldPatches: 36, centreFieldWeedTufts: 48, centreFieldStones: 28, slenderTrees: 10,
+      eastGreySheds: 2, eastDitch: true, herringbonePavers: 72, redFlowerRows: 2,
+      entrancePots: 12, untrimmedFacadeShrubs: 16, utilityPoles: 15,
+    });
+    // No invented species/drums/goalposts in the scene manifest.
+    expect(Object.keys(FWU_SCENES).join(' ')).not.toMatch(/species|drum|goalpost/i);
   });
 
   it('landcover fractions are the sampled WorldCover values and sum to ~1', () => {
