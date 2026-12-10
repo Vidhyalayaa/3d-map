@@ -13,3 +13,6 @@ Engineering roofs mottled beige, stepped tiers; rooftop clutter generic boxes on
 Siddhanath west field is a football pitch: white markings, halfway line, centre circle, penalty boxes.
 East blue shed roof has visible panel seams + ridge cap.
 Modelled in fwu.ts same pass; lettering/signs are motif blocks, not readable text geometry.
+
+## 8-angle close pass corrections (10 Dec 2026)
+Central Library is the SMALL blue-roofed building NORTH-EAST of Management (local x=-60,z=96, 22x12m) — supersedes the larger west-of-Management placement. Entrance garden is TRIANGULAR: apex (30,-92), base (6,-50)-(54,-50), hedged edges, drive splits along both edges. Engineering connecting link roof is long DARK BLUE (x=35,z=106, 42x7m), not grey. Exact wall corners (local metres): Library/Management compound (-140,82) (-38,82) (-38,148) (-140,148); Engineering (-26,61) (116,61) (116,175) (-26,175); campus (-298,-163) (298,-163) (298,168) (-298,168); north gate gap ends 22.4/37.6 at z=-163.

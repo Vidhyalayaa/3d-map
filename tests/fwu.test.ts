@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LocalProjection } from '../src/geo/projection';
-import { buildFwu, FWU_CENTER, FWU_LANDCOVER, FWU_SIZE_M, fwuInBBox } from '../src/scene/fwu';
+import { buildFwu, FWU_CENTER, FWU_LANDCOVER, FWU_LAYOUT, FWU_SIZE_M, fwuInBBox } from '../src/scene/fwu';
 
 const fwuBBox = { south: 28.948, west: 80.170, north: 28.962, east: 80.186 };
 const hanoiBBox = { south: 20.9992, west: 105.8152, north: 21.0068, east: 105.8238 };
@@ -36,6 +36,26 @@ describe('Far Western University monument', () => {
     expect(instanced).toBe(3); // trunks, crowns, poplars
     expect(treeInstances).toBeGreaterThan(180);
   });
+  it('8-angle layout: library NE of Management, triangular garden, dark-blue link, exact wall corners', () => {
+    const { management: mgmt, centralLibrary: lib, gateGarden: garden, engineeringLink: link } = FWU_LAYOUT;
+    // Small blue-roofed Central Library north-east of Management, not west.
+    expect(lib.x).toBeGreaterThan(mgmt.x + mgmt.w / 2);
+    expect(lib.z).toBeLessThan(mgmt.z - mgmt.d / 2);
+    expect(lib.w).toBeLessThan(mgmt.w);
+    expect(lib.roof).toBe('#2563a8');
+    // Triangular garden: apex north of a horizontal base, non-zero area.
+    expect(garden.apex[1]).toBeLessThan(garden.southwest[1]);
+    expect(garden.southwest[1]).toBe(garden.southeast[1]);
+    const area = Math.abs((garden.southeast[0] - garden.southwest[0]) * (garden.apex[1] - garden.southwest[1])) / 2;
+    expect(area).toBe(1008);
+    // Engineering link roof is dark blue, distinct from grey wings.
+    expect(link.roof).toBe('#0d2b47');
+    // Exact wall corners.
+    expect(FWU_LAYOUT.engineeringWallCorners).toEqual([[-26, 61], [116, 61], [116, 175], [-26, 175]]);
+    expect(FWU_LAYOUT.campusWallCorners).toEqual([[-298, -163], [298, -163], [298, 168], [-298, 168]]);
+    expect(FWU_LAYOUT.libraryCompoundCorners).toEqual([[-140, 82], [-38, 82], [-38, 148], [-140, 148]]);
+  });
+
   it('landcover fractions are the sampled WorldCover values and sum to ~1', () => {
     const sum = FWU_LANDCOVER.tree + FWU_LANDCOVER.grass + FWU_LANDCOVER.cropland
       + FWU_LANDCOVER.built + FWU_LANDCOVER.bare;
