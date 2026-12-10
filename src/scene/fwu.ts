@@ -38,9 +38,15 @@ export const FWU_LAYOUT = {
  * as canvas textures in the browser; headless/test runs fall back to motif
  * bands, with these strings kept verbatim here and in FWU-REFERENCE.md. */
 export const FWU_SIGNS = {
-  gateArch: ['सुदूरपश्चिमाञ्चल विश्वविद्यालय', 'केन्द्रीय क्याम्पस', 'महेन्द्रनगर, कञ्चनपुर', 'भीम द्वार'],
+  gateArch: ['सुदूरपश्चिमाञ्चल विश्वविद्यालय', 'केन्द्रीय क्याम्पस', 'महेन्द्रनगर, कञ्चनपुर', 'भीम द्वार', 'सु.वि.वि. २०७४ द्वारा निर्मित'],
   gatePillars: ['WELCOME', 'स्वागतम्'],
   library: ['LIBRARY', 'केन्द्रीय पुस्तकालय'],
+} as const;
+
+export const FWU_MAXZOOM = {
+  gateBuiltLine: 'सु.वि.वि. २०७४ द्वारा निर्मित', raisedGold: true, kalashBases: 2, scrollCurls: 8,
+  engineeringFins: 17, glassGrid: [5, 4], acFanGrilles: 8, parapetSlab: true,
+  libraryChainLink: true, libraryHedges: 2, managementCones: 9, managementFlag: true,
 } as const;
 
 export function fwuInBBox(b: BBox): boolean {
@@ -102,6 +108,13 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
             size *= (canvas.width * 0.94) / measured;
             ctx.font = `700 ${size}px "Noto Sans Devanagari", sans-serif`;
           }
+          // Raised-letter effect: dark drop shadow + pale top highlight
+          // under the gold face, as on the max-zoom gate photo.
+          ctx.fillStyle = 'rgba(40,26,4,0.85)';
+          ctx.fillText(line, canvas.width / 2 + size * 0.045, lineH * (i + 0.5) + size * 0.06);
+          ctx.fillStyle = 'rgba(255,240,180,0.55)';
+          ctx.fillText(line, canvas.width / 2 - size * 0.02, lineH * (i + 0.5) - size * 0.03);
+          ctx.fillStyle = fg;
           ctx.fillText(line, canvas.width / 2, lineH * (i + 0.5));
         });
         const tex = new THREE.CanvasTexture(canvas);
@@ -291,6 +304,26 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   box(-100, 108.7, 12, 1.6, 3.4, '#1d6f7a', 1.7); // recessed main entrance, north
   box(-100, 107.6, 16, 2.2, 0.4, '#d8d2c2', 3.7); // entrance canopy
   for (let i = 0; i < 3; i++) box(-100, 106.6 - i * 0.9, 14 - i * 2, 0.9, 0.3, '#cbbfa8', 0.15 + i * 0.28); // steps
+  // Max-zoom photo detail: brown louvred windows + vents on cyan facade,
+  // conical shrubs, yellow flowering bushes, kerb, flag on roof.
+  for (let wi = 0; wi < 6; wi++) for (let f = 0; f < 3; f++) {
+    const wx = -122 + wi * 8.8, wy = 2.6 + f * 3.2;
+    box(wx, 108.72, 2.6, 0.22, 1.7, '#6d4a2f', wy); // brown louvred window
+    for (let slat = 0; slat < 4; slat++) box(wx, 108.58, 2.6, 0.1, 0.16, '#4c3018', wy - 0.6 + slat * 0.4);
+    box(wx + 3.4, 108.7, 1.1, 0.2, 0.8, '#5a3d24', wy + 0.9); // brown vent
+    for (let slat = 0; slat < 3; slat++) box(wx + 3.4, 108.58, 1.1, 0.1, 0.12, '#38240f', wy + 0.65 + slat * 0.25);
+  }
+  for (let i = 0; i < 9; i++) {
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(0.85, 2.4, 8), mat('#356030'));
+    cone.position.set(-124 + i * 6, 1.2, 104.5); cone.castShadow = true; g.add(cone);
+    const bush = new THREE.Mesh(new THREE.IcosahedronGeometry(0.8, 1), mat(i % 2 ? '#d9b23c' : '#c9a227'));
+    bush.position.set(-121 + i * 6, 0.65, 103.2); bush.castShadow = true; g.add(bush);
+  }
+  box(-100, 102.2, 58, 0.7, 0.32, '#d8d2c2', 0.16); // pale kerb along facade
+  box(-100, 101.8, 58, 0.25, 0.36, '#8a8f94', 0.18);
+  box(-100, 118, 0.14, 0.14, 5.2, '#c9cdd1', 14.6); // flag pole
+  box(-98.7, 118, 2.6, 0.08, 1.5, '#dc143c', 16.4); // crimson flag
+  box(-98.7, 117.93, 2.6, 0.06, 0.35, '#003893', 15.8);
   // Roof ends per reference: small bright-blue section east, dark-blue west.
   box(-74, 122, 7, 20, 12.5, '#2b7cd3');
   box(-126, 122, 7, 20, 12.5, '#173a5e');
@@ -345,6 +378,27 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   box(lib.x, lib.z - lib.d / 2 - 1.1, 14, 2.4, 0.4, '#8fa9bd', 4.9); // balcony slab
   box(lib.x, lib.z - lib.d / 2 - 2.25, 14, 0.18, 0.95, '#33424a', 5.5); // balcony railing
   for (let i = 0; i <= 9; i++) box(lib.x - 6.75 + i * 1.5, lib.z - lib.d / 2 - 2.25, 0.14, 0.14, 0.95, '#55606a', 5.5);
+  // Max-zoom: brown louvred window + vent on library front.
+  box(lib.x - 8.6, lib.z - lib.d / 2 - 0.2, 2.4, 0.24, 1.9, '#6d4a2f', 2.5);
+  for (let slat = 0; slat < 5; slat++) box(lib.x - 8.6, lib.z - lib.d / 2 - 0.36, 2.4, 0.1, 0.18, '#4c3018', 1.85 + slat * 0.34);
+  box(lib.x + 8.6, lib.z - lib.d / 2 - 0.2, 1.2, 0.22, 0.9, '#5a3d24', 5.6);
+  for (let slat = 0; slat < 3; slat++) box(lib.x + 8.6, lib.z - lib.d / 2 - 0.35, 1.2, 0.1, 0.14, '#38240f', 5.35 + slat * 0.26);
+  // Chain-link fence + hedges flanking brick forecourt.
+  for (const fx of [lib.x - 11.5, lib.x + 11.5]) {
+    for (let i = 0; i <= 5; i++) box(fx, lib.z - lib.d / 2 - 9 + i * 1.8, 0.12, 0.12, 1.7, '#8a8f94', 0.85);
+    box(fx, lib.z - lib.d / 2 - 4.5, 0.08, 9, 0.1, '#aab0b6', 1.68);
+    box(fx, lib.z - lib.d / 2 - 4.5, 0.08, 9, 0.1, '#aab0b6', 0.25);
+    for (let i = 0; i < 8; i++) { // diagonal chain-link wires
+      const wire = box(fx, lib.z - lib.d / 2 - 8.6 + i * 1.15, 0.05, 1.9, 0.05, '#c9cdd1', 0.95);
+      wire.rotation.x = i % 2 ? 0.85 : -0.85;
+    }
+    box(fx + (fx < lib.x ? 1.1 : -1.1), lib.z - lib.d / 2 - 4.5, 1.5, 9.5, 0.95, '#3f6b35', 0.48); // hedge
+    for (let i = 0; i < 5; i++) {
+      const h = new THREE.Mesh(new THREE.IcosahedronGeometry(0.85, 1), mat('#41663a'));
+      h.position.set(fx + (fx < lib.x ? 1.1 : -1.1), 1.05, lib.z - lib.d / 2 - 8 + i * 1.9);
+      h.castShadow = true; g.add(h);
+    }
+  }
 
   // ---- Engineering: walled complex, south donut + north U/E, grey roofs ----
   flat(45, 118, 140, 112, '#c9b489', 0, 0.05);
@@ -395,6 +449,22 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   // Weather streaks: pale grime runs below the south window bands.
   for (let i = 0; i < 14; i++)
     box(20 + i * 3.3, 158.95, 0.8, 0.14, 2.6 + (i % 3) * 1.1, i % 2 ? '#8aa8a2' : '#7d9a94', 8.6 - (i % 3) * 0.55);
+  // Max-zoom: shadow grooves beside each fin, sky-reflection pane
+  // variation in glass grid, AC fan grilles, parapet slab.
+  for (let i = 0; i < 17; i++) box(19.42 + i * 2.7, 158.9, 0.34, 0.3, 12, '#3d6b74'); // fin shadow groove
+  const skyPanes = ['#2e6ea8', '#7fb2d9', '#1d4568', '#a8cfe8', '#35648f'];
+  for (let cx = 0; cx < 5; cx++) for (let cy = 0; cy < 4; cy++)
+    box(3.8 + cx * 2.6, 159.18, 2.3, 0.14, 2.75, skyPanes[(cx * 3 + cy * 2) % 5], 1.95 + cy * 3.1);
+  for (let i = 0; i < 8; i++) { // AC units with circular fan grille + spokes
+    const ax = 24 + i * 5.2, ay = 2.2 + (i % 3) * 3.2;
+    box(ax, 159.15, 1.5, 0.65, 1.05, '#d4d8db', ay);
+    const fan = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.06, 5, 16), mat('#4a545c'));
+    fan.position.set(ax, ay, 159.52); g.add(fan);
+    box(ax, 159.54, 0.72, 0.06, 0.09, '#4a545c', ay);
+    box(ax, 159.54, 0.09, 0.06, 0.72, '#4a545c', ay);
+  }
+  box(35, 158.9, 61.5, 1.5, 0.65, '#e8e2d2', 12.45); // parapet slab, south roof edge
+  box(35, 158.9, 61.5, 1.1, 0.4, '#b8ab90', 12.95);
   // Blue front wall lawn + shrubs inside the compound gate.
   flat(45, 169, 120, 7, '#6f9250', 0, 0.1);
   for (let i = 0; i < 18; i++) {
@@ -499,11 +569,26 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   // star/flower relief, WHITE mesh gates, dark brick wall, barbed wire.
   box(23.6, -163, 1.9, 1.9, 5.4, '#a9cfe8'); box(36.4, -163, 1.9, 1.9, 5.4, '#a9cfe8');
   box(23.6, -163, 2.5, 2.5, 0.55, '#f4f2ec', 5.65); box(36.4, -163, 2.5, 2.5, 0.55, '#f4f2ec', 5.65);
-  box(30, -163, 17.5, 1.15, 2.7, '#10294f', 7.15); // navy arch beam, 4 text lines
-  box(30, -163, 17.5, 1.35, 0.4, '#c9a227', 8.7); // gold beam cap
+  box(30, -163, 17.5, 1.15, 3.3, '#10294f', 7.35); // navy arch beam, 5 text lines incl. निर्मित
+  box(30, -163, 17.5, 1.35, 0.4, '#c9a227', 9.2); // gold beam cap
   // Gold lettering, canvas texture, both faces (outside face rotated pi).
-  signPlane(FWU_SIGNS.gateArch, 30, 7.15, -163.62, 17.2, 2.6, '#10294f', '#e8c85a', Math.PI);
-  signPlane(FWU_SIGNS.gateArch, 30, 7.15, -162.38, 17.2, 2.6, '#10294f', '#e8c85a', 0);
+  signPlane(FWU_SIGNS.gateArch, 30, 7.35, -163.62, 17.2, 3.2, '#10294f', '#e8c85a', Math.PI);
+  signPlane(FWU_SIGNS.gateArch, 30, 7.35, -162.38, 17.2, 3.2, '#10294f', '#e8c85a', 0);
+  // Brick inner pillar faces (red/orange) with pale mortar courses.
+  for (const [px, dir] of [[23.6, 1], [36.4, -1]] as const) {
+    box(px + dir * 1.0, -163, 0.18, 1.85, 5.4, '#a85438');
+    for (let i = 0; i < 9; i++) box(px + dir * 1.12, -163, 0.1, 1.85, 0.12, '#d8c8b0', 0.45 + i * 0.58);
+  }
+  // Kalash relief bases on pillar heads: stepped gold/red pot + finial.
+  for (const px of [23.6, 36.4]) {
+    box(px, -163, 1.5, 1.5, 0.35, '#8e2f22', 6.05); // relief base plinth
+    const pot = new THREE.Mesh(new THREE.SphereGeometry(0.62, 12, 9), mat('#c9a227'));
+    pot.scale.y = 0.82; pot.position.set(px, 6.72, -163); pot.castShadow = true; g.add(pot);
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.46, 0.42, 10), mat('#a85438'));
+    neck.position.set(px, 7.32, -163); g.add(neck);
+    const finial = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.85, 9), mat('#e8c85a'));
+    finial.position.set(px, 7.95, -163); finial.castShadow = true; g.add(finial);
+  }
   // Pillar text: WELCOME (west) + स्वागतम् (east), vertical gold-on-navy.
   signPlane([...'WELCOME'], 23.6, 3.4, -164.0, 1.7, 3.6, '#10294f', '#e8c85a', Math.PI);
   signPlane(['स्वा', 'ग', 'तम्'], 36.4, 3.4, -164.0, 1.7, 3.6, '#10294f', '#e8c85a', Math.PI);
@@ -525,6 +610,10 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
     box(leafX, -163, 5.5, 0.16, 0.28, '#eef0f2', 3.15); box(leafX, -163, 5.5, 0.16, 0.28, '#eef0f2', 0.35);
     for (let i = 0; i <= 10; i++) box(leafX - 2.6 + i * 0.52, -163, 0.09, 0.09, 2.9, '#f4f6f8', 1.75);
     for (let i = 0; i < 5; i++) box(leafX, -163, 5.5, 0.09, 0.12, '#f4f6f8', 0.8 + i * 0.55);
+    for (let i = 0; i < 4; i++) { // scrollwork curls along gate top
+      const curl = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.07, 5, 14), mat('#eef0f2'));
+      curl.position.set(leafX - 1.95 + i * 1.3, 3.55, -163); g.add(curl);
+    }
   }
   // Dark brick wall flanking gate + barbed-wire strands on angled posts.
   wallRun(-90, -163, 22.4, -163, '#6b3a32', 2.7); wallRun(37.6, -163, 130, -163, '#6b3a32', 2.7);
