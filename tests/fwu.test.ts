@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LocalProjection } from '../src/geo/projection';
-import { buildFwu, FWU_CENTER, FWU_DETAIL17, FWU_GATE_ENG_PHOTO, FWU_LANDCOVER, FWU_LAYOUT, FWU_MAXZOOM, FWU_SCENES, FWU_SIGNS, FWU_SIZE_M, fwuInBBox } from '../src/scene/fwu';
+import { buildFwu, FWU_CENTER, FWU_DETAIL17, FWU_GATE_ENG_PHOTO, FWU_LANDCOVER, FWU_LATEST18, FWU_LAYOUT, FWU_MAXZOOM, FWU_SCENES, FWU_SIGNS, FWU_SIZE_M, fwuInBBox } from '../src/scene/fwu';
 
 const fwuBBox = { south: 28.948, west: 80.170, north: 28.962, east: 80.186 };
 const hanoiBBox = { south: 20.9992, west: 105.8152, north: 21.0068, east: 105.8238 };
@@ -121,6 +121,20 @@ describe('Far Western University monument', () => {
     // Gate faces stay the updated sky-blue English version, not navy/gold.
     expect(FWU_GATE_ENG_PHOTO.gateOutsideFace).toBe('light-sky-blue-brick');
     expect(FWU_GATE_ENG_PHOTO.gateInsideFace).toBe('light-sky-blue-brick');
+  });
+
+  it('commit-18 latest-photo pass, photo-date rule recorded', () => {
+    expect(FWU_LATEST18).toMatchObject({
+      photoDateRule: 'latest-2025-2026-only-older-excluded',
+      gateUpdatedSameBothFaces: true, gateOldNavyGold: 'reference-only',
+      corridorBuildingStoreys: 2, corridorBluePillars: 14,
+      corridorCreamWalls: true, corridorBalconyRailPosts: 27,
+      corridorConicalTrees: 9, corridorBrickPathPavers: 36,
+      redRoofBuilding: true, redRoofBroadleafCrowns: 3,
+      guardHouseBrickUpperWall: true, guardHouseBlueRoof: true,
+      nepalFlagsArchAndPillars: 3, gatePinkRedRosettePetals: 32,
+    });
+    expect(FWU_GATE_ENG_PHOTO.gateOutsideFace).toBe('light-sky-blue-brick');
   });
 
   it('landcover fractions are the sampled WorldCover values and sum to ~1', () => {

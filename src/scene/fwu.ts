@@ -100,6 +100,22 @@ export const FWU_DETAIL17 = {
   roundShrubsRedFlowers: 12,
 } as const;
 
+/** Commit-18 latest-photo pass (Dec 2026 photo). PHOTO-DATE RULE (user,
+ * 10 Dec 2026): analyse which image is LATEST — model from 2025-2026
+ * photos only; older uploaded images (pre-completion, old gate) are
+ * excluded as current-state evidence, kept as history only. Updated gate
+ * stays sky-blue on both faces. */
+export const FWU_LATEST18 = {
+  photoDateRule: 'latest-2025-2026-only-older-excluded',
+  gateUpdatedSameBothFaces: true, gateOldNavyGold: 'reference-only',
+  corridorBuildingStoreys: 2, corridorBluePillars: 14,
+  corridorCreamWalls: true, corridorBalconyRailPosts: 27,
+  corridorConicalTrees: 9, corridorBrickPathPavers: 36,
+  redRoofBuilding: true, redRoofBroadleafCrowns: 3,
+  guardHouseBrickUpperWall: true, guardHouseBlueRoof: true,
+  nepalFlagsArchAndPillars: 3, gatePinkRedRosettePetals: 32,
+} as const;
+
 export function fwuInBBox(b: BBox): boolean {
   return FWU_CENTER.lon >= b.west && FWU_CENTER.lon <= b.east && FWU_CENTER.lat >= b.south && FWU_CENTER.lat <= b.north;
 }
@@ -1152,6 +1168,85 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
         0.34, 0.34, 0.28, f % 2 ? '#c94f4f' : '#a83a3a', 1.02);
   }
 
+  // 12) Commit-18 latest-photo pass (Dec 2026): long 2-storey corridor
+  // building — cream walls, blue pillars both floors, balcony railing,
+  // conical tree row and brick path in front (north side).
+  building(-165, 38, 64, 12, 6.8, '#f3ead8', '#7d8288'); // cream corridor block
+  for (let i = 0; i < 14; i++) { // blue pillars, ground + balcony floor
+    const px = -194.5 + i * 4.54;
+    box(px, 31.4, 0.55, 0.55, 3.3, '#2563a8', 1.65);
+    box(px, 31.4, 0.55, 0.55, 3.1, '#2563a8', 5.05);
+  }
+  box(-165, 31.4, 64, 1.6, 0.35, '#f3ead8', 3.45); // balcony slab
+  box(-165, 30.75, 64, 0.14, 0.14, '#4a545c', 4.55); // balcony top rail
+  box(-165, 30.75, 64, 0.1, 0.1, '#4a545c', 4.05); // balcony mid rail
+  for (let i = 0; i < 27; i++) // balcony railing posts
+    box(-196 + i * 2.38, 30.75, 0.12, 0.12, 1.05, '#4a545c', 4.05);
+  flat(-165, 28.2, 66, 3.4, '#b98a6e', 0, 0.13); // brick path bed
+  for (let i = 0; i < 36; i++) // brick path pavers, staggered joints
+    box(-195 + (i % 18) * 3.5 + (i > 17 ? 1.7 : 0), 27.4 + Math.floor(i / 18) * 1.7,
+      3.1, 1.45, 0.16, i % 2 ? '#a9705a' : '#b98a6e', 0.2);
+  for (let i = 0; i < 9; i++) { // conical tree row along the path
+    const cx = -193 + i * 7, cz = 24.6;
+    box(cx, cz, 0.32, 0.32, 1.1, '#6b3a32', 0.55); // trunk
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(1.35, 4.6, 9),
+      mat(i % 2 ? '#2f5c2e' : '#356030'));
+    cone.position.set(cx, 3.4, cz); cone.castShadow = true; g.add(cone);
+  }
+
+  // Red-roof building beside a large broadleaf at the field edge.
+  building(150, 38, 30, 12, 5.5, '#f3ead8', '#c22e2e', 'hip');
+  box(128, 30, 0.7, 0.7, 4.6, '#6b3a32', 2.3); // broadleaf trunk
+  for (const [cx, cy, cz, r] of [[128, 7.6, 30, 4.6], [124.4, 6.4, 32.5, 3.4], [131.8, 6.6, 27.8, 3.6]] as const) {
+    const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), mat('#356030'));
+    crown.scale.y = 0.78; crown.position.set(cx, cy, cz);
+    crown.castShadow = true; g.add(crown);
+  }
+  flat(150, 27.5, 34, 3, '#d8c49a', 0, 0.12); // pale path, building to field
+
+  // Gate guard house (latest photo): brick UPPER wall under blue roof.
+  box(48, -145.15, 14.3, 0.35, 1.9, '#a85438', 3.55); // brick upper band, north
+  box(48, -134.85, 14.3, 0.35, 1.9, '#a85438', 3.55); // brick upper band, south
+  box(40.85, -140, 0.35, 10.3, 1.9, '#9c4c34', 3.55); // brick upper band, west
+  box(55.15, -140, 0.35, 10.3, 1.9, '#9c4c34', 3.55); // brick upper band, east
+  for (let i = 0; i < 4; i++) { // pale mortar courses in the brick band
+    box(48, -145.36, 14.3, 0.08, 0.1, '#d8c8b0', 2.85 + i * 0.48);
+    box(48, -134.64, 14.3, 0.08, 0.1, '#d8c8b0', 2.85 + i * 0.48);
+  }
+  // Nepal flags: one on the arch apex + one on each pillar (right pillar
+  // flag already modelled; add arch + left pillar, same double pennant).
+  const nepalFlag = (fx: number, fy: number, fz: number) => {
+    box(fx - 0.06, fz, 0.12, 0.12, 3.4, '#8a8f94', fy - 1.2); // pole
+    for (const [scale, color, dz] of [[1.12, '#003893', -0.05], [1, '#dc143c', 0.02]] as const) {
+      const shape = new THREE.Shape([
+        new THREE.Vector2(0, 0), new THREE.Vector2(1.5 * scale, -0.4 * scale),
+        new THREE.Vector2(0.53 * scale, -0.75 * scale), new THREE.Vector2(1.64 * scale, -1.24 * scale),
+        new THREE.Vector2(0, -1.8 * scale),
+      ]);
+      const flag = new THREE.Mesh(new THREE.ShapeGeometry(shape), mat(color, true));
+      flag.position.set(fx, fy, fz + dz); g.add(flag);
+    }
+    for (const [dy, r] of [[-0.5, 0.16], [-1.35, 0.2]] as const) {
+      const dot = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.06, 12), mat('#f4f6f8'));
+      dot.rotation.x = Math.PI / 2; dot.position.set(fx + 0.48, fy + dy, fz + 0.07); g.add(dot);
+    }
+  };
+  nepalFlag(30, 11.6, -163); // arch apex flag
+  nepalFlag(22.1, 7.6, -161.7); // left pillar flag (right pillar exists)
+  // Pink/red rosette: pink outer petal ring around each pillar medallion,
+  // both faces, outside the existing red flower ring.
+  for (const px of [23.6, 36.4]) for (const fz of [-164.05, -161.88])
+    for (let petal = 0; petal < 8; petal++) {
+      const a = ((petal + 0.5) / 8) * Math.PI * 2;
+      const p = new THREE.Mesh(new THREE.IcosahedronGeometry(0.24, 0),
+        mat(petal % 2 ? '#c94f4f' : '#c22e2e'));
+      p.scale.z = 0.4;
+      p.position.set(px + Math.cos(a) * 1.02, 5.05 + Math.sin(a) * 1.02,
+        fz + (fz < -163 ? -0.1 : 0.1));
+      g.add(p);
+    }
+
+
   mergeStatic(g);
   return g;
 }
@@ -1182,7 +1277,9 @@ function mergeStatic(g: THREE.Group): void {
     geo.boundingBox!.getSize(size);
     const dims = [size.x, size.y, size.z].sort((a, b) => b - a);
     const detail = dims[1] <= 1.2; // thin/small minute detail
-    const key = `${(m.material as THREE.Material).uuid}|${m.castShadow}|${m.receiveShadow}|${detail}`;
+    // receiveShadow not in key: merged meshes all receive (cheap, correct
+    // look) — splitting on it only multiplied draw calls per colour.
+    const key = `${(m.material as THREE.Material).uuid}|${m.castShadow}|${detail}`;
     let b = buckets.get(key);
     if (!b) buckets.set(key, (b = { geos: [], material: m.material as THREE.Material, cast: m.castShadow, receive: m.receiveShadow, detail }));
     b.geos.push(geo);
@@ -1196,7 +1293,7 @@ function mergeStatic(g: THREE.Group): void {
     if (!merged) continue;
     const mesh = new THREE.Mesh(merged, b.material);
     mesh.castShadow = b.cast;
-    mesh.receiveShadow = b.receive;
+    mesh.receiveShadow = true;
     (b.detail ? detailGroup : g).add(mesh);
   }
   if (detailGroup.children.length) g.add(detailGroup);
