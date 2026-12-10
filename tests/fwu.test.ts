@@ -57,8 +57,9 @@ describe('Far Western University monument', () => {
   });
 
   it('sign text is the exact photo wording', () => {
+    // Updated gate both faces: English; navy/gold Devanagari was older.
     expect(FWU_SIGNS.gateArch).toEqual([
-      'सुदूरपश्चिमाञ्चल विश्वविद्यालय', 'केन्द्रीय क्याम्पस', 'महेन्द्रनगर, कञ्चनपुर', 'भीम द्वार', 'सु.वि.वि. २०७४ द्वारा निर्मित',
+      'FAR WESTERN UNIVERSITY', 'CENTRAL CAMPUS', 'MAHENDRANAGAR, KANCHANPUR', 'WELCOME',
     ]);
     expect(FWU_SIGNS.gatePillars).toEqual(['WELCOME', 'स्वागतम्']);
     // Inside face is separate English lettering, verbatim.
@@ -69,9 +70,10 @@ describe('Far Western University monument', () => {
   });
 
   it('max-zoom photo detail set is present', () => {
-    expect(FWU_MAXZOOM.gateBuiltLine).toBe('सु.वि.वि. २०७४ द्वारा निर्मित');
-    expect(FWU_SIGNS.gateArch).toContain(FWU_MAXZOOM.gateBuiltLine);
-    expect(FWU_MAXZOOM).toMatchObject({ raisedGold: true, kalashBases: 2, scrollCurls: 8, engineeringFins: 17, acFanGrilles: 8, parapetSlab: true, libraryChainLink: true, managementFlag: true });
+    expect(FWU_MAXZOOM.gateUpdatedSameBothFaces).toBe(true);
+    expect(FWU_MAXZOOM.gateOldNavyGold).toBe('reference-only');
+    expect(FWU_SIGNS.gateArch.slice(0, 3)).toEqual(FWU_SIGNS.gateArchInside.slice(0, 3));
+    expect(FWU_MAXZOOM).toMatchObject({ gateUpdatedSameBothFaces: true, kalashBases: 2, scrollCurls: 8, engineeringFins: 17, acFanGrilles: 8, parapetSlab: true, libraryChainLink: true, managementFlag: true });
     expect(FWU_MAXZOOM.glassGrid).toEqual([5, 4]);
   });
 
@@ -91,7 +93,7 @@ describe('Far Western University monument', () => {
 
   it('inside-gate + Engineering photo pass is present', () => {
     expect(FWU_GATE_ENG_PHOTO).toMatchObject({
-      gateInsideFace: 'light-sky-blue-brick', gateOutsideFace: 'navy-gold',
+      gateInsideFace: 'light-sky-blue-brick', gateOutsideFace: 'light-sky-blue-brick',
       pillarRedFlowers: 2, pillarGoldStars: 2, pillarDarkCircles: 2,
       kalashPaintedGreenOrange: 2, nepalFlagRightPillar: true,
       silverScrollGatesOpenInward: 2, guardHouse: 'white-dark-blue-roof',

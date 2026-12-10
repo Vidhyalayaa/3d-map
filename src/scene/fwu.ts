@@ -38,17 +38,19 @@ export const FWU_LAYOUT = {
  * as canvas textures in the browser; headless/test runs fall back to motif
  * bands, with these strings kept verbatim here and in FWU-REFERENCE.md. */
 export const FWU_SIGNS = {
-  // Outside (north) face: navy arch, gold Devanagari — unchanged/correct.
-  gateArch: ['सुदूरपश्चिमाञ्चल विश्वविद्यालय', 'केन्द्रीय क्याम्पस', 'महेन्द्रनगर, कञ्चनपुर', 'भीम द्वार', 'सु.वि.वि. २०७४ द्वारा निर्मित'],
-  // Inside (south, campus-facing) face is a SEPARATE light sky-blue brick
-  // face with English lettering, verbatim incl. "THANKS FOR VISIT".
+  // UPDATED gate (user correction 10 Dec 2026): same light sky-blue brick
+  // and English lettering on BOTH faces. The navy/gold Devanagari arch was
+  // the OLDER gate — historical reference only, not modelled as current.
+  gateArch: ['FAR WESTERN UNIVERSITY', 'CENTRAL CAMPUS', 'MAHENDRANAGAR, KANCHANPUR', 'WELCOME'],
+  // Inside (south, campus-facing) face: same colours, verbatim
+  // "THANKS FOR VISIT" as the fourth line.
   gateArchInside: ['FAR WESTERN UNIVERSITY', 'CENTRAL CAMPUS', 'MAHENDRANAGAR, KANCHANPUR', 'THANKS FOR VISIT'],
   gatePillars: ['WELCOME', 'स्वागतम्'],
   library: ['LIBRARY', 'केन्द्रीय पुस्तकालय'],
 } as const;
 
 export const FWU_MAXZOOM = {
-  gateBuiltLine: 'सु.वि.वि. २०७४ द्वारा निर्मित', raisedGold: true, kalashBases: 2, scrollCurls: 8,
+  gateUpdatedSameBothFaces: true, gateOldNavyGold: 'reference-only', kalashBases: 2, scrollCurls: 8,
   engineeringFins: 17, glassGrid: [5, 4], acFanGrilles: 8, parapetSlab: true,
   libraryChainLink: true, libraryHedges: 2, managementCones: 9, managementFlag: true,
 } as const;
@@ -70,7 +72,7 @@ export const FWU_SCENES = {
 /** Inside-gate + Engineering uploaded-photo pass. Engineering photo colours
  * look edited/saturated, so turquoise is modelled muted, not photo-bright. */
 export const FWU_GATE_ENG_PHOTO = {
-  gateInsideFace: 'light-sky-blue-brick', gateOutsideFace: 'navy-gold',
+  gateInsideFace: 'light-sky-blue-brick', gateOutsideFace: 'light-sky-blue-brick',
   pillarRedFlowers: 2, pillarGoldStars: 2, pillarDarkCircles: 2,
   kalashPaintedGreenOrange: 2, nepalFlagRightPillar: true,
   silverScrollGatesOpenInward: 2, guardHouse: 'white-dark-blue-roof',
@@ -141,7 +143,7 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
             ctx.font = `700 ${size}px "Noto Sans Devanagari", sans-serif`;
           }
           // Raised-letter effect: dark drop shadow + pale top highlight
-          // under the gold face, as on the max-zoom gate photo.
+          // under the letter face, as on the max-zoom gate photo.
           ctx.fillStyle = 'rgba(40,26,4,0.85)';
           ctx.fillText(line, canvas.width / 2 + size * 0.045, lineH * (i + 0.5) + size * 0.06);
           ctx.fillStyle = 'rgba(255,240,180,0.55)';
@@ -638,28 +640,30 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
       box(30 - half + fi * (half / 2), fz, 0.7, 0.7, 0.55, (fi + row) % 3 ? '#c94f4f' : '#e8b13c', 0.45);
   }
   box(30, -64, 2.2, 2.2, 1.1, '#d8cfc0', 0.55); // centroid plinth (no invented statue)
-  // Main gate (exact photo front): NAVY arch with GOLD lettering lines
-  // "सुदूरपश्चिमाञ्चल विश्वविद्यालय / केन्द्रीय क्याम्पस /
-  // महेन्द्रनगर, कञ्चनपुर / भीम द्वार", WELCOME + स्वागतम् pillars,
-  // star/flower relief, WHITE mesh gates, dark brick wall, barbed wire.
+  // Main gate, UPDATED version (user correction): light sky-blue brick,
+  // English lettering, SAME colours/pillars inside and outside; navy/gold
+  // Devanagari was the older gate (reference only). WELCOME + स्वागतम्
+  // pillars, flower+star relief, kalash, silver scroll gates, brick wall.
   box(23.6, -163, 1.9, 1.9, 5.4, '#a9cfe8'); box(36.4, -163, 1.9, 1.9, 5.4, '#a9cfe8');
   box(23.6, -163, 2.5, 2.5, 0.55, '#f4f2ec', 5.65); box(36.4, -163, 2.5, 2.5, 0.55, '#f4f2ec', 5.65);
-  box(30, -163, 17.5, 1.15, 3.3, '#10294f', 7.35); // navy arch beam, 5 text lines incl. निर्मित
-  box(30, -163, 17.5, 1.35, 0.4, '#c9a227', 9.2); // gold beam cap
-  // Outside face only: navy + gold Devanagari (correct, keep).
-  signPlane(FWU_SIGNS.gateArch, 30, 7.35, -163.62, 17.2, 3.2, '#10294f', '#e8c85a', Math.PI);
-  // Inside face is SEPARATE: light sky-blue brick panel + English lettering
-  // FAR WESTERN UNIVERSITY / CENTRAL CAMPUS / MAHENDRANAGAR, KANCHANPUR /
-  // THANKS FOR VISIT (verbatim), navy text on sky blue.
-  box(30, -162.36, 17.5, 0.12, 3.3, '#a9cfe8', 7.35);
-  for (let i = 0; i < 8; i++) box(30, -162.29, 17.5, 0.05, 0.09, '#7fa8c9', 5.95 + i * 0.42); // brick courses
-  for (let i = 0; i < 12; i++) box(22.2 + i * 1.42, -162.29, 0.09, 0.05, 3.3, '#8fb8d8', 7.35); // brick joints
+  box(30, -163, 17.5, 1.15, 3.3, '#a9cfe8', 7.35); // updated sky-blue arch beam, both faces
+  box(30, -163, 17.5, 1.35, 0.4, '#8fb8d8', 9.2); // sky-blue beam cap
+  // Both faces: light sky-blue brick + navy English lettering. Outside
+  // fourth line WELCOME; inside fourth line THANKS FOR VISIT (verbatim).
+  for (const faceZ of [-163.64, -162.36]) {
+    box(30, faceZ, 17.5, 0.12, 3.3, '#a9cfe8', 7.35);
+    const courseZ = faceZ + (faceZ < -163 ? -0.07 : 0.07);
+    for (let i = 0; i < 8; i++) box(30, courseZ, 17.5, 0.05, 0.09, '#7fa8c9', 5.95 + i * 0.42); // brick courses
+    for (let i = 0; i < 12; i++) box(22.2 + i * 1.42, courseZ, 0.09, 0.05, 3.3, '#8fb8d8', 7.35); // brick joints
+  }
+  signPlane(FWU_SIGNS.gateArch, 30, 7.35, -163.74, 16.6, 2.95, '#a9cfe8', '#10294f', Math.PI);
   signPlane(FWU_SIGNS.gateArchInside, 30, 7.35, -162.26, 16.6, 2.95, '#a9cfe8', '#10294f', 0);
-  // Pillar inside faces: same light sky-blue brick.
-  for (const px of [23.6, 36.4]) {
-    box(px, -162.0, 1.9, 0.12, 5.4, '#a9cfe8');
-    for (let i = 0; i < 11; i++) box(px, -161.93, 1.9, 0.05, 0.09, '#7fa8c9', 0.35 + i * 0.5);
-    for (let i = 0; i < 3; i++) box(px - 0.55 + i * 0.55, -161.93, 0.09, 0.05, 5.4, '#8fb8d8');
+  // Pillar faces, inside AND outside: same light sky-blue brick.
+  for (const px of [23.6, 36.4]) for (const faceZ of [-164.0, -162.0]) {
+    box(px, faceZ, 1.9, 0.12, 5.4, '#a9cfe8');
+    const courseZ = faceZ + (faceZ < -163 ? -0.07 : 0.07);
+    for (let i = 0; i < 11; i++) box(px, courseZ, 1.9, 0.05, 0.09, '#7fa8c9', 0.35 + i * 0.5);
+    for (let i = 0; i < 3; i++) box(px - 0.55 + i * 0.55, courseZ, 0.09, 0.05, 5.4, '#8fb8d8');
   }
   // Brick inner pillar faces (red/orange) with pale mortar courses.
   for (const [px, dir] of [[23.6, 1], [36.4, -1]] as const) {
@@ -676,9 +680,12 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
     const finial = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.85, 9), mat('#e8c85a'));
     finial.position.set(px, 7.95, -163); finial.castShadow = true; g.add(finial);
   }
-  // Pillar text: WELCOME (west) + स्वागतम् (east), vertical gold-on-navy.
-  signPlane([...'WELCOME'], 23.6, 3.4, -164.0, 1.7, 3.6, '#10294f', '#e8c85a', Math.PI);
-  signPlane(['स्वा', 'ग', 'तम्'], 36.4, 3.4, -164.0, 1.7, 3.6, '#10294f', '#e8c85a', Math.PI);
+  // Pillar text: WELCOME (west) + स्वागतम् (east), vertical navy on
+  // sky blue, same on both faces (updated gate).
+  for (const [pz, rot] of [[-164.1, Math.PI], [-161.9, 0]] as const) {
+    signPlane([...'WELCOME'], 23.6, 3.4, pz, 1.7, 3.6, '#a9cfe8', '#10294f', rot);
+    signPlane(['स्वा', 'ग', 'तम्'], 36.4, 3.4, pz, 1.7, 3.6, '#a9cfe8', '#10294f', rot);
+  }
   // Star/flower relief medallions on both pillars, both faces.
   for (const px of [23.6, 36.4]) for (const fz of [-164.05, -161.88]) {
     const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 0.14, 20), mat('#22303c'));
