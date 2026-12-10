@@ -34,9 +34,9 @@ export const LEGACY_REGION: RegionProfile = {
 export const BHIMDATTA_REGION: RegionProfile = {
   id: 'bhimdatta',
   name: 'Bhimdatta (Mahendranagar), Kanchanpur',
-  defaultLocation: { lat: 28.964, lon: 80.178, label: 'Bhimdatta (Mahendranagar) Bazaar, Kanchanpur' },
-  exampleBBox: { south: 28.9604, west: 80.1739, north: 28.9676, east: 80.1821 },
-  defaultAreaHalfM: 400,
+  defaultLocation: { lat: 28.9548, lon: 80.1777, label: 'Far Western University, Mahendranagar, Kanchanpur' },
+  exampleBBox: { south: 28.9508, west: 80.1737, north: 28.9588, east: 80.1817 },
+  defaultAreaHalfM: 450,
   labelLocale: 'en',
   drivingSide: 'left',
 };

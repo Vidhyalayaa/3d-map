@@ -31,13 +31,13 @@ export interface RoadsResult {
 const ORDER: RoadClass[] = ['path', 'service', 'residential', 'tertiary', 'secondary', 'primary', 'motorway'];
 /** Paved surfaces: light grey asphalt (satellite imagery of Mahendranagar). */
 export const ROAD_COLORS: Record<RoadClass, string> = {
-  motorway: '#565b64',
-  primary: '#5c616a',
-  secondary: '#626771',
-  tertiary: '#686d77',
-  residential: '#6e737d',
-  service: '#767b85',
-  path: '#cbbf9f',
+  motorway: '#4a4640',
+  primary: '#504b44',
+  secondary: '#575149',
+  tertiary: '#60584e',
+  residential: '#7d7264',
+  service: '#8a7d6a',
+  path: '#c2b08c',
 };
 /** Unpaved lanes: tan dust / dirt. */
 const DIRT = '#c3ab84';
@@ -70,8 +70,8 @@ export function roadColor(road: Road): string {
   if (road.cls === 'residential' && (road.lanes <= 1 || road.width < 5.5)) return DIRT;
   return ROAD_COLORS[road.cls];
 }
-const SIDEWALK = '#d9cfb8';
-const KERB = '#eeeae0';
+const SIDEWALK = '#bfb096';
+const KERB = '#c9bfa8';
 const KERB_H = 0.15;
 /** aSeed values at/above this mark kerb vertices; the remainder is distance along the road. */
 export const KERB_SEED_MARK = 100000;

@@ -15,6 +15,7 @@ import { isLandmark, type BuildingUniforms } from './buildings';
 import { bboxSizeMeters, LocalProjection } from '../geo/projection';
 import { cityWorker } from '../worker/client';
 import { buildCity } from './buildCity';
+import { applyFwuTextures, FwuGateController, FWU_GATE_REAL } from './fwu';
 import { buildCentralPark, centralParkColliders, centralParkGateBands, updateParkGates } from './park';
 import { PeopleManager } from './people';
 import { loadCharacters } from './humanModel';
@@ -123,6 +124,32 @@ export class CityScene {
   private hemi = new THREE.HemisphereLight('#bcd8ff', '#d8c9a8', 1.2);
   private city = new THREE.Group();
   private traffic: Traffic | null = null;
+  private fwuGate: FwuGateController | null = null;
+  private fwuEngGate: FwuGateController | null = null;
+  /** Movable FWU gate API: vehicle/truck hit swings leaves on hinges. */
+  hitFwuGate(strength = 1, fromNorth = true): void { this.fwuGate?.hit(strength, fromNorth); }
+  hitFwuEngGate(strength = 1, fromNorth = false): void { this.fwuEngGate?.hit(strength, fromNorth); }
+  private updateFwuGate(dt: number, extra: { x: number; z: number }[] = []): void {
+    if (!this.fwuGate && this.proj) {
+      const [x, z] = this.proj.project([FWU_GATE_REAL.lon, FWU_GATE_REAL.lat]);
+      const c = new FwuGateController(this.city, { x, z });
+      if (c.leafCount) { // FWU may arrive in a later chunk
+        this.fwuGate = c;
+        this.fwuEngGate = new FwuGateController(this.city, { x, z: z + 338 }, 'fwu-eng-gate-leaf', 4.1);
+      }
+    }
+    if (!this.fwuGate) return;
+    const vehicles = [...extra];
+    this.traffic?.group.traverse((o) => {
+      const m = o as THREE.InstancedMesh;
+      if (!m.isInstancedMesh || m.name !== 'vehicles') return;
+      const a = m.instanceMatrix.array;
+      for (let i = 0; i < m.count; i++) vehicles.push({ x: a[i * 16 + 12], z: a[i * 16 + 14] });
+    });
+    const moving = this.fwuGate.update(dt, vehicles) || (this.fwuEngGate?.update(dt, vehicles) ?? false);
+    if (moving) this.renderer.shadowMap.needsUpdate = true;
+  }
+
   private lampBulbs: THREE.InstancedMesh | null = null;
   /** Small procedural detail, only drawn when the camera is close (LOD, #5). */
   private details: THREE.Object3D[] = [];
@@ -484,6 +511,7 @@ export class CityScene {
       built = buildCity(data, report);
       this.mainThreadSlices.inlineBuild = performance.now() - t;
     }
+    applyFwuTextures(built.group); // canvas maps/signs stripped by worker serialisation
     this.city.add(built.group);
     const buildingsMesh = built.group.getObjectByName('buildings') as THREE.Mesh | undefined;
     this.buildingUniforms = (buildingsMesh?.material as THREE.Material | undefined)?.userData.uniforms ?? null;
@@ -624,7 +652,7 @@ export class CityScene {
       if (cityWorker.available) {
         try {
           const result = await cityWorker.build(data);
-          built = { ...result, group: deserializeObjects(result.objects) };
+          built = { ...result, group: (() => { const g = deserializeObjects(result.objects); applyFwuTextures(g); return g; })() };
         } catch {
           if (!current()) return;
           await nextFrame();
@@ -690,7 +718,7 @@ export class CityScene {
       this.worldChunks.set(id, chunk);
       this.addPlaceLabels(data, id);
       graphics.update(this.camera, this.exploration.mode !== 'map');
-      if (this.colorMode === 'real') this.realism.apply(group);
+      if (this.colorMode === 'real') { this.realism.apply(group); applyFwuTextures(group); }
       this.applyStreetGlow();
       this.renderer.shadowMap.needsUpdate = true;
       group = null; graphics = null; // ownership transferred to worldChunks
@@ -731,6 +759,7 @@ export class CityScene {
     const geometries = new Set<THREE.BufferGeometry>(), materials = new Set<THREE.Material>();
     root.traverse(o => {
       const mesh = o as THREE.Mesh;
+      if ((o as THREE.InstancedMesh).isInstancedMesh) (o as THREE.InstancedMesh).dispose();
       if (mesh.geometry) geometries.add(mesh.geometry);
       if (mesh.material) (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach(m => materials.add(m));
     });
@@ -843,6 +872,7 @@ export class CityScene {
     if (on) {
       this.realism.apply(this.city);
       if (this.traffic) this.realism.apply(this.traffic.group);
+      applyFwuTextures(this.city); // re-attach FWU maps to swapped materials
       this.realism.update(this.scene, this.sunDir, this.night, this.cloud, this.light);
     } else {
       this.realism.restore();
@@ -1176,6 +1206,7 @@ export class CityScene {
       ? { x: prevPlayer.x, z: prevPlayer.z, y: prevPlayer.y, radius: mode === 'tuktuk' ? .95 : mode === 'bike' ? .45 : mode === 'race' ? 1.4 : .35 }
       : undefined;
     this.traffic?.update(dt, prevPlayer ?? undefined, groundPlayer);
+    this.updateFwuGate(dt, prevPlayer ? [{ x: prevPlayer.x, z: prevPlayer.z }] : []);
     if (this.exploration.mode === 'map') this.controls.update();
     else this.exploration.update(dt);
     // Central Park gates: swing for whoever is near, and keep the gate

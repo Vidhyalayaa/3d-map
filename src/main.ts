@@ -1436,9 +1436,9 @@ function initialColorMode(): ColorMode {
   if (q) return q as ColorMode;
   try {
     const v = localStorage.getItem(COLOR_KEY) as ColorMode | null;
-    return v && MODES.includes(v) ? v : 'color';
+    return v && MODES.includes(v) ? v : 'real';
   } catch {
-    return 'color';
+    return 'real';
   }
 }
 let colorMode = initialColorMode();

@@ -62,6 +62,12 @@ export class DetailCollector {
   private clotheslines: THREE.Matrix4[] = [];
   private clotheslineColors: THREE.Color[] = [];
   private steps: THREE.Matrix4[] = [];
+  private compoundWalls: THREE.Matrix4[] = [];
+  private compoundColors: THREE.Color[] = [];
+  private gates: THREE.Matrix4[] = [];
+  private gateColors: THREE.Color[] = [];
+  private pillars: THREE.Matrix4[] = [];
+  private pillarColors: THREE.Color[] = [];
   private q = new THREE.Quaternion();
   private up = new THREE.Vector3(0, 1, 0);
 
@@ -227,12 +233,60 @@ export class DetailCollector {
     }
   }
 
+  private edgeBox(list: THREE.Matrix4[], a: XZ, b: XZ, y: number, h: number, thick: number) {
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len < 0.3) return;
+    this.place(list, (a[0] + b[0]) / 2, y, (a[1] + b[1]) / 2, Math.atan2(-(b[1] - a[1]), b[0] - a[0]), len, h, thick);
+  }
+
+  /** Compound wall + metal gate + pillars around a detached home (Terai
+   *  realism; synthetic seeded 2-4.5 m yard, not a surveyed boundary). */
+  compound(corners: XZ[], centre: XZ, front: number, facade: THREE.Color, seed: number) {
+    const r = rng(seed ^ 0x85ebca6b);
+    if (r() < 0.22) return;
+    const off = 2 + r() * 2.5, wallH = 1.5 + r() * 0.6;
+    const exp = corners.map(([x, z]): XZ => {
+      const dx = x - centre[0], dz = z - centre[1], d = Math.hypot(dx, dz) || 1;
+      return [x + (dx / d) * off * 1.15, z + (dz / d) * off * 1.15];
+    });
+    const wallCol = new THREE.Color(['#e8e0cc', '#ddd2b8', '#cfc4a8', '#e3d7c2'][Math.floor(r() * 4)]);
+    if (r() < 0.3) wallCol.copy(facade).multiplyScalar(0.94);
+    const gateCol = new THREE.Color(['#2e3a42', '#3a4a52', '#5a3b2e', '#274435', '#6e2f28'][Math.floor(r() * 5)]);
+    for (let i = 0; i < exp.length; i++) {
+      const a = exp[i], b = exp[(i + 1) % exp.length];
+      if (i !== front) {
+        const before = this.compoundWalls.length;
+        this.edgeBox(this.compoundWalls, a, b, 0, wallH, 0.22);
+        if (this.compoundWalls.length > before) this.compoundColors.push(wallCol);
+        continue;
+      }
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const gateW = Math.min(3.4, len * 0.45);
+      const t0 = 0.5 - gateW / 2 / len, t1 = 0.5 + gateW / 2 / len;
+      const p = (t: number): XZ => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+      for (const [s, e] of [[a, p(t0)], [p(t1), b]] as [XZ, XZ][]) {
+        const before = this.compoundWalls.length;
+        this.edgeBox(this.compoundWalls, s, e, 0, wallH, 0.22);
+        if (this.compoundWalls.length > before) this.compoundColors.push(wallCol);
+      }
+      const before = this.gates.length;
+      this.edgeBox(this.gates, p(t0), p(t1), 0.05, wallH * 0.92, 0.08);
+      if (this.gates.length > before) this.gateColors.push(gateCol);
+      for (const t of [t0, t1]) {
+        const [px, pz] = p(t);
+        this.place(this.pillars, px, 0, pz, 0, 0.42, wallH + 0.35, 0.42);
+        this.pillarColors.push(wallCol.clone().multiplyScalar(1.04));
+      }
+    }
+  }
+
   get count() {
     return this.slabs.length + this.rails.length + this.huts.length + this.tanks.length
       + this.blackTanks.length + this.solarHeaters.length
       + this.acBoxes.length + this.awnings.length + this.signs.length + this.canopies.length
       + this.parapets.length + this.panels.length + this.antennas.length + this.dishes.length
-      + this.verticalSigns.length + this.clotheslines.length + this.steps.length;
+      + this.verticalSigns.length + this.clotheslines.length + this.steps.length
+      + this.compoundWalls.length + this.gates.length + this.pillars.length;
   }
 
   build(): THREE.Group {
@@ -269,6 +323,9 @@ export class DetailCollector {
     pushBoxes(this.antennas, undefined, '#6b7280');
     pushBoxes(this.verticalSigns, this.verticalSignColors);
     pushBoxes(this.steps, undefined, '#a89f92');
+    pushBoxes(this.compoundWalls, this.compoundColors);
+    pushBoxes(this.gates, this.gateColors);
+    pushBoxes(this.pillars, this.pillarColors);
     if (boxes.length) {
       const inst = new THREE.InstancedMesh(box, new THREE.MeshLambertMaterial(), boxes.length);
       boxes.forEach((b, i) => { inst.setMatrixAt(i, b.m); inst.setColorAt(i, b.c); });

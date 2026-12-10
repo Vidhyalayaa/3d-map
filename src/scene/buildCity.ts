@@ -4,6 +4,7 @@ import { hashString, rng } from '../data/rand';
 import type { CityData } from '../data/types';
 import { LocalProjection } from '../geo/projection';
 import { buildBuildings } from './buildings';
+import { buildFwu, FWU_CENTER, FWU_GATE_CLEAR_RECTS, FWU_HERO_RECTS, FWU_OFFSET, fwuInBBox } from './fwu';
 import { buildLandscape } from './landscape';
 import { sampleAlong } from './geometry';
 import { buildPowerDetails } from './powerDetails';
@@ -33,7 +34,41 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
   group.add(buildPoiDetails(poiSpots(data, proj)));
   group.add(buildPowerDetails(roads.paths));
   onProgress(0.3, 'Buildings');
-  const b = buildBuildings(data.buildings, proj, {
+  // User correction: do NOT remove original buildings inside FWU.
+  // Drop only true duplicates: originals whose centroid falls inside a
+  // hero-modelled block rect (incl. Engineering compound +12 m crowd).
+  const genericBuildings = fwuInBBox(data.bbox)
+    ? data.buildings.filter((bd) => {
+        const ring = bd.polygon[0] ?? [];
+        if (!ring.length) return true;
+        const [fx, fz] = proj.project([FWU_CENTER.lon, FWU_CENTER.lat]);
+        const cx = ring.reduce((s2, p) => s2 + p[0], 0) / ring.length;
+        const cy = ring.reduce((s2, p) => s2 + p[1], 0) / ring.length;
+        const [bx, bz] = proj.project([cx, cy]);
+        const dx = bx - fx - FWU_OFFSET.x, dz = bz - fz - FWU_OFFSET.z;
+        if (FWU_HERO_RECTS.some(([x1, z1, x2, z2]) => dx >= x1 && dx <= x2 && dz >= z1 && dz <= z2)) return false;
+        // Gate straight to road, no building in front (user correction):
+        // drop any building touching the outside approach/drive corridor.
+        return !ring.some((pt) => {
+          const [vx, vz] = proj.project(pt);
+          const lx = vx - fx - FWU_OFFSET.x, lz = vz - fz - FWU_OFFSET.z;
+          return FWU_GATE_CLEAR_RECTS.some(([x1, z1, x2, z2]) => lx >= x1 && lx <= x2 && lz >= z1 && lz <= z2);
+        });
+      }).map((bd) => {
+        // Scale audit: restored originals inside campus keep footprint,
+        // but heuristic heights are capped at 11 m (no bank-like tower).
+        const ring = bd.polygon[0] ?? [];
+        if (!ring.length) return bd;
+        const [fx, fz] = proj.project([FWU_CENTER.lon, FWU_CENTER.lat]);
+        const cx = ring.reduce((s2, q) => s2 + q[0], 0) / ring.length;
+        const cy = ring.reduce((s2, q) => s2 + q[1], 0) / ring.length;
+        const [bx, bz] = proj.project([cx, cy]);
+        const dx = bx - fx - FWU_OFFSET.x, dz = bz - fz - FWU_OFFSET.z;
+        const inCampus = dx >= -298 && dx <= 298 && dz >= -163 && dz <= 168;
+        return inCampus && bd.height > 11 ? { ...bd, height: 11 } : bd;
+      })
+    : data.buildings;
+  const b = buildBuildings(genericBuildings, proj, {
     // Preserve mapped footprint corners in neighborhood models; retain instancing for large areas.
     exactOnly: data.buildings.length <= 2500,
   onProgress: (f) => onProgress(0.3 + f * 0.35, 'Buildings'),
@@ -43,6 +78,9 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
   onProgress(0.7, 'Trees, rivers & streetlights');
   const land = buildLandscape(data, proj, roads.paths, b.footprints, roads.lampSpots);
   group.add(land.group);
+  // Hero monument: Far Western University at its real location when covered.
+  const fwu = buildFwu(proj, data.bbox);
+  if (fwu) group.add(fwu);
   return { group, paths: roads.paths, railPaths: roads.railPaths, buildings: b.count, trees: land.treeCount, buildingIds: b.ids };
 }
 
