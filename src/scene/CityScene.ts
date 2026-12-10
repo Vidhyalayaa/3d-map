@@ -280,6 +280,7 @@ export class CityScene {
     const dispose = (o: THREE.Object3D) =>
       o.traverse((c) => {
         const m = c as THREE.Mesh;
+        (c as THREE.InstancedMesh).isInstancedMesh && (c as THREE.InstancedMesh).dispose();
         m.geometry?.dispose();
         const mat = m.material;
         if (Array.isArray(mat)) mat.forEach((x) => x.dispose());

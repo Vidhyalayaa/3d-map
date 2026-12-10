@@ -30,7 +30,9 @@ describe('Far Western University monument', () => {
       if (m.isMesh) meshes++;
       if (m.isInstancedMesh) { instanced++; treeInstances += m.count ?? 0; }
     });
-    expect(meshes).toBeGreaterThan(120);
+    expect(meshes).toBeGreaterThan(40);
+    expect(meshes).toBeLessThan(260); // merged static geometry, was ~2,186 draw calls
+    expect(g.getObjectByName('detail-fwu')).toBeTruthy(); // LOD detail tier
     expect(instanced).toBe(3); // trunks, crowns, poplars
     expect(treeInstances).toBeGreaterThan(180);
   });

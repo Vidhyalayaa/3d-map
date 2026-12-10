@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { BBox } from '../data/types';
 import type { LocalProjection } from '../geo/projection';
 
@@ -23,9 +24,10 @@ export function fwuInBBox(b: BBox): boolean {
 }
 
 const mats = new Map<string, THREE.MeshLambertMaterial>();
-function mat(color: string): THREE.MeshLambertMaterial {
-  let m = mats.get(color);
-  if (!m) mats.set(color, (m = new THREE.MeshLambertMaterial({ color })));
+function mat(color: string, doubleSide = false): THREE.MeshLambertMaterial {
+  const key = doubleSide ? color + '|ds' : color;
+  let m = mats.get(key);
+  if (!m) mats.set(key, (m = new THREE.MeshLambertMaterial({ color, side: doubleSide ? THREE.DoubleSide : THREE.FrontSide })));
   return m;
 }
 
@@ -163,7 +165,7 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
       geo.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
       geo.setIndex(idx);
       geo.computeVertexNormals();
-      const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: roofColor, side: THREE.DoubleSide }));
+      const m = new THREE.Mesh(geo, mat(roofColor, true));
       m.castShadow = m.receiveShadow = true;
       b.add(m);
     }
@@ -356,5 +358,53 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   poplars.castShadow = true;
   g.add(poplars);
 
+  mergeStatic(g);
   return g;
+}
+
+/**
+ * Optimisation: the minute-detail pass creates ~2,200 tiny meshes (mullions,
+ * AC boxes, drums, gate bars...), each a draw call. Merge all static meshes
+ * by material + shadow flags into a handful of meshes. Thin/small parts go
+ * to a `detail-fwu` group, which CityScene's existing LOD toggle hides when
+ * the camera is >700 m from its target (invisible at that range anyway).
+ * Instanced trees/poplars stay instanced. Triangles unchanged.
+ */
+function mergeStatic(g: THREE.Group): void {
+  const saved = g.position.clone();
+  g.position.set(0, 0, 0);
+  g.updateMatrixWorld(true);
+  const buckets = new Map<string, { geos: THREE.BufferGeometry[]; material: THREE.Material; cast: boolean; receive: boolean; detail: boolean }>();
+  const originals: THREE.Mesh[] = [];
+  g.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || (m as THREE.InstancedMesh).isInstancedMesh) return;
+    originals.push(m);
+    const geo = m.geometry.clone();
+    geo.deleteAttribute('uv'); // custom roof prism has no uv; Lambert needs none
+    geo.applyMatrix4(m.matrixWorld);
+    geo.computeBoundingBox();
+    const size = new THREE.Vector3();
+    geo.boundingBox!.getSize(size);
+    const dims = [size.x, size.y, size.z].sort((a, b) => b - a);
+    const detail = dims[1] <= 1.2; // thin/small minute detail
+    const key = `${(m.material as THREE.Material).uuid}|${m.castShadow}|${m.receiveShadow}|${detail}`;
+    let b = buckets.get(key);
+    if (!b) buckets.set(key, (b = { geos: [], material: m.material as THREE.Material, cast: m.castShadow, receive: m.receiveShadow, detail }));
+    b.geos.push(geo);
+  });
+  for (const m of originals) { m.removeFromParent(); m.geometry.dispose(); }
+  const detailGroup = new THREE.Group();
+  detailGroup.name = 'detail-fwu';
+  for (const b of buckets.values()) {
+    const merged = mergeGeometries(b.geos, false);
+    b.geos.forEach((geo) => geo.dispose());
+    if (!merged) continue;
+    const mesh = new THREE.Mesh(merged, b.material);
+    mesh.castShadow = b.cast;
+    mesh.receiveShadow = b.receive;
+    (b.detail ? detailGroup : g).add(mesh);
+  }
+  if (detailGroup.children.length) g.add(detailGroup);
+  g.position.copy(saved);
 }
