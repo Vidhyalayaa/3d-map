@@ -16,3 +16,9 @@ Modelled in fwu.ts same pass; lettering/signs are motif blocks, not readable tex
 
 ## 8-angle close pass corrections (10 Dec 2026)
 Central Library is the SMALL blue-roofed building NORTH-EAST of Management (local x=-60,z=96, 22x12m) — supersedes the larger west-of-Management placement. Entrance garden is TRIANGULAR: apex (30,-92), base (6,-50)-(54,-50), hedged edges, drive splits along both edges. Engineering connecting link roof is long DARK BLUE (x=35,z=106, 42x7m), not grey. Exact wall corners (local metres): Library/Management compound (-140,82) (-38,82) (-38,148) (-140,148); Engineering (-26,61) (116,61) (116,175) (-26,175); campus (-298,-163) (298,-163) (298,168) (-298,168); north gate gap ends 22.4/37.6 at z=-163.
+
+## Exact photo text/detail (10 Dec 2026, front photos)
+Gate arch is NAVY with GOLD lettering, 4 lines verbatim: सुदूरपश्चिमाञ्चल विश्वविद्यालय / केन्द्रीय क्याम्पस / महेन्द्रनगर, कञ्चनपुर / भीम द्वार. Pillars carry WELCOME + स्वागतम्, star/flower relief medallions, WHITE mesh gate leaves. (Supersedes white-arch/red-lettering note above.)
+Library sign verbatim: LIBRARY / केन्द्रीय पुस्तकालय. Pale/mid-blue front, window bands, AC units, porch pots, brick forecourt.
+Engineering front: vertical fins, dark-blue glass grid 5 cols x 4 rows, weather streaks below window bands, blue front wall with lawn + shrubs inside.
+Modelled as canvas-texture sign planes (exact strings in FWU_SIGNS in fwu.ts); headless fallback is motif bands.

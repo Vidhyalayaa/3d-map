@@ -34,6 +34,15 @@ export const FWU_LAYOUT = {
   campusWallCorners: [[-298, -163], [298, -163], [298, 168], [-298, 168]],
 } as const;
 
+/** Exact sign text read from uploaded place photos (front view). Rendered
+ * as canvas textures in the browser; headless/test runs fall back to motif
+ * bands, with these strings kept verbatim here and in FWU-REFERENCE.md. */
+export const FWU_SIGNS = {
+  gateArch: ['सुदूरपश्चिमाञ्चल विश्वविद्यालय', 'केन्द्रीय क्याम्पस', 'महेन्द्रनगर, कञ्चनपुर', 'भीम द्वार'],
+  gatePillars: ['WELCOME', 'स्वागतम्'],
+  library: ['LIBRARY', 'केन्द्रीय पुस्तकालय'],
+} as const;
+
 export function fwuInBBox(b: BBox): boolean {
   return FWU_CENTER.lon >= b.west && FWU_CENTER.lon <= b.east && FWU_CENTER.lat >= b.south && FWU_CENTER.lat <= b.north;
 }
@@ -64,6 +73,50 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   };
   const flat = (x: number, z: number, w: number, d: number, color: string, ry = 0, y = 0.06) =>
     box(x, z, w, d, 0.12, color, y, ry);
+
+  // Sign plane with exact photo text as a canvas texture. Excluded from
+  // mergeStatic (uvs/texture must survive); without a DOM canvas (tests)
+  // it degrades to a plain motif band in the sign's colours.
+  const signPlane = (
+    lines: readonly string[], x: number, y: number, z: number, w: number, h: number,
+    bg: string, fg: string, ry = 0,
+  ) => {
+    let material: THREE.Material = mat(bg);
+    if (typeof document !== 'undefined') {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1024;
+      canvas.height = Math.max(96, Math.round(1024 * h / w));
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = fg;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const lineH = canvas.height / lines.length;
+        lines.forEach((line, i) => {
+          let size = lineH * 0.72;
+          ctx.font = `700 ${size}px "Noto Sans Devanagari", sans-serif`;
+          const measured = ctx.measureText(line).width;
+          if (measured > canvas.width * 0.94) {
+            size *= (canvas.width * 0.94) / measured;
+            ctx.font = `700 ${size}px "Noto Sans Devanagari", sans-serif`;
+          }
+          ctx.fillText(line, canvas.width / 2, lineH * (i + 0.5));
+        });
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 4;
+        material = new THREE.MeshLambertMaterial({ map: tex });
+      }
+    }
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), material);
+    m.position.set(x, y, z);
+    m.rotation.y = ry;
+    m.userData.keep = true; // mergeStatic must not merge textured signs
+    g.add(m);
+    return m;
+  };
 
   // ---- Grounds: dry straw campus, two big fields, dirt tracks ----
   // Trapezoid campus ground (narrower north edge), as in imagery.
@@ -262,9 +315,30 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   // (8-angle close pass; not the larger block west of Management modelled
   // before). Blue-grey walls, LIBRARY sign, blue porch + balcony north. ----
   const lib = FWU_LAYOUT.centralLibrary;
-  building(lib.x, lib.z, lib.w, lib.d, lib.h, '#7d94a8', lib.roof);
-  box(lib.x, lib.z - lib.d / 2 - 0.3, 15, 0.5, 1.3, '#22384c', 6.25); // LIBRARY sign band
-  for (let i = 0; i < 7; i++) box(lib.x - 6 + i * 2, lib.z - lib.d / 2 - 0.6, 1.1, 0.22, 0.85, '#f2f4f6', 6.25); // lettering motif
+  building(lib.x, lib.z, lib.w, lib.d, lib.h, '#9dbfd6', lib.roof); // pale blue walls, photo front
+  box(lib.x, lib.z - lib.d / 2 - 0.15, lib.w, 0.3, 1.1, '#4a7fa8', 0.55); // mid-blue plinth band
+  box(lib.x, lib.z - lib.d / 2 - 0.3, 15, 0.5, 1.6, '#22384c', 6.25); // LIBRARY sign band
+  // Exact sign text, canvas texture: "LIBRARY" / "केन्द्रीय पुस्तकालय".
+  signPlane(FWU_SIGNS.library, lib.x, 6.25, lib.z - lib.d / 2 - 0.58, 15, 1.6, '#22384c', '#f2f4f6', Math.PI);
+  // Window bands on the pale/mid-blue north front + AC units under them.
+  for (let f = 0; f < 2; f++) {
+    box(lib.x, lib.z - lib.d / 2 - 0.12, 19, 0.2, 1.25, '#2c4256', 2.4 + f * 2.6);
+    for (let wi = 0; wi <= 8; wi++) box(lib.x - 9 + wi * 2.25, lib.z - lib.d / 2 - 0.16, 0.6, 0.24, 1.4, '#9dbfd6', 2.4 + f * 2.6);
+    for (let wi = 0; wi < 4; wi++) box(lib.x - 7.5 + wi * 5, lib.z - lib.d / 2 - 0.45, 1.0, 0.55, 0.7, '#c9cdd1', 1.55 + f * 2.6); // AC
+  }
+  // Brick forecourt + porch pots (terracotta + green) flanking entrance.
+  flat(lib.x, lib.z - lib.d / 2 - 5.5, 20, 7, '#a9705a', 0, 0.13);
+  for (let i = 0; i < 5; i++) flat(lib.x - 8 + i * 4, lib.z - lib.d / 2 - 5.5, 0.28, 7, '#8d5a48', 0, 0.16);
+  for (const px of [-67.5, -64.5, -55.5, -52.5]) {
+    const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.4, 0.8, 9), mat('#b05a38'));
+    pot.position.set(px, 0.4, lib.z - lib.d / 2 - 3.6);
+    pot.castShadow = true;
+    g.add(pot);
+    const shrub = new THREE.Mesh(new THREE.IcosahedronGeometry(0.75, 1), mat('#41663a'));
+    shrub.position.set(px, 1.25, lib.z - lib.d / 2 - 3.6);
+    shrub.castShadow = true;
+    g.add(shrub);
+  }
   box(lib.x, lib.z - lib.d / 2 - 1.5, 12, 3, 0.45, '#2563a8', 2.95); // blue porch canopy
   for (const px of [-66, -60, -54]) box(px, lib.z - lib.d / 2 - 2.7, 0.55, 0.55, 2.8, '#2b5f9e');
   box(lib.x, lib.z - lib.d / 2 - 0.3, 4.4, 0.6, 2.7, '#22333c', 1.35); // entrance
@@ -313,14 +387,30 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   // brick walkway, metal gate in low turquoise wall, arched walkway columns.
   box(9, 158.8, 13, 0.7, 12, '#173a5e'); // glass curtain, south facade west end
   box(2.2, 152, 0.7, 13, 12, '#1d4568'); // glass curtain wraps west corner
-  for (let i = 0; i < 4; i++) box(9, 159.3, 13, 0.25, 0.35, '#7fa8c9', 2.6 + i * 3.1); // glass floor bands
+  // Glass grid 5 cols x 4 rows over the curtain (photo front).
+  for (let i = 0; i <= 5; i++) box(2.5 + i * 2.6, 159.25, 0.22, 0.22, 12, '#7fa8c9'); // vertical mullions
+  for (let i = 0; i <= 4; i++) box(9, 159.3, 13, 0.25, 0.35, '#7fa8c9', 0.4 + i * 3.1); // horizontal bands
+  // Vertical fins shading the turquoise south facade east of the glass.
+  for (let i = 0; i < 17; i++) box(19 + i * 2.7, 159.1, 0.45, 1.1, 12, '#6fa8b2');
+  // Weather streaks: pale grime runs below the south window bands.
+  for (let i = 0; i < 14; i++)
+    box(20 + i * 3.3, 158.95, 0.8, 0.14, 2.6 + (i % 3) * 1.1, i % 2 ? '#8aa8a2' : '#7d9a94', 8.6 - (i % 3) * 0.55);
+  // Blue front wall lawn + shrubs inside the compound gate.
+  flat(45, 169, 120, 7, '#6f9250', 0, 0.1);
+  for (let i = 0; i < 18; i++) {
+    if (i > 6 && i < 10) continue; // keep brick walkway clear
+    const shrub = new THREE.Mesh(new THREE.IcosahedronGeometry(0.95, 1), mat(i % 2 ? '#41663a' : '#4d7342'));
+    shrub.position.set(-12 + i * 6.4, 0.8, 169);
+    shrub.castShadow = true;
+    g.add(shrub);
+  }
   box(38, 158.9, 26, 0.5, 1.7, '#5b3a8e', 10.6); // purple School of Engineering sign band
   for (let i = 0; i < 4; i++) box(30, 161.5 + i * 0.9, 16 - i * 1.6, 0.9, 0.32, '#cbbfa8', 0.16 + i * 0.3); // entrance steps
   flat(30, 168, 5, 10, '#a9705a', 0, 0.12); // brick walkway to compound gate
   box(24.5, 175, 0.35, 0.35, 3.2, '#3c444a'); box(35.5, 175, 0.35, 0.35, 3.2, '#3c444a'); // gate posts
   for (let i = 0; i < 9; i++) box(25.8 + i * 1.1, 175, 0.14, 0.14, 2.6, '#55606a', 1.3); // metal gate bars
   box(30, 175, 11, 0.18, 0.3, '#55606a', 2.75);
-  wallRun(-26, 175, 24, 175, '#7fb6bd', 1.5); wallRun(36, 175, 116, 175, '#7fb6bd', 1.5); // low turquoise front wall
+  wallRun(-26, 175, 24, 175, '#2563a8', 1.5); wallRun(36, 175, 116, 175, '#2563a8', 1.5); // blue front wall, lawn+shrubs inside
   cornerPosts(FWU_LAYOUT.engineeringWallCorners); // exact compound corners
   for (let i = 0; i < 7; i++) box(14 + i * 7, 101.5, 0.8, 0.8, 4.6, '#e8e2d2'); // arched walkway columns, north block
   box(35, 101.5, 46, 2.6, 0.5, '#d8d2c2', 4.85); // walkway canopy slab, clear of dark-blue link
@@ -403,20 +493,38 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
       box(30 - half + fi * (half / 2), fz, 0.7, 0.7, 0.55, (fi + row) % 3 ? '#c94f4f' : '#e8b13c', 0.45);
   }
   box(30, -64, 2.2, 2.2, 1.1, '#d8cfc0', 0.55); // centroid plinth (no invented statue)
-  // Main gate (close photo evidence, now allowed): white arch beam on
-  // light-blue pillars, red welcome lettering motif, double metal-mesh
-  // gates, dark brick wall, barbed wire.
+  // Main gate (exact photo front): NAVY arch with GOLD lettering lines
+  // "सुदूरपश्चिमाञ्चल विश्वविद्यालय / केन्द्रीय क्याम्पस /
+  // महेन्द्रनगर, कञ्चनपुर / भीम द्वार", WELCOME + स्वागतम् pillars,
+  // star/flower relief, WHITE mesh gates, dark brick wall, barbed wire.
   box(23.6, -163, 1.9, 1.9, 5.4, '#a9cfe8'); box(36.4, -163, 1.9, 1.9, 5.4, '#a9cfe8');
   box(23.6, -163, 2.5, 2.5, 0.55, '#f4f2ec', 5.65); box(36.4, -163, 2.5, 2.5, 0.55, '#f4f2ec', 5.65);
-  box(30, -163, 17.5, 1.15, 1.5, '#f7f5ef', 6.55); // white arch beam
-  box(30, -163, 17.5, 1.35, 0.4, '#d8d2c2', 7.45); // beam cap
-  for (let i = 0; i < 11; i++) // red welcome lettering motif, both faces
-    for (const fz of [-163.68, -162.32])
-      box(23.8 + i * 1.25, fz, 0.72, 0.16, 0.8 + (i % 3) * 0.18, '#b3312c', 6.55);
-  for (const leafX of [27.1, 32.9]) { // double metal-mesh gate leaves
-    box(leafX, -163, 5.5, 0.16, 0.28, '#3c444a', 3.15); box(leafX, -163, 5.5, 0.16, 0.28, '#3c444a', 0.35);
-    for (let i = 0; i <= 10; i++) box(leafX - 2.6 + i * 0.52, -163, 0.09, 0.09, 2.9, '#6a747c', 1.75);
-    for (let i = 0; i < 5; i++) box(leafX, -163, 5.5, 0.09, 0.12, '#6a747c', 0.8 + i * 0.55);
+  box(30, -163, 17.5, 1.15, 2.7, '#10294f', 7.15); // navy arch beam, 4 text lines
+  box(30, -163, 17.5, 1.35, 0.4, '#c9a227', 8.7); // gold beam cap
+  // Gold lettering, canvas texture, both faces (outside face rotated pi).
+  signPlane(FWU_SIGNS.gateArch, 30, 7.15, -163.62, 17.2, 2.6, '#10294f', '#e8c85a', Math.PI);
+  signPlane(FWU_SIGNS.gateArch, 30, 7.15, -162.38, 17.2, 2.6, '#10294f', '#e8c85a', 0);
+  // Pillar text: WELCOME (west) + स्वागतम् (east), vertical gold-on-navy.
+  signPlane([...'WELCOME'], 23.6, 3.4, -164.0, 1.7, 3.6, '#10294f', '#e8c85a', Math.PI);
+  signPlane(['स्वा', 'ग', 'तम्'], 36.4, 3.4, -164.0, 1.7, 3.6, '#10294f', '#e8c85a', Math.PI);
+  // Star/flower relief medallions on both pillars, both faces.
+  for (const px of [23.6, 36.4]) for (const fz of [-164.05, -161.95]) {
+    const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.55), mat('#c9a227'));
+    star.scale.set(1, 1, 0.28);
+    star.position.set(px, 5.05, fz);
+    g.add(star);
+    for (let petal = 0; petal < 6; petal++) {
+      const a = (petal / 6) * Math.PI * 2;
+      const p = new THREE.Mesh(new THREE.IcosahedronGeometry(0.2, 0), mat('#e8c85a'));
+      p.scale.z = 0.35;
+      p.position.set(px + Math.cos(a) * 0.62, 5.05 + Math.sin(a) * 0.62, fz);
+      g.add(p);
+    }
+  }
+  for (const leafX of [27.1, 32.9]) { // double WHITE metal-mesh gate leaves
+    box(leafX, -163, 5.5, 0.16, 0.28, '#eef0f2', 3.15); box(leafX, -163, 5.5, 0.16, 0.28, '#eef0f2', 0.35);
+    for (let i = 0; i <= 10; i++) box(leafX - 2.6 + i * 0.52, -163, 0.09, 0.09, 2.9, '#f4f6f8', 1.75);
+    for (let i = 0; i < 5; i++) box(leafX, -163, 5.5, 0.09, 0.12, '#f4f6f8', 0.8 + i * 0.55);
   }
   // Dark brick wall flanking gate + barbed-wire strands on angled posts.
   wallRun(-90, -163, 22.4, -163, '#6b3a32', 2.7); wallRun(37.6, -163, 130, -163, '#6b3a32', 2.7);
@@ -513,7 +621,7 @@ function mergeStatic(g: THREE.Group): void {
   const originals: THREE.Mesh[] = [];
   g.traverse((o) => {
     const m = o as THREE.Mesh;
-    if (!m.isMesh || (m as THREE.InstancedMesh).isInstancedMesh) return;
+    if (!m.isMesh || (m as THREE.InstancedMesh).isInstancedMesh || m.userData.keep) return;
     originals.push(m);
     const geo = m.geometry.clone();
     geo.deleteAttribute('uv'); // custom roof prism has no uv; Lambert needs none

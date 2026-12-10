@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LocalProjection } from '../src/geo/projection';
-import { buildFwu, FWU_CENTER, FWU_LANDCOVER, FWU_LAYOUT, FWU_SIZE_M, fwuInBBox } from '../src/scene/fwu';
+import { buildFwu, FWU_CENTER, FWU_LANDCOVER, FWU_LAYOUT, FWU_SIGNS, FWU_SIZE_M, fwuInBBox } from '../src/scene/fwu';
 
 const fwuBBox = { south: 28.948, west: 80.170, north: 28.962, east: 80.186 };
 const hanoiBBox = { south: 20.9992, west: 105.8152, north: 21.0068, east: 105.8238 };
@@ -54,6 +54,14 @@ describe('Far Western University monument', () => {
     expect(FWU_LAYOUT.engineeringWallCorners).toEqual([[-26, 61], [116, 61], [116, 175], [-26, 175]]);
     expect(FWU_LAYOUT.campusWallCorners).toEqual([[-298, -163], [298, -163], [298, 168], [-298, 168]]);
     expect(FWU_LAYOUT.libraryCompoundCorners).toEqual([[-140, 82], [-38, 82], [-38, 148], [-140, 148]]);
+  });
+
+  it('sign text is the exact photo wording', () => {
+    expect(FWU_SIGNS.gateArch).toEqual([
+      'सुदूरपश्चिमाञ्चल विश्वविद्यालय', 'केन्द्रीय क्याम्पस', 'महेन्द्रनगर, कञ्चनपुर', 'भीम द्वार',
+    ]);
+    expect(FWU_SIGNS.gatePillars).toEqual(['WELCOME', 'स्वागतम्']);
+    expect(FWU_SIGNS.library).toEqual(['LIBRARY', 'केन्द्रीय पुस्तकालय']);
   });
 
   it('landcover fractions are the sampled WorldCover values and sum to ~1', () => {
