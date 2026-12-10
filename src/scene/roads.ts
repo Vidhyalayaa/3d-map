@@ -29,17 +29,23 @@ export interface RoadsResult {
 }
 
 const ORDER: RoadClass[] = ['path', 'service', 'residential', 'tertiary', 'secondary', 'primary', 'motorway'];
+/**
+ * Dusty Terai roads (adversarial audit, 10 Dec 2026): clean blue-grey
+ * asphalt with white kerbs read as a European diorama. Mahendranagar
+ * asphalt is sun-faded warm grey under dust; residential lanes are often
+ * gravel/packed earth; shoulders are earth, not pale pavement.
+ */
 export const ROAD_COLORS: Record<RoadClass, string> = {
-  motorway: '#3b3f48',
-  primary: '#40444d',
-  secondary: '#454953',
-  tertiary: '#4a4e57',
-  residential: '#50545c',
-  service: '#5d6068',
-  path: '#cbbf9f',
+  motorway: '#4a4640',
+  primary: '#504b44',
+  secondary: '#575149',
+  tertiary: '#60584e',
+  residential: '#7d7264',
+  service: '#8a7d6a',
+  path: '#c2b08c',
 };
-const SIDEWALK = '#d9cfb8';
-const KERB = '#eeeae0';
+const SIDEWALK = '#bfb096';
+const KERB = '#c9bfa8';
 const KERB_H = 0.15;
 const PARAPET = '#cfc9be';
 /** Depth of covered tunnels below the street (m). */
@@ -116,8 +122,8 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection):
   const sidewalks = new MeshBuilder().setColor(SIDEWALK);
   const ground = new MeshBuilder();
   const elevated = new MeshBuilder();
-  const marks = new MeshBuilder().setColor('#f3f1e8');
-  const elevMarks = new MeshBuilder().setColor('#f3f1e8');
+  const marks = new MeshBuilder().setColor('#d8d2c2');
+  const elevMarks = new MeshBuilder().setColor('#d8d2c2');
   const pillars: [number, number, number, number][] = [];
   /** Cross beams on top of flyover pillars: x, z, top y, length, heading. */
   const caps: [number, number, number, number, number][] = [];
