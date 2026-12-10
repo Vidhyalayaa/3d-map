@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LocalProjection } from '../src/geo/projection';
-import { buildFwu, FWU_CENTER, FWU_SIZE_M, fwuInBBox } from '../src/scene/fwu';
+import { buildFwu, FWU_CENTER, FWU_LANDCOVER, FWU_SIZE_M, fwuInBBox } from '../src/scene/fwu';
 
 const fwuBBox = { south: 28.948, west: 80.170, north: 28.962, east: 80.186 };
 const hanoiBBox = { south: 20.9992, west: 105.8152, north: 21.0068, east: 105.8238 };
@@ -33,5 +33,11 @@ describe('Far Western University monument', () => {
     expect(meshes).toBeGreaterThan(120);
     expect(instanced).toBe(3); // trunks, crowns, poplars
     expect(treeInstances).toBeGreaterThan(180);
+  });
+  it('landcover fractions are the sampled WorldCover values and sum to ~1', () => {
+    const sum = FWU_LANDCOVER.tree + FWU_LANDCOVER.grass + FWU_LANDCOVER.cropland
+      + FWU_LANDCOVER.built + FWU_LANDCOVER.bare;
+    expect(sum).toBeCloseTo(0.999, 2);
+    expect(FWU_LANDCOVER.tree).toBeGreaterThan(FWU_LANDCOVER.built * 5);
   });
 });

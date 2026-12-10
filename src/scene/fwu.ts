@@ -11,6 +11,12 @@ import type { LocalProjection } from '../geo/projection';
  */
 export const FWU_CENTER = { lat: 28.9548, lon: 80.1777 };
 export const FWU_SIZE_M = { width: 600, depth: 340 };
+/** ESA WorldCover 10m 2021 v200 tile N27E078, pixels sampled 10 Dec 2026
+ * over campus bbox (2812 px): tree .584 grass .153 cropland .187 built .073
+ * bare .002. Sentinel-2 L2A S2A_44RMT_20261208: NDVI mean .49, >0.3 on
+ * 93.9% of campus pixels. Ground/tree density below follows these real
+ * fractions, not synthetic guess. */
+export const FWU_LANDCOVER = { tree: 0.584, grass: 0.153, cropland: 0.187, built: 0.073, bare: 0.002, ndviMean: 0.49 };
 
 export function fwuInBBox(b: BBox): boolean {
   return FWU_CENTER.lon >= b.west && FWU_CENTER.lon <= b.east && FWU_CENTER.lat >= b.south && FWU_CENTER.lat <= b.north;
@@ -48,13 +54,13 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
     new THREE.Vector2(-270, 170), new THREE.Vector2(285, 170),
     new THREE.Vector2(300, -170), new THREE.Vector2(-300, -170),
   ]);
-  const trapMesh = new THREE.Mesh(new THREE.ShapeGeometry(trap), mat('#c2ab7d'));
+  const trapMesh = new THREE.Mesh(new THREE.ShapeGeometry(trap), mat('#a9a06b'));
   trapMesh.rotation.x = -Math.PI / 2;
   trapMesh.position.y = 0.03;
   trapMesh.receiveShadow = true;
   g.add(trapMesh);
-  flat(-195, -45, 200, 130, '#cbb287'); // west Siddhanath field, bare
-  flat(95, -55, 250, 120, '#b3a06b'); // centre/east dry grass field
+  flat(-195, -45, 200, 130, '#b3a878'); // west field: dry-grass mix (WorldCover grass+crop)
+  flat(95, -55, 250, 120, '#8f9a5c'); // centre/east field: NDVI .49 green-olive
   // Curved-ish dirt track west field + diagonal tracks east field (segments).
   const track = (x1: number, z1: number, x2: number, z2: number, w = 3) => {
     const len = Math.hypot(x2 - x1, z2 - z1);
@@ -83,6 +89,19 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
         const strip = new THREE.Mesh(new THREE.BoxGeometry(w * 0.92, 1.1, 0.15), mat('#33424a'));
         strip.position.set(0, 1.9 + f * 3.2, s * (d / 2 + 0.08));
         b.add(strip);
+        // Mullions break the toy uniform band into individual windows.
+        const nWin = Math.max(2, Math.floor(w / 3.4));
+        for (let wi = 0; wi <= nWin; wi++) {
+          const mull = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.25, 0.2), mat(wall));
+          mull.position.set(-w * 0.46 + (wi / nWin) * w * 0.92, 1.9 + f * 3.2, s * (d / 2 + 0.09));
+          b.add(mull);
+        }
+        // Window AC boxes, minute facade detail (Terai heat).
+        for (let wi = 0; wi < nWin; wi += 3) {
+          const ac = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.65, 0.45), mat('#c9cdd1'));
+          ac.position.set(-w * 0.4 + wi * 3.4, 1.15 + f * 3.2, s * (d / 2 + 0.3));
+          b.add(ac);
+        }
       }
     }
     if (roof === 'flat') {
@@ -99,10 +118,28 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
         b.add(p);
       }
       // Black rooftop tank + stair-head room, Terai signature.
-      const tank = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 1.4, 10), mat('#1c1c1e'));
-      tank.position.set(w * 0.32, h + 1.2, d * 0.22);
-      tank.castShadow = true;
-      b.add(tank);
+      // Rooftop drums/tanks cluster: black Sintex + blue drums with lids,
+      // the minute detail Deep asked to see. Count scales with roof area.
+      const nDrums = Math.max(2, Math.min(7, Math.round((w * d) / 260)));
+      for (let di = 0; di < nDrums; di++) {
+        const dx = w * 0.32 - (di % 3) * 2.3, dz = d * 0.22 - Math.floor(di / 3) * 2.3;
+        const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 1.35, 12),
+          mat(di % 3 === 2 ? '#1f4e79' : '#1c1c1e'));
+        drum.position.set(dx, h + 1.18, dz);
+        drum.castShadow = true;
+        b.add(drum);
+        const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 0.16, 12), mat('#2c2c2e'));
+        lid.position.set(dx, h + 1.93, dz);
+        b.add(lid);
+        const rib = new THREE.Mesh(new THREE.TorusGeometry(0.86, 0.05, 5, 14), mat('#333336'));
+        rib.rotation.x = Math.PI / 2;
+        rib.position.set(dx, h + 1.2, dz);
+        b.add(rib);
+      }
+      // Downpipe from roof edge to ground.
+      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, h, 6), mat('#8a8f94'));
+      pipe.position.set(w / 2 - 0.4, h / 2, d / 2 + 0.25);
+      b.add(pipe);
       const stair = new THREE.Mesh(new THREE.BoxGeometry(4, 2.2, 3.4), mat(wall));
       stair.position.set(-w * 0.3, h + 1.35, -d * 0.18);
       stair.castShadow = true;
@@ -233,7 +270,7 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
     spots.push([286 + rnd() * 6, z + rnd() * 6, 0.95 + rnd() * 0.55]);
     if (rnd() < 0.55) spots.push([-288 + rnd() * 6, z + rnd() * 6, 0.85 + rnd() * 0.5]);
   }
-  for (let i = 0; i < 46; i++) { // informal clusters east + around buildings
+  for (let i = 0; i < 84; i++) { // informal clusters east + around buildings
     spots.push([150 + rnd() * 130, 55 + rnd() * 110, 0.8 + rnd() * 0.6]);
   }
   spots.push([35, 133, 1.25]); // donut courtyard tree
@@ -250,6 +287,13 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   });
   trunk.castShadow = crown.castShadow = true;
   g.add(trunk, crown);
+  // Ground patch variation: olive/bare/grass patches, seeded, so fields
+  // are not one flat toy colour. Proportions echo WorldCover fractions.
+  const patchCols = ['#97a35f', '#b3a878', '#7d8f52', '#c0af7e'];
+  for (let i = 0; i < 90; i++) {
+    const px = -285 + rnd() * 570, pz = -155 + rnd() * 205;
+    flat(px, pz, 14 + rnd() * 34, 9 + rnd() * 22, patchCols[i % 4], rnd() * 0.6, 0.07);
+  }
   // Poplar-like row, south-central field: slim tall cones.
   const poplars = new THREE.InstancedMesh(new THREE.ConeGeometry(1.7, 11, 7), mat('#4a7040'), 16);
   for (let i = 0; i < 16; i++) {

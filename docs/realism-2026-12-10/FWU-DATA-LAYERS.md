@@ -33,3 +33,15 @@ Descriptions from search-indexed photo summaries, 10 Dec 2026; originals remain 
 
 ## Gaps
 WorldCover pixel sampling, Sentinel-2 scene pull, Landsat LST sampling, Earth historical capture, exact storeys/windows, gate signage text, canopy-hidden buildings, OSM Overpass (IP banned on VM; use Overture/Planetary Computer instead).
+
+## Sampled 10 Dec 2026 (this pass)
+- WorldCover N27E078 COG pixel sample (rasterio window read, ESA S3 public):
+  campus bbox 2812 px: tree 58.4%, grassland 15.3%, cropland 18.7%, built-up 7.3%, bare 0.2%.
+  1 km box: tree 46.0%, cropland 35.2%, built 15.1%, grass 3.7%.
+  Bazaar NE box: built 50.2%, tree 43.2%, cropland 4.3% — density gradient confirmed.
+- Sentinel-2 L2A via Earth Search STAC, no key: latest clear S2A_44RMT_20261208_1_L2A
+  (8 Dec 2026, cloud 0.0%). Campus NDVI mean 0.49, median 0.51, >0.3 on 93.9%, >0.5 on 52.3%.
+- Applied: greener olive fields (not straw), denser informal tree clusters (46->84),
+  ground patch variation, FWU_LANDCOVER constant in fwu.ts.
+- Minute detail pass: rooftop drum clusters (black/blue, lids, ribs, count by roof area),
+  window mullions, AC boxes, downpipes.
