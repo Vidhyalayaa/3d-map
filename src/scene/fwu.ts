@@ -83,6 +83,23 @@ export const FWU_GATE_ENG_PHOTO = {
   motorcycles: 3,
 } as const;
 
+/** Commit-17 close-detail pass: Engineering entrance materials/doors,
+ * Library courtyard scale cue, and patchy Management/field lawns. The
+ * UPDATED gate remains sky-blue on both faces; the older navy gate is
+ * reference-only and is not reintroduced here. */
+export const FWU_DETAIL17 = {
+  gateUpdatedSameBothFaces: true, gateOldNavyGold: 'reference-only',
+  engineeringMarbleSteps: 5, engineeringMarbleVeins: 15,
+  engineeringGlassAluminiumDoorsOpenInward: 2,
+  engineeringTurquoiseSquarePillars: 2, engineeringRecessedNiches: 8,
+  engineeringGreyInterlockingPavers: 40, engineeringFacadeWires: 4,
+  libraryCourtyardMotorcycles: 1,
+  managementLawnBarePatches: 10, managementLawnWeedTufts: 18,
+  managementLawnStones: 12, fieldExtraBarePatches: 14,
+  fieldExtraWeedTufts: 24, fieldExtraStones: 16,
+  roundShrubsRedFlowers: 12,
+} as const;
+
 export function fwuInBBox(b: BBox): boolean {
   return FWU_CENTER.lon >= b.west && FWU_CENTER.lon <= b.east && FWU_CENTER.lat >= b.south && FWU_CENTER.lat <= b.north;
 }
@@ -434,6 +451,24 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
     }
   }
 
+  // Library courtyard scale cue: one parked motorcycle at true ~2 m length
+  // beside the brick forecourt (generic, no plate/rider).
+  {
+    const mx = -46.5, mz = lib.z - lib.d / 2 - 6.2;
+    for (const wx of [-0.82, 0.82]) {
+      const wheel = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.1, 6, 14), mat('#22262a'));
+      wheel.position.set(mx + wx, 0.43, mz); g.add(wheel);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.16, 8), mat('#8a8f94'));
+      hub.rotation.x = Math.PI / 2; hub.position.set(mx + wx, 0.43, mz); g.add(hub);
+    }
+    box(mx, mz, 1.65, 0.34, 0.42, '#315f7d', 0.76); // fuel tank/body
+    box(mx - 0.3, mz, 0.95, 0.4, 0.18, '#22262a', 1.06); // seat
+    box(mx + 0.78, mz, 0.13, 0.6, 0.13, '#8a8f94', 1.16); // fork/handlebar stem
+    box(mx + 0.78, mz, 0.11, 0.76, 0.1, '#8a8f94', 1.48); // handlebar
+    box(mx - 0.92, mz, 0.42, 0.3, 0.3, '#3c444a', 0.92); // rear carrier
+    box(mx - 0.15, mz + 0.34, 0.1, 0.08, 0.72, '#55606a', 0.38); // side stand
+  }
+
   // ---- Engineering: walled complex, south donut + north U/E, grey roofs ----
   flat(45, 118, 140, 112, '#c9b489', 0, 0.05);
   // South donut ~60x50 around courtyard.
@@ -524,8 +559,60 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   }
   box(38, 158.9, 26, 0.5, 1.7, '#5b3a8e', 10.6); // purple School of Engineering sign band
   // Wide entrance steps with stainless railing + ball finials, side ramp,
-  // brick paving (photo entrance detail).
-  for (let i = 0; i < 5; i++) box(30, 160.6 + i * 0.95, 20 - i * 1.4, 0.95, 0.34, '#cbbfa8', 0.17 + i * 0.3);
+  // brick paving (photo entrance detail). Close detail: five pink/grey
+  // veined-marble treads, each with three darker mineral veins.
+  for (let i = 0; i < 5; i++) {
+    const stepW = 20 - i * 1.4, stepZ = 160.6 + i * 0.95, stepY = 0.17 + i * 0.3;
+    box(30, stepZ, stepW, 0.95, 0.34, i % 2 ? '#c9a9a4' : '#b9b3b2', stepY);
+    box(30, stepZ + 0.49, stepW, 0.06, 0.2, i % 2 ? '#a98b8d' : '#989294', stepY); // marble nosing
+    for (let v = 0; v < 3; v++)
+      box(25.2 + v * 4.7 + (i % 2) * 1.3, stepZ - 0.22 + v * 0.2, 3.4, 0.09, 0.05,
+        v % 2 ? '#7d7478' : '#d8c2bd', stepY + 0.2, (v - 1) * 0.16); // stone veins
+  }
+  // Recessed entrance bay behind the steps: dark reveal, glass/aluminium
+  // double doors swung OPEN INWARD (north), aluminium frames + handles.
+  box(30, 158.62, 7.4, 0.35, 4.6, '#24333c', 2.3); // shadowed recess
+  box(30, 158.78, 8.2, 0.3, 0.55, '#c9cdd1', 4.85); // aluminium lintel
+  for (const sgn of [-1, 1]) {
+    const hingeX = 30 + sgn * 2.35;
+    const leaf = box(hingeX - sgn * 0.72, 157.95, 2.3, 0.14, 3.9, '#9fc4d4', 2.15, sgn * 0.82); // glass leaf
+    leaf.castShadow = true;
+    box(hingeX - sgn * 0.72, 157.95, 2.42, 0.2, 0.22, '#c9cdd1', 4.12, sgn * 0.82); // top rail
+    box(hingeX - sgn * 0.72, 157.95, 2.42, 0.2, 0.3, '#aab0b6', 0.32, sgn * 0.82); // bottom rail
+    box(hingeX, 158.55, 0.24, 0.24, 4.3, '#c9cdd1', 2.2); // hinge jamb
+    box(30 + sgn * 0.42, 157.35, 0.12, 0.12, 1.25, '#e3e7ea', 2.05); // pull handle
+  }
+  // Turquoise square pillars flanking the entrance, with pale capitals/bases.
+  for (const px of [24.4, 35.6]) {
+    box(px, 160.1, 1.05, 1.05, 5.6, '#5f9aa2', 2.8);
+    box(px, 160.1, 1.35, 1.35, 0.42, '#d8e4e2', 5.82); // capital
+    box(px, 160.1, 1.3, 1.3, 0.5, '#4d858e', 0.25); // base
+    box(px, 159.52, 0.72, 0.1, 4.4, '#79b3ba', 2.9); // lit south face inset
+  }
+  // Recessed niches in the fin wall: dark panels set between fins, each
+  // with a pale sill, alternating heights along the south facade.
+  for (let i = 0; i < 8; i++) {
+    const nx = 20.8 + i * 5.4, ny = i % 2 ? 5.9 : 2.7;
+    box(nx, 158.68, 2.5, 0.28, 2.7, '#31545c', ny);
+    box(nx, 158.52, 2.1, 0.18, 2.3, '#1f3d46', ny);
+    box(nx, 158.48, 2.75, 0.34, 0.24, '#d8e4e2', ny - 1.48); // sill
+    box(nx, 158.48, 2.75, 0.34, 0.2, '#8fb4b6', ny + 1.46); // head trim
+  }
+  // Overhead wires crossing the facade diagonally, with a shallow sag made
+  // from three straight segments per run.
+  for (let wi = 0; wi < 4; wi++) {
+    const y0 = 9.8 - wi * 1.15, y1 = 7.4 - wi * 0.95;
+    for (let seg = 0; seg < 3; seg++) {
+      const x1 = 8 + seg * 18, x2 = x1 + 18;
+      const ya = y0 + (y1 - y0) * (seg / 3) - (seg === 1 ? 0.55 : 0);
+      const yb = y0 + (y1 - y0) * ((seg + 1) / 3) - (seg === 0 ? 0.55 : 0);
+      const len = Math.hypot(x2 - x1, yb - ya);
+      const wire = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, len, 5), mat('#2c3136'));
+      wire.position.set((x1 + x2) / 2, (ya + yb) / 2, 159.75 + wi * 0.14);
+      wire.rotation.z = Math.PI / 2 - Math.atan2(yb - ya, x2 - x1);
+      g.add(wire);
+    }
+  }
   for (const sx of [20.6, 39.4]) {
     for (let i = 0; i < 3; i++) {
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 1.15, 8), mat('#c9cdd1'));
@@ -539,9 +626,16 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   const ramp = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.28, 6.4), mat('#b8a888'));
   ramp.position.set(43.5, 0.62, 162.6); ramp.rotation.x = 0.19; ramp.castShadow = true; g.add(ramp);
   box(41.8, 162.6, 0.18, 6.4, 0.5, '#9a8f78', 0.55); // ramp kerb
-  flat(30, 169.5, 9, 8, '#a9705a', 0, 0.12); // brick paving to compound gate
-  for (let i = 0; i < 7; i++) flat(30, 166.2 + i * 1.1, 9, 0.14, '#7d4f3c', 0, 0.2); // paver joints
-  for (let i = 0; i < 5; i++) flat(26.4 + i * 1.8, 169.5, 0.14, 8, '#7d4f3c', 0, 0.2);
+  // Grey interlocking-brick forecourt to the compound gate: staggered
+  // rectangular pavers in three grey tones over a dark joint bed.
+  flat(30, 169.5, 15.5, 9.5, '#5f6468', 0, 0.12); // joint bed
+  for (let row = 0; row < 5; row++) for (let col = 0; col < 8; col++) {
+    const px = 23.3 + col * 1.82 + (row % 2) * 0.9;
+    box(px, 166.05 + row * 1.72, 1.62, 1.5, 0.16,
+      ['#9aa0a4', '#878e94', '#aeb4b8'][(row * 2 + col) % 3], 0.2);
+  }
+  box(30, 164.55, 15.8, 0.35, 0.28, '#c9cdd1', 0.16); // forecourt edge kerb
+  box(30, 174.45, 15.8, 0.35, 0.28, '#c9cdd1', 0.16);
   // Parked motorcycles motif by the entrance (generic, no plate/rider).
   for (let i = 0; i < 3; i++) {
     const mx = 49 + i * 3.4, mz = 163.8, body = ['#7a2e2e', '#2e4a7a', '#3c444a'][i];
@@ -1015,6 +1109,47 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   for (let z = -140; z <= 150; z += 29) { // east/west wall pillars
     if (z < 40 || z > 90) box(298, z, 0.9, 0.9, 2.7, '#cfc4ae');
     if (z < -30 || z > 60) box(-298, z, 0.9, 0.9, 2.7, '#cfc4ae');
+  }
+
+  // 11) Commit-17 lawns: Management strip and open fields are patchy, not
+  // uniform green — bare-earth worn patches, weed tufts and scattered
+  // stones, plus round shrubs carrying red flowers along the lawn edges.
+  for (let i = 0; i < 10; i++) // Management lawn bare patches
+    flat(-128 + ((i * 29) % 52), 99.6 + ((i * 7) % 5), 4.5 + (i % 3) * 1.8, 2.2,
+      i % 2 ? '#b3a878' : '#a3906a', i * 0.21, 0.14);
+  for (let i = 0; i < 18; i++) // Management lawn weeds
+    tuft(-130 + ((i * 17) % 56), 99.2 + ((i * 11) % 6), 0.42 + (i % 3) * 0.14,
+      i % 2 ? '#6d7f45' : '#7d8f52');
+  for (let i = 0; i < 12; i++) { // Management lawn stones
+    const stone = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24 + (i % 3) * 0.1, 0),
+      mat(i % 2 ? '#9a958c' : '#b0aa9e'));
+    stone.scale.y = 0.6;
+    stone.position.set(-127 + ((i * 23) % 50), 0.16, 99.8 + ((i * 13) % 5));
+    stone.rotation.y = i * 0.9;
+    g.add(stone);
+  }
+  for (let i = 0; i < 14; i++) // extra field bare/worn patches
+    flat(-16 + ((i * 61) % 218), -104 + ((i * 43) % 96), 9 + (i % 4) * 4, 6 + (i % 3) * 3,
+      i % 2 ? '#bfa87c' : '#a99a6e', (i % 5) * 0.17, 0.1);
+  for (let i = 0; i < 24; i++) // extra field weeds
+    tuft(-12 + ((i * 47) % 214), -100 + ((i * 37) % 92), 0.45 + (i % 3) * 0.15,
+      i % 2 ? '#6d7f45' : '#87955a');
+  for (let i = 0; i < 16; i++) { // extra field stones
+    const stone = new THREE.Mesh(new THREE.DodecahedronGeometry(0.3 + (i % 3) * 0.13, 0),
+      mat(i % 2 ? '#9a958c' : '#b0aa9e'));
+    stone.scale.y = 0.62;
+    stone.position.set(-8 + ((i * 53) % 208), 0.19, -98 + ((i * 41) % 88));
+    stone.rotation.y = i * 0.64;
+    g.add(stone);
+  }
+  for (let i = 0; i < 12; i++) { // round shrubs + red flower heads
+    const onMgmt = i < 7;
+    const sx = onMgmt ? -126 + i * 8.6 + (i > 2 ? 4 : 0) : -4 + (i - 7) * 16;
+    const sz = onMgmt ? 100.6 : 12.5;
+    shrubBall(sx, sz, 0.78, i % 2 ? '#3f6b35' : '#4d7342', 0.8);
+    for (let f = 0; f < 4; f++)
+      box(sx - 0.45 + (f % 2) * 0.9, sz - 0.4 + Math.floor(f / 2) * 0.8,
+        0.34, 0.34, 0.28, f % 2 ? '#c94f4f' : '#a83a3a', 1.02);
   }
 
   mergeStatic(g);

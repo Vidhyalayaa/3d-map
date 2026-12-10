@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LocalProjection } from '../src/geo/projection';
-import { buildFwu, FWU_CENTER, FWU_GATE_ENG_PHOTO, FWU_LANDCOVER, FWU_LAYOUT, FWU_MAXZOOM, FWU_SCENES, FWU_SIGNS, FWU_SIZE_M, fwuInBBox } from '../src/scene/fwu';
+import { buildFwu, FWU_CENTER, FWU_DETAIL17, FWU_GATE_ENG_PHOTO, FWU_LANDCOVER, FWU_LAYOUT, FWU_MAXZOOM, FWU_SCENES, FWU_SIGNS, FWU_SIZE_M, fwuInBBox } from '../src/scene/fwu';
 
 const fwuBBox = { south: 28.948, west: 80.170, north: 28.962, east: 80.186 };
 const hanoiBBox = { south: 20.9992, west: 105.8152, north: 21.0068, east: 105.8238 };
@@ -103,6 +103,24 @@ describe('Far Western University monument', () => {
       stainlessRailingBallFinials: 6, entranceRamp: true, brickPaving: true,
       motorcycles: 3,
     });
+  });
+
+  it('commit-17 close-detail pass is present, updated gate kept both faces', () => {
+    expect(FWU_DETAIL17).toMatchObject({
+      gateUpdatedSameBothFaces: true, gateOldNavyGold: 'reference-only',
+      engineeringMarbleSteps: 5, engineeringMarbleVeins: 15,
+      engineeringGlassAluminiumDoorsOpenInward: 2,
+      engineeringTurquoiseSquarePillars: 2, engineeringRecessedNiches: 8,
+      engineeringGreyInterlockingPavers: 40, engineeringFacadeWires: 4,
+      libraryCourtyardMotorcycles: 1,
+      managementLawnBarePatches: 10, managementLawnWeedTufts: 18,
+      managementLawnStones: 12, fieldExtraBarePatches: 14,
+      fieldExtraWeedTufts: 24, fieldExtraStones: 16,
+      roundShrubsRedFlowers: 12,
+    });
+    // Gate faces stay the updated sky-blue English version, not navy/gold.
+    expect(FWU_GATE_ENG_PHOTO.gateOutsideFace).toBe('light-sky-blue-brick');
+    expect(FWU_GATE_ENG_PHOTO.gateInsideFace).toBe('light-sky-blue-brick');
   });
 
   it('landcover fractions are the sampled WorldCover values and sum to ~1', () => {
