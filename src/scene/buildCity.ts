@@ -3,6 +3,7 @@ import { clipCityToBBox } from '../data/clip';
 import type { CityData } from '../data/types';
 import { LocalProjection } from '../geo/projection';
 import { buildBuildings } from './buildings';
+import { buildFwu, FWU_CENTER, FWU_SIZE_M, fwuInBBox } from './fwu';
 import { buildLandscape } from './landscape';
 import { sampleAlong } from './geometry';
 import { buildRoads, type RailPath, type RoadPath } from './roads';
@@ -25,7 +26,20 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
   const roads = buildRoads(data.roads, data.rails, proj);
   group.add(roads.group);
   onProgress(0.3, 'Nhà cửa');
-  const b = buildBuildings(data.buildings, proj, {
+  // FWU hero monument replaces generic buildings inside the campus rect,
+  // otherwise OSM/Overture footprints double up under the hand model.
+  const genericBuildings = fwuInBBox(data.bbox)
+    ? data.buildings.filter((bd) => {
+        const ring = bd.polygon[0] ?? [];
+        if (!ring.length) return true;
+        const cx = ring.reduce((s, p) => s + p[0], 0) / ring.length;
+        const cy = ring.reduce((s, p) => s + p[1], 0) / ring.length;
+        const [fx, fz] = proj.project([FWU_CENTER.lon, FWU_CENTER.lat]);
+        const [bx, bz] = proj.project([cx, cy]);
+        return Math.abs(bx - fx) > FWU_SIZE_M.width / 2 || Math.abs(bz - fz) > FWU_SIZE_M.depth / 2;
+      })
+    : data.buildings;
+  const b = buildBuildings(genericBuildings, proj, {
     onProgress: (f) => onProgress(0.3 + f * 0.35, 'Nhà cửa'),
     roadDistance: roadDistanceField(roads.paths),
   });
@@ -33,6 +47,9 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
   onProgress(0.7, 'Cây, sông, đèn đường');
   const land = buildLandscape(data, proj, roads.paths, b.footprints, roads.lampSpots);
   group.add(land.group);
+  // Hero monument: Far Western University at its real location when covered.
+  const fwu = buildFwu(proj, data.bbox);
+  if (fwu) group.add(fwu);
   return { group, paths: roads.paths, railPaths: roads.railPaths, buildings: b.count, trees: land.treeCount, buildingIds: b.ids };
 }
 

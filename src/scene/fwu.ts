@@ -1,0 +1,249 @@
+import * as THREE from 'three';
+import type { BBox } from '../data/types';
+import type { LocalProjection } from '../geo/projection';
+
+/**
+ * Far Western University hero monument, hand-modelled from Google Earth
+ * reference (docs/realism-2026-12-10/FWU-REFERENCE.md, imagery 17 Jan 2025).
+ * Local metres relative to campus centre: x east, z south. Buildings sit in
+ * the southern strip; open dry fields dominate the north, as in the imagery.
+ * Storeys/windows are approximate — tilted satellite cannot resolve them.
+ */
+export const FWU_CENTER = { lat: 28.9548, lon: 80.1777 };
+export const FWU_SIZE_M = { width: 600, depth: 340 };
+
+export function fwuInBBox(b: BBox): boolean {
+  return FWU_CENTER.lon >= b.west && FWU_CENTER.lon <= b.east && FWU_CENTER.lat >= b.south && FWU_CENTER.lat <= b.north;
+}
+
+const mats = new Map<string, THREE.MeshLambertMaterial>();
+function mat(color: string): THREE.MeshLambertMaterial {
+  let m = mats.get(color);
+  if (!m) mats.set(color, (m = new THREE.MeshLambertMaterial({ color })));
+  return m;
+}
+
+export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null {
+  if (!fwuInBBox(bbox)) return null;
+  const [ox, oz] = proj.project([FWU_CENTER.lon, FWU_CENTER.lat]);
+  const g = new THREE.Group();
+  g.name = 'far-western-university';
+  g.position.set(ox, 0, oz);
+
+  const box = (x: number, z: number, w: number, d: number, h: number, color: string, y = h / 2, ry = 0) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(color));
+    m.position.set(x, y, z);
+    m.rotation.y = ry;
+    m.castShadow = h > 1;
+    m.receiveShadow = true;
+    g.add(m);
+    return m;
+  };
+  const flat = (x: number, z: number, w: number, d: number, color: string, ry = 0, y = 0.06) =>
+    box(x, z, w, d, 0.12, color, y, ry);
+
+  // ---- Grounds: dry straw campus, two big fields, dirt tracks ----
+  // Trapezoid campus ground (narrower north edge), as in imagery.
+  const trap = new THREE.Shape([
+    new THREE.Vector2(-270, 170), new THREE.Vector2(285, 170),
+    new THREE.Vector2(300, -170), new THREE.Vector2(-300, -170),
+  ]);
+  const trapMesh = new THREE.Mesh(new THREE.ShapeGeometry(trap), mat('#c2ab7d'));
+  trapMesh.rotation.x = -Math.PI / 2;
+  trapMesh.position.y = 0.03;
+  trapMesh.receiveShadow = true;
+  g.add(trapMesh);
+  flat(-195, -45, 200, 130, '#cbb287'); // west Siddhanath field, bare
+  flat(95, -55, 250, 120, '#b3a06b'); // centre/east dry grass field
+  // Curved-ish dirt track west field + diagonal tracks east field (segments).
+  const track = (x1: number, z1: number, x2: number, z2: number, w = 3) => {
+    const len = Math.hypot(x2 - x1, z2 - z1);
+    flat((x1 + x2) / 2, (z1 + z2) / 2, len, w, '#d8c49a', -Math.atan2(z2 - z1, x2 - x1), 0.1);
+  };
+  track(-285, -95, -120, -105); track(-120, -105, -100, 5); track(-100, 5, -280, 15);
+  track(-20, -110, 210, 0); track(210, -110, -10, 5); track(40, -115, 60, 10, 2.4);
+
+  // ---- Building helper: walls + roof form + parapet/window strips ----
+  type Roof = 'flat' | 'gable' | 'hip';
+  const building = (
+    x: number, z: number, w: number, d: number, h: number,
+    wall: string, roofColor: string, roof: Roof = 'flat', ry = 0,
+  ) => {
+    const b = new THREE.Group();
+    b.position.set(x, 0, z);
+    b.rotation.y = ry;
+    const walls = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(wall));
+    walls.position.y = h / 2;
+    walls.castShadow = walls.receiveShadow = true;
+    b.add(walls);
+    // Window bands on long facades (approximate; not resolved in imagery).
+    const floors = Math.max(1, Math.round(h / 3.2));
+    for (let f = 0; f < floors; f++) {
+      for (const s of [-1, 1]) {
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(w * 0.92, 1.1, 0.15), mat('#33424a'));
+        strip.position.set(0, 1.9 + f * 3.2, s * (d / 2 + 0.08));
+        b.add(strip);
+      }
+    }
+    if (roof === 'flat') {
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(w + 0.6, 0.5, d + 0.6), mat(roofColor));
+      slab.position.y = h + 0.25;
+      slab.castShadow = slab.receiveShadow = true;
+      b.add(slab);
+      // Parapet upstand.
+      for (const [px, pz, pw, pd] of [
+        [0, -d / 2, w, 0.35], [0, d / 2, w, 0.35], [-w / 2, 0, 0.35, d], [w / 2, 0, 0.35, d],
+      ] as const) {
+        const p = new THREE.Mesh(new THREE.BoxGeometry(pw, 0.9, pd), mat(wall));
+        p.position.set(px, h + 0.7, pz);
+        b.add(p);
+      }
+      // Black rooftop tank + stair-head room, Terai signature.
+      const tank = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 1.4, 10), mat('#1c1c1e'));
+      tank.position.set(w * 0.32, h + 1.2, d * 0.22);
+      tank.castShadow = true;
+      b.add(tank);
+      const stair = new THREE.Mesh(new THREE.BoxGeometry(4, 2.2, 3.4), mat(wall));
+      stair.position.set(-w * 0.3, h + 1.35, -d * 0.18);
+      stair.castShadow = true;
+      b.add(stair);
+    } else {
+      // Gable/hip prism along x.
+      const rh = Math.min(3.2, d * 0.28);
+      const inset = roof === 'hip' ? Math.min(w * 0.22, d * 0.7) : 0;
+      const hw = w / 2 + 0.5, hd = d / 2 + 0.5;
+      const v = [
+        -hw, h, -hd, hw, h, -hd, hw, h, hd, -hw, h, hd,
+        -hw + inset, h + rh, 0, hw - inset, h + rh, 0,
+      ];
+      const idx = [0, 1, 5, 0, 5, 4, 3, 5, 2, 3, 4, 5, 0, 4, 3, 1, 2, 5];
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+      geo.setIndex(idx);
+      geo.computeVertexNormals();
+      const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: roofColor, side: THREE.DoubleSide }));
+      m.castShadow = m.receiveShadow = true;
+      b.add(m);
+    }
+    g.add(b);
+    return b;
+  };
+  const wallRun = (x1: number, z1: number, x2: number, z2: number, color = '#d8cfc0', h = 2.2) => {
+    const len = Math.hypot(x2 - x1, z2 - z1);
+    box((x1 + x2) / 2, (z1 + z2) / 2, len, 0.4, h, color, h / 2, -Math.atan2(z2 - z1, x2 - x1));
+  };
+  const walledRect = (cx: number, cz: number, w: number, d: number, color?: string) => {
+    wallRun(cx - w / 2, cz - d / 2, cx + w / 2, cz - d / 2, color);
+    wallRun(cx - w / 2, cz + d / 2, cx + w / 2, cz + d / 2, color);
+    wallRun(cx - w / 2, cz - d / 2, cx - w / 2, cz + d / 2, color);
+    wallRun(cx + w / 2, cz - d / 2, cx + w / 2, cz + d / 2, color);
+  };
+
+  // ---- West: Sudhurpaschim U-block, dark flat roof, courtyard north ----
+  building(-225, 132, 80, 18, 10, '#e8e0d0', '#33363a');
+  building(-261, 105, 14, 40, 10, '#e8e0d0', '#33363a');
+  building(-189, 105, 14, 40, 10, '#e8e0d0', '#33363a');
+  flat(-225, 108, 58, 34, '#bfa87c', 0, 0.08); // courtyard earth
+
+  // ---- Library/Management: cyan + white facade, white roof, blue ends ----
+  building(-115, 122, 70, 25, 12, '#f0ece0', '#f2efe6');
+  box(-115, 109.2, 70, 0.6, 12, '#2fa8b5'); // cyan principal (north) facade only
+  box(-152, 122, 5, 25, 12.4, '#2563a8');
+  box(-78, 122, 5, 25, 12.4, '#2563a8');
+  for (let i = -3; i <= 3; i++) box(-115 + i * 9, 108.9, 1.2, 0.5, 12, '#f5f5f0'); // white trim fins, north facade
+  walledRect(-115, 122, 92, 52, '#2563a8'); // blue boundary wall
+  flat(-115, 100, 84, 10, '#7d9a55', 0, 0.09); // lawn strip
+
+  // ---- Engineering: walled complex, south donut + north U/E, grey roofs ----
+  flat(45, 118, 140, 112, '#c9b489', 0, 0.05);
+  // South donut ~60x50 around courtyard.
+  building(35, 152, 60, 13, 12, '#eee6d4', '#8d9299');
+  building(35, 115, 60, 13, 12, '#eee6d4', '#8d9299');
+  building(8.5, 133.5, 13, 24, 12, '#eee6d4', '#8d9299');
+  building(61.5, 133.5, 13, 24, 12, '#eee6d4', '#8d9299');
+  flat(35, 133.5, 40, 24, '#a8a06a', 0, 0.09); // courtyard
+  // North U/E ~50x35.
+  building(35, 82, 50, 12, 11, '#f0e8d8', '#969ca3');
+  building(13, 97, 12, 20, 11, '#f0e8d8', '#969ca3');
+  building(57, 97, 12, 20, 11, '#f0e8d8', '#969ca3');
+  building(35, 97, 26, 9, 11, '#f0e8d8', '#969ca3'); // E middle bar
+  building(92, 150, 22, 14, 6, '#e5ddca', '#2563a8', 'gable'); // blue annex SE
+  walledRect(45, 118, 142, 114);
+  // Cricket nets east of complex: pale strips + posts.
+  for (let i = 0; i < 3; i++) flat(128, 105 + i * 16, 20, 3.4, '#d9c9a3', 0, 0.1);
+
+  // ---- East pair + SW ancillary: orange hipped, blue gable ----
+  building(205, 118, 35, 12, 6, '#f3ead8', '#d96f26', 'hip');
+  building(208, 142, 40, 12, 6, '#f3ead8', '#2563a8', 'gable');
+  building(-262, 152, 30, 12, 6, '#f3ead8', '#d96f26', 'hip');
+  building(-228, 158, 16, 9, 4.5, '#e5ddca', '#2563a8', 'gable');
+  building(160, 78, 18, 10, 5, '#eee6d4', '#2563a8', 'gable');
+  building(-160, 70, 14, 9, 4.5, '#eee6d4', '#3a6ea8', 'gable');
+
+  // ---- Gate + drive + formal hedged entrance garden (no invented arch) ----
+  flat(30, -118, 9, 88, '#b9a888', 0, 0.09); // drive from north gate
+  flat(12, -62, 7, 42, '#b9a888', 0.42, 0.09); // split west
+  flat(50, -62, 7, 42, '#b9a888', -0.42, 0.09); // split east
+  building(48, -140, 14, 10, 4.5, '#f0e8d8', '#2563a8', 'gable'); // guard building east of drive
+  // Garden island: lawn + hedge rings + inner beds.
+  const garden = new THREE.Mesh(new THREE.CylinderGeometry(20, 20, 0.35, 28), mat('#6f9250'));
+  garden.scale.set(1.35, 1, 0.85);
+  garden.position.set(30, 0.18, -72);
+  garden.receiveShadow = true;
+  g.add(garden);
+  for (let i = 0; i < 22; i++) {
+    const a = (i / 22) * Math.PI * 2;
+    box(30 + Math.cos(a) * 26, -72 + Math.sin(a) * 16, 4.6, 2.2, 1.1, '#3f6b35', 0.55, -a);
+  }
+  flat(30, -72, 30, 3, '#d8c49a', 0, 0.42);
+  flat(30, -72, 3, 20, '#d8c49a', 0, 0.42);
+  // Gate pillars only (design not resolvable in imagery).
+  box(24, -163, 1.4, 1.4, 3.4, '#e8e0d0');
+  box(36, -163, 1.4, 1.4, 3.4, '#e8e0d0');
+
+  // ---- Boundary wall segments (gaps at gate) ----
+  wallRun(-298, -163, 20, -163); wallRun(40, -163, 298, -163);
+  wallRun(-298, 168, 298, 168);
+  wallRun(-298, -163, -298, 168); wallRun(298, -163, 298, 168);
+
+  // ---- Trees: instanced broadleaf boundary + poplar row + courtyard ----
+  const spots: [number, number, number][] = [];
+  let seed = 42;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let x = -290; x <= 290; x += 14) { // north + south boundaries, dense
+    if (Math.abs(x - 30) > 14) spots.push([x + rnd() * 6 - 3, -152 + rnd() * 6, 0.9 + rnd() * 0.5]);
+    spots.push([x + rnd() * 6 - 3, 158 + rnd() * 6, 0.9 + rnd() * 0.5]);
+  }
+  for (let z = -140; z <= 150; z += 15) { // east dense, west sparser
+    spots.push([286 + rnd() * 6, z + rnd() * 6, 0.95 + rnd() * 0.55]);
+    if (rnd() < 0.55) spots.push([-288 + rnd() * 6, z + rnd() * 6, 0.85 + rnd() * 0.5]);
+  }
+  for (let i = 0; i < 46; i++) { // informal clusters east + around buildings
+    spots.push([150 + rnd() * 130, 55 + rnd() * 110, 0.8 + rnd() * 0.6]);
+  }
+  spots.push([35, 133, 1.25]); // donut courtyard tree
+  spots.push([-115, 92, 1.1], [-140, 145, 1.0], [-88, 146, 1.0]);
+  const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.28, 0.42, 3.4, 6), mat('#5d4630'), spots.length);
+  const crown = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(4.2, 1), mat('#41663a'), spots.length);
+  const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s = new THREE.Vector3(), p = new THREE.Vector3();
+  spots.forEach(([x, z, sc], i) => {
+    e.set(0, rnd() * Math.PI, 0); q.setFromEuler(e);
+    p.set(x, 1.7 * sc, z); s.set(sc, sc, sc);
+    trunk.setMatrixAt(i, m4.compose(p, q, s));
+    p.set(x, (3.4 + 3.1) * sc, z); s.set(sc * (0.95 + rnd() * 0.3), sc * 0.82, sc * (0.95 + rnd() * 0.3));
+    crown.setMatrixAt(i, m4.compose(p, q, s));
+  });
+  trunk.castShadow = crown.castShadow = true;
+  g.add(trunk, crown);
+  // Poplar-like row, south-central field: slim tall cones.
+  const poplars = new THREE.InstancedMesh(new THREE.ConeGeometry(1.7, 11, 7), mat('#4a7040'), 16);
+  for (let i = 0; i < 16; i++) {
+    p.set(-70 + i * 9, 5.5, 28 + (i % 2) * 2);
+    s.set(1, 0.9 + (i % 3) * 0.12, 1);
+    poplars.setMatrixAt(i, m4.compose(p, q.identity(), s));
+  }
+  poplars.castShadow = true;
+  g.add(poplars);
+
+  return g;
+}
