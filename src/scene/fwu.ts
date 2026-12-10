@@ -67,7 +67,12 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
     flat((x1 + x2) / 2, (z1 + z2) / 2, len, w, '#d8c49a', -Math.atan2(z2 - z1, x2 - x1), 0.1);
   };
   track(-285, -95, -120, -105); track(-120, -105, -100, 5); track(-100, 5, -280, 15);
+  track(-280, 15, -285, -95); // close the curved west-field track loop
   track(-20, -110, 210, 0); track(210, -110, -10, 5); track(40, -115, 60, 10, 2.4);
+  track(-30, -60, 150, 8, 2); track(120, -112, 205, -20, 2); // extra desire lines
+  // Worn cricket pitch strip, centre/east field (dry-season Terai campus).
+  flat(105, -48, 20, 3, '#cbb27e', 0.35, 0.11);
+  box(96, -51.5, 0.18, 0.18, 0.7, '#e8e2d2'); box(114, -44.5, 0.18, 0.18, 0.7, '#e8e2d2'); // stumps
 
   // ---- Building helper: walls + roof form + parapet/window strips ----
   type Roof = 'flat' | 'gable' | 'hip';
@@ -181,13 +186,32 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   building(-261, 105, 14, 40, 10, '#e8e0d0', '#33363a');
   building(-189, 105, 14, 40, 10, '#e8e0d0', '#33363a');
   flat(-225, 108, 58, 34, '#bfa87c', 0, 0.08); // courtyard earth
+  flat(-225, 108, 4, 34, '#d8c49a', 0, 0.11); // courtyard centre path
+  flat(-225, 100, 58, 3, '#d8c49a', 0, 0.11);
+  box(-225, 84, 10, 2.4, 0.5, '#cbbfa8', 0.25); // north entrance steps to courtyard
+  box(-225, 82.6, 12, 1.2, 0.28, '#b8a888', 0.14);
 
   // ---- Library/Management: cyan + white facade, white roof, blue ends ----
   building(-115, 122, 70, 25, 12, '#f0ece0', '#f2efe6');
   box(-115, 109.2, 70, 0.6, 12, '#2fa8b5'); // cyan principal (north) facade only
-  box(-152, 122, 5, 25, 12.4, '#2563a8');
-  box(-78, 122, 5, 25, 12.4, '#2563a8');
-  for (let i = -3; i <= 3; i++) box(-115 + i * 9, 108.9, 1.2, 0.5, 12, '#f5f5f0'); // white trim fins, north facade
+  // Dark window rows ON the cyan facade (place photo) + white trim bands;
+  // the generic strips sit behind the cyan slab, so redraw them in front.
+  for (let f = 0; f < 4; f++) {
+    box(-115, 108.82, 64, 0.18, 1.15, '#22333c', 1.9 + f * 3.2);
+    box(-115, 108.86, 70, 0.2, 0.45, '#f5f5f0', 0.55 + f * 3.2); // white horizontal band
+    for (let wi = 0; wi <= 16; wi++) box(-147 + wi * 4, 108.8, 0.7, 0.2, 1.3, '#2fa8b5', 1.9 + f * 3.2);
+  }
+  box(-115, 108.7, 12, 1.6, 3.4, '#1d6f7a', 1.7); // recessed main entrance, north
+  box(-115, 107.6, 16, 2.2, 0.4, '#d8d2c2', 3.7); // entrance canopy
+  for (let i = 0; i < 3; i++) box(-115, 106.6 - i * 0.9, 14 - i * 2, 0.9, 0.3, '#cbbfa8', 0.15 + i * 0.28); // steps
+  // Roof ends per reference: small bright-blue section east, dark-blue west.
+  box(-82, 122, 7, 20, 12.5, '#2b7cd3');
+  box(-148, 122, 7, 20, 12.5, '#173a5e');
+  // Speckled/patched white roof texture (material unconfirmed in imagery).
+  for (let i = 0; i < 14; i++) {
+    const sx = -142 + ((i * 37) % 56), sz = 114 + ((i * 23) % 16);
+    flat(sx, sz, 5 + (i % 3) * 2.4, 3.4, i % 2 ? '#ddd8c8' : '#cfc9b8', 0, 12.56);
+  }
   walledRect(-115, 122, 92, 52, '#2563a8'); // blue boundary wall
   flat(-115, 100, 84, 10, '#7d9a55', 0, 0.09); // lawn strip
 
@@ -221,12 +245,22 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   wallRun(-26, 175, 24, 175, '#7fb6bd', 1.5); wallRun(36, 175, 116, 175, '#7fb6bd', 1.5); // low turquoise front wall
   for (let i = 0; i < 7; i++) box(14 + i * 7, 106.5, 0.8, 0.8, 4.6, '#e8e2d2'); // arched walkway columns, north block
   box(35, 106.5, 46, 2.6, 0.5, '#d8d2c2', 4.85); // walkway canopy slab
-  // Cricket nets east of complex: pale strips + posts.
-  for (let i = 0; i < 3; i++) flat(128, 105 + i * 16, 20, 3.4, '#d9c9a3', 0, 0.1);
+  // Cricket nets east of complex: pale strips + net posts and top rails.
+  for (let i = 0; i < 3; i++) {
+    flat(128, 105 + i * 16, 20, 3.4, '#d9c9a3', 0, 0.1);
+    for (const px of [119, 128, 137]) for (const pz of [-1.7, 1.7])
+      box(px, 105 + i * 16 + pz, 0.16, 0.16, 3.4, '#4a545c');
+    box(128, 105 + i * 16 - 1.7, 19, 0.12, 0.12, '#6a747c', 3.4);
+    box(128, 105 + i * 16 + 1.7, 19, 0.12, 0.12, '#6a747c', 3.4);
+  }
 
   // ---- East pair + SW ancillary: orange hipped, blue gable ----
-  building(205, 118, 35, 12, 6, '#f3ead8', '#d96f26', 'hip');
-  building(208, 142, 40, 12, 6, '#f3ead8', '#2563a8', 'gable');
+  // Reference: east pair is long NORTH-SOUTH on the NE edge along the east
+  // road, in dense trees — rotated 90 degrees, not E-W in the south strip.
+  building(262, -28, 35, 12, 6, '#f3ead8', '#d96f26', 'hip', Math.PI / 2);
+  building(262, 22, 40, 12, 6, '#f3ead8', '#2563a8', 'gable', Math.PI / 2);
+  flat(262, -3, 22, 96, '#bfa87c', 0, 0.07); // bare-earth apron around east pair
+  track(238, 48, 262, 8, 2.6); // dirt path west to east pair
   building(-262, 152, 30, 12, 6, '#f3ead8', '#d96f26', 'hip');
   building(-228, 158, 16, 9, 4.5, '#e5ddca', '#2563a8', 'gable');
   building(160, 78, 18, 10, 5, '#eee6d4', '#2563a8', 'gable');
@@ -234,29 +268,44 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
 
   // ---- Gate + drive + formal hedged entrance garden (no invented arch) ----
   flat(30, -118, 9, 88, '#b9a888', 0, 0.09); // drive from north gate
-  flat(12, -62, 7, 42, '#b9a888', 0.42, 0.09); // split west
-  flat(50, -62, 7, 42, '#b9a888', -0.42, 0.09); // split east
+  flat(12, -62, 7, 42, '#b9a888', 0.42, 0.09); // split west around garden
+  flat(50, -62, 7, 42, '#b9a888', -0.42, 0.09); // split east around garden
+  flat(30, 8, 8, 104, '#b9a888', 0, 0.09); // drive continues south to buildings
+  flat(-2, 58, 58, 7, '#b9a888', 0, 0.09); // spur west toward library/engineering
+  // Approach road outside north gate, curving in from north-east.
+  flat(78, -172, 96, 8, '#a89a80', -0.18, 0.08);
   building(48, -140, 14, 10, 4.5, '#f0e8d8', '#2563a8', 'gable'); // guard building east of drive
-  // Garden island: lawn + hedge rings + inner beds.
-  const garden = new THREE.Mesh(new THREE.CylinderGeometry(20, 20, 0.35, 28), mat('#6f9250'));
-  garden.scale.set(1.35, 1, 0.85);
-  garden.position.set(30, 0.18, -72);
-  garden.receiveShadow = true;
-  g.add(garden);
-  for (let i = 0; i < 22; i++) {
-    const a = (i / 22) * Math.PI * 2;
-    box(30 + Math.cos(a) * 26, -72 + Math.sin(a) * 16, 4.6, 2.2, 1.1, '#3f6b35', 0.55, -a);
+  box(41, -140, 0.5, 4, 2.6, '#33424a', 1.3); // guard window facing drive
+  // Formal RECTANGULAR entrance garden (reference): hedged plots, cross
+  // paths, four lawn beds — not a circular island.
+  flat(30, -72, 44, 30, '#6f9250', 0, 0.14);
+  for (const [bx, bz] of [[19, -80], [41, -80], [19, -64], [41, -64]] as const) {
+    flat(bx, bz, 17, 11, '#7da35a', 0, 0.2); // lawn bed
+    box(bx, bz - 5.8, 18, 1.1, 1.0, '#3f6b35', 0.5); box(bx, bz + 5.8, 18, 1.1, 1.0, '#3f6b35', 0.5);
+    box(bx - 8.8, bz, 1.1, 12.4, 1.0, '#3f6b35', 0.5); box(bx + 8.8, bz, 1.1, 12.4, 1.0, '#3f6b35', 0.5);
+    // Flower dots in beds, minute garden detail.
+    for (let fi = 0; fi < 6; fi++)
+      box(bx - 6 + fi * 2.4, bz + (fi % 2 ? 2.6 : -2.6), 0.7, 0.7, 0.55, fi % 3 ? '#c94f4f' : '#e8b13c', 0.45);
   }
-  flat(30, -72, 30, 3, '#d8c49a', 0, 0.42);
-  flat(30, -72, 3, 20, '#d8c49a', 0, 0.42);
+  flat(30, -72, 44, 3.2, '#d8c49a', 0, 0.24); // cross path E-W
+  flat(30, -72, 3.2, 30, '#d8c49a', 0, 0.24); // cross path N-S
+  box(30, -72, 2.2, 2.2, 1.1, '#d8cfc0', 0.55); // centre plinth (no invented statue)
   // Gate pillars only (design not resolvable in imagery).
   box(24, -163, 1.4, 1.4, 3.4, '#e8e0d0');
   box(36, -163, 1.4, 1.4, 3.4, '#e8e0d0');
 
-  // ---- Boundary wall segments (gaps at gate) ----
+  // ---- Boundary: mixed, per reference — clear wall on north (gate gap),
+  // partial east/west segments, south is road + ditch + tree line, not wall.
   wallRun(-298, -163, 20, -163); wallRun(40, -163, 298, -163);
-  wallRun(-298, 168, 298, 168);
-  wallRun(-298, -163, -298, 168); wallRun(298, -163, 298, 168);
+  wallRun(298, -163, 298, 40); wallRun(298, 90, 298, 168); // east, gap mid
+  wallRun(-298, -163, -298, -30); wallRun(-298, 60, -298, 168); // west, gap mid
+  flat(0, 171, 596, 3.4, '#5f7050', 0, 0.08); // south ditch/canal line
+  flat(0, 176, 596, 6, '#9a8f78', 0, 0.07); // south main road dusty shoulder
+  // Boundary wall coping + pillars at intervals, minute detail.
+  for (let x = -290; x <= 290; x += 29) {
+    if (Math.abs(x - 30) < 16) continue;
+    box(x, -163, 0.9, 0.9, 2.7, '#cfc4ae');
+  }
 
   // ---- Trees: instanced broadleaf boundary + poplar row + courtyard ----
   const spots: [number, number, number][] = [];
@@ -274,6 +323,9 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
     spots.push([150 + rnd() * 130, 55 + rnd() * 110, 0.8 + rnd() * 0.6]);
   }
   spots.push([35, 133, 1.25]); // donut courtyard tree
+  spots.push([-225, 96, 1.05], [-245, 118, 0.9], [-205, 118, 0.9]); // U courtyard trees
+  spots.push([14, -88, 0.95], [46, -88, 0.95], [14, -56, 0.9], [46, -56, 0.9]); // garden corners
+  spots.push([244, -44, 1.15], [244, -8, 1.1], [244, 34, 1.15], [280, 2, 1.05]); // east pair in dense trees
   spots.push([-115, 92, 1.1], [-140, 145, 1.0], [-88, 146, 1.0]);
   const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.28, 0.42, 3.4, 6), mat('#5d4630'), spots.length);
   const crown = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(4.2, 1), mat('#41663a'), spots.length);
