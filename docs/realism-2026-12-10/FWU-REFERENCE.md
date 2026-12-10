@@ -5,3 +5,11 @@ Buildings W-E: Sudhurpaschim U-block ~80m south wing dark grey/black flat roof, 
 Gate north slightly east centre, drive south splitting around formal hedged entrance garden, blue-roof guard building east of drive, no arch/signage resolvable — do not invent monumental gate.
 Grounds dry straw-brown, bare earth courtyards, dense broadleaf N/E boundaries, poplar-like row south-central field, informal trees. Boundary wall segments/roads/ditch/tree lines; engineering full wall.
 Do not invent: exact storeys, windows, gate design, white roof material, species, interiors, dates, canopy-hidden buildings.
+
+## Close Earth + photos evidence (10 Dec 2026, later pass)
+Gate (photo evidence, arch now allowed — supersedes "no arch" above): white arch beam on light-blue pillars, red welcome lettering, double metal-mesh gates, dark brick wall, barbed wire on top.
+Library is a SEPARATE blue-grey 3-storey block with LIBRARY sign, blue porch and balcony — not merged into Management. Management white speckled roof has 15+ dots and courtyard cuts.
+Engineering roofs mottled beige, stepped tiers; rooftop clutter generic boxes only — drums NOT identifiable from satellite, never claimed.
+Siddhanath west field is a football pitch: white markings, halfway line, centre circle, penalty boxes.
+East blue shed roof has visible panel seams + ridge cap.
+Modelled in fwu.ts same pass; lettering/signs are motif blocks, not readable text geometry.

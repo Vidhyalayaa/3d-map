@@ -74,6 +74,18 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   track(-30, -60, 150, 8, 2); track(120, -112, 205, -20, 2); // extra desire lines
   // Worn cricket pitch strip, centre/east field (dry-season Terai campus).
   flat(105, -48, 20, 3, '#cbb27e', 0.35, 0.11);
+  // Siddhanath football pitch markings (close Earth): white border, halfway
+  // line, centre circle, penalty boxes on the west field.
+  flat(-195, -95, 150, 0.45, '#f2f0e6', 0, 0.16); flat(-195, 5, 150, 0.45, '#f2f0e6', 0, 0.16);
+  flat(-270, -45, 0.45, 100, '#f2f0e6', 0, 0.16); flat(-120, -45, 0.45, 100, '#f2f0e6', 0, 0.16);
+  flat(-195, -45, 0.45, 100, '#f2f0e6', 0, 0.16); // halfway line
+  const circle = new THREE.Mesh(new THREE.TorusGeometry(10, 0.22, 5, 40), mat('#f2f0e6'));
+  circle.rotation.x = Math.PI / 2; circle.position.set(-195, 0.17, -45); g.add(circle);
+  box(-195, -45, 0.7, 0.7, 0.18, '#f2f0e6', 0.16); // centre spot
+  for (const gx of [-258, -132]) { // penalty boxes
+    flat(gx, -65, 24, 0.4, '#f2f0e6', 0, 0.16); flat(gx, -25, 24, 0.4, '#f2f0e6', 0, 0.16);
+    flat(gx + (gx < -195 ? 12 : -12), -45, 0.4, 40, '#f2f0e6', 0, 0.16);
+  }
   box(96, -51.5, 0.18, 0.18, 0.7, '#e8e2d2'); box(114, -44.5, 0.18, 0.18, 0.7, '#e8e2d2'); // stumps
 
   // ---- Building helper: walls + roof form + parapet/window strips ----
@@ -193,29 +205,46 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   box(-225, 84, 10, 2.4, 0.5, '#cbbfa8', 0.25); // north entrance steps to courtyard
   box(-225, 82.6, 12, 1.2, 0.28, '#b8a888', 0.14);
 
-  // ---- Library/Management: cyan + white facade, white roof, blue ends ----
-  building(-115, 122, 70, 25, 12, '#f0ece0', '#f2efe6');
-  box(-115, 109.2, 70, 0.6, 12, '#2fa8b5'); // cyan principal (north) facade only
+  // ---- Management: cyan + white facade, white speckled roof, blue ends ----
+  building(-100, 122, 56, 25, 12, '#f0ece0', '#f2efe6');
+  box(-100, 109.2, 56, 0.6, 12, '#2fa8b5'); // cyan principal (north) facade only
   // Dark window rows ON the cyan facade (place photo) + white trim bands;
   // the generic strips sit behind the cyan slab, so redraw them in front.
   for (let f = 0; f < 4; f++) {
-    box(-115, 108.82, 64, 0.18, 1.15, '#22333c', 1.9 + f * 3.2);
-    box(-115, 108.86, 70, 0.2, 0.45, '#f5f5f0', 0.55 + f * 3.2); // white horizontal band
-    for (let wi = 0; wi <= 16; wi++) box(-147 + wi * 4, 108.8, 0.7, 0.2, 1.3, '#2fa8b5', 1.9 + f * 3.2);
+    box(-100, 108.82, 50, 0.18, 1.15, '#22333c', 1.9 + f * 3.2);
+    box(-100, 108.86, 56, 0.2, 0.45, '#f5f5f0', 0.55 + f * 3.2); // white horizontal band
+    for (let wi = 0; wi <= 13; wi++) box(-124 + wi * 3.7, 108.8, 0.7, 0.2, 1.3, '#2fa8b5', 1.9 + f * 3.2);
   }
-  box(-115, 108.7, 12, 1.6, 3.4, '#1d6f7a', 1.7); // recessed main entrance, north
-  box(-115, 107.6, 16, 2.2, 0.4, '#d8d2c2', 3.7); // entrance canopy
-  for (let i = 0; i < 3; i++) box(-115, 106.6 - i * 0.9, 14 - i * 2, 0.9, 0.3, '#cbbfa8', 0.15 + i * 0.28); // steps
+  box(-100, 108.7, 12, 1.6, 3.4, '#1d6f7a', 1.7); // recessed main entrance, north
+  box(-100, 107.6, 16, 2.2, 0.4, '#d8d2c2', 3.7); // entrance canopy
+  for (let i = 0; i < 3; i++) box(-100, 106.6 - i * 0.9, 14 - i * 2, 0.9, 0.3, '#cbbfa8', 0.15 + i * 0.28); // steps
   // Roof ends per reference: small bright-blue section east, dark-blue west.
-  box(-82, 122, 7, 20, 12.5, '#2b7cd3');
-  box(-148, 122, 7, 20, 12.5, '#173a5e');
+  box(-74, 122, 7, 20, 12.5, '#2b7cd3');
+  box(-126, 122, 7, 20, 12.5, '#173a5e');
   // Speckled/patched white roof texture (material unconfirmed in imagery).
-  for (let i = 0; i < 14; i++) {
-    const sx = -142 + ((i * 37) % 56), sz = 114 + ((i * 23) % 16);
+  for (let i = 0; i < 22; i++) { // 15+ speckled dots, close Earth
+    const sx = -124 + ((i * 37) % 50), sz = 114 + ((i * 23) % 16);
     flat(sx, sz, 5 + (i % 3) * 2.4, 3.4, i % 2 ? '#ddd8c8' : '#cfc9b8', 0, 12.56);
   }
-  walledRect(-115, 122, 92, 52, '#2563a8'); // blue boundary wall
-  flat(-115, 100, 84, 10, '#7d9a55', 0, 0.09); // lawn strip
+  // Courtyard cuts in Management roof (close Earth): dark inset courts.
+  for (const [cx, cz] of [[-112, 122], [-88, 118]] as const) {
+    flat(cx, cz, 13, 9, '#6d675a', 0, 12.58);
+    box(cx, cz - 4.6, 13.4, 0.5, 1.1, '#e8e2d2', 12.9); box(cx, cz + 4.6, 13.4, 0.5, 1.1, '#e8e2d2', 12.9);
+    box(cx - 6.6, cz, 0.5, 9.4, 1.1, '#e8e2d2', 12.9); box(cx + 6.6, cz, 0.5, 9.4, 1.1, '#e8e2d2', 12.9);
+  }
+  walledRect(-108, 122, 118, 52, '#2563a8'); // blue boundary wall, Library+Management
+  flat(-108, 100, 108, 10, '#7d9a55', 0, 0.09); // lawn strip
+  // ---- Library: SEPARATE blue-grey 3-storey block (close photo evidence),
+  // LIBRARY sign band, blue porch + balcony on north facade. ----
+  building(-152, 122, 26, 22, 9.6, '#7d94a8', '#5f7488');
+  box(-152, 110.7, 18, 0.5, 1.5, '#22384c', 8.7); // LIBRARY sign band
+  for (let i = 0; i < 7; i++) box(-159 + i * 2.3, 110.4, 1.25, 0.22, 0.95, '#f2f4f6', 8.7); // lettering motif
+  box(-152, 109.6, 14, 3.2, 0.45, '#2563a8', 3.35); // blue porch canopy
+  for (const px of [-158, -152, -146]) box(px, 108.4, 0.55, 0.55, 3.2, '#2b5f9e');
+  box(-152, 110.2, 5, 0.6, 3.0, '#22333c', 1.5); // entrance
+  box(-152, 109.9, 16, 2.6, 0.4, '#8fa9bd', 6.35); // balcony slab
+  box(-152, 108.75, 16, 0.18, 1.0, '#33424a', 6.95); // balcony railing
+  for (let i = 0; i <= 10; i++) box(-159.5 + i * 1.5, 108.75, 0.14, 0.14, 1.0, '#55606a', 6.95);
 
   // ---- Engineering: walled complex, south donut + north U/E, grey roofs ----
   flat(45, 118, 140, 112, '#c9b489', 0, 0.05);
@@ -231,6 +260,22 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   building(57, 97, 12, 20, 11, '#aed6da', '#969ca3');
   building(35, 97, 26, 9, 11, '#aed6da', '#969ca3'); // E middle bar
   building(92, 150, 22, 14, 6, '#e5ddca', '#2563a8', 'gable'); // blue annex SE
+  // Mottled beige stepped roofs (close Earth): patch tones + stepped tiers
+  // + generic rooftop boxes. Drums are NOT identifiable from satellite, so
+  // rooftop clutter stays generic boxes, never claimed as drums.
+  for (let i = 0; i < 26; i++) {
+    const onSouth = i % 2 === 0;
+    flat(12 + ((i * 29) % 48), (onSouth ? 152 : 115) + ((i * 7) % 9) - 4,
+      6 + (i % 3) * 2.5, 4.2, ['#c4b294', '#a99a7e', '#d0c2a4'][i % 3], 0, 12.58);
+  }
+  for (let i = 0; i < 14; i++)
+    flat(16 + ((i * 23) % 40), 82 + ((i * 5) % 8) - 4, 5.5, 3.8, i % 2 ? '#c4b294' : '#b3a184', 0, 11.58);
+  box(35, 152, 34, 9, 1.5, '#b8ab90', 13.2); box(35, 115, 26, 9, 1.5, '#c0b198', 13.2); // stepped tiers
+  box(35, 82, 28, 8, 1.4, '#b8ab90', 12.15);
+  for (let i = 0; i < 12; i++) // generic rooftop boxes (plant/stair), unlabelled
+    box(10 + ((i * 17) % 52), [152, 115, 82][i % 3] + ((i * 3) % 7) - 3,
+      2.2 + (i % 3), 2 + (i % 2), 1.3 + (i % 3) * 0.4, i % 2 ? '#9aa0a4' : '#c9bda2',
+      (i % 3 === 2 ? 11.6 : 12.6) + 0.8);
   wallRun(-26, 61, 116, 61); wallRun(-26, 61, -26, 175); wallRun(116, 61, 116, 175);
   // Photo-verified Engineering detail (user-uploaded place photos, reference
   // only): dark-blue glass curtain corner, purple sign band, entrance steps,
@@ -262,6 +307,15 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   building(262, -28, 35, 12, 6, '#f3ead8', '#d96f26', 'hip', Math.PI / 2);
   building(262, 22, 40, 12, 6, '#f3ead8', '#2563a8', 'gable', Math.PI / 2);
   flat(262, -3, 22, 96, '#bfa87c', 0, 0.07); // bare-earth apron around east pair
+  // East blue shed roof seams (close Earth): ridge cap + panel seam strips
+  // down both slopes of the blue gable (ridge runs north-south).
+  box(262, 22, 0.45, 41, 0.3, '#1d4e82', 9.28);
+  for (let i = 0; i < 9; i++) for (const sgn of [-1, 1]) {
+    const seam = new THREE.Mesh(new THREE.BoxGeometry(7.1, 0.14, 0.22), mat('#1d4e82'));
+    seam.position.set(262 + sgn * 3.3, 7.62, 4 + i * 4.5);
+    seam.rotation.z = -sgn * Math.atan2(3.2, 6.5);
+    g.add(seam);
+  }
   track(238, 48, 262, 8, 2.6); // dirt path west to east pair
   building(-262, 152, 30, 12, 6, '#f3ead8', '#d96f26', 'hip');
   building(-228, 158, 16, 9, 4.5, '#e5ddca', '#2563a8', 'gable');
@@ -292,9 +346,31 @@ export function buildFwu(proj: LocalProjection, bbox: BBox): THREE.Group | null 
   flat(30, -72, 44, 3.2, '#d8c49a', 0, 0.24); // cross path E-W
   flat(30, -72, 3.2, 30, '#d8c49a', 0, 0.24); // cross path N-S
   box(30, -72, 2.2, 2.2, 1.1, '#d8cfc0', 0.55); // centre plinth (no invented statue)
-  // Gate pillars only (design not resolvable in imagery).
-  box(24, -163, 1.4, 1.4, 3.4, '#e8e0d0');
-  box(36, -163, 1.4, 1.4, 3.4, '#e8e0d0');
+  // Main gate (close photo evidence, now allowed): white arch beam on
+  // light-blue pillars, red welcome lettering motif, double metal-mesh
+  // gates, dark brick wall, barbed wire.
+  box(23.6, -163, 1.9, 1.9, 5.4, '#a9cfe8'); box(36.4, -163, 1.9, 1.9, 5.4, '#a9cfe8');
+  box(23.6, -163, 2.5, 2.5, 0.55, '#f4f2ec', 5.65); box(36.4, -163, 2.5, 2.5, 0.55, '#f4f2ec', 5.65);
+  box(30, -163, 17.5, 1.15, 1.5, '#f7f5ef', 6.55); // white arch beam
+  box(30, -163, 17.5, 1.35, 0.4, '#d8d2c2', 7.45); // beam cap
+  for (let i = 0; i < 11; i++) // red welcome lettering motif, both faces
+    for (const fz of [-163.68, -162.32])
+      box(23.8 + i * 1.25, fz, 0.72, 0.16, 0.8 + (i % 3) * 0.18, '#b3312c', 6.55);
+  for (const leafX of [27.1, 32.9]) { // double metal-mesh gate leaves
+    box(leafX, -163, 5.5, 0.16, 0.28, '#3c444a', 3.15); box(leafX, -163, 5.5, 0.16, 0.28, '#3c444a', 0.35);
+    for (let i = 0; i <= 10; i++) box(leafX - 2.6 + i * 0.52, -163, 0.09, 0.09, 2.9, '#6a747c', 1.75);
+    for (let i = 0; i < 5; i++) box(leafX, -163, 5.5, 0.09, 0.12, '#6a747c', 0.8 + i * 0.55);
+  }
+  // Dark brick wall flanking gate + barbed-wire strands on angled posts.
+  wallRun(-90, -163, 22.4, -163, '#6b3a32', 2.7); wallRun(37.6, -163, 130, -163, '#6b3a32', 2.7);
+  for (const wy of [3.05, 3.4, 3.75]) {
+    box(-34, -163, 112, 0.07, 0.07, '#4a4a4c', wy); box(84, -163, 92, 0.07, 0.07, '#4a4a4c', wy);
+  }
+  for (let x = -86; x <= 126; x += 13) {
+    if (x > 18 && x < 42) continue;
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.5, 0.14), mat('#4a4a4c'));
+    post.position.set(x, 3.25, -163); post.rotation.z = 0.5; g.add(post);
+  }
 
   // ---- Boundary: mixed, per reference — clear wall on north (gate gap),
   // partial east/west segments, south is road + ditch + tree line, not wall.
