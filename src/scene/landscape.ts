@@ -56,10 +56,24 @@ export function buildLandscape(
   const parkRings: XZ[][] = [];
   for (const a of data.areas) {
     const rings = a.polygon.map((r) => r.map((p) => proj.project(p)));
-    const g = flatPolygon(rings, 0, AREA_COLORS[a.kind]);
+    // Per-area tone variation (quality audit, 2026-11-29): one flat
+    // colour for every lawn read as neon plastic. Grass and park
+    // areas alternate between two close tones by a centroid hash,
+    // so neighbouring green areas separate without patchwork.
+    let color = AREA_COLORS[a.kind];
+    if (a.kind === 'grass' || a.kind === 'park') {
+      const c = rings[0]?.[0] ?? [0, 0];
+      const h = Math.abs(Math.round(c[0] * 13.7 + c[1] * 7.3)) % 2;
+      if (h === 1) color = a.kind === 'grass' ? '#688a50' : '#527c40';
+    }
+    const g = flatPolygon(rings, 0, color);
     if (!g) continue;
     (a.kind === 'water' ? waters : greens).push(g);
-    if (a.kind === 'park' || a.kind === 'forest') parkRings.push(rings[0]);
+    // Central Park (Bhimdatta) is planted by hand from measured rows, so the
+    // generic park scatter must not add random trees on its lawns.
+    if ((a.kind === 'park' || a.kind === 'forest') && a.id !== 'overture/lu/b915fbee-7831-3a06-beff-1e16250c089d') parkRings.push(rings[0]);
+    // Grass/yard areas get sparse canopy too (density pass below).
+    if (a.kind === 'grass') parkRings.push(rings[0]);
   }
   const wb = new MeshBuilder().setColor(AREA_COLORS.water);
   for (const w of data.waterways) {
@@ -91,13 +105,18 @@ export function buildLandscape(
 
   // Trees: OSM trees + rows along roads + scatter in parks.
   const r = rng(1234);
-  const spots: [number, number, number][] = [];
+  const spots: [number, number, number, boolean?][] = [];
   const free = (x: number, z: number, margin = 1.5) =>
     Math.abs(x) < width / 2 - 2 && Math.abs(z) < depth / 2 - 2 && !footprints.contains(x, z, margin);
   const onRoad = roadMask(roads);
   for (const t of data.trees) {
     const [x, z] = proj.project(t);
-    if (free(x, z, 0)) spots.push([x, z, 0.8 + r() * 0.6]);
+    // Central Park's mid-park row (lat ~28.96355, measured
+    // from satellite) is a formal slim row, not broadleaf:
+    // flag its trees so buildTrees narrows their crowns
+    // (park audit, 29 Nov).
+    const slim = t[1] >= 28.9635 && t[1] <= 28.9636 && t[0] >= 80.1772 && t[0] <= 80.1793;
+    if (free(x, z, 0)) spots.push([x, z, 0.8 + r() * 0.6, slim]);
   }
   for (const p of roads) {
     const c = p.road.cls;
@@ -119,10 +138,16 @@ export function buildLandscape(
     for (const [x, z] of ring) {
       minX = Math.min(minX, x); maxX = Math.max(maxX, x); minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
     }
-    const n = Math.min(400, ((maxX - minX) * (maxZ - minZ)) / 120);
+    const n = Math.min(500, ((maxX - minX) * (maxZ - minZ)) / 95);
     for (let i = 0; i < n; i++) {
       const x = minX + r() * (maxX - minX);
       const z = minZ + r() * (maxZ - minZ);
+      // Canopy density variation (synthetic seeded, labelled): real Terai
+      // canopy is clumped — dense groves, open yards, bare patches — not a
+      // uniform scatter. Low-frequency value noise gates acceptance;
+      // Sentinel-2/WorldCover 10 m canopy is the planned real-data upgrade.
+      const density = 0.5 + 0.5 * Math.sin(x * 0.021 + Math.sin(z * 0.017) * 2.1) * Math.cos(z * 0.019 + Math.sin(x * 0.013) * 1.7);
+      if (r() > 0.25 + density * 0.75) continue;
       if (pointInRing(x, z, ring) && free(x, z) && !onRoad(x, z)) spots.push([x, z, 0.8 + r() * 0.7]);
     }
   }
@@ -170,7 +195,8 @@ function roadMask(roads: RoadPath[]): (x: number, z: number) => boolean {
 }
 
 /**
- * Crown geometry with a position-keyed radial jitter: a perfect icosahedron reads as a cut gem — identical
+ * Crown geometry with a position-keyed radial jitter (quality audit,
+ * 2026-11-29): a perfect icosahedron reads as a cut gem — identical
  * silhouette at every rotation. Displacing each vertex along its own
  * radius by a hash of its position (shared corners move together, so
  * no cracks) gives an organic blob; per-instance rotation and scale
@@ -190,6 +216,49 @@ function jitteredCrown(radius: number): THREE.IcosahedronGeometry {
   return geo;
 }
 
+/** Merge transformed copies of a geometry (position+normal only, flat facets kept). */
+function mergeParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  let total = 0;
+  const flat = parts.map((g) => (g.index ? g.toNonIndexed() : g));
+  flat.forEach((g) => { total += g.attributes.position.count; });
+  const pos = new Float32Array(total * 3);
+  const nor = new Float32Array(total * 3);
+  let o = 0;
+  for (const g of flat) {
+    pos.set(g.attributes.position.array as Float32Array, o * 3);
+    nor.set(g.attributes.normal.array as Float32Array, o * 3);
+    o += g.attributes.position.count;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  return out;
+}
+
+/**
+ * Palm crown (realism pass 3): date/coconut palms are a Terai skyline
+ * signature — a bare tall trunk topped by radiating drooping fronds, nothing
+ * like a broadleaf blob. Nine flattened tapered fronds, two tiers.
+ */
+function palmCrown(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  for (let tier = 0; tier < 2; tier++) {
+    const n = tier === 0 ? 6 : 5;
+    for (let i = 0; i < n; i++) {
+      const yaw = (i / n) * Math.PI * 2 + tier * 0.55;
+      const droop = tier === 0 ? 0.62 : 0.28;
+      const frond = new THREE.ConeGeometry(0.34, 3.1, 4).translate(0, 1.55, 0).scale(1, 1, 0.28);
+      const m = new THREE.Matrix4()
+        .makeRotationY(yaw)
+        .multiply(new THREE.Matrix4().makeRotationZ(-Math.PI / 2 + droop));
+      frond.applyMatrix4(m);
+      frond.translate(0, 7.6 - tier * 0.35, 0);
+      parts.push(frond);
+    }
+  }
+  return mergeParts(parts);
+}
+
 /**
  * Terai tree species mix (realism pass, 10 Dec 2026, Google Earth-style
  * tilted satellite reference): Mahendranagar is not one lollipop tree
@@ -198,23 +267,32 @@ function jitteredCrown(radius: number): THREE.IcosahedronGeometry {
  * banana/papaya-scale trees, in deep dusty greens. Four instanced
  * crown geometries keep the draw-call count flat.
  */
-function buildTrees(spots: [number, number, number][], r: () => number): THREE.Group | null {
+function buildTrees(spots: [number, number, number, boolean?][], r: () => number): THREE.Group | null {
   if (!spots.length) return null;
   const g = new THREE.Group();
   g.name = 'trees';
-  // kind: 0 broad shade (mango/peepal), 1 round (neem), 2 slim column, 3 small yard tree
-  const kinds = spots.map(() => {
+  // kind: 0 broad shade (mango/peepal), 1 round (neem), 2 slim column,
+  // 3 small yard tree, 4 palm (tall bare trunk + fronds)
+  const kinds = spots.map(([, , , slim]) => {
+    if (slim) return 2;
     const v = r();
-    return v < 0.34 ? 0 : v < 0.68 ? 1 : v < 0.84 ? 2 : 3;
+    return v < 0.3 ? 0 : v < 0.6 ? 1 : v < 0.74 ? 2 : v < 0.9 ? 3 : 4;
   });
   const crownGeos = [
     jitteredCrown(2.6).scale(1.25, 0.62, 1.25).translate(0, 5.2, 0),
     jitteredCrown(2.0).scale(1, 0.88, 1).translate(0, 4.6, 0),
     jitteredCrown(1.35).scale(0.72, 1.5, 0.72).translate(0, 5.6, 0),
     jitteredCrown(1.25).scale(1.1, 0.8, 1.1).translate(0, 2.9, 0),
+    palmCrown(),
   ];
   const trunk = new THREE.CylinderGeometry(0.16, 0.28, 3.4, 5).translate(0, 1.7, 0);
   const trunks = new THREE.InstancedMesh(trunk, new THREE.MeshLambertMaterial({ color: '#5d4630' }), spots.length);
+  const palmTrunkGeo = new THREE.CylinderGeometry(0.13, 0.22, 7.6, 6).translate(0, 3.8, 0);
+  const palmCount = kinds.filter((k) => k === 4).length;
+  const palmTrunks = new THREE.InstancedMesh(palmTrunkGeo, new THREE.MeshLambertMaterial({ color: '#7a6a52' }), Math.max(palmCount, 1));
+  palmTrunks.name = 'palm-trunks';
+  palmTrunks.castShadow = true;
+  palmTrunks.count = palmCount;
   const greens = ['#2e5d2a', '#386b31', '#447a38', '#527f3d', '#2a5228', '#5d8a45', '#6b8f4a', '#3d6b35'].map((c) => new THREE.Color(c));
   const crownMeshes = crownGeos.map((geo, kind) => {
     const n = kinds.filter((k) => k === kind).length;
@@ -225,27 +303,33 @@ function buildTrees(spots: [number, number, number][], r: () => number): THREE.G
     mesh.count = n;
     return mesh;
   });
-  const counters = [0, 0, 0, 0];
+  const counters = [0, 0, 0, 0, 0];
+  let palmIdx = 0;
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const s = new THREE.Vector3();
   const p = new THREE.Vector3();
-  spots.forEach(([x, z, k], i) => {
+  spots.forEach(([x, z, k, slim], i) => {
     const kind = kinds[i];
     q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), r() * Math.PI * 2);
     // Broad shade trees grow genuinely large; small yard trees stay small.
     const base = kind === 0 ? k * (1.05 + r() * 0.55) : kind === 3 ? k * 0.75 : k;
-    const kx = base * (0.9 + r() * 0.25);
+    const kx = slim ? base * 0.6 : base * (0.9 + r() * 0.25);
     s.set(kx, base * (0.9 + r() * 0.35), kx * (0.9 + r() * 0.25));
     p.set(x, 0, z);
     m.compose(p, q, s);
-    trunks.setMatrixAt(i, m);
+    if (kind === 4) {
+      palmTrunks.setMatrixAt(palmIdx++, m);
+      trunks.setMatrixAt(i, new THREE.Matrix4().makeScale(0, 0, 0));
+    } else {
+      trunks.setMatrixAt(i, m);
+    }
     const idx = counters[kind]++;
     crownMeshes[kind].setMatrixAt(idx, m);
     crownMeshes[kind].setColorAt(idx, greens[Math.floor(r() * greens.length)]);
   });
   trunks.name = 'trunks';
   trunks.castShadow = true;
-  g.add(trunks, ...crownMeshes.filter((mesh) => mesh.count > 0));
+  g.add(trunks, ...(palmCount ? [palmTrunks] : []), ...crownMeshes.filter((mesh) => mesh.count > 0));
   return g;
 }
