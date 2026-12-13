@@ -2778,3 +2778,59 @@ pins unmoved.
 QC: hidden_files/MASTER-R79-LOOT-ECONOMY-QC.md.
 Agent clone only, NOT pushed — queued after rounds 61-78;
 snapshot tar hidden_files/round79-loot-economy-sync.tar.
+
+## Round 80 — Complete game systems: menus/settings/character/map/missions/events/progression/game-over (2026-12-12, Master Directive)
+Audit first: HUD/overlays, inventory I, 3 save slots, quality
+presets, compass/navigation, location pin, errands (delivery/
+taxi T), wanted, weather/time controls and help lines all
+existed and were reused, not rebuilt. Gaps were main/pause
+menus, settings UI, character creation, map/minimap, missions
+framework, world events, progression, game-over flow and input
+remapping. Pure src/scene/gameSystems.ts: settings sanitize +
+legacy migration (quality/colour/sound keys), remap with
+conflict refusal + reset (defaults = old hardcoded keys),
+character profile (12 Nepali cast archetypes, clothing colour
+variants, name), progression (XP/level, driving/flying/
+swimming/trading skills with small reward/swim-pace effects,
+unlocks that never lock free roam), stats, missions (tutorial
+chain + delivery/taxi, visit real temple/park/market/bus
+places, help NPC, repair, buy/rent vehicle, trade, swim
+Mahakali, helicopter/aircraft, timed long haul; accept/track/
+abandon/complete/fail, rewards money+XP), world events
+(market busy hour, bus arrival, rain warning, police patrol,
+generic gathering at a real temple/park — no festival name or
+date claimed; banner + visit objective + NPC reaction hook),
+unified recovery rules (crash/explosion/hard landing -> real
+hospital, arrest -> police station; fee, time advance, vehicle
+waypoint; nobody harmed), menu state machine, map projection
+math, save migration (old saves load with defaults). Wiring:
+main.ts DOM menus (main on load over the paused world,
+Continue/New Game slot+overwrite confirm/Load/Settings/How to
+Play/Credits; pause Esc, P outside walk mode since P is pick
+up on foot; Resume/Save/Load/Map/Missions/Wardrobe/Settings/
+Quit), settings functional+persisted (quality, colour, FOV,
+render scale, shadows, master/effects/ambient volumes + mute
+wired into worldAudio/ambientAudio with defaults unchanged —
+no music system exists so no music slider is faked, camera
+sensitivity, invert Y, HUD toggle, prompt size, remapping),
+full-screen canvas map from loaded road/POI data (cached
+layer, pan/zoom, click waypoint, player/north/mission/event
+markers) + corner minimap (north-up/rotating toggle) +
+distance/bearing HUD, objective/event/level HUD, game state
+in save slots + local profile. CityScene.gamePaused freezes
+clock/NPC/traffic/weather (dt=0, rendering continues behind
+menus; verified frozen headless), render-scale/shadows
+setters, police place pool, event NPC reaction. Explore:
+Escape asks for pause instead of exiting, uiPaused key
+freeze, physical->canonical key translation, look
+sensitivity/invert/FOV, swim skill pace, archetype body,
+respawnAt recovery, arrest settles at nearest real
+police/office place, explosion/arrest recovery hook. Old
+settings dialog superseded and removed. Menus/HUD hidden in
+bench (DOM/canvas only, no draw-call change).
+1238/1238 tests (+24 gameSystems), bench 37/281,098 (budget
+40/300k), GLSL 0 errors color/mono/real, snapshot 167c4fb,
+pins unmoved.
+QC: hidden_files/MASTER-R80-GAME-SYSTEMS-QC.md.
+Agent clone only, NOT pushed — queued after rounds 61-79;
+snapshot tar hidden_files/round80-game-systems-sync.tar.

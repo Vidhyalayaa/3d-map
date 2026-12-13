@@ -220,6 +220,22 @@ export class Explore {
    * the setters below. */
   playerModel: CharacterModel = 'casual';
   playerTint: Required<ClothingTint> = { top: null, trousers: null };
+  /** Round 80: chosen Nepali cast archetype (null = model default). */
+  playerArchetype: NepaliArchetypeId | null = null;
+  /** Round 80 game systems: while a menu screen is open the world
+   *  is paused (CityScene feeds dt=0) and explore ignores keys;
+   *  Escape asks main.ts for the pause menu instead of exiting. */
+  uiPaused = false;
+  onPauseRequest?: () => void;
+  /** Round 80 recovery hook: explosion/arrest already respawned
+   *  here; main.ts applies the unified fee/time/banner rules. */
+  onRecovery?: (kind: 'explosion' | 'arrest', placeName: string | null, x: number, z: number) => void;
+  /** Round 80 input remapping: physical code -> canonical code. */
+  keyRemap = new Map<string, string>();
+  lookSensitivity = 1;
+  invertY = false;
+  baseFov = WALK_FOV;
+  swimSpeedScale = 1;
   private walkEye: THREE.Vector3 | null = null;
   private walkView: 'third' | 'first' = 'first';
   private walkSnap = false;
@@ -324,7 +340,7 @@ export class Explore {
   /** CityScene hooks: real named places (hospital respawn,
    *  workshop repair, errand endpoints, prop spots), danger
    *  reactions and traffic scuffing. */
-  findPlace?: (kind: 'hospital' | 'workshop', x: number, z: number) => ErrandPlace | null;
+  findPlace?: (kind: 'hospital' | 'workshop' | 'police', x: number, z: number) => ErrandPlace | null;
   errandPlaces?: () => ErrandPlace[];
   onDanger?: (x: number, z: number) => void;
   scuffTraffic?: (x: number, z: number, severity: number) => boolean;
@@ -639,15 +655,24 @@ export class Explore {
       // in walk mode as the exit the user asked for, so a
       // single Escape always leaves the mode and the cursor
       // comes back with the overview, never mid-mode.
-      if (this.mode === 'walk' && document.pointerLockElement !== canvas) { this.exit(); this.onExit?.(); }
+      if (this.mode === 'walk' && !this.uiPaused && document.pointerLockElement !== canvas) { this.exit(); this.onExit?.(); }
     }, options);
     window.addEventListener('keydown', (e) => {
+      // Round 80: remapped physical keys act as their canonical key.
+      const code = this.keyRemap.get(e.code) ?? e.code;
+      if (code !== e.code) {
+        try { Object.defineProperty(e, 'code', { value: code }); } catch { /* read-only event */ }
+      }
+      if (this.uiPaused) return; // menus own the keyboard (main.ts)
       if (e.code === 'Escape') {
         // A native dialog handles its own Escape (close or
         // cancel). Otherwise Escape always leaves the mode,
         // even when focus sits in a search box or panel:
         // focus must never trap the player in a mode.
         if (document.querySelector('dialog[open]')) return;
+        // Round 80: Escape opens the pause menu (main.ts) when a
+        // game is running; without the hook it exits as before.
+        if (this.mode !== 'map' && this.onPauseRequest) { this.onPauseRequest(); return; }
         if (this.mode !== 'map') { this.exit(); this.onExit?.(); }
         return;
       }
@@ -705,7 +730,7 @@ export class Explore {
         if(e.shiftKey)this.storeToTrunk();else this.pickupDropped();}return;}
       if (['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyR','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','Space'].includes(e.code)) { e.preventDefault(); this.keys.add(e.code); }
     }, options);
-    window.addEventListener('keyup', e => { this.keys.delete(e.code);
+    window.addEventListener('keyup', e => { this.keys.delete(this.keyRemap.get(e.code) ?? e.code);
       if(e.code==='KeyE'&&this.search)this.releaseSearch(); }, options);
     window.addEventListener('blur', () => {this.keys.clear();this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);this.walkMove.set(0,0,0);}, options);
     document.addEventListener('visibilitychange', () => {this.keys.clear();this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);this.walkMove.set(0,0,0);}, options);
@@ -726,7 +751,7 @@ export class Explore {
     }, options);
     canvas.addEventListener('pointermove', e => {
       if ((this.mode === 'walk' || this.mode === 'drive' || this.mode === 'race') && document.pointerLockElement === canvas) {
-        const d = lookDelta(e.movementX, e.movementY, this.lookScale());
+        const d = lookDelta(e.movementX, e.movementY * (this.invertY ? -1 : 1), this.lookScale() * this.lookSensitivity);
         this.lookYaw += d.dyaw;
         this.lookPitch = clampPitch(this.lookPitch + d.dpitch);
         return;
@@ -744,7 +769,7 @@ export class Explore {
         return;
       }
       if (!(e.buttons & 1)) return;
-      const d = lookDelta(e.clientX - prev.x, e.clientY - prev.y, this.lookScale());
+      const d = lookDelta(e.clientX - prev.x, (e.clientY - prev.y) * (this.invertY ? -1 : 1), this.lookScale() * this.lookSensitivity);
       if (this.mode === 'helicopter') {
         // Phase 7: drag to look around the cockpit (clamped to
         // what a seated pilot can see); applied angles damp.
@@ -807,7 +832,7 @@ export class Explore {
    * a slower pace when zoomed in on details. */
   private lookScale(): number {
     if (this.mode !== 'walk') return 1;
-    return closeScale(this.walkView === 'first' ? this.camera.fov / WALK_FOV : this.zoomScale);
+    return closeScale(this.walkView === 'first' ? this.camera.fov / this.baseFov : this.zoomScale);
   }
 
   /** Wheel/pinch dolly: factor >1 moves the camera farther, <1 closer.
@@ -819,7 +844,7 @@ export class Explore {
     if (!Number.isFinite(factor) || factor === 1) return;
     if (this.mode === 'walk') {
       if (this.walkView === 'first') {
-        if (factor < 1 || this.fovTarget < WALK_FOV) { this.fovTarget = clampFov(this.fovTarget * factor); return; }
+        if (factor < 1 || this.fovTarget < this.baseFov) { this.fovTarget = Math.min(this.baseFov, clampFov(this.fovTarget * factor)); return; }
         this.walkView = 'third'; this.walkSnap = true; this.zoomTarget = ZOOM_MIN;
         return;
       }
@@ -844,7 +869,7 @@ export class Explore {
     this.yaw = 0; this.pitch = 0; this.lookYaw = 0; this.lookPitch = 0; this.zoomScale = 1; this.zoomTarget = 1; this.fovTarget = WALK_FOV; this.walkMove.set(0, 0, 0); this.elapsed = 0; this.finished = false;
     this.progress = 0; this.checkpointIndex=0; this.raceStarted=false;this.waitingForWorld=false;
 
-    this.camera.near = .15; this.camera.fov = 65; this.camera.updateProjectionMatrix();
+    this.camera.near = .15; this.camera.fov = this.baseFov; this.fovTarget = this.baseFov; this.camera.updateProjectionMatrix();
     this.camera.position.set(0, 1.7, 0);
     if (this.mode === 'walk') {
       // Prefer the same clipped paths as the renderer. Never spawn on raw regional roads.
@@ -1720,7 +1745,7 @@ export class Explore {
     }
     // Round 76: water pace replaces land pace (wade slows with
     // depth, swim is slower than walk/run); no slope slide in water.
-    if(this.swim.mode!=='dry'){pace=waterPace(this.swim.mode,this.swim.depth,running);slide={x:0,z:0};}
+    if(this.swim.mode!=='dry'){pace=waterPace(this.swim.mode,this.swim.depth,running)*this.swimSpeedScale;slide={x:0,z:0};}
     this.walkMove.x=THREE.MathUtils.damp(this.walkMove.x,move.x*pace,10,seconds);
     this.walkMove.z=THREE.MathUtils.damp(this.walkMove.z,move.z*pace,10,seconds);
     // Gentle river current push (through the same collision sweep,
@@ -1856,7 +1881,7 @@ export class Explore {
       // Third-person follow, the same chase the helicopter's outside view uses.
       // Pitch tilts the camera height so look input still answers here:
       // mouse up lowers the camera (view tilts up), mouse down raises it.
-      if(Math.abs(this.camera.fov-WALK_FOV)>.01){this.camera.fov=THREE.MathUtils.damp(this.camera.fov,WALK_FOV,ZOOM_DAMPING,dt);this.camera.updateProjectionMatrix();}
+      if(Math.abs(this.camera.fov-this.baseFov)>.01){this.camera.fov=THREE.MathUtils.damp(this.camera.fov,this.baseFov,ZOOM_DAMPING,dt);this.camera.updateProjectionMatrix();}
       this.chase(eye.clone().add(new THREE.Vector3(0,-0.5,0)),this.yaw,4.2,THREE.MathUtils.clamp(2.0-this.pitch*1.4,.5,4.2),dt,snap);
     } else {
       // Lens zoom for close inspection, eased like the dolly.
@@ -2643,7 +2668,7 @@ export class Explore {
       farmer: 'elderTopi', worker: 'worker', adventurer: 'worker',
       'woman-casual': 'kurtaWoman', 'woman-dress': 'kurtaWoman', anne: 'kurtaWoman',
     };
-    const arch = ARCHETYPE_BY_ID.get(byModel[this.playerModel] ?? 'hoodieYouth');
+    const arch = ARCHETYPE_BY_ID.get(this.playerArchetype ?? byModel[this.playerModel] ?? 'hoodieYouth');
     return createCharacterBody(this.playerModel, PLAYER_HEIGHT, this.playerTint, arch);
   }
 
@@ -2682,6 +2707,51 @@ export class Explore {
   setPlayerCharacter(model: CharacterModel) {
     this.playerModel = model;
     if (this.walkerBody) this.replaceWalkerBody();
+  }
+
+  /** Round 80 character creation: wear a Nepali cast archetype
+   *  (nearest rigged model + archetype dressing), live. */
+  setPlayerArchetype(archetype: NepaliArchetypeId, model: CharacterModel) {
+    this.playerArchetype = archetype;
+    this.playerModel = model;
+    if (this.walkerBody) this.replaceWalkerBody();
+  }
+
+  /** Round 80 recovery respawn: on foot at a real place (hospital
+   *  / police station POI supplied by main.ts), transports parked
+   *  where they were. Nobody is harmed; the player wakes unhurt. */
+  respawnAt(x: number, z: number, notice: string) {
+    const at = this.position;
+    if (this.helicopter) {
+      this.parkedHeli = { x: this.helicopter.position.x, z: this.helicopter.position.z, yaw: this.helicopter.yaw, damage: this.helicopter.crashed ? 1 : this.helicopter.damage };
+      this.helicopter = null;
+    }
+    if (this.aircraft) {
+      this.parkedAircraft[this.aircraft.kind] = { x: this.aircraft.position.x, z: this.aircraft.position.z, yaw: this.aircraft.yaw, damage: this.aircraft.crashed ? 1 : this.aircraft.damage };
+      this.aircraft = null;
+    }
+    if ((this.mode === 'drive' || this.mode === 'race') && this.car) {
+      const kind = this.entry?.vehicle.kind ?? 'car';
+      this.parkedDrive = { kind, x: this.car.position.x, z: this.car.position.z, yaw: this.car.yaw, damage: this.damageState, owned: this.vehicleOwned, title: this.title };
+      this.entry = null; this.car = null;
+    }
+    this.ride = null;
+    this.disposeObject(this.cockpit); this.cockpit = null;
+    this.disposeObject(this.occupantFigure); this.occupantFigure = null;
+    this.mode = 'walk';
+    this.walkEye = new THREE.Vector3(x, EYE_HEIGHT, z);
+    this.camera.position.copy(this.walkEye);
+    if (at) this.yaw = Math.atan2(-(at.x - x), -(at.z - z));
+    this.lookYaw = this.yaw; this.lookPitch = -0.06; this.pitch = -0.06;
+    this.walkView = 'first'; this.walkSnap = true;
+    this.keys.clear();
+    if (!this.walker) {
+      if (charactersReady()) { this.walkerBody = this.makePlayerBody(); this.walker = this.walkerBody.root; }
+      else this.walker = createWalker();
+      this.objects.add(this.walker);
+    }
+    if (this.walker) this.walker.visible = false;
+    this.showNotice(notice, 8);
   }
 
   /** Settings panel: dye one clothing part live, or clear
@@ -2921,6 +2991,7 @@ export class Explore {
       this.showNotice(hospital
         ? `The vehicle exploded. You wake up at ${hospital.name}, unhurt. The wreck remains where it burned — R repairs it.`
         : 'The vehicle exploded. You scramble clear, unhurt. The wreck remains where it burned — R repairs it.', 8);
+      this.onRecovery?.('explosion', hospital?.name ?? null, x, z);
     } else {
       this.showNotice('A vehicle exploded nearby — people are running clear.', 6);
     }
@@ -3737,7 +3808,19 @@ export class Explore {
         this.interiorStore.wallet -= paid;
         clearWanted(this.wanted);
         this.removePolice();
-        this.showNotice(`Police stopped you. Fine Rs ${paid}${paid < fine ? ' (all you had)' : ''}. Wallet: Rs ${this.interiorStore.wallet}. Drive carefully.`, 7);
+        // Round 80 unified recovery: settle at the nearest real
+        // police/office place; the vehicle stays where it stopped
+        // (main.ts marks it with the waypoint). Nobody is harmed.
+        const station = this.findPlace?.('police', player.x, player.z) ?? null;
+        if (station && Math.hypot(station.x - player.x, station.z - player.z) > 25) {
+          const vx = player.x, vz = player.z;
+          this.respawnAt(station.x, station.z,
+            `Police stopped you. Fine Rs ${paid}${paid < fine ? ' (all you had)' : ''}. You settle it at ${station.name} and walk out. Wallet: Rs ${this.interiorStore.wallet}.`);
+          this.onRecovery?.('arrest', station.name, vx, vz);
+        } else {
+          this.showNotice(`Police stopped you. Fine Rs ${paid}${paid < fine ? ' (all you had)' : ''}. Wallet: Rs ${this.interiorStore.wallet}. Drive carefully.`, 7);
+          this.onRecovery?.('arrest', station?.name ?? null, player.x, player.z);
+        }
       }
     } else p.stopT = 0;
   }
@@ -3767,6 +3850,7 @@ export class Explore {
       greetings,
       errand: this.errand,
       loot: this.loot.serialize(),
+      game: null,
       stats: { ...this.stats },
     };
   }

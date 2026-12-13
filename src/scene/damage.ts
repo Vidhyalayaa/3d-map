@@ -663,6 +663,10 @@ export interface SaveGame {
   errand: Errand | null;
   /** Round 79 loot/economy snapshot (validated by LootState). */
   loot?: unknown;
+  /** Round 80 game-systems snapshot: character, progression,
+   *  missions, stats, waypoint (validated by restoreGameState;
+   *  old saves omit it and migrate to defaults). */
+  game?: unknown;
   stats: { errandsDone: number; repairs: number; explosions: number };
 }
 
@@ -741,6 +745,7 @@ export function parseSave(text: string | null | undefined): SaveGame | null {
       : [],
     errand: restoreErrand(raw.errand),
     loot: raw.loot ?? null,
+    game: raw.game ?? null,
     stats: {
       errandsDone: Math.max(0, Math.floor(num(raw.stats?.errandsDone, 0, 0, 1e6))),
       repairs: Math.max(0, Math.floor(num(raw.stats?.repairs, 0, 0, 1e6))),

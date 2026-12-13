@@ -234,7 +234,9 @@ export class CityScene {
       ...(this.people?.greetingsSnapshot() ?? []),
       ...(this.traffic?.greetingsSnapshot() ?? []),
     ];
-    return this.exploration.snapshotSave(this.localHour, greetings);
+    const save = this.exploration.snapshotSave(this.localHour, greetings);
+    save.game = this.gameSaveProvider?.() ?? null;
+    return save;
   }
   applySave(save: Parameters<Explore['applySave']>[0]): void {
     this.exploration.applySave(save);
@@ -467,6 +469,14 @@ export class CityScene {
   private fpsWindow = { start: performance.now(), frames: 0 };
   /** Skip rendering (used by the benchmark to measure pure build cost). */
   paused = false;
+  /** Round 80: a menu screen is open — the world stays visible
+   *  behind it but the simulation clock/NPCs/traffic/weather all
+   *  freeze (dt fed as 0; the timer still consumes real time so
+   *  resuming never jumps). Rendering continues. */
+  gamePaused = false;
+  /** Round 80: main.ts supplies the game-systems save snapshot. */
+  gameSaveProvider?: () => unknown;
+  private renderScale = 1;
   /** Durations (ms) of the synchronous main-thread steps of the last build (benchmark). */
   mainThreadSlices: Record<string, number> = {};
   /** Average FPS over the last 2 s window. */
@@ -548,7 +558,11 @@ export class CityScene {
     this.exploration.findPlace = (kind, x, z) => {
       const pool = kind === 'hospital'
         ? this.lifePlaces.filter((p) => p.kind === 'hospital')
-        : this.repairPlaces;
+        : kind === 'police'
+          // Real named police places first, then other offices.
+          ? [...this.lifePlaces.filter((p) => /police/i.test(p.name)),
+             ...this.lifePlaces.filter((p) => p.kind === 'office' && !/police/i.test(p.name))]
+          : this.repairPlaces;
       let best: { name: string; x: number; z: number } | null = null;
       let bestD = Infinity;
       for (const place of pool) {
@@ -699,7 +713,7 @@ export class CityScene {
     const h = this.container.clientHeight || 1;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    const pr = this.pixelMode ? 0.3 : this.pixelRatio;
+    const pr = this.pixelMode ? 0.3 : Math.min(2.5, Math.max(0.4, this.pixelRatio * this.renderScale));
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(w, h);
     this.composer.setPixelRatio(pr);
@@ -1508,6 +1522,35 @@ export class CityScene {
     return this.quality;
   }
 
+  /** Round 80 settings: render-resolution multiplier (0.5–1.5)
+   *  on top of the quality preset's pixel ratio. */
+  setRenderScale(scale: number) {
+    this.renderScale = Number.isFinite(scale) ? Math.min(1.5, Math.max(0.5, scale)) : 1;
+    this.resize();
+  }
+
+  /** Round 80 settings: shadows on/off. Toggling the shadow map
+   *  needs a material refresh so shaders rebuild without it. */
+  setShadowsEnabled(on: boolean) {
+    if (this.renderer.shadowMap.enabled === on) return;
+    this.renderer.shadowMap.enabled = on;
+    this.renderer.shadowMap.needsUpdate = true;
+    this.scene.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (mesh.material) {
+        (Array.isArray(mesh.material) ? mesh.material : [mesh.material])
+          .forEach((m) => { m.needsUpdate = true; });
+      }
+    });
+  }
+
+  /** Round 80 world-event NPC reaction hook: nearby rigged cast
+   *  look toward / step back from the event spot (existing horn
+   *  reaction); returns how many reacted. R82 deepens this. */
+  eventReaction(x: number, z: number): number {
+    return this.people?.reactToHorn(x, z) ?? 0;
+  }
+
   /** Current render state for QA/bench reporting (Quality Round 2). */
   renderQualityInfo() {
     const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
@@ -1684,7 +1727,8 @@ export class CityScene {
   private loop = () => {
     this.raf = requestAnimationFrame(this.loop);
     this.timer.update();
-    const dt = Math.min(this.timer.getDelta(), 0.1);
+    const dt = this.gamePaused ? 0 : Math.min(this.timer.getDelta(), 0.1);
+    if (this.gamePaused) this.timer.getDelta();
     if (this.exploration.mode === 'map') this.controls.update();
     else { this.exploration.setNightFactor(this.night); this.exploration.setHour(this.localHour); this.exploration.update(dt); }
     // Central Park gates: swing for whoever is near, and keep the gate
@@ -1711,7 +1755,7 @@ export class CityScene {
       } else this.exploration.setTalkPrompt('');
       this.people.update(dt, this.camera.position);
     }
-    if (this.flight) this.stepFlight(performance.now());
+    if (this.flight && !this.gamePaused) this.stepFlight(performance.now());
     // Ease towards the target colour mode over ~300 ms of wall-clock time (frame-rate independent).
     const u = colorModeUniforms.uMono;
     const target = this.colorMode === 'mono' ? 1 : 0;

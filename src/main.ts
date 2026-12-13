@@ -30,6 +30,20 @@ import { WEATHER_LABEL, WEATHER_STATES, type WeatherState } from './scene/weathe
 import { SAVE_SLOTS, browserSaveStorage, deleteSave, readSave, slotSummary, writeSave } from './scene/damage';
 import { searchWorldPlaces } from './world/placeSearch';
 import { WORLD_NAME, WORLD_SPAWN, WORLD_TILE_METRES, WORLD_BBOX, START_BBOX, districtContains, filterDistrictData, type DistrictFeature } from './world/kanchanpur';
+import { NEPALI_CAST, type NepaliArchetypeId } from './scene/nepaliCast';
+import { classifyLifePlace } from './scene/cityLife';
+import {
+  ARCHETYPE_MODEL, INPUT_ACTIONS, MISSION_DEFS, SKILLS,
+  acceptMission, characterLabel, completeMission, exploreKeyRemap, failMission,
+  freshGameState, keyLabel, levelForXp, menuTransition, migrateLegacySettings,
+  missionDef, objectiveText, pickMissionTarget, recoveryFor, remapBinding,
+  resetBindings, restoreGameState, sanitizeSettings, scheduleEvent, skillLevel,
+  swimPaceFactor, tickEvent, tickMissions, titleForLevel, unlocksForLevel,
+  waypointInfo, worldPausedFor, xpForLevel, mapToWorld, worldToMap,
+  type GameSaveState, type GameSettings, type InputAction, type MenuScreen,
+  type MenuState, type MissionDef, type MissionPlace, type MissionState,
+  type Observation, type RecoveryKind, type SkillId, type WorldEvent, type MapView2D,
+} from './scene/gameSystems';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const fmt = (n: number, d = 0) => n.toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: d });
@@ -610,6 +624,7 @@ async function build(source: 'osm' | 'demo' | 'snapshot', snapshot?: SnapshotEnt
       city.ambientAudio = ambientAudio;
       city.worldAudio = worldAudio;
       applyPlayerPrefs();
+      wireGameSystemsToCity();
     }
     setLayout(layout);
     city.onFrame = updateHud;
@@ -1259,12 +1274,9 @@ function renderPhase6Overlay() {
     const load = document.createElement('button');
     load.className = 'ghost'; load.textContent = 'Load';
     load.onclick = () => {
-      const data = readSave(saveStorage, slot);
-      if (!city || !data) return;
-      city.applySave(data);
-      slider.value = String(Math.round(data.hour * 60));
-      applyTime();
       invOverlay.hidden = true;
+      syncPause();
+      loadSlot(slot);
     };
     const del = document.createElement('button');
     del.className = 'ghost'; del.textContent = 'Delete';
@@ -1273,18 +1285,21 @@ function renderPhase6Overlay() {
     slots.appendChild(row);
   }
 }
-$('p6-close').addEventListener('click', () => { invOverlay.hidden = true; });
+$('p6-close').addEventListener('click', () => { invOverlay.hidden = true; syncPause(); });
 $('p6-new').addEventListener('click', () => {
-  city?.exploration.newGame();
-  renderPhase6Overlay();
+  invOverlay.hidden = true;
+  syncPause();
+  openMenu('slots', 'new');
 });
 window.addEventListener('keydown', (e) => {
-  if (e.code !== 'KeyI' || e.repeat) return;
+  if (e.code !== gameSettings.bindings.inventory || e.repeat) return;
+  if (menuState.screen !== 'none') return;
   if ((e.target as HTMLElement | null)?.closest('input, textarea, [contenteditable]')) return;
   if (!city || city.exploration.mode === 'map') return;
   e.preventDefault();
   invOverlay.hidden = !invOverlay.hidden;
-  if (!invOverlay.hidden) renderPhase6Overlay();
+  if (!invOverlay.hidden) { renderPhase6Overlay(); noteInventoryOpened(); }
+  syncPause();
 });
 
 $('btn-play').addEventListener('click', () => {
@@ -1304,7 +1319,7 @@ function tick(t: number) {
     $('walk-joystick').hidden=city.exploration.mode!=='walk';walkControls.setVisible(city.exploration.mode==='walk');
     const riding=['tuktuk','bike'].includes(city.exploration.mode);$('ride-joystick').hidden=!riding;rideControls.setVisible(riding);
     const crash=city.exploration.helicopterCrash??city.exploration.aircraftCrash;
-    if(crash&&!shownHelicopterCrash){shownHelicopterCrash=true;$('helicopter-crash-title').textContent=city.exploration.aircraftCrash?'Aircraft crashed':'Helicopter crashed';$('helicopter-crash-reason').textContent=crash;helicopterCrash.showModal();}
+    if(crash&&!shownHelicopterCrash){shownHelicopterCrash=true;onCrashDetected(crash);}
     if(!crash)shownHelicopterCrash=false;
     if (active) {
       $('explore-status').textContent = city.exploration.status;
@@ -1340,7 +1355,9 @@ function tick(t: number) {
   }
   const dt = (t - lastTick) / 1000;
   lastTick = t;
-  if (playing && city) {
+  gameTickAcc += Math.min(dt, 0.25);
+  if (gameTickAcc >= 0.25) { const step = gameTickAcc; gameTickAcc = 0; gameSystemsTick(step); }
+  if (playing && city && menuState.screen === 'none' && invOverlay.hidden) {
     // One simulated hour per real second.
     slider.value = String((Number(slider.value) + dt * 60) % 1440);
     applyTime();
@@ -1385,44 +1402,9 @@ document.querySelectorAll<HTMLButtonElement>('[data-explore]').forEach(button =>
 });
 $('explore-exit').addEventListener('click', () => city?.exploration.exit());
 
-// Settings panel: character picker + clothing colours.
-// The dialog is native and modal, so the cursor is always
-// available while it is open, Escape closes it, and the
-// explore Escape handler stays out of its way.
-const settingsDialog = $('settings-dialog') as HTMLDialogElement;
-function syncSettingsPanel() {
-  document.querySelectorAll<HTMLButtonElement>('#settings-characters [data-character]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.character === playerPrefs.model)));
-  if (playerPrefs.top) ($('settings-top') as HTMLInputElement).value = playerPrefs.top;
-  if (playerPrefs.trousers) ($('settings-trousers') as HTMLInputElement).value = playerPrefs.trousers;
-}
-$('btn-settings').addEventListener('click', () => { syncSettingsPanel(); if (!settingsDialog.open) settingsDialog.showModal(); });
-$('btn-settings-close').addEventListener('click', () => settingsDialog.close());
-document.querySelectorAll<HTMLButtonElement>('#settings-characters [data-character]').forEach(b => b.addEventListener('click', () => {
-  playerPrefs.model = b.dataset.character as CharacterModel;
-  savePlayerPrefs(); syncSettingsPanel();
-  city?.exploration.setPlayerCharacter(playerPrefs.model);
-}));
-const bindTint = (inputId: string, defaultId: string, part: 'top' | 'trousers') => {
-  $(inputId).addEventListener('input', (e) => {
-    playerPrefs[part] = (e.target as HTMLInputElement).value;
-    savePlayerPrefs();
-    city?.exploration.setPlayerTint(part, playerPrefs[part]);
-  });
-  $(defaultId).addEventListener('click', () => {
-    playerPrefs[part] = null;
-    savePlayerPrefs();
-    city?.exploration.setPlayerTint(part, null);
-  });
-};
-bindTint('settings-top', 'settings-top-default', 'top');
-bindTint('settings-trousers', 'settings-trousers-default', 'trousers');
-$('settings-reset').addEventListener('click', () => {
-  playerPrefs = { ...DEFAULT_PLAYER_PREFS };
-  savePlayerPrefs(); syncSettingsPanel(); applyPlayerPrefs();
-  city?.exploration.setPlayerCharacter(playerPrefs.model);
-  city?.exploration.setPlayerTint('top', null);
-  city?.exploration.setPlayerTint('trousers', null);
-});
+// Round 80: the old settings dialog is superseded by the game
+// menu's Settings + Character & Wardrobe screens (below).
+$('btn-settings').addEventListener('click', () => openMenu('settings'));
 $('explore-restart').addEventListener('click', () => {
   if(city?.exploration.mode==='helicopter'){void startAirportHelicopter();return;}
   if(city?.exploration.mode==='jet'){void startAirportAircraft();return;}
@@ -1586,13 +1568,7 @@ function setSound(on: boolean) {
   applySoundButton();
 }
 $('btn-sound').addEventListener('click', () => setSound(!soundOn));
-const soundVolume = $<HTMLInputElement>('settings-sound-volume');
-soundVolume.value = String(Math.round(ambientAudio.volume * 100));
-soundVolume.addEventListener('input', () => {
-  ambientAudio.setVolume(Number(soundVolume.value) / 100);
-  worldAudio.setVolume(Number(soundVolume.value) / 100);
-  saveSoundPref();
-});
+// Round 80: volume sliders live in the game menu Settings screen.
 applySoundButton();
 if (soundPref.on && !BENCH) {
   const armSound = () => {
@@ -1624,6 +1600,1088 @@ $('btn-glb').addEventListener('click', async () => {
   download(url, 'tiny-map.glb');
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 });
+
+
+// ---------- Round 80: complete game systems (menus/settings/
+// character/map/missions/events/progression/game-over) ----------
+// Pure rules live in scene/gameSystems.ts; this block is DOM +
+// wiring only. Existing systems are reused: 3 save slots,
+// inventory overlay, errands, wanted, quality/colour presets,
+// compass/navigation, location pin, weather/time controls.
+// Menus pause the simulation (CityScene.gamePaused -> dt=0 for
+// clock/NPC/traffic/weather; rendering continues behind the
+// menu). Hidden entirely in bench mode (no draw-call change:
+// all HUD is DOM/canvas).
+const SETTINGS_KEY = 'kanchanpur-settings-v1';
+const GAME_STATE_KEY = 'kanchanpur-game-v1';
+function loadGameSettings(): GameSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (raw) return sanitizeSettings(JSON.parse(raw));
+  } catch { /* fall through to legacy migration */ }
+  let legacyVolume: number | null = null;
+  try {
+    const v = JSON.parse(localStorage.getItem(SOUND_KEY) ?? 'null') as { volume?: unknown } | null;
+    if (v && typeof v.volume === 'number') legacyVolume = v.volume;
+  } catch { /* ignore */ }
+  return migrateLegacySettings({
+    quality: (() => { try { return localStorage.getItem(QUALITY_KEY); } catch { return null; } })(),
+    colorMode: (() => { try { return localStorage.getItem(COLOR_KEY); } catch { return null; } })(),
+    soundVolume: legacyVolume,
+  });
+}
+let gameSettings: GameSettings = loadGameSettings();
+function saveGameSettings() {
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(gameSettings)); } catch { /* ignore */ }
+}
+function loadGameState(): GameSaveState {
+  try {
+    const raw = localStorage.getItem(GAME_STATE_KEY);
+    if (raw) return restoreGameState(JSON.parse(raw));
+  } catch { /* fresh below */ }
+  const g = freshGameState();
+  // Migrate the pre-R80 character prefs (model + tints) once.
+  const byModel: Partial<Record<CharacterModel, NepaliArchetypeId>> = {
+    hoodie: 'hoodieYouth', casual: 'studentBoy', businessman: 'shopkeeper',
+    farmer: 'elderTopi', worker: 'worker', adventurer: 'worker',
+    'woman-casual': 'kurtaWoman', 'woman-dress': 'kurtaWoman', anne: 'kurtaWoman',
+  };
+  g.character.archetype = byModel[playerPrefs.model] ?? 'hoodieYouth';
+  g.character.top = playerPrefs.top;
+  g.character.trousers = playerPrefs.trousers;
+  return g;
+}
+let gameState: GameSaveState = loadGameState();
+function saveGameState() {
+  try { localStorage.setItem(GAME_STATE_KEY, JSON.stringify(gameState)); } catch { /* ignore */ }
+}
+let menuState: MenuState = { screen: 'none', returnTo: 'none', slotMode: 'load' };
+let hasStarted = false;
+let characterForNewGame = false;
+let newGameSlot: number | null = null;
+let confirmSlot: number | null = null;
+let remapCapture: InputAction | null = null;
+let mapOpenedFlag = false;
+let inventoryOpenedFlag = false;
+let activeEvent: WorldEvent | null = null;
+let eventTimerS = 75;
+let eventSeed = 1;
+let gameTickAcc = 0;
+let lastPlayerPos: { x: number; z: number } | null = null;
+let lastWallet: number | null = null;
+let driveDistAcc = 0;
+let toastTimer = 0;
+
+const menuOverlay = document.createElement('div');
+menuOverlay.id = 'game-menu';
+menuOverlay.hidden = true;
+document.body.appendChild(menuOverlay);
+const hudEl = document.createElement('div');
+hudEl.id = 'game-hud';
+hudEl.innerHTML = `
+  <div id="hud-objective" class="card" hidden></div>
+  <div id="hud-event" class="card" hidden></div>
+  <div id="hud-toast" class="card" hidden role="status"></div>
+  <div id="hud-level" class="card" hidden></div>
+  <div id="hud-minimap" class="card" hidden>
+    <canvas id="minimap-canvas" width="150" height="150" aria-label="Local minimap"></canvas>
+    <button id="minimap-toggle" class="ghost" title="Toggle rotating / north-up minimap">North-up</button>
+  </div>`;
+document.body.appendChild(hudEl);
+if (BENCH) hudEl.style.display = 'none';
+
+function showToast(text: string, seconds = 5) {
+  if (BENCH) return;
+  const el = $('hud-toast');
+  el.textContent = text;
+  el.hidden = false;
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => { el.hidden = true; }, seconds * 1000);
+}
+
+function applyCharacterToWorld() {
+  const c = gameState.character;
+  playerPrefs.model = ARCHETYPE_MODEL[c.archetype];
+  playerPrefs.top = c.top;
+  playerPrefs.trousers = c.trousers;
+  savePlayerPrefs();
+  if (!city) return;
+  city.exploration.setPlayerArchetype(c.archetype, ARCHETYPE_MODEL[c.archetype]);
+  city.exploration.setPlayerTint('top', c.top);
+  city.exploration.setPlayerTint('trousers', c.trousers);
+}
+
+function applyGameSettings() {
+  if (BENCH) return; // bench measures the pristine default scene
+  const s = gameSettings;
+  // ?quality= / ?style= URL overrides still win for the session.
+  quality = (/[?&]quality=(auto|high|ultra|medium|low)\b/.exec(location.search)?.[1] as QualityMode | undefined) ?? s.quality;
+  colorMode = (/[?&]style=(mono|color|real)\b/.exec(location.search)?.[1] as ColorMode | undefined) ?? s.colorMode;
+  try {
+    localStorage.setItem(QUALITY_KEY, quality);
+    localStorage.setItem(COLOR_KEY, colorMode);
+  } catch { /* ignore */ }
+  applyQuality();
+  applyColorMode();
+  // Audio: master × channel; defaults (master 1, channels = the
+  // legacy volume) leave ambient/effects levels unchanged.
+  ambientAudio.setVolume(s.muted ? 0 : s.masterVolume * s.ambientVolume);
+  ambientAudio.setMuted(s.muted);
+  worldAudio.setVolume(s.muted ? 0 : s.masterVolume * s.effectsVolume);
+  document.body.classList.toggle('hud-hidden', !s.hudVisible);
+  document.documentElement.style.setProperty('--prompt-scale', String(s.promptScale));
+  const toggle = document.getElementById('minimap-toggle');
+  if (toggle) toggle.textContent = s.minimapRotating ? 'Rotating' : 'North-up';
+  if (city) {
+    city.setRenderScale(s.renderScale);
+    city.setShadowsEnabled(s.shadows);
+    const ex = city.exploration;
+    ex.lookSensitivity = s.cameraSensitivity;
+    ex.invertY = s.invertY;
+    ex.baseFov = s.fov;
+    ex.keyRemap = exploreKeyRemap(s);
+    ex.swimSpeedScale = swimPaceFactor(gameState.progression.skills.swimming);
+  }
+  saveGameSettings();
+}
+
+function syncPause() {
+  const paused = worldPausedFor(menuState) || !invOverlay.hidden;
+  if (city) {
+    city.gamePaused = paused;
+    city.exploration.uiPaused = paused;
+  }
+}
+
+function missionPlaces(): MissionPlace[] {
+  const data = city?.worldData;
+  if (!data) return [];
+  return data.pois
+    .filter((p) => p.name && p.name.trim().length >= 2)
+    .map((p) => {
+      const [x, z] = worldProjection.project(p.pos);
+      return { name: p.name, kind: classifyLifePlace(p.kind, p.name), x, z };
+    });
+}
+
+function observation(): Observation {
+  const ex = city?.exploration;
+  const pos = ex?.position;
+  return {
+    mode: ex?.mode ?? 'map',
+    x: pos?.x ?? 0, z: pos?.z ?? 0, altitude: pos?.y ?? 0,
+    errandsDone: ex?.stats.errandsDone ?? 0,
+    repairs: ex?.stats.repairs ?? 0,
+    given: ex?.loot.stats.given ?? 0,
+    traded: (ex?.loot.stats.bought ?? 0) + (ex?.loot.stats.sold ?? 0),
+    ownership: ex?.debugVehicleSystems().ownership ?? 'none',
+    swimming: ex?.isSwimming ?? false,
+    distanceM: gameState.stats.distanceM,
+    mapOpened: mapOpenedFlag,
+    inventoryOpened: inventoryOpenedFlag,
+  };
+}
+
+function awardXp(xp: number, skill?: SkillId, skillXp = 0) {
+  const before = levelForXp(gameState.progression.xp);
+  gameState.progression.xp += xp;
+  if (skill && skillXp) gameState.progression.skills[skill] += skillXp;
+  const after = levelForXp(gameState.progression.xp);
+  if (after > before) {
+    showToast(`Level ${after} — ${titleForLevel(after)}. Unlocked: ${unlocksForLevel(after).join(', ')}.`, 7);
+  }
+  if (city) city.exploration.swimSpeedScale = swimPaceFactor(gameState.progression.skills.swimming);
+}
+
+function trackedMission(): { def: MissionDef; state: MissionState } | null {
+  const id = gameState.trackedMissionId;
+  if (!id) return null;
+  const def = missionDef(id);
+  const state = gameState.missions.find((m) => m.defId === id);
+  return def && state && state.state === 'active' ? { def, state } : null;
+}
+
+function acceptAndTrack(defId: string): boolean {
+  const level = levelForXp(gameState.progression.xp);
+  const result = acceptMission(gameState.missions, defId, level, missionPlaces(), observation());
+  if (!result.ok) { showToast(result.reason ?? 'Cannot accept that mission.'); return false; }
+  gameState.trackedMissionId = defId;
+  const def = missionDef(defId)!;
+  const state = gameState.missions.find((m) => m.defId === defId)!;
+  showToast(`Mission: ${def.title} — ${objectiveText(def, state)}`, 6);
+  if (state.targetX !== null && state.targetZ !== null) {
+    gameState.waypoint = { x: state.targetX, z: state.targetZ, name: state.targetName ?? def.title };
+  }
+  saveGameState();
+  return true;
+}
+
+function advanceTutorial() {
+  const next = MISSION_DEFS
+    .filter((d) => d.tutorial)
+    .sort((a, b) => (a.tutorialStep ?? 0) - (b.tutorialStep ?? 0))
+    .find((d) => gameState.missions.find((m) => m.defId === d.id)?.state === 'available');
+  if (next) acceptAndTrack(next.id);
+}
+
+function completeActiveMissions() {
+  const obs = observation();
+  for (const m of gameState.missions) {
+    if (m.state !== 'active') continue;
+    const reward = completeMission(m, obs, gameState.progression);
+    if (!reward) continue;
+    const def = missionDef(m.defId)!;
+    gameState.stats.missionsDone++;
+    if (reward.rs > 0 && city) {
+      city.exploration.interiorStore.wallet = Math.min(1e9, city.exploration.interiorStore.wallet + reward.rs);
+      gameState.stats.moneyEarned += reward.rs;
+    }
+    awardXp(reward.xp, reward.skill, reward.skillXp);
+    showToast(`Mission complete: ${def.title}${reward.rs ? ` · +Rs ${reward.rs}` : ''} · +${reward.xp} XP`, 6);
+    if (gameState.trackedMissionId === m.defId) gameState.trackedMissionId = null;
+    saveGameState();
+    if (def.tutorial) advanceTutorial();
+  }
+}
+
+function advanceClock(hours: number) {
+  slider.value = String((Number(slider.value) + Math.round(hours * 60)) % 1440);
+  applyTime();
+}
+
+function applyRecovery(kind: RecoveryKind, placeName: string | null, vehicleX: number, vehicleZ: number, feeAlreadyPaid = 0) {
+  if (!city) return;
+  const wallet = city.exploration.interiorStore.wallet;
+  const recovery = recoveryFor(kind, wallet, feeAlreadyPaid);
+  const fee = kind === 'arrest' ? 0 : recovery.fee; // arrest fine already paid in explore
+  if (fee > 0) city.exploration.interiorStore.wallet -= fee;
+  advanceClock(recovery.hoursAdvance);
+  gameState.stats.recoveries++;
+  gameState.waypoint = { x: vehicleX, z: vehicleZ, name: 'Your vehicle' };
+  saveGameState();
+  showToast(`${recovery.headline}${placeName ? ` (${placeName})` : ''}${fee ? ` · fee Rs ${fee}` : ''} · ${recovery.hoursAdvance} h pass. Waypoint marks your vehicle.`, 8);
+}
+
+function nearestPlace(kind: string): MissionPlace | null {
+  const pos = city?.exploration.position;
+  return pickMissionTarget(missionPlaces(), kind, { x: pos?.x ?? 0, z: pos?.z ?? 0 });
+}
+
+let crashRecoveryShown = false;
+function onCrashDetected(reason: string) {
+  if (crashRecoveryShown || BENCH) return;
+  crashRecoveryShown = true;
+  const pos = city?.exploration.position;
+  const hospital = nearestPlace('hospital');
+  const wallet = city?.exploration.interiorStore.wallet ?? 0;
+  const recovery = recoveryFor(city?.exploration.aircraftCrash ? 'hard-landing' : 'crash', wallet);
+  menuState = { screen: 'recovery', returnTo: 'none', slotMode: menuState.slotMode };
+  menuOverlay.dataset.crashReason = reason;
+  menuOverlay.dataset.crashX = String(pos?.x ?? 0);
+  menuOverlay.dataset.crashZ = String(pos?.z ?? 0);
+  menuOverlay.dataset.hospitalName = hospital?.name ?? '';
+  menuOverlay.dataset.hospitalX = String(hospital?.x ?? (pos?.x ?? 0) + 14);
+  menuOverlay.dataset.hospitalZ = String(hospital?.z ?? (pos?.z ?? 0) + 14);
+  menuOverlay.dataset.fee = String(recovery.fee);
+  renderMenu();
+}
+
+function noteInventoryOpened() { inventoryOpenedFlag = true; }
+
+// ---------- Menu rendering ----------
+const esc = (t: string) => t.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+const menuBtn = (act: string, label: string, extra = '') =>
+  `<button class="ghost menu-btn" data-act="${act}" ${extra}>${label}</button>`;
+
+function latestSlot(): number | null {
+  let best: number | null = null;
+  let bestAt = -1;
+  for (const slot of SAVE_SLOTS) {
+    const save = readSave(saveStorage, slot);
+    if (save && save.savedAt > bestAt) { bestAt = save.savedAt; best = slot; }
+  }
+  return best;
+}
+
+function renderMenu() {
+  const screen = menuState.screen;
+  menuOverlay.hidden = screen === 'none' || BENCH;
+  syncPause();
+  if (screen === 'none' || BENCH) return;
+  const level = levelForXp(gameState.progression.xp);
+  const name = characterLabel(gameState.character);
+  let title = 'Kanchanpur World';
+  let body = '';
+  if (screen === 'main') {
+    const slot = latestSlot();
+    body = `
+      <p class="menu-sub">Real Mahendranagar, Kanchanpur — built with Three.js from map data. Walk, drive, swim, fly.</p>
+      <p class="menu-sub">${esc(name)} · Level ${level} · ${titleForLevel(level)}</p>
+      ${menuBtn('continue', hasStarted ? 'Continue' : slot ? `Continue (${esc(slotSummary(saveStorage, slot))})` : 'Start exploring')}
+      ${menuBtn('new-game', 'New Game')}
+      ${menuBtn('load', 'Load Game')}
+      ${menuBtn('character', 'Character & Wardrobe')}
+      ${menuBtn('settings', 'Settings')}
+      ${menuBtn('help', 'How to Play')}
+      ${menuBtn('credits', 'Credits & About')}`;
+  } else if (screen === 'pause') {
+    title = 'Paused';
+    body = `
+      <p class="menu-sub">${esc(name)} · Level ${level} · Rs ${city?.exploration.interiorStore.wallet ?? 0}</p>
+      ${menuBtn('resume', 'Resume')}
+      ${menuBtn('save', 'Save Game')}
+      ${menuBtn('load', 'Load Game')}
+      ${menuBtn('map', `Map (${keyLabel(gameSettings.bindings.map)})`)}
+      ${menuBtn('missions', `Missions (${keyLabel(gameSettings.bindings.missions)})`)}
+      ${menuBtn('character', 'Character & Wardrobe')}
+      ${menuBtn('settings', 'Settings')}
+      ${menuBtn('help', 'How to Play')}
+      ${menuBtn('quit-main', 'Quit to Main Menu')}`;
+  } else if (screen === 'slots') {
+    title = menuState.slotMode === 'save' ? 'Save Game' : menuState.slotMode === 'new' ? 'New Game — choose a slot' : 'Load Game';
+    body = `<p class="menu-sub">${menuState.slotMode === 'new'
+      ? 'Starting fresh resets wallet, vehicle, errands and progression in the chosen slot.'
+      : 'Three slots, stored in this browser.'}</p>` + SAVE_SLOTS.map((slot) => {
+      const summary = slotSummary(saveStorage, slot);
+      const occupied = !!readSave(saveStorage, slot);
+      const confirming = confirmSlot === slot;
+      const label = confirming
+        ? `Overwrite ${summary}? Click again to confirm`
+        : menuState.slotMode === 'save' ? `Save to ${summary}`
+          : menuState.slotMode === 'new' ? `New game in ${summary}` : summary;
+      const disabled = menuState.slotMode === 'load' && !occupied ? 'disabled' : '';
+      return menuBtn(`slot-${slot}`, esc(label), disabled)
+        + (occupied && menuState.slotMode !== 'new' ? menuBtn(`slot-delete-${slot}`, `Delete slot ${slot}`) : '');
+    }).join('') + menuBtn('back', 'Back');
+  } else if (screen === 'settings') {
+    title = 'Settings';
+    const s = gameSettings;
+    const sel = (key: string, value: string, options: [string, string][]) =>
+      `<select data-setting="${key}">${options.map(([v, l]) => `<option value="${v}" ${v === value ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+    const range = (key: string, value: number, min: number, max: number, step: number) =>
+      `<input type="range" data-setting="${key}" min="${min}" max="${max}" step="${step}" value="${value}">`;
+    const check = (key: string, value: boolean) =>
+      `<input type="checkbox" data-setting="${key}" ${value ? 'checked' : ''}>`;
+    const row = (label: string, control: string) =>
+      `<label class="setting-row"><span>${label}</span>${control}</label>`;
+    body = `
+      <h3>Graphics</h3>
+      ${row('Quality preset', sel('quality', s.quality, [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra'], ['auto', 'Auto']]))}
+      ${row('Colour mode', sel('colorMode', s.colorMode, [['color', 'Colour'], ['mono', 'Monochrome'], ['real', 'Realistic']]))}
+      ${row(`Field of view (${Math.round(s.fov)}°)`, range('fov', s.fov, 45, 90, 1))}
+      ${row(`Render scale (${s.renderScale.toFixed(2)}×)`, range('renderScale', s.renderScale, 0.5, 1.5, 0.05))}
+      ${row('Shadows', check('shadows', s.shadows))}
+      <h3>Audio</h3>
+      ${row('Master volume', range('masterVolume', s.masterVolume, 0, 1, 0.01))}
+      ${row('Effects volume', range('effectsVolume', s.effectsVolume, 0, 1, 0.01))}
+      ${row('Ambient volume', range('ambientVolume', s.ambientVolume, 0, 1, 0.01))}
+      ${row('Mute all', check('muted', s.muted))}
+      <p class="menu-sub">Sound starts from the toolbar sound button (browser rule). There is no music system, so no music slider is shown.</p>
+      <h3>Gameplay</h3>
+      ${row(`Camera sensitivity (${s.cameraSensitivity.toFixed(2)}×)`, range('cameraSensitivity', s.cameraSensitivity, 0.3, 2.5, 0.05))}
+      ${row('Invert Y look', check('invertY', s.invertY))}
+      ${row('Show HUD', check('hudVisible', s.hudVisible))}
+      ${row(`Prompt text size (${s.promptScale.toFixed(2)}×)`, range('promptScale', s.promptScale, 0.8, 1.6, 0.05))}
+      ${row('Rotating minimap', check('minimapRotating', s.minimapRotating))}
+      <h3>Controls — click a key, then press the new key</h3>
+      ${INPUT_ACTIONS.map(({ id, label }) => row(label,
+        `<button class="ghost key-btn" data-remap="${id}">${remapCapture === id ? 'Press a key…' : keyLabel(s.bindings[id])}</button>`)).join('')}
+      <p class="menu-sub" id="remap-note"></p>
+      ${menuBtn('reset-bindings', 'Reset controls to defaults')}
+      ${menuBtn('back', 'Back')}`;
+  } else if (screen === 'character') {
+    title = characterForNewGame ? 'Create your character' : 'Character & Wardrobe';
+    const c = gameState.character;
+    const arch = NEPALI_CAST.find((a) => a.id === c.archetype)!;
+    body = `
+      <p class="menu-sub">Choose who you are in Mahendranagar. Change anytime here at the wardrobe. No identity documents are invented — your name is your own.</p>
+      <label class="setting-row"><span>Name</span><input id="char-name" type="text" maxlength="24" value="${esc(c.name)}" placeholder="${esc(arch.label)}"></label>
+      <div class="char-grid">${NEPALI_CAST.map((a) =>
+        `<button class="ghost char-btn ${a.id === c.archetype ? 'on' : ''}" data-archetype="${a.id}" aria-pressed="${a.id === c.archetype}">${esc(a.label)}</button>`).join('')}
+      </div>
+      <h3>Clothing colours</h3>
+      <div class="swatch-row"><span>Top</span>${arch.tops.map((t) =>
+        `<button class="swatch ${c.top === t ? 'on' : ''}" data-top="${t}" style="background:${t}" aria-label="Top colour ${t}"></button>`).join('')}
+        <input type="color" id="char-top" value="${c.top ?? arch.tops[0]}">
+        <button class="ghost" data-top="">Default</button></div>
+      <div class="swatch-row"><span>Trousers</span>${arch.bottoms.map((t) =>
+        `<button class="swatch ${c.trousers === t ? 'on' : ''}" data-trousers="${t}" style="background:${t}" aria-label="Trousers colour ${t}"></button>`).join('')}
+        <input type="color" id="char-trousers" value="${c.trousers ?? arch.bottoms[0]}">
+        <button class="ghost" data-trousers="">Default</button></div>
+      <p class="menu-sub">Switch to third person with the camera key (${keyLabel(gameSettings.bindings.camera)}) to see your character.</p>
+      ${menuBtn('back', characterForNewGame ? 'Start exploring' : 'Back')}`;
+  } else if (screen === 'missions') {
+    title = 'Missions';
+    const xp = gameState.progression.xp;
+    const nextXp = xpForLevel(level + 1);
+    const stats = gameState.stats;
+    body = `
+      <p class="menu-sub">${esc(name)} · Level ${level} (${titleForLevel(level)}) · ${xp} XP${level < 50 ? ` · next level at ${nextXp}` : ''}</p>
+      <p class="menu-sub">Skills: ${SKILLS.map((sk) => `${sk.label} ${skillLevel(gameState.progression.skills[sk.id])}`).join(' · ')}</p>
+      <p class="menu-sub">Unlocked: ${unlocksForLevel(level).join(', ')}. Free roam (vehicles, helicopter, aircraft) is never locked.</p>
+      <p class="menu-sub">Stats: ${(stats.distanceM / 1000).toFixed(1)} km travelled · ${stats.missionsDone} missions · Rs ${Math.round(stats.moneyEarned)} earned · ${Math.floor(stats.timePlayedS / 60)} min played · ${stats.recoveries} recoveries</p>
+      ${MISSION_DEFS.map((def) => {
+        const m = gameState.missions.find((x) => x.defId === def.id)!;
+        const locked = level < def.requiresLevel;
+        const tracked = gameState.trackedMissionId === def.id && m.state === 'active';
+        const status = m.state === 'active' ? (tracked ? 'Tracked' : 'Active')
+          : m.state === 'done' ? 'Done' : m.state === 'failed' ? 'Failed — can retry'
+            : locked ? `Level ${def.requiresLevel}` : 'Available';
+        const buttons = m.state === 'active'
+          ? `${tracked ? '' : menuBtn(`mission-track-${def.id}`, 'Track')}${menuBtn(`mission-abandon-${def.id}`, 'Abandon')}`
+          : m.state === 'done' ? '' : menuBtn(`mission-accept-${def.id}`, m.completions ? 'Do again' : 'Accept', locked ? 'disabled' : '');
+        return `<div class="mission-row"><div><b>${esc(def.title)}</b> <span class="menu-sub">${status}${m.completions ? ` · done ×${m.completions}` : ''}</span><br>
+          <span class="menu-sub">${esc(objectiveText(def, m))} · Reward ${def.rewardRs ? `Rs ${def.rewardRs} + ` : ''}${def.rewardXp} XP${def.timeLimitS ? ` · ${Math.round(def.timeLimitS / 60)} min limit` : ''}${m.timeLeftS !== null && m.state === 'active' ? ` · ${Math.ceil(m.timeLeftS / 60)} min left` : ''}</span></div>
+          <div class="mission-btns">${buttons}</div></div>`;
+      }).join('')}
+      ${menuBtn('back', 'Back')}`;
+  } else if (screen === 'map') {
+    title = 'Map — Mahendranagar';
+    body = `
+      <canvas id="fullmap-canvas" width="720" height="520" aria-label="Full-screen map of loaded Mahendranagar streets"></canvas>
+      <p class="menu-sub" id="fullmap-note">Drag to pan · scroll or buttons to zoom · click to set a waypoint. Roads and named places are from the loaded map data; streets load as you travel.</p>
+      <div class="map-btns">${menuBtn('map-zoom-in', 'Zoom in')}${menuBtn('map-zoom-out', 'Zoom out')}${menuBtn('map-centre', 'Centre on me')}${menuBtn('map-clear-waypoint', 'Clear waypoint')}${menuBtn('back', 'Back')}</div>`;
+  } else if (screen === 'help') {
+    title = 'How to Play';
+    const b = gameSettings.bindings;
+    body = `
+      <p class="menu-sub">Explore real Mahendranagar on foot, by vehicle, helicopter or aircraft. Earn rupees with errands and missions, help neighbours, and mind the police if you drive recklessly — nobody is ever harmed.</p>
+      <ul class="help-list">
+        <li><b>${keyLabel(b.forward)}/${keyLabel(b.left)}/${keyLabel(b.back)}/${keyLabel(b.right)}</b> move · Shift run · Space jump / climb low walls</li>
+        <li>Drag or click to look · scroll zooms · <b>${keyLabel(b.camera)}</b> camera view</li>
+        <li><b>${keyLabel(b.interact)}</b> greet / interact (hold to search containers)</li>
+        <li><b>${keyLabel(b.vehicle)}</b> get in/out of a vehicle · <b>${keyLabel(b.engine)}</b> engine · H horn</li>
+        <li><b>${keyLabel(b.errand)}</b> delivery/taxi errand · <b>${keyLabel(b.inventory)}</b> inventory &amp; save</li>
+        <li><b>${keyLabel(b.map)}</b> map · <b>${keyLabel(b.missions)}</b> missions · <b>Esc</b> pause (P pauses outside walk mode; P picks up on foot)</li>
+        <li>J buy / Shift+J sell at counters · P pick up/drop · Z throw · M give · R repair · O buy/rent vehicle at a workshop</li>
+        <li>Swim in the Mahakali and ponds; fly from the real airstrip west of town.</li>
+      </ul>
+      ${menuBtn('back', 'Back')}`;
+  } else if (screen === 'credits') {
+    title = 'Credits & About';
+    body = `
+      <p class="menu-sub"><b>Kanchanpur World</b> — a playable reconstruction of real Mahendranagar, Bhimdatta, Kanchanpur, Nepal, built with TypeScript, Three.js and Vite. It is a stylised real-time world, not photoreal and not a copy of any other game.</p>
+      <p class="menu-sub">Map data: OpenStreetMap contributors and Overture Maps. Building heights: Google Open Buildings 2.5D where available, otherwise estimated. Places, roads and names come from that data; anything not evidenced is not invented. The helicopter and aircraft are experience features parked at the real airstrip.</p>
+      <p class="menu-sub">Sounds are synthesized live in your browser — no recordings. Your saves and settings stay in this browser.</p>
+      ${menuBtn('back', 'Back')}`;
+  } else if (screen === 'recovery') {
+    title = 'Game over — recovery';
+    const reason = menuOverlay.dataset.crashReason ?? 'Crash';
+    const hospitalName = menuOverlay.dataset.hospitalName;
+    const fee = Number(menuOverlay.dataset.fee ?? 0);
+    body = `
+      <p class="menu-sub">${esc(reason)}. You are unhurt — nobody is ever harmed here.</p>
+      <p class="menu-sub">Wake up at ${hospitalName ? esc(hospitalName) : 'the nearest hospital'}${fee ? ` (fee Rs ${fee})` : ''}, a few hours later. Your vehicle stays where it crashed; a waypoint will mark it.</p>
+      ${menuBtn('recovery-hospital', 'Wake up at the hospital')}
+      ${menuBtn('recovery-airport', 'Restart at the airport')}
+      ${menuBtn('recovery-foot', 'Continue on foot here')}`;
+  }
+  menuOverlay.innerHTML = `<div class="menu-panel card" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+    <div class="menu-kicker">KANCHANPUR WORLD</div>
+    <h2>${esc(title)}</h2>${body}</div>`;
+  if (screen === 'map') initFullMap();
+  const first = menuOverlay.querySelector<HTMLButtonElement>('.menu-btn:not(:disabled), input, select');
+  first?.focus();
+}
+
+function openMenu(screen: MenuScreen, slotMode?: MenuState['slotMode']) {
+  if (screen === 'map') mapOpenedFlag = true;
+  if (screen === 'main') menuState = menuTransition(menuState, { type: 'open-main' });
+  else if (screen === 'pause') menuState = menuTransition(menuState, { type: 'open-pause' });
+  else if (screen !== 'none') {
+    menuState = menuTransition(menuState, {
+      type: 'open',
+      screen: screen as Exclude<MenuScreen, 'none' | 'main' | 'pause'>,
+      slotMode,
+    });
+  }
+  confirmSlot = null;
+  renderMenu();
+}
+function closeMenu() {
+  // Character creation after New Game: persist the finished
+  // character into the chosen slot too.
+  if (characterForNewGame && newGameSlot !== null && city) {
+    writeSave(saveStorage, newGameSlot, city.snapshotSave());
+  }
+  newGameSlot = null;
+  menuState = menuTransition(menuState, { type: 'close' });
+  hasStarted = true;
+  characterForNewGame = false;
+  renderMenu();
+  updateHudPanels();
+}
+function menuBack() {
+  if (characterForNewGame && menuState.screen === 'character') { closeMenu(); return; }
+  menuState = menuTransition(menuState, { type: 'back' });
+  if (menuState.screen === 'none') hasStarted = true;
+  renderMenu();
+}
+
+function loadSlot(slot: number): boolean {
+  const data = readSave(saveStorage, slot);
+  if (!city || !data) { showToast(`Slot ${slot} is empty.`); return false; }
+  city.applySave(data);
+  gameState = restoreGameState(data.game);
+  applyCharacterToWorld();
+  applyGameSettings();
+  slider.value = String(Math.round(data.hour * 60) % 1440);
+  applyTime();
+  lastWallet = city.exploration.interiorStore.wallet;
+  lastPlayerPos = null;
+  saveGameState();
+  closeMenu();
+  showToast(`Loaded slot ${slot}. Welcome back, ${characterLabel(gameState.character)}.`);
+  return true;
+}
+
+function startNewGame(slot: number) {
+  if (!city) return;
+  city.exploration.newGame();
+  gameState = freshGameState();
+  // Keep the character the player just made / already had.
+  const keep = loadGameState().character;
+  gameState.character = keep;
+  applyCharacterToWorld();
+  writeSave(saveStorage, slot, city.snapshotSave());
+  lastWallet = city.exploration.interiorStore.wallet;
+  lastPlayerPos = null;
+  mapOpenedFlag = false;
+  inventoryOpenedFlag = false;
+  activeEvent = null;
+  saveGameState();
+  characterForNewGame = true;
+  newGameSlot = slot;
+  menuState = { screen: 'character', returnTo: 'main', slotMode: menuState.slotMode };
+  renderMenu();
+  advanceTutorial();
+}
+
+menuOverlay.addEventListener('click', (e) => {
+  const target = e.target as HTMLElement;
+  const archetypeBtn = target.closest<HTMLButtonElement>('[data-archetype]');
+  if (archetypeBtn) {
+    gameState.character.archetype = archetypeBtn.dataset.archetype as NepaliArchetypeId;
+    applyCharacterToWorld(); saveGameState(); renderMenu(); return;
+  }
+  const topBtn = target.closest<HTMLButtonElement>('[data-top]');
+  if (topBtn) {
+    gameState.character.top = topBtn.dataset.top || null;
+    applyCharacterToWorld(); saveGameState(); renderMenu(); return;
+  }
+  const trousersBtn = target.closest<HTMLButtonElement>('[data-trousers]');
+  if (trousersBtn) {
+    gameState.character.trousers = trousersBtn.dataset.trousers || null;
+    applyCharacterToWorld(); saveGameState(); renderMenu(); return;
+  }
+  const remapBtn = target.closest<HTMLButtonElement>('[data-remap]');
+  if (remapBtn) {
+    remapCapture = remapBtn.dataset.remap as InputAction;
+    remapBtn.blur();
+    renderMenu();
+    const note = document.getElementById('remap-note');
+    if (note) note.textContent = 'Press the new key now (Esc cancels).';
+    return;
+  }
+  const btn = target.closest<HTMLButtonElement>('[data-act]');
+  if (!btn || btn.disabled) return;
+  const act = btn.dataset.act!;
+  if (act === 'continue') {
+    const slot = latestSlot();
+    if (!hasStarted && slot) loadSlot(slot);
+    else closeMenu();
+  } else if (act === 'resume') closeMenu();
+  else if (act === 'back') menuBack();
+  else if (act === 'quit-main') { menuState = menuTransition(menuState, { type: 'quit-to-main' }); renderMenu(); }
+  else if (act === 'new-game') openMenu('slots', 'new');
+  else if (act === 'load') openMenu('slots', 'load');
+  else if (act === 'save') openMenu('slots', 'save');
+  else if (act === 'settings') openMenu('settings');
+  else if (act === 'character') openMenu('character');
+  else if (act === 'map') openMenu('map');
+  else if (act === 'missions') openMenu('missions');
+  else if (act === 'help') openMenu('help');
+  else if (act === 'credits') openMenu('credits');
+  else if (act === 'reset-bindings') {
+    gameSettings = resetBindings(gameSettings);
+    applyGameSettings(); renderMenu(); showToast('Controls reset to defaults.');
+  } else if (act.startsWith('slot-delete-')) {
+    deleteSave(saveStorage, Number(act.slice('slot-delete-'.length)));
+    renderMenu();
+  } else if (act.startsWith('slot-')) {
+    const slot = Number(act.slice('slot-'.length));
+    const occupied = !!readSave(saveStorage, slot);
+    if (menuState.slotMode === 'load') loadSlot(slot);
+    else if (occupied && confirmSlot !== slot) { confirmSlot = slot; renderMenu(); }
+    else if (menuState.slotMode === 'save') {
+      if (city && writeSave(saveStorage, slot, city.snapshotSave())) {
+        showToast(`Saved to slot ${slot}.`);
+        menuBack();
+      }
+    } else startNewGame(slot);
+  } else if (act.startsWith('mission-accept-')) {
+    if (acceptAndTrack(act.slice('mission-accept-'.length))) renderMenu();
+  } else if (act.startsWith('mission-track-')) {
+    gameState.trackedMissionId = act.slice('mission-track-'.length);
+    const m = gameState.missions.find((x) => x.defId === gameState.trackedMissionId);
+    if (m && m.targetX !== null && m.targetZ !== null) {
+      gameState.waypoint = { x: m.targetX, z: m.targetZ, name: m.targetName ?? 'Mission' };
+    }
+    saveGameState(); renderMenu();
+  } else if (act.startsWith('mission-abandon-')) {
+    const m = gameState.missions.find((x) => x.defId === act.slice('mission-abandon-'.length));
+    if (m && failMission(m)) {
+      if (gameState.trackedMissionId === m.defId) gameState.trackedMissionId = null;
+      saveGameState(); renderMenu();
+      showToast('Mission abandoned. It stays in the journal to retry.');
+    }
+  } else if (act === 'map-zoom-in') { fullMapView.scale = Math.min(2, fullMapView.scale * 1.4); drawFullMap(); }
+  else if (act === 'map-zoom-out') { fullMapView.scale = Math.max(0.02, fullMapView.scale / 1.4); drawFullMap(); }
+  else if (act === 'map-centre') {
+    const pos = city?.exploration.position;
+    if (pos) { fullMapView.centreX = pos.x; fullMapView.centreZ = pos.z; }
+    drawFullMap();
+  } else if (act === 'map-clear-waypoint') {
+    gameState.waypoint = null; saveGameState(); drawFullMap(); showToast('Waypoint cleared.');
+  } else if (act === 'recovery-hospital') {
+    const cx = Number(menuOverlay.dataset.crashX ?? 0);
+    const cz = Number(menuOverlay.dataset.crashZ ?? 0);
+    const hx = Number(menuOverlay.dataset.hospitalX ?? cx + 14);
+    const hz = Number(menuOverlay.dataset.hospitalZ ?? cz + 14);
+    const name = menuOverlay.dataset.hospitalName || null;
+    city?.exploration.respawnAt(hx, hz, `You wake up at ${name ?? 'the hospital'}, unhurt.`);
+    applyRecovery(city?.exploration.aircraftCrash ? 'hard-landing' : 'crash', name, cx, cz);
+    crashRecoveryShown = false;
+    closeMenu();
+  } else if (act === 'recovery-airport') {
+    crashRecoveryShown = false;
+    closeMenu();
+    void (city?.exploration.mode === 'jet' ? startAirportAircraft() : startAirportHelicopter());
+  } else if (act === 'recovery-foot') {
+    crashRecoveryShown = false;
+    city?.exploration.exit();
+    closeMenu();
+  }
+});
+
+menuOverlay.addEventListener('input', (e) => {
+  const target = e.target as HTMLInputElement | HTMLSelectElement;
+  if (target.id === 'char-name') {
+    gameState.character.name = target.value.trim().slice(0, 24);
+    saveGameState();
+    return;
+  }
+  if (target.id === 'char-top' || target.id === 'char-trousers') {
+    const part = target.id === 'char-top' ? 'top' : 'trousers';
+    gameState.character[part] = (target as HTMLInputElement).value;
+    applyCharacterToWorld(); saveGameState();
+    return;
+  }
+  const key = target.dataset.setting as keyof GameSettings | undefined;
+  if (!key) return;
+  const raw = target instanceof HTMLInputElement && target.type === 'checkbox'
+    ? target.checked
+    : target instanceof HTMLInputElement && target.type === 'range'
+      ? Number(target.value) : target.value;
+  gameSettings = sanitizeSettings({ ...gameSettings, [key]: raw });
+  applyGameSettings();
+  // Refresh value labels without stealing focus from sliders.
+  if (!(target instanceof HTMLInputElement && target.type === 'range')) renderMenu();
+});
+menuOverlay.addEventListener('change', (e) => {
+  const target = e.target as HTMLElement;
+  if (target instanceof HTMLInputElement && target.type === 'range' && target.dataset.setting) renderMenu();
+});
+
+// Menu keyboard: registered at module load, before Explore's own
+// listener (created with the city), so pause keys win cleanly.
+window.addEventListener('keydown', (e) => {
+  if (BENCH) return;
+  if (remapCapture) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.code !== 'Escape') {
+      const result = remapBinding(gameSettings, remapCapture, e.code);
+      if (result.ok) {
+        gameSettings = result.settings;
+        applyGameSettings();
+        showToast(`${INPUT_ACTIONS.find((a) => a.id === remapCapture)?.label} → ${keyLabel(e.code)}`);
+      } else showToast(result.reason ?? 'That key cannot be used.');
+    }
+    remapCapture = null;
+    renderMenu();
+    return;
+  }
+  const editable = (e.target as HTMLElement | null)?.closest('input, textarea, select, [contenteditable]');
+  if (menuState.screen !== 'none') {
+    if (e.code === 'Escape' && !editable) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (menuState.screen === 'pause') {
+        menuState = menuTransition(menuState, { type: 'quit-to-main' });
+        renderMenu();
+      } else if (menuState.screen === 'main') {
+        if (hasStarted) closeMenu();
+      } else if (menuState.screen !== 'recovery') menuBack();
+    }
+    return;
+  }
+  if (e.code === 'Escape' && !invOverlay.hidden) {
+    e.preventDefault(); e.stopImmediatePropagation();
+    invOverlay.hidden = true; syncPause(); return;
+  }
+  if (!city || city.exploration.mode === 'map' || editable) return;
+  if (document.querySelector('dialog[open]')) return;
+  const b = gameSettings.bindings;
+  if (e.code === b.pause && b.pause !== 'Escape') {
+    e.preventDefault(); e.stopImmediatePropagation(); openMenu('pause');
+  } else if (e.code === 'KeyP' && city.exploration.mode !== 'walk') {
+    // P pauses outside walk mode; on foot P keeps pick up/drop.
+    e.preventDefault(); e.stopImmediatePropagation(); openMenu('pause');
+  } else if (e.code === b.map) {
+    e.preventDefault(); e.stopImmediatePropagation(); openMenu('map');
+  } else if (e.code === b.missions) {
+    e.preventDefault(); e.stopImmediatePropagation(); openMenu('missions');
+  }
+});
+$('minimap-toggle').addEventListener('click', () => {
+  gameSettings = { ...gameSettings, minimapRotating: !gameSettings.minimapRotating };
+  applyGameSettings();
+});
+
+// ---------- Map rendering (cached canvas layers, DOM only) ----------
+interface CachedMapLayer { canvas: HTMLCanvasElement; minX: number; minZ: number; scale: number; key: string }
+let cachedMapLayer: CachedMapLayer | null = null;
+function mapLayer(): CachedMapLayer | null {
+  const data = city?.worldData;
+  if (!data || !data.roads.length) return null;
+  const key = `${data.roads.length}/${data.pois.length}`;
+  if (cachedMapLayer?.key === key) return cachedMapLayer;
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  const lines: [number, number][][] = [];
+  for (const road of data.roads) {
+    const pts = road.line.map((p) => worldProjection.project(p) as [number, number]);
+    lines.push(pts);
+    for (const [x, z] of pts) {
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+    }
+  }
+  const pad = 120;
+  minX -= pad; minZ -= pad; maxX += pad; maxZ += pad;
+  const scale = Math.min(1600 / Math.max(1, maxX - minX), 1600 / Math.max(1, maxZ - minZ));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(2, Math.ceil((maxX - minX) * scale));
+  canvas.height = Math.max(2, Math.ceil((maxZ - minZ) * scale));
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#141b28';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  // Water + parks from the data areas.
+  for (const area of data.areas) {
+    if (area.kind !== 'water' && area.kind !== 'park') continue;
+    ctx.fillStyle = area.kind === 'water' ? '#1d4e6b' : '#1e4630';
+    ctx.beginPath();
+    for (const ring of area.polygon) {
+      ring.forEach((p, i) => {
+        const [x, z] = worldProjection.project(p);
+        const px = (x - minX) * scale, py = (z - minZ) * scale;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      ctx.closePath();
+    }
+    ctx.fill();
+  }
+  ctx.strokeStyle = '#8fa3c8';
+  ctx.lineWidth = Math.max(1, scale * 5);
+  ctx.lineCap = 'round';
+  for (const pts of lines) {
+    ctx.beginPath();
+    pts.forEach(([x, z], i) => {
+      const px = (x - minX) * scale, py = (z - minZ) * scale;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+  }
+  cachedMapLayer = { canvas, minX, minZ, scale, key };
+  return cachedMapLayer;
+}
+
+function drawMapInto(
+  ctx: CanvasRenderingContext2D, view: MapView2D, opts: { labels: boolean; rotateDeg?: number },
+) {
+  const layer = mapLayer();
+  ctx.fillStyle = '#101623';
+  ctx.fillRect(0, 0, view.width, view.height);
+  if (layer) {
+    ctx.save();
+    ctx.translate(view.width / 2, view.height / 2);
+    if (opts.rotateDeg) ctx.rotate(opts.rotateDeg * Math.PI / 180);
+    ctx.scale(view.scale / layer.scale, view.scale / layer.scale);
+    ctx.translate(-(view.centreX - layer.minX) * layer.scale, -(view.centreZ - layer.minZ) * layer.scale);
+    ctx.drawImage(layer.canvas, 0, 0);
+    ctx.restore();
+  }
+  const project = (x: number, z: number): [number, number] => {
+    let [px, py] = worldToMap(view, x, z);
+    if (opts.rotateDeg) {
+      const a = opts.rotateDeg * Math.PI / 180;
+      const dx = px - view.width / 2, dy = py - view.height / 2;
+      px = view.width / 2 + dx * Math.cos(a) - dy * Math.sin(a);
+      py = view.height / 2 + dx * Math.sin(a) + dy * Math.cos(a);
+    }
+    return [px, py];
+  };
+  const dot = (x: number, z: number, colour: string, r: number, label?: string) => {
+    const [px, py] = project(x, z);
+    if (px < -40 || py < -40 || px > view.width + 40 || py > view.height + 40) return;
+    ctx.fillStyle = colour;
+    ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill();
+    if (label && opts.labels) {
+      ctx.fillStyle = '#dbe4f5';
+      ctx.font = '11px system-ui, sans-serif';
+      ctx.fillText(label, px + r + 3, py + 4);
+    }
+  };
+  if (opts.labels) {
+    const places = missionPlaces()
+      .sort((a, b) => Math.hypot(a.x - view.centreX, a.z - view.centreZ)
+        - Math.hypot(b.x - view.centreX, b.z - view.centreZ))
+      .slice(0, 60);
+    for (const p of places) dot(p.x, p.z, '#b1a4ff', 3, p.name);
+  }
+  const tracked = trackedMission();
+  if (tracked?.state.targetX !== null && tracked?.state.targetX !== undefined
+    && tracked.state.targetZ !== null) {
+    dot(tracked.state.targetX, tracked.state.targetZ, '#ffb347', 6, opts.labels ? tracked.def.title : undefined);
+  }
+  if (activeEvent?.x !== null && activeEvent?.x !== undefined && activeEvent.z !== null) {
+    dot(activeEvent.x, activeEvent.z, '#7ee2a8', 5, opts.labels ? activeEvent.title : undefined);
+  }
+  if (gameState.waypoint) {
+    dot(gameState.waypoint.x, gameState.waypoint.z, '#ff7a45', 6,
+      opts.labels ? gameState.waypoint.name : undefined);
+  }
+  const pos = city?.exploration.position;
+  if (pos) {
+    const heading = city?.exploration.navigation?.heading ?? 0;
+    const [px, py] = project(pos.x, pos.z);
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(((heading + (opts.rotateDeg ?? 0)) * Math.PI) / 180);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(0, -9); ctx.lineTo(6, 7); ctx.lineTo(0, 3); ctx.lineTo(-6, 7);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+  // North indicator (rotates with a rotating minimap).
+  const northAngle = ((opts.rotateDeg ?? 0) * Math.PI) / 180;
+  const nx = view.width - 18 + Math.sin(northAngle) * 0;
+  ctx.fillStyle = '#ffb08a';
+  ctx.font = 'bold 13px system-ui, sans-serif';
+  ctx.fillText('N', nx - 4, 18);
+  ctx.strokeStyle = '#ffb08a';
+  ctx.beginPath();
+  ctx.moveTo(view.width - 18, 24);
+  ctx.lineTo(view.width - 18 + Math.sin(northAngle) * 10, 24 - Math.cos(northAngle) * 10);
+  ctx.stroke();
+}
+
+const fullMapView: MapView2D = { centreX: 0, centreZ: 0, scale: 0.25, width: 720, height: 520 };
+function drawFullMap() {
+  const canvas = document.getElementById('fullmap-canvas') as HTMLCanvasElement | null;
+  if (!canvas) return;
+  fullMapView.width = canvas.width;
+  fullMapView.height = canvas.height;
+  drawMapInto(canvas.getContext('2d')!, fullMapView, { labels: true });
+}
+function initFullMap() {
+  const canvas = document.getElementById('fullmap-canvas') as HTMLCanvasElement | null;
+  if (!canvas) return;
+  const pos = city?.exploration.position;
+  if (pos) { fullMapView.centreX = pos.x; fullMapView.centreZ = pos.z; }
+  drawFullMap();
+  let drag: { x: number; y: number; moved: boolean } | null = null;
+  canvas.addEventListener('pointerdown', (e) => {
+    drag = { x: e.clientX, y: e.clientY, moved: false };
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+    if (!drag.moved) return;
+    const rect = canvas.getBoundingClientRect();
+    fullMapView.centreX -= dx * (canvas.width / rect.width) / fullMapView.scale;
+    fullMapView.centreZ -= dy * (canvas.height / rect.height) / fullMapView.scale;
+    drag.x = e.clientX; drag.y = e.clientY;
+    drawFullMap();
+  });
+  canvas.addEventListener('pointerup', (e) => {
+    const wasDrag = drag?.moved;
+    drag = null;
+    if (wasDrag) return;
+    const rect = canvas.getBoundingClientRect();
+    const px = (e.clientX - rect.left) * (canvas.width / rect.width);
+    const py = (e.clientY - rect.top) * (canvas.height / rect.height);
+    const [wx, wz] = mapToWorld(fullMapView, px, py);
+    const near = missionPlaces()
+      .map((p) => ({ p, d: Math.hypot(p.x - wx, p.z - wz) }))
+      .sort((a, b) => a.d - b.d)[0];
+    gameState.waypoint = near && near.d <= 80
+      ? { x: near.p.x, z: near.p.z, name: near.p.name }
+      : { x: wx, z: wz, name: 'Waypoint' };
+    saveGameState();
+    drawFullMap();
+    const note = document.getElementById('fullmap-note');
+    if (note) note.textContent = `Waypoint set: ${gameState.waypoint.name}. The HUD shows distance and bearing.`;
+  });
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    fullMapView.scale = Math.min(2, Math.max(0.02,
+      fullMapView.scale * (e.deltaY < 0 ? 1.2 : 1 / 1.2)));
+    drawFullMap();
+  }, { passive: false });
+}
+
+function drawMinimap() {
+  if (BENCH || !gameSettings.hudVisible) return;
+  const wrap = $('hud-minimap');
+  const pos = city?.exploration.position;
+  const active = !!city && city.exploration.mode !== 'map' && !!pos && menuState.screen === 'none';
+  wrap.hidden = !active;
+  if (!active || !pos) return;
+  const canvas = $('minimap-canvas') as unknown as HTMLCanvasElement;
+  const heading = city?.exploration.navigation?.heading ?? 0;
+  drawMapInto(canvas.getContext('2d')!, {
+    centreX: pos.x, centreZ: pos.z, scale: 0.22, width: canvas.width, height: canvas.height,
+  }, { labels: false, rotateDeg: gameSettings.minimapRotating ? -heading : 0 });
+}
+
+function updateHudPanels() {
+  if (BENCH) return;
+  const show = gameSettings.hudVisible && !!city && city.exploration.mode !== 'map'
+    && menuState.screen === 'none';
+  const objective = $('hud-objective');
+  const levelEl = $('hud-level');
+  const eventEl = $('hud-event');
+  if (!show) {
+    objective.hidden = true; levelEl.hidden = true; eventEl.hidden = true;
+    $('hud-minimap').hidden = true;
+    return;
+  }
+  const pos = city!.exploration.position;
+  const tracked = trackedMission();
+  const level = levelForXp(gameState.progression.xp);
+  const lines: string[] = [
+    `${characterLabel(gameState.character)} · Lv ${level} · Rs ${city!.exploration.interiorStore.wallet}`,
+  ];
+  if (tracked) lines.push(`◆ ${tracked.def.title}: ${objectiveText(tracked.def, tracked.state)}`);
+  const target = tracked?.state.targetX !== null && tracked?.state.targetX !== undefined
+    && tracked.state.targetZ !== null
+    ? { x: tracked.state.targetX, z: tracked.state.targetZ }
+    : gameState.waypoint;
+  if (target && pos) {
+    const info = waypointInfo({ x: pos.x, z: pos.z }, target);
+    const dist = info.distanceM < 1000 ? `${Math.round(info.distanceM)} m` : `${(info.distanceM / 1000).toFixed(1)} km`;
+    lines.push(`➤ ${dist} · ${cardinalDirection(info.bearingDeg)} ${String(Math.round(info.bearingDeg)).padStart(3, '0')}°`);
+  } else if (gameState.waypoint && pos) {
+    const info = waypointInfo({ x: pos.x, z: pos.z }, gameState.waypoint);
+    lines.push(`➤ ${gameState.waypoint.name}: ${Math.round(info.distanceM)} m ${cardinalDirection(info.bearingDeg)}`);
+  }
+  objective.textContent = lines.join('\n');
+  objective.hidden = false;
+  levelEl.hidden = true;
+  if (activeEvent) {
+    eventEl.textContent = `✦ ${activeEvent.title} — ${activeEvent.detail} (${Math.ceil(activeEvent.timeLeftS / 60)} min)`;
+    eventEl.hidden = false;
+  } else eventEl.hidden = true;
+  drawMinimap();
+}
+
+/** 4 Hz game-systems tick from the main rAF loop. Frozen while
+ *  any menu is open (the world sim is paused too). */
+function gameSystemsTick(dt: number) {
+  if (BENCH || !city || menuState.screen !== 'none' || !invOverlay.hidden) return;
+  if (city.exploration.mode === 'map') { updateHudPanels(); return; }
+  gameState.stats.timePlayedS += dt;
+  const pos = city.exploration.position;
+  if (pos && lastPlayerPos) {
+    const moved = Math.hypot(pos.x - lastPlayerPos.x, pos.z - lastPlayerPos.z);
+    if (moved < 60) {
+      gameState.stats.distanceM += moved;
+      const mode = city.exploration.mode;
+      if (['drive', 'race', 'bike', 'tuktuk'].includes(mode)) {
+        driveDistAcc += moved;
+        if (driveDistAcc >= 500) {
+          driveDistAcc = 0;
+          awardXp(0, 'driving', 4);
+        }
+      }
+      if ((mode === 'helicopter' || mode === 'jet') && pos.y > 10) {
+        awardXp(0, 'flying', dt * 0.15);
+      }
+      if (city.exploration.isSwimming) awardXp(0, 'swimming', dt * 0.2);
+    }
+  }
+  if (pos) lastPlayerPos = { x: pos.x, z: pos.z };
+  const wallet = city.exploration.interiorStore.wallet;
+  if (lastWallet !== null && wallet > lastWallet) {
+    gameState.stats.moneyEarned += wallet - lastWallet;
+  }
+  lastWallet = wallet;
+  for (const failed of tickMissions(gameState.missions, dt)) {
+    showToast(`Mission failed: ${missionDef(failed.defId)?.title ?? failed.defId} — time ran out. Retry from the journal.`, 6);
+    if (gameState.trackedMissionId === failed.defId) gameState.trackedMissionId = null;
+  }
+  completeActiveMissions();
+  // World events on a slow timer, from clock/weather/real places.
+  if (activeEvent && pos) {
+    const result = tickEvent(activeEvent, dt, { x: pos.x, z: pos.z });
+    if (result === 'visited') {
+      awardXp(activeEvent.rewardXp);
+      showToast(`Event: ${activeEvent.title} · +${activeEvent.rewardXp} XP`, 6);
+      activeEvent = null;
+      eventTimerS = 150;
+    } else if (result === 'expired') {
+      activeEvent = null;
+      eventTimerS = 120;
+    }
+  } else {
+    eventTimerS -= dt;
+    if (eventTimerS <= 0) {
+      eventTimerS = 150;
+      const hour = Number(slider.value) / 60;
+      activeEvent = scheduleEvent({
+        hour, rain: city.weather.rain,
+        wantedLevel: city.exploration.debugPhase6().wantedLevel,
+        seed: eventSeed++, places: missionPlaces(),
+        player: { x: pos?.x ?? 0, z: pos?.z ?? 0 },
+      });
+      if (activeEvent) {
+        showToast(`✦ ${activeEvent.title} — ${activeEvent.detail}`, 7);
+        if (activeEvent.x !== null && activeEvent.z !== null) {
+          city.eventReaction(activeEvent.x, activeEvent.z);
+        }
+      }
+    }
+  }
+  updateHudPanels();
+  saveGameState();
+}
+
+function wireGameSystemsToCity() {
+  if (!city) return;
+  city.gameSaveProvider = () => gameState;
+  city.exploration.onPauseRequest = () => { if (menuState.screen === 'none') openMenu('pause'); };
+  city.exploration.onRecovery = (kind, placeName, x, z) => {
+    applyRecovery(kind, placeName, x, z);
+  };
+  applyCharacterToWorld();
+  applyGameSettings();
+  syncPause();
+}
+applyGameSettings();
 
 // ---------- Benchmark (?demo&bench, used by CI — issue #8) ----------
 
@@ -1735,6 +2793,11 @@ async function boot() {
     worldStreamer.update(WORLD_SPAWN.lon,WORLD_SPAWN.lat);
     scene.exploration.start('walk',scene.worldData??seed,scene.worldRoadPaths);
     hideArenaLoad();
+    if (!BENCH) {
+      hasStarted = false;
+      if (!gameState.missions.some((m) => m.state === 'active')) advanceTutorial();
+      openMenu('main');
+    }
     window.addEventListener('pagehide',()=>worldStreamer?.dispose(),{once:true});
   } catch(error) {
     hideArenaLoad();
