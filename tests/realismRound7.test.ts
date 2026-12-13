@@ -360,6 +360,7 @@ class FakeFilter extends FakeNode { type = ''; frequency = new FakeParam(); Q = 
 class FakeSource extends FakeNode {
   buffer: unknown = null;
   loop = false;
+  playbackRate = new FakeParam(); // R98 per-layer decorrelation
   started = 0;
   stopped = 0;
   start() { this.started++; }
@@ -411,7 +412,8 @@ describe('REALISM ROUND 7 — Part B: AmbientAudio graph (fake context)', () => 
     expect(audio.start()).toBe(true);
     expect(audio.running).toBe(true);
     expect(factoryCalls()).toBe(1);
-    expect(fake.sources).toHaveLength(1);
+    // R98: one decorrelated source per layer (was 1 shared mono).
+    expect(fake.sources).toHaveLength(4);
     expect(fake.sources[0].started).toBe(1);
     expect(fake.sources[0].loop).toBe(true);
     expect(fake.filters.map((f) => f.type)).toEqual(['lowpass', 'bandpass', 'lowpass', 'highpass']);
@@ -420,7 +422,7 @@ describe('REALISM ROUND 7 — Part B: AmbientAudio graph (fake context)', () => 
     // Double start: no rebuild, no second context.
     expect(audio.start()).toBe(true);
     expect(factoryCalls()).toBe(1);
-    expect(fake.sources).toHaveLength(1);
+    expect(fake.sources).toHaveLength(4);
     audio.stop();
     expect(audio.running).toBe(false);
     expect(fake.sources[0].stopped).toBe(1);
@@ -430,7 +432,7 @@ describe('REALISM ROUND 7 — Part B: AmbientAudio graph (fake context)', () => 
     expect(fake.suspends).toBe(1);
     // Start again rebuilds cleanly on the same context.
     expect(audio.start()).toBe(true);
-    expect(fake.sources).toHaveLength(2);
+    expect(fake.sources).toHaveLength(8); // R98: 4 per rebuild
     expect(audio.running).toBe(true);
     audio.stop();
   });

@@ -30,6 +30,7 @@ import { createLampPools, litShare } from './nightLights';
 import { buildGroundAOField, groundAOTexture, type GroundAOUniforms, buildWaterDampField, waterDampTexture, type WaterDampUniforms, GROUND_AO_SUN, sunShadeOffset } from './groundAO';
 import type { AmbientAudio } from './ambientAudio';
 import type { WorldAudio } from './worldAudio';
+import { spatialPan } from './worldAudio'; // R98 pass-by pan
 import { WeatherSystem, cloudDrift, lampFlickerFactor, type WeatherState } from './weather';
 import { presetFor, type QualityPreset } from './qualityPresets';
 import { exposureFor, gradeFor, GRADE_FRAGMENT, bloomFor, shadowBiasFor, fogRangeFor, sunDiscAmount, starAmount, backingCapFor } from './lightingGrade';
@@ -2044,12 +2045,29 @@ export class CityScene {
       this.lastCamPos.copy(this.camera.position);
       this.lastCamAt = now;
       const speed = Math.max(0, Math.min(1, camSpeed / 25));
-      this.ambientAudio.setEnvironment({ waterProximity, dayFactor: 1 - this.night, altitude, speed });
+      this.ambientAudio.setEnvironment({ waterProximity, dayFactor: 1 - this.night, altitude, speed, rain01: this.weather.rain }); // R98 rain silences wildlife
     }
     if (this.worldAudio?.running && now - this.lastWorldAudioAt > 120) {
       this.lastWorldAudioAt = now;
       const a = this.exploration.audioState();
-      this.worldAudio.setState({ ...a, wet: this.weather.wet, rain: this.weather.rain, wind: this.weather.wind, gust: this.weather.gust, storm: this.weather.stormFactor(), dayFactor: 1 - this.night });
+      // R98 traffic pass-by feed: nearest moving vehicle vs the
+      // camera listener (3D distance, so aerial views stay quiet),
+      // pan from camera heading, radial velocity for Doppler.
+      const pv = this.traffic?.nearestAudibleVehicle(this.camera.position.x, this.camera.position.z);
+      let passBy = null;
+      if (pv) {
+        const dx = pv.x - this.camera.position.x, dz = pv.z - this.camera.position.z;
+        const distH = Math.max(0.001, Math.hypot(dx, dz));
+        const fwd = this.camera.getWorldDirection(new THREE.Vector3());
+        const heading = Math.atan2(-fwd.x, -fwd.z);
+        passBy = {
+          distance: Math.hypot(dx, Math.max(0, this.camera.position.y - 2), dz),
+          pan: spatialPan(dx, dz, heading),
+          radialMs: -(pv.vx * dx + pv.vz * dz) / distH,
+          speedMs: pv.speed, kind: pv.kind,
+        };
+      }
+      this.worldAudio.setState({ ...a, wet: this.weather.wet, rain: this.weather.rain, wind: this.weather.wind, gust: this.weather.gust, storm: this.weather.stormFactor(), dayFactor: 1 - this.night, passBy });
       // Footsteps by distance walked (surface from road proximity).
       if (this.exploration.mode === 'walk' && player) {
         if (this.lastStepPos) {
@@ -2058,7 +2076,9 @@ export class CityScene {
             this.stepAcc = 0;
             // Round 81: wet ground / wading steps splash.
             const puddle = this.weather.wet > 0.45 || this.exploration.waterMode !== 'dry';
-            this.worldAudio.oneShot(puddle ? 'step-puddle'
+            // R98: indoor steps are wood/tile, not asphalt.
+            this.worldAudio.oneShot(a.interior ? 'step-wood'
+              : puddle ? 'step-puddle'
               : this.exploration.onSoftGround() ? 'step-dirt' : 'step-asphalt', 1);
           }
         }

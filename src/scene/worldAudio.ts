@@ -20,6 +20,16 @@
  * wet spray, puddle/wading footsteps, and an indoor/outdoor reverb
  * approximation (generated-impulse convolver, wet level by interior
  * state). No fake speech: NPC greetings stay non-verbal blips.
+ *
+ * ROUND 98 (sound aspect, audit-first): master limiter (worst-case
+ * layer sum exceeds 1.0 pre-master -- clipping was possible at full
+ * volume), distance air absorption + Doppler on one-shots, a spatial
+ * traffic pass-by layer (traffic was completely silent; only the
+ * player's own horn sounded), stereo decorrelated 4 s noise (was a
+ * mono 2 s loop, every layer phase-locked to one buffer), engine
+ * idle putter AM, indoor wood footsteps, horn peak normalised to its
+ * documented 0.22 (dual-tone sum was 1.55x), NaN pan sanitised.
+ * Synth only, NOT listen-checked, ambient defaults untouched.
  */
 
 import { clampVolume, volumeToGain } from './ambientAudio';
@@ -84,6 +94,8 @@ export interface WorldAudioState {
   cabin?: boolean;
   /** Round 81: tyre slip 0..1 for squeal (dry) — wet roads spray. */
   slip?: number;
+  /** Round 98: nearest moving traffic vehicle (pass-by layer). */
+  passBy?: PassByState | null;
 }
 
 export const SILENT_STATE: WorldAudioState = {
@@ -195,12 +207,108 @@ export function stepVariation(rand01: number): { freqMul: number; durMul: number
   return { freqMul: 0.86 + r * 0.3, durMul: 0.85 + r * 0.35 };
 }
 
+/** ROUND 98 master limiter params (pure). Audit: no compressor or
+ *  limiter existed in either audio context, and the worst-case
+ *  layer sum (worstCaseLayerSum) exceeds 1.0 before the master
+ *  gain, so full volume + a collision/horn could clip. The limiter
+ *  sits after the master gain: below threshold it is transparent
+ *  (no loudness change), it only catches peaks. */
+export function limiterParams() {
+  return { thresholdDb: -12, kneeDb: 18, ratio: 12, attackS: 0.003, releaseS: 0.25 };
+}
+
+/** Worst-case summed layer gain before the master (pure, derived
+ *  from the gain helpers at their extremes + engine sub + pass-by
+ *  ceiling). Proves the pre-R98 clipping risk; one-shots add more. */
+export function worstCaseLayerSum(): number {
+  const extreme: WorldAudioState = {
+    engineRpm: 1, engineLoad: 1, speed: 28, wet: 1, rain: 1, wind: 1,
+    rotor: 1, aircraft: 1, interior: false, dayFactor: 1, gust: 1.6, storm: 1, slip: 1,
+  };
+  const g = worldGains(extreme);
+  const d = dynamicGains({ ...extreme, interior: true, cabin: true });
+  return g.engine + g.engine * 0.4 + g.tyre + g.rain + g.wind + g.rotor
+    + aircraftAudioGain(1) * 1.15 + d.spray + d.squeal + d.roofRain + d.cabin
+    + PASS_BY_PEAK;
+}
+
+/** ROUND 98 air absorption (pure): high frequencies die with
+ *  distance, so a far horn/bird is duller, not just quieter.
+ *  Transparent within 4 m (existing near cues unchanged), ~3.2 kHz
+ *  at 60 m, floor 700 Hz. Hostile distance reads as near. */
+export function airAbsorptionHz(distance: number): number {
+  if (!Number.isFinite(distance) || distance <= 4) return 14000;
+  return Math.max(700, 14000 * Math.exp(-(distance - 4) / 38));
+}
+
+/** ROUND 98 Doppler rate (pure): radialMs > 0 = source approaching.
+ *  343/(343-v), radial clamped to +-25 m/s (rate 0.93..1.08),
+ *  hostile input = no shift. R81 recorded "no Doppler" as a limit. */
+export function dopplerRate(radialMs: number): number {
+  const v = Number.isFinite(radialMs) ? Math.min(25, Math.max(-25, radialMs)) : 0;
+  return 343 / (343 - v);
+}
+
+/** Pan sanitiser: NaN pan used to reach the AudioParam (throws /
+ *  silences the cue); now it reads as centre. */
+export function sanitizePan(pan: number): number {
+  return Number.isFinite(pan) ? Math.max(-1, Math.min(1, pan)) : 0;
+}
+
+/** ROUND 98 traffic pass-by ceiling (below the 0.22 one-shot level;
+ *  spatial falloff + master + limiter apply on top). */
+export const PASS_BY_PEAK = 0.1;
+
+/** Pass-by gain (pure): silent for parked/creeping vehicles and
+ *  beyond 90 m, full spatial level within 5 m at road speed. */
+export function passByGain(distance: number, speedMs: number): number {
+  const sp = Number.isFinite(speedMs) ? Math.abs(speedMs) : 0;
+  return spatialGain(distance, 5, 90) * PASS_BY_PEAK * clamp01((sp - 1) / 8);
+}
+
+/** Pass-by engine fundamental by kind (pure): small engines buzz
+ *  higher, bus/truck diesel lower; rises gently with speed.
+ *  Bicycles are silent (no engine) -- gain 0 via kind check here. */
+export function passByHz(kind: string, speedMs: number): number {
+  const base = kind === 'moto' ? 95 : kind === 'tempu' ? 70 : kind === 'car' ? 58
+    : kind === 'bus' ? 44 : kind === 'truck' ? 40 : 0;
+  if (base === 0) return 0;
+  const sp = Number.isFinite(speedMs) ? Math.min(28, Math.abs(speedMs)) : 0;
+  return base + sp * 1.6;
+}
+
+/** ROUND 98 engine idle putter (pure): amplitude modulation at the
+ *  firing rate gives a single-cylinder lope at idle that smooths
+ *  out with rpm. Depth is a fraction of the layer gain (the R96
+ *  rotor-chop lesson: silent layer = silent modulation). */
+export function enginePutterHz(engHz: number): number {
+  const v = Number.isFinite(engHz) ? engHz / 2 : 10;
+  return Math.min(42, Math.max(10, v));
+}
+export function enginePutterDepth(engineGain: number, rpm01: number): number {
+  const g = Number.isFinite(engineGain) ? Math.max(0, engineGain) : 0;
+  return g * 0.22 * (1 - clamp01(rpm01) * 0.7);
+}
+
+/** ROUND 98 pass-by feed: nearest moving traffic vehicle relative
+ *  to the listener (CityScene computes it; null = none audible). */
+export interface PassByState {
+  distance: number;
+  pan: number;
+  /** > 0 approaching, < 0 receding (Doppler). */
+  radialMs: number;
+  speedMs: number;
+  kind: string;
+}
+
 export type OneShotKind =
   | 'horn' | 'door' | 'step-asphalt' | 'step-dirt' | 'collision' | 'bird' | 'dog'
   | 'greet' | 'errand-pickup' | 'errand-done' | 'errand-fail' | 'splash'
   | 'indicator-click' | 'gear-shift' | 'alarm' | 'lock'
   // Round 81: puddle/wading step, gear/flap servo, stall warning.
-  | 'step-puddle' | 'servo' | 'stall-warning';
+  | 'step-puddle' | 'servo' | 'stall-warning'
+  // Round 98: indoor wood/tile footstep (was asphalt indoors).
+  | 'step-wood';
 
 /**
  * Stage 7 (A5, round 69): conservative one-shot peak factors.
@@ -221,6 +329,8 @@ export const ONE_SHOT_PEAK: Record<OneShotKind, number> = {
   'indicator-click': 0.05, 'gear-shift': 0.07, alarm: 0.16, lock: 0.08,
   // Round 81 cues, all below the one-shot level.
   'step-puddle': 0.1, servo: 0.06, 'stall-warning': 0.09,
+  // Round 98 indoor step, below the one-shot level.
+  'step-wood': 0.1,
 };
 
 /** Two-note synthesized cue shapes (Hz, seconds) — soft sine
@@ -278,6 +388,14 @@ interface Nodes {
   roofRainGain: GainNode;
   cabinGain: GainNode;
   reverbWet: GainNode | null;
+  // Round 98: engine putter LFO + traffic pass-by layer.
+  enginePutterLfo: OscillatorNode;
+  enginePutterDepth: GainNode;
+  passByOsc: OscillatorNode;
+  passByFilter: BiquadFilterNode;
+  passByGain: GainNode;
+  passByNoiseGain: GainNode;
+  passByPanner: StereoPannerNode | null;
   sources: AudioBufferSourceNode[];
   noise: AudioBuffer;
 }
@@ -306,10 +424,15 @@ export class WorldAudio {
       const ctx = this.ctx;
       if (!ctx) return false;
       if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
-      const len = Math.max(1, Math.floor(ctx.sampleRate * 2));
-      const noise = ctx.createBuffer(1, len, ctx.sampleRate);
-      const data = noise.getChannelData(0);
-      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      // R98: stereo decorrelated 4 s noise (was mono 2 s -- every
+      // layer phase-locked to one short loop, audibly repeating and
+      // collapsing to centre). Same white spectrum and levels.
+      const len = Math.max(1, Math.floor(ctx.sampleRate * 4));
+      const noise = ctx.createBuffer(2, len, ctx.sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const data = noise.getChannelData(ch);
+        for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      }
 
       const master = ctx.createGain();
       master.gain.value = volumeToGain(this.volumeValue) * 0.9;
@@ -317,7 +440,18 @@ export class WorldAudio {
       muffle.type = 'lowpass';
       muffle.frequency.value = muffleHz(false);
       muffle.connect(master);
-      master.connect(ctx.destination);
+      // R98 master limiter (guarded like the convolver): transparent
+      // below threshold, catches the >1.0 worst-case layer sum.
+      if (typeof ctx.createDynamicsCompressor === 'function') {
+        try {
+          const lim = ctx.createDynamicsCompressor();
+          const lp = limiterParams();
+          lim.threshold.value = lp.thresholdDb; lim.knee.value = lp.kneeDb;
+          lim.ratio.value = lp.ratio; lim.attack.value = lp.attackS;
+          lim.release.value = lp.releaseS;
+          master.connect(lim); lim.connect(ctx.destination);
+        } catch { master.connect(ctx.destination); }
+      } else master.connect(ctx.destination);
       // Round 81 indoor/outdoor reverb: generated decaying-noise
       // impulse (built once, 1.4 s stereo) on a parallel send;
       // only the wet gain moves with interior state. Guarded so
@@ -355,7 +489,7 @@ export class WorldAudio {
         const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
         const g = ctx.createGain(); g.gain.value = 0;
         src.connect(f); f.connect(g); g.connect(muffle);
-        src.start(); sources.push(src);
+        src.start(0, Math.random() * 3); sources.push(src); // R98 decorrelate loop phase
         return { gain: g, filter: f };
       };
       const tyreLayer = noiseLayer('bandpass', 900, 0.4);
@@ -410,7 +544,39 @@ export class WorldAudio {
       engineSubOsc.connect(engineSubGain); engineSubGain.connect(muffle);
       engineSubOsc.start();
 
-      this.nodes = { master, muffle, engineOsc, engineGain, tyreGain, rainGain, windGain, rotorGain, rotorLfo, aircraftOsc, aircraftGain, aircraftNoiseGain, tyreFilter: tyreLayer.filter, rainFilter: rainLayer.filter, windFilter: windLayer.filter, engineFilter, engineSubOsc, engineSubGain, rotorLfoDepth, sprayGain, squealOsc, squealGain, roofRainGain, cabinGain, reverbWet, sources, noise };
+      // R98 engine idle putter: sine AM on the engine gain, depth
+      // scaled to the layer (apply), rate at the firing frequency.
+      const enginePutterLfo = ctx.createOscillator(); enginePutterLfo.type = 'sine';
+      enginePutterLfo.frequency.value = enginePutterHz(engineHz(0));
+      const enginePutterDepth = ctx.createGain(); enginePutterDepth.gain.value = 0;
+      enginePutterLfo.connect(enginePutterDepth);
+      enginePutterDepth.connect(engineGain.gain); enginePutterLfo.start();
+
+      // R98 traffic pass-by: saw fundamental + band-passed tyre/
+      // exhaust noise through one air-absorption lowpass and a
+      // stereo panner; gain/pan/filter/Doppler track the nearest
+      // moving vehicle in apply(). Silent with no feed.
+      const passByOsc = ctx.createOscillator(); passByOsc.type = 'sawtooth';
+      passByOsc.frequency.value = 58;
+      const passByFilter = ctx.createBiquadFilter();
+      passByFilter.type = 'lowpass'; passByFilter.frequency.value = 14000;
+      const passByGainNode = ctx.createGain(); passByGainNode.gain.value = 0;
+      const passByNoiseGain = noiseLayer('bandpass', 750, 0.5).gain;
+      // Re-route the pass-by noise through the absorption filter:
+      // noiseLayer already wired gain->muffle; add filter path by
+      // connecting osc->filter->gain->(panner)->muffle and feeding
+      // noise gain into the filter as well (its direct muffle feed
+      // is the unfiltered remainder at the same small level).
+      passByOsc.connect(passByFilter); passByFilter.connect(passByGainNode);
+      passByNoiseGain.disconnect(); passByNoiseGain.connect(passByFilter);
+      let passByPanner: StereoPannerNode | null = null;
+      if (typeof ctx.createStereoPanner === 'function') {
+        passByPanner = ctx.createStereoPanner();
+        passByGainNode.connect(passByPanner); passByPanner.connect(muffle);
+      } else passByGainNode.connect(muffle);
+      passByOsc.start();
+
+      this.nodes = { master, muffle, engineOsc, engineGain, tyreGain, rainGain, windGain, rotorGain, rotorLfo, aircraftOsc, aircraftGain, aircraftNoiseGain, tyreFilter: tyreLayer.filter, rainFilter: rainLayer.filter, windFilter: windLayer.filter, engineFilter, engineSubOsc, engineSubGain, rotorLfoDepth, sprayGain, squealOsc, squealGain, roofRainGain, cabinGain, reverbWet, enginePutterLfo, enginePutterDepth, passByOsc, passByFilter, passByGain: passByGainNode, passByNoiseGain, passByPanner, sources, noise };
       this.apply(true);
       return true;
     } catch {
@@ -429,6 +595,8 @@ export class WorldAudio {
     try { n.aircraftOsc.stop(); } catch { /* done */ }
     try { n.squealOsc.stop(); } catch { /* done */ }
     try { n.rotorLfo.stop(); } catch { /* done */ }
+    try { n.enginePutterLfo.stop(); } catch { /* done */ }
+    try { n.passByOsc.stop(); } catch { /* done */ }
     try { n.master.disconnect(); } catch { /* done */ }
     try { void this.ctx?.suspend().catch(() => undefined); } catch { /* gone */ }
   }
@@ -465,6 +633,24 @@ export class WorldAudio {
       engineFilterHz(Math.max(0, this.state.engineRpm), this.state.engineLoad), t, 0.12);
     this.nodes.engineSubOsc.frequency.setTargetAtTime(engHz / 2, t, 0.08);
     this.nodes.engineSubGain.gain.setTargetAtTime(g.engine * 0.4, t, tc);
+    // R98 idle putter AM (depth rides the layer gain).
+    this.nodes.enginePutterLfo.frequency.setTargetAtTime(enginePutterHz(engHz), t, 0.1);
+    this.nodes.enginePutterDepth.gain.setTargetAtTime(
+      enginePutterDepth(g.engine, Math.max(0, this.state.engineRpm)), t, tc);
+    // R98 traffic pass-by tracking (silent without a feed).
+    const pb = this.state.passBy;
+    const pbGain = pb ? passByGain(pb.distance, pb.speedMs) : 0;
+    const pbHz = pb ? passByHz(pb.kind, pb.speedMs) : 0;
+    this.nodes.passByGain.gain.setTargetAtTime(pbHz > 0 ? pbGain : 0, t, 0.18);
+    this.nodes.passByNoiseGain.gain.setTargetAtTime(pbHz > 0 ? 0.7 : 0, t, 0.18); // ratio into shared pass-by gain
+    if (pb && pbHz > 0) {
+      this.nodes.passByOsc.frequency.setTargetAtTime(pbHz, t, 0.18);
+      this.nodes.passByOsc.detune.setTargetAtTime(1200 * Math.log2(dopplerRate(pb.radialMs)), t, 0.18);
+      this.nodes.passByFilter.frequency.setTargetAtTime(airAbsorptionHz(pb.distance), t, 0.18);
+      if (this.nodes.passByPanner) {
+        this.nodes.passByPanner.pan.setTargetAtTime(sanitizePan(pb.pan), t, 0.18);
+      }
+    }
     this.nodes.tyreGain.gain.setTargetAtTime(g.tyre, t, tc);
     this.nodes.tyreFilter.frequency.setTargetAtTime(tyreFilterHz(this.state.speed, this.state.wet), t, tc);
     this.nodes.rainGain.gain.setTargetAtTime(g.rain, t, 1.2);
@@ -517,7 +703,7 @@ export class WorldAudio {
       let dest: AudioNode = bus;
       if (typeof ctx.createStereoPanner === 'function') {
         const p = ctx.createStereoPanner();
-        p.pan.value = Math.max(-1, Math.min(1, pan));
+        p.pan.value = sanitizePan(pan);
         bus.connect(p); dest = p;
       }
       dest.connect(this.nodes.muffle);
@@ -559,7 +745,7 @@ export class WorldAudio {
   /** Pooled one-shot: horn / door / footstep / collision / bird /
    *  dog / Stage-7 greet + errand cues. No-op until start() —
    *  nothing sounds without the user's sound toggle/gesture. */
-  oneShot(kind: OneShotKind, distance = 0, pan = 0): void {
+  oneShot(kind: OneShotKind, distance = 0, pan = 0, opts?: { radialMs?: number }): void {
     if (!this.ctx || !this.nodes || this.oneShots >= 8) return;
     const gain = spatialGain(distance) * ONE_SHOT_PEAK[kind];
     if (gain <= 0.001) return;
@@ -567,12 +753,19 @@ export class WorldAudio {
       const ctx = this.ctx;
       const t = ctx.currentTime;
       const out = ctx.createGain(); out.gain.value = 0;
-      let dest: AudioNode = out;
+      // R98 air absorption: far cues lose top end, near cues are
+      // transparent (14 kHz), so existing levels/timbre hold.
+      const absorb = ctx.createBiquadFilter();
+      absorb.type = 'lowpass'; absorb.frequency.value = airAbsorptionHz(distance);
+      out.connect(absorb);
+      let dest: AudioNode = absorb;
       if (typeof ctx.createStereoPanner === 'function') {
-        const p = ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan));
-        out.connect(p); dest = p;
+        const p = ctx.createStereoPanner(); p.pan.value = sanitizePan(pan);
+        absorb.connect(p); dest = p;
       }
       dest.connect(this.nodes.muffle);
+      // R98 Doppler detune for moving sources (0 = no shift).
+      const detuneCents = 1200 * Math.log2(dopplerRate(opts?.radialMs ?? 0));
       this.oneShots++;
       const done = () => { this.oneShots--; try { out.disconnect(); } catch { /* done */ } };
       const env = (peak: number, dur: number) => {
@@ -589,6 +782,7 @@ export class WorldAudio {
         for (const [hz, dur] of notes) {
           const osc = ctx.createOscillator();
           osc.type = 'sine';
+          osc.detune.value = detuneCents;
           osc.frequency.setValueAtTime(hz, at);
           const noteGain = ctx.createGain();
           noteGain.gain.setValueAtTime(0, at);
@@ -604,12 +798,15 @@ export class WorldAudio {
       } else if (kind === 'horn' || kind === 'bird' || kind === 'dog') {
         const osc = ctx.createOscillator();
         osc.type = kind === 'horn' ? 'square' : 'sine';
+        osc.detune.value = detuneCents;
         const base = kind === 'horn' ? 370 : kind === 'bird' ? 2400 + Math.random() * 900 : 480;
         osc.frequency.setValueAtTime(base, t);
         if (kind === 'bird') osc.frequency.exponentialRampToValueAtTime(base * 1.4, t + 0.09);
         if (kind === 'dog') osc.frequency.exponentialRampToValueAtTime(300, t + 0.14);
         const dur = kind === 'horn' ? 0.45 : 0.18;
-        env(1, dur);
+        // R98: dual-tone voices sum to 1.55x -- normalise so the
+        // horn peak is its documented ONE_SHOT_PEAK, not above it.
+        env(kind === 'horn' ? 1 / 1.55 : 1, dur);
         osc.connect(out); osc.start(t); osc.stop(t + dur + 0.05);
         osc.onended = done;
         if (kind === 'horn') {
@@ -617,7 +814,7 @@ export class WorldAudio {
           // square reads as a synth beep. Second voice at lower
           // level through the same envelope, peak unchanged.
           const osc2 = ctx.createOscillator();
-          osc2.type = 'square'; osc2.frequency.setValueAtTime(440, t);
+          osc2.type = 'square'; osc2.detune.value = detuneCents; osc2.frequency.setValueAtTime(440, t);
           const g2 = ctx.createGain(); g2.gain.value = 0.55;
           osc2.connect(g2); g2.connect(out);
           osc2.start(t); osc2.stop(t + dur + 0.05);
@@ -626,8 +823,8 @@ export class WorldAudio {
         const src = ctx.createBufferSource(); src.buffer = this.nodes.noise;
         const f = ctx.createBiquadFilter();
         f.type = kind === 'collision' ? 'lowpass' : 'bandpass';
-        f.frequency.value = kind === 'collision' ? 160 : kind === 'door' ? 500 : kind === 'splash' ? 850 : kind === 'step-puddle' ? 950 : kind === 'step-dirt' ? 700 : 1400;
-        let dur = kind === 'collision' ? 0.35 : kind === 'splash' ? 0.28 : kind === 'step-puddle' ? 0.16 : kind === 'door' ? 0.16 : 0.09;
+        f.frequency.value = kind === 'collision' ? 160 : kind === 'door' ? 500 : kind === 'splash' ? 850 : kind === 'step-puddle' ? 950 : kind === 'step-wood' ? 900 : kind === 'step-dirt' ? 700 : 1400;
+        let dur = kind === 'collision' ? 0.35 : kind === 'splash' ? 0.28 : kind === 'step-puddle' ? 0.16 : kind === 'step-wood' ? 0.11 : kind === 'door' ? 0.16 : 0.09;
         if (kind.startsWith('step-')) {
           // R96: no two footsteps identical (filter/duration jitter).
           const sv = stepVariation(Math.random());
@@ -635,6 +832,7 @@ export class WorldAudio {
           dur *= sv.durMul;
         }
         env(1, dur);
+        src.playbackRate.value = dopplerRate(opts?.radialMs ?? 0);
         src.connect(f); f.connect(out);
         src.start(t, Math.random()); src.stop(t + dur + 0.05);
         src.onended = done;

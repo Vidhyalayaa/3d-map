@@ -3611,3 +3611,53 @@ untouched.
 QC: hidden_files/REALISM-R97-INTERIORS-QC.md — QUALITY
 INSPECTION complete. FULLY COMPLETED not claimed.
 Agent clone, NOT pushed — queued after rounds 61-96.
+
+## Round 98 — Sound realism (2026-12-13)
+Audit-first (worldAudio.ts + ambientAudio.ts + R81/R96 QC, weakest
+aspect #2 of the R97 ranking): no limiter/compressor in either
+audio context and the worst-case layer sum exceeds 1.0 before the
+master (clipping possible at full volume); traffic completely
+silent (only the player's own horn sounded, fixed 2 m, no pan ever
+passed by any caller, no Doppler — R81 recorded limit); no
+distance air absorption (far cues only quieter, same brightness);
+mono 2 s noise loop, ambient's four layers phase-locked to ONE
+source; nature rustle identical day/night and the 'bird'/'door'
+one-shot kinds had no caller anywhere ('dog' still uncalled — no
+dogs modelled, not invented); indoor footsteps sounded as asphalt;
+dual-tone horn summed to 1.55x its documented peak; NaN pan
+reached the AudioParam; dayFactor fed to worldAudio but unused.
+Built: master DynamicsCompressor limiter in both contexts
+(-12 dB threshold, ratio 12, transparent below threshold — no
+loudness change; offline-render probe: 1.35-amplitude signal peaks
+0.923 after the limiter); spatial traffic pass-by layer (saw
+fundamental by kind + band-passed noise through air-absorption
+lowpass + stereo pan + Doppler detune, peak 0.10, fed at the
+existing ~8 Hz audio tick from traffic.nearestAudibleVehicle —
+read-only scan, only while sound runs, 3D distance so aerial
+views stay quiet); airAbsorptionHz on every one-shot (transparent
+<=4 m, ~3.2 kHz at 60 m) + dopplerRate/sanitizePan pure helpers;
+stereo decorrelated 4 s noise with per-layer source/loop offsets
+(same white spectrum, layer gains exactly unchanged); wildlife
+scheduler in ambientAudio (day birds with dawn/dusk shoulder,
+night crickets, silenced by rain/altitude, seeded chirp variation,
+peak <=0.032; rain01 fed from weather); engine idle putter AM
+(depth rides layer gain); door thunk wired on vehicle seat/exit;
+indoor step-wood footstep; horn peak normalised to documented
+0.22. Ambient defaults untouched (gainsForEnvironment pinned
+exact); synth only, NOT listen-checked, no recordings/voices.
+Tools: procedural TS only; ElevenLabs not connected (user step:
+connect the ElevenLabs account via the connector link, then NPC
+voices can be generated — none claimed), Higgsfield/Anthropic
+keys invalid, Mixamo no connector, Blender not integrated (audio
+work) — none claimed, no spending.
+Verify: typecheck clean, 1484/1484 tests (133 files, +17
+realismR98Sound; re-pins: realismRound7 fake gains playbackRate +
+source count 1->4 per-layer decorrelation), build clean, bench
+color 38/251,892 @14:45 slider (mono 38/251,892 @14:46, real
+38/478,700 @14:47) within 40/300k gate, GLSL 0 errors
+color/mono/real, dist 38,444,908 -> 38,452,624 B, snapshot
+167c4fb intact, 721 trees untouched, MAH files untouched, hand
+pumps untouched.
+QC: hidden_files/REALISM-R98-SOUND-QC.md — QUALITY INSPECTION
+complete. FULLY COMPLETED not claimed.
+Agent clone, NOT pushed — queued after rounds 61-97.

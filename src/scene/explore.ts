@@ -322,7 +322,7 @@ export class Explore {
   private nightFactor = 0;
   private alarmCueT = 0;
   private offerIndex = 0;
-  onVehicleCue?: (kind: 'indicator-click' | 'gear-shift' | 'alarm' | 'lock') => void;
+  onVehicleCue?: (kind: 'indicator-click' | 'gear-shift' | 'alarm' | 'lock' | 'door') => void; // R98: door thunk wired (kind was dead)
   setNightFactor(n: number) { this.nightFactor = Math.min(1, Math.max(0, n)); }
   private hasKey(title: VehicleTitle = this.title): boolean {
     return !!title.keyId && !!this.inventory.find(title.keyId);
@@ -2548,6 +2548,7 @@ export class Explore {
       return false;
     }
     this.status = 'Getting out…';
+    this.onVehicleCue?.('door'); // R98 door thunk (was a dead cue kind)
     return true;
   }
 
@@ -2591,6 +2592,7 @@ export class Explore {
       this.car.yaw = v.yaw;
       this.lookYaw = 0; this.lookPitch = 0; this.yaw = 0; this.pitch = 0;
       this.driveView = 'cockpit';
+      this.onVehicleCue?.('door'); // R98 door shut on seating
       if (this.walker) this.walker.visible = false;
       this.status = `${DRIVE_PROFILES[v.kind].label} · G start engine · C camera · V switch seat · F get out`;
     }

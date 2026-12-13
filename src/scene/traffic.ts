@@ -3322,6 +3322,32 @@ export class Traffic {
     }
     return best;
   }
+  /** ROUND 98: nearest moving vehicle for the spatial pass-by
+   *  audio layer (traffic was completely silent). Read-only scan,
+   *  called only while sound runs (~8 Hz from CityScene), never on
+   *  the bench path. Bicycles excluded (no engine), parked/creeping
+   *  excluded. Velocity is world-space for Doppler/pan. */
+  nearestAudibleVehicle(x: number, z: number, maxDist = 90):
+    { x: number; z: number; vx: number; vz: number; speed: number; kind: VehicleKind; distance: number } | null {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
+    let best: { x: number; z: number; vx: number; vz: number; speed: number; kind: VehicleKind; distance: number } | null = null;
+    const pos = new THREE.Vector3(), dir = new THREE.Vector3();
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const v = this.vehicles[i];
+      if (v.claimed || !v.shown || v.fade < .6 || v.kind === 'bicycle') continue;
+      const speed = Math.max(0, v.speed);
+      if (speed < 2 || v.parkState === 2) continue;
+      const p = this.paths[v.path];
+      pointAt(p, v.d, vehiclePathOffset(v.latCur, v.dir, this.drivingSide), pos, dir);
+      pos.applyMatrix4(this.group.matrixWorld);
+      const distance = Math.hypot(pos.x - x, pos.z - z);
+      if (distance > maxDist || (best && distance >= best.distance)) continue;
+      const sgn = v.dir < 0 ? -1 : 1;
+      best = { x: pos.x, z: pos.z, vx: dir.x * sgn * speed, vz: dir.z * sgn * speed, speed, kind: v.kind, distance };
+    }
+    return best;
+  }
+
   /** OVERHAUL PHASE 3: hand a vehicle to the player. The instanced
    *  copy fades out, stops claiming junctions/obstacles, and never
    *  rejoins — the detailed model the player drives IS this vehicle

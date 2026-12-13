@@ -16,6 +16,16 @@
  * takes an injectable context factory so tests can drive a fake
  * context. Without an AudioContext (tests/node) the constructor
  * never throws and start() no-ops returning false.
+ *
+ * ROUND 98 (sound aspect, audit-first): master limiter (none
+ * existed in either context), stereo decorrelated noise with a
+ * per-layer source/loop offset (was ONE mono 2 s source feeding
+ * every layer phase-locked), and a quiet wildlife layer -- the
+ * nature rustle was identical day and night and the worldAudio
+ * 'bird' one-shot had no caller anywhere. Birds chirp by day,
+ * crickets pulse at night, both silenced by rain and altitude.
+ * Layer gains (gainsForEnvironment) are EXACTLY unchanged; synth
+ * only, NOT listen-checked, no recordings claimed.
  */
 
 export interface AmbientGains {
@@ -34,6 +44,8 @@ export interface AmbientEnvironment {
   altitude?: number;
   /** REALISM ROUND 10: 0 still … 1 fast camera travel (fly/race). */
   speed?: number;
+  /** ROUND 98: 0 dry … 1 heavy rain (silences wildlife). */
+  rain01?: number;
 }
 
 const clamp01 = (v: number): number => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
@@ -98,6 +110,47 @@ export function gainsForEnvironment(waterProximity01: number, dayFactor01: numbe
   };
 }
 
+export type WildlifeKind = 'bird' | 'cricket' | 'none';
+
+/**
+ * ROUND 98 wildlife plan (pure): which creatures sound, how loud
+ * (peak, well below the 0.15 layer cap) and how often. Day birds
+ * (dawn/dusk strongest via the dayFactor shoulders), night
+ * crickets, silence in rain or high above the town. Hostile
+ * inputs read as a dry street-level day.
+ */
+export function wildlifePlan(dayFactor01: number, rain01 = 0, altitude01 = 0):
+  { kind: WildlifeKind; peak: number; intervalS: number } {
+  const day = clamp01(dayFactor01);
+  const rain = clamp01(rain01);
+  const alt = clamp01(altitude01);
+  const shelter = (1 - rain) * (1 - alt * 0.85);
+  if (shelter <= 0.05) return { kind: 'none', peak: 0, intervalS: 30 };
+  if (day > 0.35) {
+    // Shoulder boost: most vocal near dawn/dusk (day ~0.45).
+    const shoulder = 1 - Math.abs(day - 0.45) * 0.9;
+    return { kind: 'bird', peak: 0.032 * shelter * shoulder, intervalS: 7 - 3.5 * shoulder };
+  }
+  if (day < 0.2) return { kind: 'cricket', peak: 0.018 * shelter, intervalS: 5 };
+  return { kind: 'none', peak: 0, intervalS: 20 };
+}
+
+/** Seeded chirp variation (pure): repeats differ, always bounded.
+ *  A small integer hash -- no RNG stream is consumed. */
+export function chirpVariation(seed: number): { freqMul: number; durMul: number; notes: number } {
+  let h = (Number.isFinite(seed) ? Math.floor(Math.abs(seed)) : 0) >>> 0;
+  h = (h * 2654435761) >>> 0; h ^= h >> 13; h = (h * 2246822519) >>> 0; h ^= h >> 15;
+  const r = (h % 1000) / 1000;
+  const r2 = ((h >> 10) % 1000) / 1000;
+  return { freqMul: 0.85 + r * 0.45, durMul: 0.8 + r2 * 0.6, notes: 2 + (h % 3) };
+}
+
+/** ROUND 98 limiter params (pure; mirrors worldAudio's -- each
+ *  context limits its own master, transparent below threshold). */
+export function ambientLimiterParams() {
+  return { thresholdDb: -12, kneeDb: 18, ratio: 12, attackS: 0.003, releaseS: 0.25 };
+}
+
 export interface AmbientAudioOptions {
   /** Injectable for tests; default builds a real AudioContext when available. */
   createContext?: () => AudioContext | null;
@@ -106,7 +159,7 @@ export interface AmbientAudioOptions {
 }
 
 interface LayerNodes {
-  source: AudioBufferSourceNode;
+  sources: AudioBufferSourceNode[];
   filters: BiquadFilterNode[];
   gains: Record<keyof AmbientGains, GainNode>;
   master: GainNode;
@@ -130,6 +183,8 @@ export class AmbientAudio {
   private mutedValue: boolean;
   private env: AmbientEnvironment = { waterProximity: 0, dayFactor: 1 };
   private lastEnvAt = -Infinity;
+  private nextWildAt = Infinity;
+  private wildSeed = 1;
 
   constructor(options: AmbientAudioOptions = {}) {
     this.createContext = options.createContext ?? defaultContextFactory;
@@ -168,20 +223,38 @@ export class AmbientAudio {
       if (!ctx) return false;
       if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
 
-      // One looped white-noise buffer feeds every layer.
-      const len = Math.max(1, Math.floor(ctx.sampleRate * 2));
-      const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
-      const source = ctx.createBufferSource();
-      source.buffer = buffer;
-      source.loop = true;
+      // R98: stereo decorrelated 4 s noise, one source per layer
+      // with its own loop offset (was one mono 2 s source feeding
+      // every layer phase-locked -- correlated, centre-collapsed,
+      // audibly repeating). Spectrum and layer gains unchanged.
+      const len = Math.max(1, Math.floor(ctx.sampleRate * 4));
+      const buffer = ctx.createBuffer(2, len, ctx.sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const data = buffer.getChannelData(ch);
+        for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      }
+      const sources: AudioBufferSourceNode[] = [];
 
       const master = ctx.createGain();
       master.gain.value = 0;
-      master.connect(ctx.destination);
+      // R98 master limiter (guarded): transparent below threshold.
+      if (typeof ctx.createDynamicsCompressor === 'function') {
+        try {
+          const lim = ctx.createDynamicsCompressor();
+          const lp = ambientLimiterParams();
+          lim.threshold.value = lp.thresholdDb; lim.knee.value = lp.kneeDb;
+          lim.ratio.value = lp.ratio; lim.attack.value = lp.attackS;
+          lim.release.value = lp.releaseS;
+          master.connect(lim); lim.connect(ctx.destination);
+        } catch { master.connect(ctx.destination); }
+      } else master.connect(ctx.destination);
 
       const layer = (type: BiquadFilterType, freq: number, q: number): { filter: BiquadFilterNode; gain: GainNode } => {
+        const source = ctx.createBufferSource();
+        source.buffer = buffer;
+        source.loop = true;
+        source.playbackRate.value = 0.92 + Math.random() * 0.16;
+        sources.push(source);
         const filter = ctx.createBiquadFilter();
         filter.type = type;
         filter.frequency.value = freq;
@@ -218,14 +291,15 @@ export class AmbientAudio {
       swell(nature.gain, 0.05, 0.015);
 
       this.nodes = {
-        source,
+        sources,
         filters: [wind.filter, water.filter, town.filter, nature.filter],
         gains: { wind: wind.gain, water: water.gain, town: town.gain, nature: nature.gain },
         master,
         lfos,
         lfoGains,
       };
-      source.start();
+      for (const src of sources) src.start(0, Math.random() * 3);
+      this.nextWildAt = ctx.currentTime + 4; // first chirp shortly after start
       this.applyEnvironment(true);
       this.applyMaster();
       return true;
@@ -240,10 +314,8 @@ export class AmbientAudio {
     const nodes = this.nodes;
     this.nodes = null;
     if (!nodes) return;
-    try {
-      nodes.source.stop();
-    } catch {
-      /* already stopped */
+    for (const src of nodes.sources) {
+      try { src.stop(); } catch { /* already stopped */ }
     }
     for (const osc of nodes.lfos) {
       try {
@@ -252,7 +324,7 @@ export class AmbientAudio {
         /* already stopped */
       }
     }
-    const all: AudioNode[] = [nodes.source, ...nodes.filters, ...Object.values(nodes.gains), nodes.master, ...nodes.lfos, ...nodes.lfoGains];
+    const all: AudioNode[] = [...nodes.sources, ...nodes.filters, ...Object.values(nodes.gains), nodes.master, ...nodes.lfos, ...nodes.lfoGains];
     for (const n of all) {
       try {
         n.disconnect();
@@ -286,7 +358,7 @@ export class AmbientAudio {
     const now = Date.now();
     if (now - this.lastEnvAt < 250) return;
     this.lastEnvAt = now;
-    this.env = { waterProximity: clamp01(env.waterProximity), dayFactor: clamp01(env.dayFactor), altitude: clamp01(env.altitude ?? 0), speed: clamp01(env.speed ?? 0) };
+    this.env = { waterProximity: clamp01(env.waterProximity), dayFactor: clamp01(env.dayFactor), altitude: clamp01(env.altitude ?? 0), speed: clamp01(env.speed ?? 0), rain01: clamp01(env.rain01 ?? 0) };
     this.applyEnvironment(false);
   }
 
@@ -306,5 +378,52 @@ export class AmbientAudio {
     this.nodes.gains.water.gain.setTargetAtTime(g.water, t, 1.5);
     this.nodes.gains.town.gain.setTargetAtTime(g.town, t, 1.5);
     this.nodes.gains.nature.gain.setTargetAtTime(g.nature, t, 1.5);
+    this.scheduleWildlife(t);
+  }
+
+  /** R98 wildlife: schedule one chirp/cricket burst when due.
+   *  Driven by the environment feed (~2 Hz), so no timer runs
+   *  while sound is off. Seeded variation; peak from the plan. */
+  private scheduleWildlife(t: number): void {
+    if (!this.ctx || !this.nodes || t < this.nextWildAt) return;
+    const plan = wildlifePlan(this.env.dayFactor, this.env.rain01 ?? 0, this.env.altitude ?? 0);
+    const v = chirpVariation(this.wildSeed++);
+    this.nextWildAt = t + plan.intervalS * (0.55 + v.durMul * 0.7);
+    if (plan.kind === 'none' || plan.peak <= 0.001) return;
+    try {
+      const ctx = this.ctx;
+      const master = this.nodes.master;
+      if (plan.kind === 'bird') {
+        let at = t + 0.05;
+        for (let i = 0; i < v.notes; i++) {
+          const osc = ctx.createOscillator(); osc.type = 'sine';
+          const f0 = 2700 * v.freqMul * (1 + i * 0.07);
+          const dur = 0.09 * v.durMul;
+          osc.frequency.setValueAtTime(f0, at);
+          osc.frequency.exponentialRampToValueAtTime(f0 * 1.35, at + dur);
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(0, at);
+          g.gain.linearRampToValueAtTime(plan.peak, at + 0.02);
+          g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+          osc.connect(g); g.connect(master);
+          osc.start(at); osc.stop(at + dur + 0.05);
+          at += dur + 0.07;
+        }
+      } else {
+        // Cricket: short high pulses in a train.
+        let at = t + 0.05;
+        for (let i = 0; i < 5; i++) {
+          const osc = ctx.createOscillator(); osc.type = 'sine';
+          osc.frequency.value = 4300 * v.freqMul;
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(0, at);
+          g.gain.linearRampToValueAtTime(plan.peak, at + 0.008);
+          g.gain.exponentialRampToValueAtTime(0.0001, at + 0.045);
+          osc.connect(g); g.connect(master);
+          osc.start(at); osc.stop(at + 0.08);
+          at += 0.09;
+        }
+      }
+    } catch { /* wildlife is garnish; never break the soundscape */ }
   }
 }
