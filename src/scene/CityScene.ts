@@ -226,6 +226,8 @@ export class CityScene {
   /** OVERHAUL PHASE 6: real named places for respawn/repair/
    *  errands/props, refreshed on each world build. */
   private lifePlaces: LifePlace[] = [];
+  /** ROUND 82: throttled police-chase reaction poll counter. */
+  private frameCount = 0;
   private repairPlaces: { name: string; x: number; z: number }[] = [];
   get hour(): number { return this.localHour; }
   /** Phase 6 save bridge: snapshot with hour + greeting memory. */
@@ -1631,7 +1633,11 @@ export class CityScene {
    *  look toward / step back from the event spot (existing horn
    *  reaction); returns how many reacted. R82 deepens this. */
   eventReaction(x: number, z: number): number {
-    return this.people?.reactToHorn(x, z) ?? 0;
+    // ROUND 82: crowd walkers route to the event and dwell there;
+    // the rigged cast turns toward it and chats. Capped both sides.
+    const crowd = this.traffic?.attendEvent(x, z) ?? 0;
+    const cast = this.people?.eventReaction(x, z) ?? 0;
+    return crowd + cast;
   }
 
   /** Current render state for QA/bench reporting (Quality Round 2). */
@@ -2066,6 +2072,14 @@ export class CityScene {
     }
     this.traffic?.setWeather(this.weather.rain, this.weather.fog, this.weather.wind,
       this.weather.stormFactor());
+    // ROUND 82: police chase passing — pedestrians step aside and
+    // watch (throttled poll, existing wanted/pursuit state).
+    if ((this.frameCount = (this.frameCount + 1) % 120) === 0) {
+      const pos = this.exploration.position;
+      if (pos && this.exploration.debugPhase6().police) {
+        this.traffic?.policeChase(pos.x, pos.z);
+      }
+    }
     // Stage 7 (A6): rigged-cast dialogue weather context.
     this.people?.setDialogueWeather(this.weather.rain, this.weather.fog, this.weather.wind,
       this.weather.stormFactor());

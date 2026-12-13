@@ -223,6 +223,10 @@ export class Explore {
   private activeInterior: { eb: EnterableBuilding; view: InteriorGroup; layout: InteriorLayout; greeted: boolean } | null = null;
   private doorView: { eb: EnterableBuilding; view: InteriorGroup } | null = null;
   private interiorPromptText = '';
+  /** ROUND 82: ambient NPC door use near the player (capped 1). */
+  private npcDoorT = 18;
+  private npcDoorOpenT = 0;
+  private npcDoorEb: EnterableBuilding | null = null;
   private insideInterior = false;
   private interiorGround = 0;
   private seatedAt: { eb: EnterableBuilding; item: InteriorItem; x: number; z: number; yaw: number } | null = null;
@@ -2023,7 +2027,7 @@ export class Explore {
         this.interiorGround = 0;
         act.greeted = false;
       }
-      act.view.update(dt, this.walkTime, l, act.greeted && this.insideInterior);
+      act.view.update(dt, this.walkTime, l, act.greeted && this.insideInterior, this.worldHour);
       const distDoor = Math.hypot(act.eb.door.x - px, act.eb.door.z - pz);
       if (!this.insideInterior && distDoor > 45) {
         act.view.dispose(); this.objects.remove(act.view.group);
@@ -2033,7 +2037,33 @@ export class Explore {
       this.insideInterior = false;
       this.interiorGround = 0;
     }
-    this.doorView?.view.update(dt, this.walkTime, near ? toLocal(near, px, pz) : null, false);
+    this.doorView?.view.update(dt, this.walkTime, near ? toLocal(near, px, pz) : null, false, this.worldHour);
+    // ROUND 82: scheduled NPCs enter/exit the nearest enterable
+    // building through its real door (shared DoorSwing animation)
+    // during its open hours — at most one door at a time, never
+    // the building the player is inside, never a locked door.
+    if (this.npcDoorOpenT > 0) {
+      this.npcDoorOpenT -= dt;
+      if (this.npcDoorOpenT <= 0 && this.npcDoorEb
+        && (!this.activeInterior || this.activeInterior.eb.id !== this.npcDoorEb.id)
+        && Math.hypot(this.npcDoorEb.door.x - px, this.npcDoorEb.door.z - pz) > 3.4) {
+        this.interiorStore.npcCloseDoor(this.npcDoorEb);
+      }
+      if (this.npcDoorOpenT <= 0) this.npcDoorEb = null;
+    } else if (near && !this.insideInterior
+      && (!this.activeInterior || this.activeInterior.eb.id !== near.id)
+      && this.interiorStore.doorState(near) === 'closed') {
+      this.npcDoorT -= dt;
+      if (this.npcDoorT <= 0) {
+        this.npcDoorT = 25 + (near.hash % 20);
+        const role = near.kind === 'school' ? 'student'
+          : near.kind === 'house' ? 'visitor' : 'customer';
+        if (this.interiorStore.npcUseDoor(near, role, this.worldHour)) {
+          this.npcDoorEb = near;
+          this.npcDoorOpenT = 5;
+        }
+      }
+    }
     this.interiorPromptText = this.interiorPrompt();
   }
 

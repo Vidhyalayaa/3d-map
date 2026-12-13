@@ -5,6 +5,7 @@ import { LEVEL_H } from '../data/buildings';
 import { minAreaRect, polygonArea } from './roofs';
 import type { XZ } from './geometry';
 import { ARCHETYPE_BY_ID, archetypeColour, type NepaliArchetypeId } from './nepaliCast';
+import { npcDoorAllowed, occupantPresent } from './npcLife';
 
 /**
  * OVERHAUL PHASE 4 (§8 enterable buildings, §9 doors/keys/access,
@@ -298,6 +299,9 @@ export function layoutInterior(eb: EnterableBuilding): InteriorLayout {
       occupants.push(
         { archetype: 'shopkeeper', role: 'shopkeeper', x: 0.4, z: backZ + 0.45, yaw: 0, floor: 0, activity: 'counter', line: 'Namaste! Welcome. Rice, tea, soap — tell me what you need.' },
         { archetype: pick(['kurtaWoman', 'worker', 'hoodieYouth'] as const), role: 'customer', x: -hx * 0.4, z: hz - 2.3, yaw: Math.PI, floor: 0, activity: 'browse', line: 'Namaste. I am just looking for a few things.' },
+        // ROUND 82: counter queue — a second customer waits behind
+        // the counter line (queueSlot spacing from npcLife).
+        { archetype: pick(['elderShawl', 'kurtaWoman', 'worker'] as const), role: 'customer', x: 0.4, z: backZ + 2.05, yaw: Math.PI, floor: 0, activity: 'wait', line: 'Namaste. I am waiting for my turn at the counter.' },
       );
     } else {
       const tables = Math.max(2, Math.min(6, Math.floor((W * D) / 22)));
@@ -551,6 +555,27 @@ export class InteriorStore {
     }
     s.door = s.door === 'open' ? 'closed' : 'open';
     return s.door === 'open' ? 'Door opened.' : 'Door closed.';
+  }
+
+  /**
+   * ROUND 82: an NPC uses this building's door (staff/resident/
+   * customer by role + hour, npcLife.npcDoorAllowed). Opens the
+   * shared door state so the existing DoorSwing animation plays
+   * for anyone watching; returns false when not allowed (locked
+   * to them / closed hours) — NPCs never break in.
+   */
+  npcUseDoor(eb: EnterableBuilding, role: 'staff' | 'resident' | 'customer' | 'visitor' | 'student', hour: number): boolean {
+    const s = this.state(eb);
+    if (!npcDoorAllowed({ locked: s.door === 'locked', buildingKind: eb.kind, role, hour })) return false;
+    s.door = 'open';
+    return true;
+  }
+
+  /** ROUND 82: NPC closes the door behind them (never locks the
+   *  player in/out — only an open, unlocked door closes). */
+  npcCloseDoor(eb: EnterableBuilding): void {
+    const s = this.state(eb);
+    if (s.door === 'open') s.door = 'closed';
   }
 
   lockDoor(eb: EnterableBuilding): string {
@@ -1010,7 +1035,7 @@ export interface InteriorGroup {
   group: THREE.Group;
   layout: InteriorLayout;
   /** Animate door/fan/TV/occupants; playerLocal null when outside. */
-  update(dt: number, time: number, playerLocal: { x: number; z: number } | null, greeted: boolean): void;
+  update(dt: number, time: number, playerLocal: { x: number; z: number } | null, greeted: boolean, hour?: number): void;
   setDoorAngle(a: number): void;
   /** Live panel angle (radians) for doorway collision gating. */
   doorAngle(): number;
@@ -1038,7 +1063,7 @@ function buildInterior(eb: EnterableBuilding, layout: InteriorLayout, store: Int
   const pal = layout.palette;
   const W = eb.width, D = eb.depth, hx = W / 2, hz = D / 2;
   const batch = new BoxBatch();
-  const dynamics: { update(dt: number, time: number, p: { x: number; z: number } | null, greeted: boolean): void }[] = [];
+  const dynamics: { update(dt: number, time: number, p: { x: number; z: number } | null, greeted: boolean): void; setHour?(hour: number): void }[] = [];
 
   // --- Door assembly on the front wall (always present when near) ---
   const doorPivot = new THREE.Group();
@@ -1286,13 +1311,18 @@ function buildInterior(eb: EnterableBuilding, layout: InteriorLayout, store: Int
       const armR = fig.getObjectByName('arm-r');
       const baseX = o.x;
       dynamics.push({
+        setHour(hour: number) {
+          fig.visible = occupantPresent(eb.kind, o.role, hour);
+        },
         update(_dt, time, p, greeted) {
           const t = time + i * 1.7;
           if (o.activity === 'browse') {
             fig.position.x = baseX + Math.sin(t * 0.22) * 1.1;
             fig.rotation.y = o.yaw + Math.cos(t * 0.22) * 0.9;
           }
-          if (armR) armR.rotation.x = o.activity === 'cook' ? -0.7 + Math.sin(t * 2.6) * 0.28
+          if (armR) armR.rotation.x = o.activity === 'counter' ? -0.55 + Math.sin(t * 1.8) * 0.22
+            : o.activity === 'wait' ? -0.25 + Math.sin(t * 0.7) * 0.1
+            : o.activity === 'cook' ? -0.7 + Math.sin(t * 2.6) * 0.28
             : o.activity === 'study' || o.activity === 'desk' ? -0.85 + Math.sin(t * 3.4) * 0.12
             : o.activity === 'teach' ? -0.5 + Math.sin(t * 1.4) * 0.35
             : greeted && p ? -2.4 + Math.sin(t * 6) * 0.35 // greeting wave
@@ -1317,7 +1347,13 @@ function buildInterior(eb: EnterableBuilding, layout: InteriorLayout, store: Int
     setDoorAngle(a: number) { swing.setOpen(a > 0.5); },
     doorAngle() { return swing.angle; },
     rattleDoor() { swing.rattle(); },
-    update(dt, time, playerLocal, greeted) {
+    update(dt, time, playerLocal, greeted, hour) {
+      // ROUND 82: interior presence by role + hour — shopkeeper
+      // behind the counter during hours, customers browse, office
+      // workers at desks, students in class; absent outside them.
+      if (hour !== undefined) {
+        for (const d of dynamics) d.setHour?.(hour);
+      }
       swing.setOpen(store.doorState(eb) === 'open');
       // Swing arc is inside the front wall (panel rotates
       // inward from the hinge at doorX-0.5): hold the swing if

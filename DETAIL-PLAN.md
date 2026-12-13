@@ -2875,3 +2875,51 @@ pins unmoved.
 QC: hidden_files/MASTER-R81-WEATHER-AUDIO-QC.md.
 Agent clone only, NOT pushed — queued after rounds 61-80;
 snapshot tar hidden_files/round81-weather-audio-sync.tar.
+
+## Round 82 — NPC completion: drive/park, enter/exit buildings, work routines, event reactions (2026-12-12, Master Directive)
+Audit first: cityLife schedules to real POIs, people cast/
+greetings/memory/ambient pairs, traffic driving + bus/tempu
+boarding + kerb-parking cycle, interiors occupants + DoorSwing,
+R81 storm pace/greeting, R80 world events, wanted/police all
+existed and were reused. Gaps: NPCs did not drive their own
+vehicles to a destination and go in, door use was player-only,
+work routines were activity labels, storm reaction was pace
+only, event reaction was a horn look.
+Built: pure src/scene/npcLife.ts (seeded day plans home ->
+commute -> work -> break -> social -> home; 14 archetype jobs
+tied to real POI kinds — shopkeeper/vendor/teacher/student/
+health worker/patient visitor/office/farmer local fields/bus
+driver/conductor/police/mechanic; commute modes with drivers a
+minority; explicit state machine drive/park/exit/door/inside/
+work/return; priority reactions shelter/hurry/flee/gather-watch/
+step-aside/attend/flee-and-call; shelter choice indoors before
+awning from real places only; door/parking/queue/group/social
+rules; interior presence by role+hour; route sanity, stuck
+recovery, distance-tier budgets and hard caps; no LLM-per-NPC).
+Traffic wiring: capped owner-driver trips (<=24) link walkers
+to their own car/moto/tempu — normal traffic discipline, kerb
+park near a real workplace place, door pause, exit, walk in,
+dwell/inside, return, board, drive on; theft releases the
+driver fleeing (wanted heat is the existing offense, nobody
+harmed/fights). Day-plan activities (bus commuters queue at
+local stops and board nearest-first), destination-headed
+footpath navigation, thunderstorm shelter routing to real cover
+(capped 80, held inside until clear, released to schedules),
+world-event attendance (capped 12), police-chase step-aside,
+danger flee + gather/watch ring, stuck repath (teleport only
+out of view). People cast: job/work-phase gestures, event
+turn/chat, watch ring. Interiors: occupants present by role+
+hour (shopkeeper counter hours, customers browse + counter
+queue, office desks, students), counter/wait arm animation,
+InteriorStore.npcUseDoor; explore ambient NPC door use at the
+nearest enterable building in open hours (capped 1, shared
+DoorSwing, never locked/player's building). CityScene event
+reaction routes crowd + cast; police poll steps pedestrians
+aside. Rain umbrellas not added (instanced walker has no clean
+umbrella model; hurry/shelter instead, recorded in QC).
+1280/1280 tests (+23 npcLife), bench 37/267,326 (budget
+40/300k), GLSL 0 errors color/mono/real, snapshot 167c4fb,
+pins unmoved.
+QC: hidden_files/MASTER-R82-NPC-QC.md.
+Agent clone only, NOT pushed — queued after rounds 61-81;
+snapshot tar hidden_files/round82-npc-sync.tar.

@@ -37,6 +37,11 @@ import {
   stopLineCapSpeed, vehicleReaction, PASSENGER_CAPACITY,
   type LifePlace, type NpcActivity,
 } from './cityLife';
+import {
+  NPC_CAPS, chooseShelter, dayPlanFor, driverTheftReaction, jobForArchetype,
+  planAt, queueOrder, reactionFor, stuckDecision,
+  type NpcJob, type NpcState,
+} from './npcLife';
 
 export { hourProfile as densityAt } from './trafficModel';
 
@@ -155,6 +160,11 @@ interface Vehicle {
   /** OVERHAUL PHASE 6 (§12): light damage state 0..1 from player
    *  collisions — paint darkens and the driver slows, carefully. */
   damage?: number;
+  /** ROUND 82: walker index of the NPC who owns/drives this
+   *  vehicle on a scheduled trip (-1 = ambient traffic). The
+   *  owner parks at the kerb near a real place, exits, goes in,
+   *  later returns and drives on. Capped (NPC_CAPS.ownerTrips). */
+  owner: number;
 }
 
 interface Walker {
@@ -242,6 +252,16 @@ interface Walker {
    *  are never injured in this world. */
   fallT: number;
   fleeT: number;
+  /** ROUND 82: job + day-plan state, own-vehicle link, shelter /
+   *  event routing, door-use pause, gather-watch and stuck timers. */
+  job: NpcJob;
+  npcState: NpcState;
+  ownerVehicle: number;
+  doorT: number;
+  sheltered: boolean;
+  watchT: number;
+  stuckT: number;
+  awayT: number;
 }
 
 /** Skin tones across the local range; walkers are split across one mesh per tone. */
@@ -2510,6 +2530,28 @@ export class Traffic {
   claimVehicle(id:number):boolean {
     const v=this.vehicles[id];
     if(!v||v.claimed)return false;
+    // ROUND 82: taking an NPC's own vehicle — the driver gets out
+    // and flees/calls police (wanted heat is explore's existing
+    // takeover/theft offense); nobody is harmed, nobody fights.
+    if (v.owner >= 0) {
+      const w = this.people[v.owner];
+      if (w && w.npcState === 'driving') {
+        const p = this.paths[v.path];
+        w.path = v.path;
+        w.d = Math.min(Math.max(v.d + v.dir * 2, 0.5), Math.max(0.5, p.length - 0.5));
+        w.dir = v.dir;
+        w.lateral = p.road.width / 2 + 0.9;
+        w.latOff = 0; w.cross = 0; w.curSpeed = 0.3;
+        w.wx = NaN; w.wz = NaN;
+        const r = driverTheftReaction(true, 0);
+        w.fleeT = Math.max(w.fleeT, 4);
+        w.reactT = Math.max(w.reactT, r.paceMul);
+        w.ownerVehicle = -1;
+        w.npcState = 'fleeing';
+        v.owner = -1;
+      }
+      // Owner away inside: they find it gone on return (ownerBoard).
+    }
     this.alightPassengers(v, true);
     v.claimed=true;v.shown=false;v.speed=0;v.parkState=2;v.parkT=1e9;v.ind=0;v.door=0;v.stopState=0;
     return true;
@@ -2541,10 +2583,20 @@ export class Traffic {
   fleeFrom(x: number, z: number, radius = 45): number {
     let reacted = 0;
     for (const w of this.people) {
-      if (w.aboard >= 0 || Number.isNaN(w.wx)) continue;
-      if (Math.hypot(w.wx - x, w.wz - z) < radius) {
+      if (w.aboard >= 0 || w.ownerVehicle >= 0 && w.npcState === 'driving' || Number.isNaN(w.wx)) continue;
+      const d = Math.hypot(w.wx - x, w.wz - z);
+      const r = reactionFor({ dangerDist: d });
+      if (d < radius) {
         w.fleeT = Math.max(w.fleeT, 4);
         w.reactT = Math.max(w.reactT, 1.5);
+        w.watchT = Math.max(w.watchT, 7); // then gather/watch safe
+        if (w.npcState !== 'attendingEvent') w.npcState = 'fleeing';
+        reacted++;
+      } else if (r.kind === 'gatherWatch') {
+        // ROUND 82: ring beyond the danger gathers at a safe
+        // distance and watches instead of walking through.
+        w.watchT = Math.max(w.watchT, 6);
+        w.reactT = Math.max(w.reactT, 1.2);
         reacted++;
       }
     }
@@ -2623,13 +2675,38 @@ export class Traffic {
    *  per frame. No destination in the data → stays local. */
   private assignLife(w: Walker, wi: number) {
     if (w.aboard >= 0 || w.insideT > 0 || w.dwellT > 0) return;
+    // ROUND 82: owner-driver / shelter / event walkers keep their
+    // routed state; the schedule resumes when that trip ends.
+    if (w.ownerVehicle >= 0 || w.sheltered || w.npcState === 'attendingEvent') return;
     const arch = NEPALI_CAST[w.archetype];
-    const plan = activityFor(arch.id, this.lastHour, wi + 1, w.visit);
+    // ROUND 82: the seeded day plan (home/commute/work/break/
+    // social by job) drives the activity; activityFor remains the
+    // fallback dressing when the plan has no destination kinds.
+    const day = dayPlanFor(arch.id, wi + 1);
+    const seg = planAt(day, this.lastHour);
+    const busPeak = (this.lastHour >= 6.5 && this.lastHour < 9.5)
+      || (this.lastHour >= 16.5 && this.lastHour < 19.5);
+    const plan = day.mode === 'bus' && (seg.phase === 'commute' || busPeak)
+      // Bus commuters wait at a real bus place and board (Phase 5).
+      ? { activity: 'waitBus' as NpcActivity, destinationKinds: ['bus'] as const, dwellSeconds: 120, indoors: false }
+      : seg.destinationKinds.length || seg.phase === 'home'
+      ? { activity: seg.activity, destinationKinds: seg.destinationKinds, dwellSeconds: 240, indoors: seg.indoors }
+      : activityFor(arch.id, this.lastHour, wi + 1, w.visit);
+    w.job = day.job;
     w.activity = plan.activity;
+    w.npcState = seg.phase === 'home' ? 'atHome'
+      : seg.phase === 'work' ? 'working'
+      : seg.phase === 'break' ? 'onBreak'
+      : seg.phase === 'social' ? 'socializing' : 'walking';
     const p = this.paths[w.path];
     const mid = p.pts[Math.floor(p.pts.length / 2)];
     const from = Number.isNaN(w.wx) ? { x: mid[0], z: mid[1] } : { x: w.wx, z: w.wz };
-    const dest = chooseDestination(this.lifePlaces, from, plan.destinationKinds, wi + 1 + w.visit * 131);
+    let dest = chooseDestination(this.lifePlaces, from, plan.destinationKinds, wi + 1 + w.visit * 131);
+    // ROUND 82: bus commuters wait at their local kerb stop, not
+    // hundreds of metres away at the named bus park — the bus
+    // stops along the road and they board from the queue there.
+    if (plan.activity === 'waitBus' && dest
+      && Math.hypot(dest.x - from.x, dest.z - from.z) > 140) dest = null;
     w.destName = dest?.name ?? null;
     w.destX = dest?.x ?? NaN;
     w.destZ = dest?.z ?? NaN;
@@ -2641,12 +2718,170 @@ export class Traffic {
     for (let wi = 0; wi < this.people.length; wi++) this.assignLife(this.people[wi], wi);
   }
 
+  /**
+   * ROUND 82: link a capped minority of walkers to their own
+   * car/moto/tempu. The owner rides hidden (like a bus passenger),
+   * the vehicle follows normal traffic discipline, parks at the
+   * kerb near a real place for their job, the owner exits and
+   * goes in, then returns and drives on. Only in the real city
+   * (named places present) — the demo/bench scene is untouched.
+   * Hash-chosen, no RNG draws, spawn stream pinned.
+   */
+  private assignOwnerTrips() {
+    if (this.lifePlaces.length < 8 || !this.people.length) return;
+    let linked = 0;
+    for (let vi = 0; vi < this.vehicles.length && linked < NPC_CAPS.ownerTrips; vi++) {
+      const v = this.vehicles[vi];
+      if (v.kind !== 'car' && v.kind !== 'moto' && v.kind !== 'tempu') continue;
+      if ((((vi + 1) * 2654435761) >>> 9) % 7 !== 0) continue;
+      // Find a free adult walker whose job plausibly drives.
+      for (let k = 0; k < this.people.length; k++) {
+        const wi = (vi * 31 + k * 17) % this.people.length;
+        const w = this.people[wi];
+        if (w.ownerVehicle >= 0 || w.aboard >= 0) continue;
+        const arch = NEPALI_CAST[w.archetype].id;
+        if (arch === 'studentBoy' || arch === 'schoolgirl' || arch === 'jerseyBoy' || arch === 'floralGirl' || arch === 'police') continue;
+        const day = dayPlanFor(arch, wi + 1);
+        if (day.mode !== v.kind && !(day.mode === 'car' && v.kind === 'moto')) continue;
+        w.ownerVehicle = vi;
+        w.npcState = 'driving';
+        w.job = day.job;
+        v.owner = wi;
+        v.parkCapable = true;
+        v.nextParkAt = Math.min(v.nextParkAt, 20 + ((vi * 37) % 60));
+        linked++;
+        break;
+      }
+    }
+  }
+
+  /** ROUND 82: owner vehicle reached its kerb spot — the driver
+   *  exits (door window first), walks to a real workplace place
+   *  near the spot and goes inside / dwells there. */
+  private ownerParked(_vi: number, v: Vehicle) {
+    const w = this.people[v.owner];
+    if (!w) return;
+    const p = this.paths[v.path];
+    pointAt(p, v.d, 0, this.pos, this.dir);
+    const day = dayPlanFor(NEPALI_CAST[w.archetype].id, v.owner + 1);
+    const seg = planAt(day, this.lastHour);
+    const kinds = seg.destinationKinds.length ? seg.destinationKinds : ['shop', 'market', 'office'] as const;
+    const dest = chooseDestination(this.lifePlaces, { x: this.pos.x, z: this.pos.z }, kinds, v.owner + 1 + w.visit * 131, 110);
+    w.path = v.path;
+    w.d = Math.min(Math.max(v.d, 0.5), Math.max(0.5, p.length - 0.5));
+    w.lateral = (Math.sign(v.latCur) || 1) * (p.road.width / 2 + 0.9);
+    w.latOff = 0;
+    w.cross = 0;
+    w.curSpeed = 0.3;
+    w.wx = NaN; w.wz = NaN;
+    w.doorT = 1.4; // door opens before the driver steps out
+    w.awayT = 0;
+    w.npcState = 'walkToDoor';
+    if (dest) {
+      w.destName = dest.name; w.destX = dest.x; w.destZ = dest.z;
+      // Walk the way along the footpath that leads to the place.
+      const dot = (dest.x - this.pos.x) * this.dir.x + (dest.z - this.pos.z) * this.dir.z;
+      w.dir = (dot >= 0 ? 1 : -1) as 1 | -1;
+    } else {
+      w.destName = null; w.destX = NaN; w.destZ = NaN;
+      w.dwellT = 45; // kerbside errand, then back to the vehicle
+    }
+    // Stay parked until the owner returns (bounded in update).
+    v.parkT = 600;
+  }
+
+  /** ROUND 82: owner is back at their vehicle — board and drive
+   *  on; if it was taken while they were inside, react and resume
+   *  the schedule on foot (flee/call, never fight). */
+  private ownerBoard(_vi: number, v: Vehicle) {
+    const w = this.people[v.owner];
+    if (!w) return;
+    if (v.claimed) {
+      const r = driverTheftReaction(false, 0);
+      w.fleeT = Math.max(w.fleeT, r.paceMul);
+      w.reactT = Math.max(w.reactT, 2.2);
+      w.ownerVehicle = -1;
+      v.owner = -1;
+      w.npcState = 'walking';
+      w.visit++;
+      this.assignLife(w, this.people.indexOf(w));
+      return;
+    }
+    w.npcState = 'driving';
+    w.destName = null; w.destX = NaN; w.destZ = NaN;
+    w.dwellT = 0; w.insideT = 0; w.awayT = 0;
+    v.parkState = 3;
+    v.parkT = 0;
+  }
+
+  /** ROUND 82: a dwell/inside visit ended — owner drivers head
+   *  back to their vehicle, event attendees and everyone else
+   *  resume their schedule. */
+  private finishVisit(w: Walker, wi: number) {
+    w.visit++;
+    if (w.ownerVehicle >= 0 && w.npcState !== 'driving') {
+      const v = this.vehicles[w.ownerVehicle];
+      if (v && !v.claimed) {
+        const p = this.paths[v.path];
+        pointAt(p, v.d, 0, this.pos, this.dir);
+        this.scratchWorld.copy(this.pos).applyMatrix4(this.group.matrixWorld);
+        w.destName = null;
+        w.destX = this.scratchWorld.x;
+        w.destZ = this.scratchWorld.z;
+        w.npcState = 'walkToVehicle';
+        // Same footpath back: walk toward the vehicle along it.
+        if (w.path === v.path) w.dir = (v.d >= w.d ? 1 : -1) as 1 | -1;
+        return;
+      }
+      this.ownerBoard(w.ownerVehicle, v);
+      return;
+    }
+    if (w.npcState === 'attendingEvent') w.npcState = 'walking';
+    this.assignLife(w, wi);
+  }
+
+  /** ROUND 82: send a capped set of nearby walkers to a world
+   *  event (market busy hour / gathering / bus arrival). They
+   *  dwell there, then resume their schedule. */
+  attendEvent(x: number, z: number): number {
+    let sent = 0;
+    for (let wi = 0; wi < this.people.length && sent < NPC_CAPS.eventAttendees; wi++) {
+      const w = this.people[wi];
+      if (w.aboard >= 0 || w.ownerVehicle >= 0 || w.insideT > 0 || w.sheltered || Number.isNaN(w.wx)) continue;
+      const d = Math.hypot(w.wx - x, w.wz - z);
+      const r = reactionFor({ eventDist: d });
+      if (r.kind !== 'attendEvent' || d < 25) continue;
+      if ((((wi + 1) * 2246822519) >>> 9) % 3 !== 0) continue;
+      w.destName = null; w.destX = x; w.destZ = z;
+      w.npcState = 'attendingEvent';
+      w.dwellT = 0;
+      sent++;
+    }
+    return sent;
+  }
+
+  /** ROUND 82: police chase passing — pedestrians step aside and
+   *  watch from the footpath (existing react step-back). */
+  policeChase(x: number, z: number): number {
+    let reacted = 0;
+    for (const w of this.people) {
+      if (w.aboard >= 0 || w.ownerVehicle >= 0 || Number.isNaN(w.wx)) continue;
+      const d = Math.hypot(w.wx - x, w.wz - z);
+      if (reactionFor({ policeDist: d }).kind === 'stepAside') {
+        w.reactT = Math.max(w.reactT, 1.6);
+        w.watchT = Math.max(w.watchT, 3);
+        reacted++;
+      }
+    }
+    return reacted;
+  }
+
   /** OVERHAUL PHASE 5 (§2): player horn — nearby pedestrians look
    *  toward it and step back from the kerb. */
   honk(x: number, z: number): number {
     let reacted = 0;
     for (const w of this.people) {
-      if (w.aboard >= 0 || w.insideT > 0 || Number.isNaN(w.wx)) continue;
+      if (w.aboard >= 0 || w.insideT > 0 || (w.ownerVehicle >= 0 && w.npcState === 'driving') || Number.isNaN(w.wx)) continue;
       const d = Math.hypot(w.wx - x, w.wz - z);
       if (vehicleReaction(d, 0, true) !== 'none') { w.reactT = Math.max(w.reactT, 1.4); reacted++; }
     }
@@ -2663,8 +2898,10 @@ export class Traffic {
         identity: identityFor(wi, NEPALI_CAST[w.archetype].id),
         activity: w.activity, destination: w.destName,
         dwell: w.dwellT, inside: w.insideT, aboard: w.aboard, x: w.wx, z: w.wz,
-        greetCount: w.greetCount,
+        greetCount: w.greetCount, job: w.job, npcState: w.npcState,
+        ownerVehicle: w.ownerVehicle, sheltered: w.sheltered,
       })),
+      ownerTrips: this.vehicles.filter((v) => v.owner >= 0).length,
       vehicles: this.vehicles.map((v) => ({
         kind: v.kind, stopState: v.stopState, passengers: v.passengers.length,
       })),
@@ -2714,10 +2951,14 @@ export class Traffic {
     const sx = this.scratchWorld.x, sz = this.scratchWorld.z;
     let boarded = 0;
     const maxBoard = v.kind === 'bus' ? 6 : 3;
-    for (let wi = 0; wi < this.people.length && boarded < maxBoard && v.passengers.length < cap; wi++) {
+    // ROUND 82: queue order — nearest waiter boards first.
+    const queue = queueOrder(this.people.map((w) =>
+      w.aboard < 0 && w.insideT <= 0 && w.activity === 'waitBus' && !Number.isNaN(w.wx)
+        ? Math.hypot(w.wx - sx, w.wz - sz) : Infinity), this.people.length);
+    for (const wi of queue) {
+      if (boarded >= maxBoard || v.passengers.length >= cap) break;
       const w = this.people[wi];
-      if (w.aboard >= 0 || w.insideT > 0 || w.activity !== 'waitBus' || Number.isNaN(w.wx)) continue;
-      if (Math.hypot(w.wx - sx, w.wz - sz) > 20) continue;
+      if (Math.hypot(w.wx - sx, w.wz - sz) > 30) continue; // queue at the stop
       w.aboard = vi;
       w.activity = 'rideBus';
       w.dwellT = 0;
@@ -2822,7 +3063,7 @@ export class Traffic {
         const bodyKey = bodyKeyOf(kind, skin, variant);
         const slot = perKey.get(bodyKey) ?? 0;
         perKey.set(bodyKey, slot + 1);
-        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, brakeHold: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100, wheel: (((this.vehicles.length + 1) * 2246822519) >>> 10) % 628 / 100, bounceY: 0, latCur: 0, filterOff: 0, steer: 0, variant, parkState: 0, parkT: 0, parkStopD: 0, parkSpotD: 0, nextParkAt: 25 + (((this.vehicles.length + 1) * 3266489917) >>> 9) % 140, parkCapable: kind === 'car' && (((this.vehicles.length + 1) * 2246822519) >>> 10) % 4 === 0, ind: 0, door: 0, stopState: 0, stopD: 0, stopT: 0, nextStopAfter: 0, passengers: [] });
+        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, brakeHold: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100, wheel: (((this.vehicles.length + 1) * 2246822519) >>> 10) % 628 / 100, bounceY: 0, latCur: 0, filterOff: 0, steer: 0, variant, parkState: 0, parkT: 0, parkStopD: 0, parkSpotD: 0, nextParkAt: 25 + (((this.vehicles.length + 1) * 3266489917) >>> 9) % 140, parkCapable: kind === 'car' && (((this.vehicles.length + 1) * 2246822519) >>> 10) % 4 === 0, ind: 0, door: 0, stopState: 0, stopD: 0, stopT: 0, nextStopAfter: 0, passengers: [], owner: -1 });
         this.placeInLane(this.vehicles[this.vehicles.length - 1]);
         this.vehicles[this.vehicles.length - 1].latCur = this.vehicles[this.vehicles.length - 1].lateral;
       }
@@ -3108,7 +3349,7 @@ export class Traffic {
         // Detail Round 4: backpack carriers (~25%) from the spawn-index
         // hash, not the shared RNG stream — spawn sequence unchanged.
         const bag = (((this.people.length + 1) * 2246822519) >>> 9) % 4 === 0;
-        this.people.push({ path: i, d: r() * p.length, dir: r() < 0.5 ? 1 : -1, lateral, speed: 1.1 + r() * 0.5, threshold: r(), color: new THREE.Color(palette[Math.floor(r() * palette.length)]), skin: r() < 0.5 ? 0 : 1, bag, hScale: 0.92 + r() * 0.16, wScale: 0.9 + r() * 0.22, phase: (((this.people.length + 1) * 2246822519) >>> 10) % 628 / 100, yaw: NaN, curSpeed: -1, headYaw: 0, armVar: 0.75 + ((((this.people.length + 1) * 3266489917) >>> 8) % 51) / 100, latOff: 0, cross: 0, crossT: 0, waitTotal: 0, crossKey: '', crossFrom: 0, crossTo: 0, crossings: 0, pauseT: 0, sincePause: 0, pauseCount: 0, mate: -1, mateSide: 1, archetype: 0, greetT: 0, wx: NaN, wz: NaN, activity: 'stroll', destName: null, destX: NaN, destZ: NaN, dwellT: 0, insideT: 0, visit: 0, greetCount: 0, lastGreetAt: -1e9, reactT: 0, aboard: -1, fallT: 0, fleeT: 0 });
+        this.people.push({ path: i, d: r() * p.length, dir: r() < 0.5 ? 1 : -1, lateral, speed: 1.1 + r() * 0.5, threshold: r(), color: new THREE.Color(palette[Math.floor(r() * palette.length)]), skin: r() < 0.5 ? 0 : 1, bag, hScale: 0.92 + r() * 0.16, wScale: 0.9 + r() * 0.22, phase: (((this.people.length + 1) * 2246822519) >>> 10) % 628 / 100, yaw: NaN, curSpeed: -1, headYaw: 0, armVar: 0.75 + ((((this.people.length + 1) * 3266489917) >>> 8) % 51) / 100, latOff: 0, cross: 0, crossT: 0, waitTotal: 0, crossKey: '', crossFrom: 0, crossTo: 0, crossings: 0, pauseT: 0, sincePause: 0, pauseCount: 0, mate: -1, mateSide: 1, archetype: 0, greetT: 0, wx: NaN, wz: NaN, activity: 'stroll', destName: null, destX: NaN, destZ: NaN, dwellT: 0, insideT: 0, visit: 0, greetCount: 0, lastGreetAt: -1e9, reactT: 0, aboard: -1, fallT: 0, fleeT: 0, job: 'retired', npcState: 'walking', ownerVehicle: -1, doorT: 0, sheltered: false, watchT: 0, stuckT: 0, awayT: 0 });
         // Phase 2 dressing override (after every RNG draw, so the
         // spawn stream/positions/counts are unchanged): archetype
         // height/build/pace/clothing colour/bag from the cast sheet.
@@ -3120,6 +3361,7 @@ export class Traffic {
         w.wScale = arch.build;
         w.speed *= arch.speed;
         w.color.set(archetypeColour(arch, this.people.length).top);
+        w.job = jobForArchetype(arch.id, this.people.length);
         w.bag = arch.accessory === 'backpack' || arch.accessory === 'uniform'
           ? true
           : arch.id === 'worker' || arch.id === 'shopkeeper' ? w.bag : false;
@@ -3203,6 +3445,7 @@ export class Traffic {
     this.overlay = this.buildOverlay();
     if (this.overlay) this.group.add(this.overlay);
     this.buildStops();
+    this.assignOwnerTrips();
     this.assignAllLife();
     this.setHour(12);
   }
@@ -3369,6 +3612,9 @@ export class Traffic {
   /** OVERHAUL PHASE 8 (§20): rain pace for walkers, caution for vehicles. */
   private weatherPace = 1;
   private weatherSlow = 1;
+  /** ROUND 82: thunderstorm intensity for shelter routing. */
+  private stormNow = 0;
+  private shelterRouted = 0;
   /** Stage 7 (A6): weather channels for context-aware greetings. */
   private dialogueWeather = { rain: 0, fog: 0, wind: 0 };
   setWeather(rain: number, fog = 0, wind = 0, storm = 0) {
@@ -3380,6 +3626,44 @@ export class Traffic {
     this.dialogueWeather.rain = rain;
     this.dialogueWeather.fog = fog;
     this.dialogueWeather.wind = wind;
+    // ROUND 82: storm onset routes a capped set of outdoor
+    // walkers to real cover (indoors/awning); clearing releases
+    // them back to their schedules. Transition-guarded — this is
+    // called every frame and must stay O(1) in steady state.
+    const was = this.stormNow;
+    this.stormNow = st;
+    if (was <= 0.35 && st > 0.35) this.routeToShelter();
+    else if (was > 0.1 && st <= 0.1 && this.shelterRouted > 0) {
+      this.shelterRouted = 0;
+      for (let wi = 0; wi < this.people.length; wi++) {
+        const w = this.people[wi];
+        if (!w.sheltered) continue;
+        w.sheltered = false;
+        if (w.insideT > 0) w.insideT = Math.min(w.insideT, 3);
+        if (w.npcState === 'sheltering') w.npcState = 'walking';
+        this.assignLife(w, wi);
+      }
+    }
+  }
+
+  /** ROUND 82: thunderstorm shelter routing (see setWeather). */
+  private routeToShelter() {
+    let routed = 0;
+    for (let wi = 0; wi < this.people.length && routed < NPC_CAPS.shelterRouted; wi++) {
+      const w = this.people[wi];
+      if (w.aboard >= 0 || w.ownerVehicle >= 0 || w.insideT > 0 || w.sheltered || Number.isNaN(w.wx)) continue;
+      if (w.activity === 'waitBus') continue; // already under the shelter
+      const choice = chooseShelter(this.lifePlaces, { x: w.wx, z: w.wz });
+      if (!choice) continue; // no real cover nearby: hurry (pace)
+      w.sheltered = true;
+      w.npcState = 'sheltering';
+      w.destName = choice.place.name;
+      w.destX = choice.place.x;
+      w.destZ = choice.place.z;
+      w.dwellT = 0;
+      routed++;
+    }
+    this.shelterRouted = routed;
   }
 
   setHour(hour: number) {
@@ -3666,8 +3950,16 @@ export class Traffic {
             v.parkT += effDt;
             const kerb = p.road.width / 2 - 1.05;
             if (v.speed < 0.12 && Math.abs(v.latCur - kerb) < 0.45) {
-              v.parkState = 4;
-              v.parkT = 0;
+              if (v.kind !== 'car') {
+                // ROUND 82: moto/tempu owners pull straight to the
+                // kerb (no reverse-in manoeuvre for two-wheelers).
+                v.parkState = 2;
+                v.parkT = 18 + ((v.slot * 37) % 25);
+                if (v.owner >= 0) this.ownerParked(i, v);
+              } else {
+                v.parkState = 4;
+                v.parkT = 0;
+              }
             } else if (v.parkT > 12) {
               v.parkState = 0;
               v.nextParkAt = this.time + 60;
@@ -3678,10 +3970,16 @@ export class Traffic {
             if (rem <= 0.05 || v.parkT > 10) {
               v.parkState = 2;
               v.parkT = 18 + ((v.slot * 37) % 25);
+              if (v.owner >= 0) this.ownerParked(i, v);
             }
           } else if (v.parkState === 2) {
             v.parkT -= effDt;
-            if (v.parkT <= 0) {
+            // ROUND 82: an owner vehicle waits for its driver to
+            // return (ownerBoard rejoins); the timer is only a
+            // safety bound if the owner somehow never comes back.
+            if (v.owner >= 0 && this.people[v.owner]?.npcState !== 'driving' && v.parkT > 0) {
+              // wait
+            } else if (v.parkT <= 0) {
               v.parkState = 3; v.parkT = 0;
               // Realism Completion: record the vacated spot so the
               // next parking car on this path can take it.
@@ -3694,7 +3992,7 @@ export class Traffic {
             v.parkT += effDt;
             if ((Math.abs(v.latCur - v.lateral) < 0.3 && v.speed > 1) || v.parkT > 15) {
               v.parkState = 0;
-              v.nextParkAt = this.time + 150 + ((v.slot * 53) % 120);
+              v.nextParkAt = this.time + (v.owner >= 0 ? 240 + ((v.slot * 53) % 240) : 150 + ((v.slot * 53) % 120));
             }
           }
         }
@@ -4136,11 +4434,15 @@ export class Traffic {
       // head to the next activity), wait at bus stops, and react to
       // a fast player vehicle nearby. All O(1) per integrating
       // walker; far walkers tier exactly as before.
-      if (w.aboard >= 0) {
+      if (w.aboard >= 0 || (w.ownerVehicle >= 0 && w.npcState === 'driving')) {
+        // Riding a bus/tempu or driving their own vehicle: hidden
+        // inside it, the vehicle model carries the person.
         target = 0;
         w.curSpeed = 0;
       } else {
         if (w.reactT > 0) w.reactT = Math.max(0, w.reactT - dt);
+        if (w.watchT > 0) w.watchT = Math.max(0, w.watchT - dt);
+        if (w.ownerVehicle >= 0) w.awayT += dt;
         if (w.fallT > 0) w.fallT = Math.max(0, w.fallT - dt);
         if (w.fleeT > 0) w.fleeT = Math.max(0, w.fleeT - dt);
         if (focus && playerSpeed >= 4 && !Number.isNaN(w.wx)) {
@@ -4154,28 +4456,51 @@ export class Traffic {
         }
         if (w.fallT > 0) {
           target = 0;
-        } else if (w.insideT > 0) {
-          w.insideT -= dt;
+        } else if (w.doorT > 0) {
+          // ROUND 82: door-use pause — stand at the threshold
+          // while the shared door swings, then step through.
+          w.doorT -= dt;
           target = 0;
-          if (w.insideT <= 0) { w.visit++; this.assignLife(w, wi); }
+        } else if (w.insideT > 0) {
+          // Shelter hold: stay inside until the storm passes.
+          if (!(w.sheltered && this.stormNow > 0.35)) w.insideT -= dt;
+          target = 0;
+          if (w.insideT <= 0) { w.doorT = 1.0; this.finishVisit(w, wi); }
         } else if (w.dwellT > 0) {
           w.dwellT -= dt;
           target = 0;
-          if (w.dwellT <= 0) { w.visit++; this.assignLife(w, wi); }
-        } else if (w.cross === 0 && w.destName && !Number.isNaN(w.wx)) {
+          if (w.dwellT <= 0) this.finishVisit(w, wi);
+        } else if (w.cross === 0 && (w.destName || w.npcState === 'attendingEvent' || w.npcState === 'walkToVehicle') && !Number.isNaN(w.wx)) {
           const dx = w.destX - w.wx, dz = w.destZ - w.wz;
-          if (dx * dx + dz * dz < 225) {
+          const arriveR = w.npcState === 'walkToVehicle' ? 36
+            : w.activity === 'waitBus' ? 900 : 225; // queue at the stop
+          if (dx * dx + dz * dz < arriveR) {
+            if (w.npcState === 'walkToVehicle' && w.ownerVehicle >= 0) {
+              this.ownerBoard(w.ownerVehicle, this.vehicles[w.ownerVehicle]);
+              target = 0;
+            } else if (w.npcState === 'attendingEvent') {
+              w.dwellT = 60;
+              w.greetT = Math.max(w.greetT, 2.4);
+              target = 0;
+            } else {
             // Arrived at the real place. Indoor activities step
             // inside (unless the player is right there watching the
             // door); outdoor ones dwell visibly — park sitting/
             // socializing, temple visit, bus-stop waiting.
             const plan = activityFor(NEPALI_CAST[w.archetype].id, this.lastHour, wi + 1, w.visit);
+            // ROUND 82: indoor-ness from the job day plan (teacher/
+            // student/shopkeeper go inside), not the legacy table.
+            const segIndoors = planAt(dayPlanFor(NEPALI_CAST[w.archetype].id, wi + 1), this.lastHour).indoors;
             const dwell = Math.min(90, Math.max(18, plan.dwellSeconds * 0.35));
             const playerNear = focus !== undefined
               && Math.hypot(focus.x - w.wx, focus.z - w.wz) < 30;
-            if (plan.indoors && !playerNear) w.insideT = dwell;
-            else w.dwellT = w.activity === 'waitBus' ? 120 : dwell;
+            if (w.sheltered || (w.activity !== 'waitBus' && (plan.indoors || segIndoors) && !playerNear)) {
+              w.insideT = dwell;
+              w.doorT = 1.2;
+              if (w.ownerVehicle >= 0) w.npcState = 'indoors';
+            } else w.dwellT = w.activity === 'waitBus' ? 120 : dwell;
             target = 0;
+            }
           }
         } else if (w.activity === 'waitBus' && !w.destName && w.dwellT <= 0) {
           // No mapped bus place in the data: wait at the kerb here;
@@ -4183,7 +4508,41 @@ export class Traffic {
           w.dwellT = 120;
           target = 0;
         }
+        // ROUND 82 navigation: head along the footpath toward the
+        // real destination instead of the random spawn direction
+        // (junction choice already prefers the destination side).
+        // Pairs keep their shared direction; near the destination
+        // the arrival/dwell logic owns the walker.
+        if (w.cross === 0 && w.mate < 0 && w.dwellT <= 0 && w.insideT <= 0
+          && (w.destName || w.npcState === 'attendingEvent' || w.npcState === 'walkToVehicle')
+          && !Number.isNaN(w.wx) && !Number.isNaN(w.destX)) {
+          const dx = w.destX - w.wx, dz = w.destZ - w.wz;
+          if (dx * dx + dz * dz > 400) {
+            pointAt(p, w.d, 0, this.pos, this.dir);
+            const dot = dx * this.dir.x + dz * this.dir.z;
+            if (Math.abs(dot) > 10) w.dir = (dot >= 0 ? 1 : -1) as 1 | -1;
+          }
+        }
         if (w.reactT > 0 && w.cross === 0) target = Math.min(target, 0.15);
+        // ROUND 82: gather/watch at a safe distance after fleeing
+        // or during a police chase — stand, do not walk through.
+        if (w.watchT > 0 && w.fleeT <= 0 && w.cross === 0) target = 0;
+        // ROUND 82: stuck recovery — blocked far longer than a
+        // passing pedestrian explains: repath (turn around), or
+        // relocate only far out of view. Never a visible pop.
+        if (target > 0.4 && w.curSpeed < 0.08 && w.cross === 0 && w.dwellT <= 0 && w.insideT <= 0) {
+          w.stuckT += dt;
+          if (w.stuckT > 8) {
+            const pd = focus && !Number.isNaN(w.wx) ? Math.hypot(focus.x - w.wx, focus.z - w.wz) : Infinity;
+            const action = stuckDecision({ stuckSeconds: w.stuckT, distToPlayerM: pd, visible: pd < 80 });
+            if (action === 'teleportOutOfView') {
+              w.d = Math.min(Math.max(w.d + w.dir * 6, 0.5), Math.max(0.5, p.length - 0.5));
+            } else {
+              w.dir = (w.dir * -1) as 1 | -1;
+            }
+            w.stuckT = 0;
+          }
+        } else w.stuckT = Math.max(0, w.stuckT - dt * 2);
       }
       if (w.fleeT > 0 && w.fallT <= 0 && w.cross === 0 && w.aboard < 0) target = Math.max(target, w.speed * 2.3);
       if (w.cross === 1) {
@@ -4297,7 +4656,8 @@ export class Traffic {
       }
       // Phase 5: riding inside a bus/tempu or inside a building —
       // not drawn, not collidable, not greetable until they emerge.
-      if (w.aboard >= 0 || w.insideT > 0) continue;
+      if (w.aboard >= 0 || (w.insideT > 0 && w.doorT <= 0)
+        || (w.ownerVehicle >= 0 && w.npcState === 'driving')) continue;
       // SMOOTHNESS ROUND: tiered map-mode frame — repack cached instance.
       if (!integrate && !focus && tierFocus && w.packedCache) {
         const mi = w.skin * 2 + (w.bag ? 1 : 0);
@@ -4442,7 +4802,7 @@ export class Traffic {
   /** Player body collision against instanced pedestrians. */
   walkerBlocksCircle(x: number, z: number, radius: number): boolean {
     for (const w of this.people) {
-      if (Number.isNaN(w.wx) || w.aboard >= 0 || w.insideT > 0) continue;
+      if (Number.isNaN(w.wx) || w.aboard >= 0 || w.insideT > 0 || (w.ownerVehicle >= 0 && w.npcState === 'driving')) continue;
       if (circlesCollide(x, z, radius, w.wx, w.wz, 0.32)) return true;
     }
     return false;
@@ -4453,7 +4813,7 @@ export class Traffic {
     let best: Walker | null = null;
     let bestD = Infinity;
     for (const w of this.people) {
-      if (Number.isNaN(w.wx) || w.aboard >= 0 || w.insideT > 0) continue;
+      if (Number.isNaN(w.wx) || w.aboard >= 0 || w.insideT > 0 || (w.ownerVehicle >= 0 && w.npcState === 'driving')) continue;
       const d = Math.hypot(w.wx - player.x, w.wz - player.z);
       if (d < bestD) { best = w; bestD = d; }
     }
@@ -4469,7 +4829,7 @@ export class Traffic {
     let best: Walker | null = null;
     let bestD = Infinity;
     for (const w of this.people) {
-      if (Number.isNaN(w.wx) || w.aboard >= 0 || w.insideT > 0) continue;
+      if (Number.isNaN(w.wx) || w.aboard >= 0 || w.insideT > 0 || (w.ownerVehicle >= 0 && w.npcState === 'driving')) continue;
       const d = Math.hypot(w.wx - player.x, w.wz - player.z);
       if (d < bestD) { best = w; bestD = d; }
     }

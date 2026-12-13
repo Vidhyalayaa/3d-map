@@ -27,6 +27,7 @@ import {
   type CastContext, type GestureKind, type NepaliArchetype, type PlaceHint,
 } from './nepaliCast';
 import { activityFor, ambientGreetAllowed, AMBIENT_GREET_COOLDOWN_S, contextualGreeting, identityFor, vehicleReaction, type NpcActivity } from './cityLife';
+import { JOB_DEFS, dayPlanFor, jobForArchetype, planAt, reactionFor, type NpcJob } from './npcLife';
 import { canStepUp } from './groundContact';
 
 /**
@@ -146,6 +147,10 @@ interface Person {
   /** OVERHAUL PHASE 5: schedule activity, greeting memory, horn/
    *  vehicle reaction timer. */
   activity: NpcActivity;
+  /** ROUND 82: job + work/social state from the seeded day plan. */
+  job: NpcJob;
+  workPhase: string;
+  watchT: number;
   greetCount: number;
   lastGreetAt: number;
   reactT: number;
@@ -393,7 +398,17 @@ export class PeopleManager {
   setHour(hour: number): void {
     this.dialogueHour = hour;
     this.people.forEach((person, i) => {
-      person.activity = activityFor(person.archetype.id, hour, i + 1).activity;
+      // ROUND 82: seeded day plan (job routine) with the phase
+      // activity table as fallback dressing.
+      const day = dayPlanFor(person.archetype.id, i + 1);
+      const seg = planAt(day, hour);
+      person.job = day.job;
+      person.workPhase = seg.phase;
+      person.activity = seg.phase === 'commute' && day.mode === 'bus'
+        ? 'waitBus'
+        : seg.destinationKinds.length || seg.phase === 'home'
+        ? seg.activity
+        : activityFor(person.archetype.id, hour, i + 1).activity;
     });
   }
   /** Stage 7 (A6): dialogue context — local hour + weather
@@ -421,10 +436,34 @@ export class PeopleManager {
   fleeFrom(x: number, z: number, radius = 45): number {
     let reacted = 0;
     for (const person of this.people) {
-      if (Math.hypot(person.pos.x - x, person.pos.z - z) < radius) {
+      const d = Math.hypot(person.pos.x - x, person.pos.z - z);
+      if (d < radius) {
         person.reactT = Math.max(person.reactT, 2.2);
+        person.watchT = Math.max(person.watchT, 7);
+        reacted++;
+      } else if (reactionFor({ dangerDist: d }).kind === 'gatherWatch') {
+        // ROUND 82: gather/watch ring at a safe distance.
+        person.watchT = Math.max(person.watchT, 6);
+        person.reactT = Math.max(person.reactT, 1.2);
         reacted++;
       }
+    }
+    return reacted;
+  }
+
+  /** ROUND 82: world event nearby — cast members turn toward it
+   *  and chat/greet (capped); the crowd routes there in traffic. */
+  eventReaction(x: number, z: number): number {
+    let reacted = 0;
+    for (const person of this.people) {
+      if (reacted >= 8) break;
+      const d = Math.hypot(person.pos.x - x, person.pos.z - z);
+      if (reactionFor({ eventDist: d }).kind !== 'attendEvent') continue;
+      person.greetT = Math.max(person.greetT, 2.4);
+      if (person.mode === 'idle' && !person.seated) {
+        person.baseYaw = Math.atan2(-(x - person.pos.x), -(z - person.pos.z));
+      }
+      reacted++;
     }
     return reacted;
   }
@@ -440,6 +479,7 @@ export class PeopleManager {
     return this.people.map((person, i) => ({
       identity: identityFor(i, person.archetype.id),
       activity: person.activity, greetCount: person.greetCount,
+      job: person.job, workPhase: person.workPhase,
     }));
   }
 
@@ -854,7 +894,7 @@ export class PeopleManager {
         body, mode: 'walk', route, cum, total: cum[cum.length - 1], dist: 0, dir: rnd() > .5 ? 1 : -1,
         speed, curSpeed: speed, headYaw: 0, blend: 0, offset: (rnd() - .5) * 1.1, avoidOff: 0,
         yaw: 0, baseYaw: 0, seed: rnd() * 10, pos: new THREE.Vector3(), groundY: null,
-        archetype, context, greetT: 0, activity: 'stroll', greetCount: 0, lastGreetAt: -1e9, reactT: 0, ambientT: 0,
+        archetype, context, greetT: 0, activity: 'stroll', job: jobForArchetype(archetype.id, seed * 1000), workPhase: 'social', watchT: 0, greetCount: 0, lastGreetAt: -1e9, reactT: 0, ambientT: 0,
       };
       person.dist = rnd() * person.total;
       const start = m.sample(person, person.dist); // place at the start spot
@@ -879,7 +919,7 @@ export class PeopleManager {
       const person: Person = {
         body, mode: 'idle', route: [], cum: [0], total: 0, dist: 0, dir: 1, speed: 0, curSpeed: 0, headYaw: 0, blend: 0, avoidOff: 0,
         offset: 0, yaw, baseYaw: yaw, seed: rnd() * 10, pos: new THREE.Vector3(at[0], 0, at[1]), groundY: null, seated,
-        archetype, context, greetT: 0, activity: 'stroll', greetCount: 0, lastGreetAt: -1e9, reactT: 0, ambientT: 0,
+        archetype, context, greetT: 0, activity: 'stroll', job: jobForArchetype(archetype.id, seed * 1000), workPhase: 'social', watchT: 0, greetCount: 0, lastGreetAt: -1e9, reactT: 0, ambientT: 0,
       };
       m.people.push(person);
       dress(person);
@@ -1332,6 +1372,12 @@ export class PeopleManager {
 
   private gestureFor(person: Person): GestureKind {
     if (person.greetT > 0) return 'greet';
+    // ROUND 82: work-routine idle — vendor at the stall, teacher/
+    // health worker talking, carrier with bag, office phone.
+    if (person.mode === 'idle' && person.workPhase === 'work') {
+      return JOB_DEFS[person.job].gesture;
+    }
+    if (person.watchT > 0) return 'talk';
     if (person.context === 'group' || person.context === 'shopfront') {
       return person.archetype.id === 'vendor' ? 'vendor' : 'talk';
     }
@@ -1368,6 +1414,7 @@ export class PeopleManager {
       const visible = camPos.distanceToSquared(person.pos) < 280 * 280;
       person.greetT = Math.max(0, person.greetT - step);
       person.reactT = Math.max(0, person.reactT - step);
+      person.watchT = Math.max(0, person.watchT - step);
       person.ambientT = Math.max(0, person.ambientT - step);
       // OVERHAUL PHASE 2: notice the player — head (and, for
       // standing idlers, a slight body turn) toward them nearby.
