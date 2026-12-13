@@ -208,6 +208,10 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
   mat.onBeforeCompile = (shader, renderer) => {
     prev(shader, renderer);
     Object.assign(shader.uniforms, aoUniforms, dampUniforms);
+    // ROUND 95: wetness + clock for moisture-consistent grass and
+    // rain splash rings (shared uniforms, serialize-safe).
+    shader.uniforms.uWet = visualUniforms.uWet;
+    shader.uniforms.uTime = visualUniforms.uTime;
     if (bazaarCentre) {
       shader.uniforms.uBazaarCentre = { value: new THREE.Vector2(bazaarCentre[0], bazaarCentre[1]) };
       shader.uniforms.uBazaarRadius = { value: BAZAAR_RADIUS };
@@ -250,7 +254,7 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
       .replace('#include <common>', `#include <common>\n${WORLD_POS}${bazaarCentre ? '\nvarying vec2 vBzLocal;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;' : ''}${lanes ? '\nvarying vec2 vMlLocal;' : ''}${busStationZone ? '\nvarying vec2 vBsLocal;' : ''}${municipalZone ? '\nvarying vec2 vMuLocal;' : ''}${districtAdminZone ? '\nvarying vec2 vDaLocal;' : ''}`)
       .replace('#include <project_vertex>', `#include <project_vertex>\nvVpWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;${bazaarCentre ? '\nvBzLocal = transformed.xz;' : ''}${busParkCentre ? '\nvBpLocal = transformed.xz;' : ''}${hospitalCentre ? '\nvHsLocal = transformed.xz;' : ''}${templeCentre ? '\nvTmLocal = transformed.xz;' : ''}${campusCentre ? '\nvCmLocal = transformed.xz;' : ''}${lanes ? '\nvMlLocal = transformed.xz;' : ''}${busStationZone ? '\nvBsLocal = transformed.xz;' : ''}${municipalZone ? '\nvMuLocal = transformed.xz;' : ''}${districtAdminZone ? '\nvDaLocal = transformed.xz;' : ''}`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${WORLD_POS}\n${NOISE}\n${GROUND_AO_DECLS}\n${WATER_DAMP_DECLS}${bazaarCentre ? '\nvarying vec2 vBzLocal;\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;\nuniform vec2 uBusParkCentre;\nuniform float uBusParkRadius;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;\nuniform vec2 uHospitalCentre;\nuniform float uHospitalRadius;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;\nuniform vec2 uTempleCentre;\nuniform float uTempleRadius;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;\nuniform vec2 uCampusCentre;\nuniform float uCampusRadius;' : ''}${lanes ? '\nvarying vec2 vMlLocal;\nuniform vec2 uLanesMin;\nuniform vec2 uLanesMax;' : ''}${busStationZone ? '\nvarying vec2 vBsLocal;\nuniform vec2 uBsMin;\nuniform vec2 uBsMax;' : ''}${municipalZone ? '\nvarying vec2 vMuLocal;\nuniform vec2 uMuMin;\nuniform vec2 uMuMax;\nuniform vec3 uMuCity;\nuniform vec3 uMuMulti;' : ''}${districtAdminZone ? '\nvarying vec2 vDaLocal;\nuniform vec2 uDaMin;\nuniform vec2 uDaMax;' : ''}`)
+      .replace('#include <common>', `#include <common>\n${WORLD_POS}\nuniform float uWet;\nuniform float uTime;\n${NOISE}\n${GROUND_AO_DECLS}\n${WATER_DAMP_DECLS}${bazaarCentre ? '\nvarying vec2 vBzLocal;\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;\nuniform vec2 uBusParkCentre;\nuniform float uBusParkRadius;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;\nuniform vec2 uHospitalCentre;\nuniform float uHospitalRadius;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;\nuniform vec2 uTempleCentre;\nuniform float uTempleRadius;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;\nuniform vec2 uCampusCentre;\nuniform float uCampusRadius;' : ''}${lanes ? '\nvarying vec2 vMlLocal;\nuniform vec2 uLanesMin;\nuniform vec2 uLanesMax;' : ''}${busStationZone ? '\nvarying vec2 vBsLocal;\nuniform vec2 uBsMin;\nuniform vec2 uBsMax;' : ''}${municipalZone ? '\nvarying vec2 vMuLocal;\nuniform vec2 uMuMin;\nuniform vec2 uMuMax;\nuniform vec3 uMuCity;\nuniform vec3 uMuMulti;' : ''}${districtAdminZone ? '\nvarying vec2 vDaLocal;\nuniform vec2 uDaMin;\nuniform vec2 uDaMax;' : ''}`)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -264,7 +268,9 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
           // Dry-season warmth: greener ground drifts yellow-green in patches.
           float dry = smoothstep(0.55, 0.85, vpFbm(gp * 0.045 + 11.0));
           float greenish = smoothstep(0.02, 0.12, diffuseColor.g - max(diffuseColor.r, diffuseColor.b));
-          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.10, 1.02, 0.78), dry * greenish * 0.5);
+          // ROUND 95: soaked ground re-greens — the dry-season drift
+          // fades as wetness rises instead of staying straw in rain.
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.10, 1.02, 0.78), dry * greenish * 0.5 * (1.0 - uWet * 0.85));
           // Ground moisture mottle (Round 3): broad damp drifts darken
           // green ground at a different noise scale than the dry drift,
           // so lawns/fields/plots read moisture-varied rather than flat.
@@ -590,12 +596,29 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
           diffuseColor.rgb *= 1.0 + p1Seed * 0.20 * greenish * p1Fade;
           float p1PlazaAgg = mix(0.5, vpHash(floor(gp * 13.0) + 631.0), vpCellAA(gp * 13.0));
           diffuseColor.rgb *= 1.0 + (p1PlazaAgg - 0.5) * 0.15 * plazaMask * p1Fade;
+          // ROUND 95: wet grass/earth deepens and saturates with
+          // ground wetness (foliage/bark take the same uWet dose, so
+          // the whole scene wets consistently, not just roads).
+          if (uWet > 0.001) {
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.72, 0.84, 0.66), uWet * greenish * 0.55);
+            diffuseColor.rgb *= 1.0 - uWet * (1.0 - greenish) * 0.22;
+            // Rain splash rings on bare earth/plaza at inspection
+            // range: expanding hash-cell rings while it is wet.
+            float splashFade = clamp(1.0 - length(vViewPosition) / 90.0, 0.0, 1.0) * vpCellAA(gp * 3.0);
+            vec2 splashCell = floor(gp * 3.0);
+            float splashH = vpHash(splashCell + 733.0);
+            vec2 splashLocal = fract(gp * 3.0) - 0.5;
+            float splashPhase = fract(uTime * 1.4 + splashH * 7.0);
+            float splashRing = (1.0 - smoothstep(0.0, 0.05, abs(length(splashLocal) - splashPhase * 0.42)))
+              * (1.0 - splashPhase) * step(0.55, splashH);
+            diffuseColor.rgb += vec3(0.10, 0.11, 0.11) * splashRing * splashFade * uWet * (1.0 - greenish * 0.75);
+          }
           ${groundAOSampleGLSL('gp')}
           ${waterDampSampleGLSL('gp')}
         }`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|groundToneWDS${bazaarCentre ? 'Bz' : ''}${busParkCentre ? 'Bp' : ''}${hospitalCentre ? 'Hs' : ''}${templeCentre ? 'Tm' : ''}${campusCentre ? 'Cm' : ''}${lanes ? 'Ml' : ''}${busStationZone ? 'Bs' : ''}${municipalZone ? 'Mu' : ''}${districtAdminZone ? 'Da' : ''}`;
+  mat.customProgramCacheKey = () => `${prevKey}|groundToneWDS95${bazaarCentre ? 'Bz' : ''}${busParkCentre ? 'Bp' : ''}${hospitalCentre ? 'Hs' : ''}${templeCentre ? 'Tm' : ''}${campusCentre ? 'Cm' : ''}${lanes ? 'Ml' : ''}${busStationZone ? 'Bs' : ''}${municipalZone ? 'Mu' : ''}${districtAdminZone ? 'Da' : ''}`;
   mat.needsUpdate = true;
 }
 
@@ -716,6 +739,18 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
           vec2 leafP = vVpWPos.xz * 1.7 + vec2(uTime * 0.03, uTime * 0.017);
           float leafFleck = mix(0.02, step(0.965, vpHash(floor(leafP) + 241.0)), vpCellAA(leafP));
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.34, 0.16), leafFleck * sparkleFade * 0.6);
+          // ROUND 95: algae / duckweed mat on STILL water only
+          // (ponds, park water, zero-flow polygons): patchy green
+          // film with a finer duckweed speckle, broken by slow
+          // drift so it never reads as a flat green fill. Flowing
+          // channels stay clear of it (current sweeps the mat away).
+          ${flow ? 'float stillK = 1.0 - clamp(length(vFlow) * 4.0, 0.0, 1.0);' : 'float stillK = 1.0;'}
+          if (stillK > 0.001) {
+            float algae = smoothstep(0.52, 0.78, vpFbm(vVpWPos.xz * 0.045 + vec2(uTime * 0.004, 0.0) + 811.0)) * stillK;
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.30, 0.12), algae * 0.55);
+            float duck = mix(0.05, step(0.90, vpHash(floor(vVpWPos.xz * 9.0) + 823.0)), vpCellAA(vVpWPos.xz * 9.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.44, 0.16), duck * algae * sparkleFade * 0.7);
+          }
           ${flow ? `
           // REALISM ROUND 6: shallow wet margin — the water darkens
           // toward the banks where it runs thin over wet earth (the foam
@@ -738,6 +773,18 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
             float bankF = smoothstep(0.68, 0.97, abs(vLat));
             float foam = clamp(bankF * smoothstep(0.42, 0.72, foamN) * 0.8 + vFoam * smoothstep(0.3, 0.65, foamN), 0.0, 1.0) * foamFade;
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.97, 0.98), foam * 0.85);
+            // ROUND 95: Mahakali sediment — turbid tan-green water
+            // hugging the banks (silt settles where the current
+            // slackens) under clearer mid-channel flow, plus long
+            // downstream current streaks (elongated in the flow
+            // frame) so the surface reads as moving water, and a
+            // broken bright foam line right at the water's edge.
+            float sediment = smoothstep(0.45, 0.95, abs(vLat)) * (0.45 + 0.55 * vpNoise(vec2(fpC.x * 0.05 - uTime * 0.10 * fAmtC, fpC.y * 0.22)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.38, 0.40, 0.26), sediment * 0.38 * foamFade);
+            float streak = smoothstep(0.58, 0.85, vpNoise(vec2(fpC.x * 0.10 - uTime * 0.55 * fAmtC * profC, fpC.y * 2.6)));
+            diffuseColor.rgb *= 1.0 + (streak - 0.5) * 0.16 * foamFade * profC;
+            float edgeFoam = smoothstep(0.93, 0.995, abs(vLat)) * smoothstep(0.35, 0.7, foamN);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.90, 0.95, 0.95), edgeFoam * foamFade * 0.55);
           }` : ''}
         }`,
       )
@@ -766,7 +813,7 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
         #include <opaque_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|waterGlintR92${flow ? 'F' : ''}`;
+  mat.customProgramCacheKey = () => `${prevKey}|waterGlintR95${flow ? 'F' : ''}`;
   mat.needsUpdate = true;
 }
 
@@ -906,6 +953,7 @@ export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, st
     // shared glitter direction/amount (sun while up, moon after dark).
     shader.uniforms.uGlitterDir = visualUniforms.uGlitterDir;
     shader.uniforms.uGlitterAmt = visualUniforms.uGlitterAmt;
+    shader.uniforms.uWet = visualUniforms.uWet; // ROUND 95 wet foliage
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vFolWorld;\nvarying vec3 vFolLocal;\nvarying vec2 vFolInst;\nvarying float vFolUp;\nvarying vec3 vFolView;\nvarying vec3 vFolNView;')
       .replace(
@@ -926,7 +974,7 @@ export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, st
         }`,
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vFolWorld;\nvarying vec3 vFolLocal;\nvarying vec2 vFolInst;\nvarying float vFolUp;\nvarying vec3 vFolView;\nvarying vec3 vFolNView;\nuniform vec3 uGlitterDir;\nuniform float uGlitterAmt;\n${FOL_NOISE}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vFolWorld;\nvarying vec3 vFolLocal;\nvarying vec2 vFolInst;\nvarying float vFolUp;\nvarying vec3 vFolView;\nvarying vec3 vFolNView;\nuniform vec3 uGlitterDir;\nuniform float uGlitterAmt;\nuniform float uWet;\n${FOL_NOISE}`)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -959,7 +1007,7 @@ export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, st
           // of trees carries straw-brown dry patches (Terai dry season),
           // patchy at clump scale, never a whole-tree colour swap.
           float folDryH = folHash2(vFolInst * 0.317 + 19.73);
-          float folDry = smoothstep(0.80, 0.93, folDryH) * smoothstep(0.45, 0.8, folNoise(vFolWorld.xz * 1.1 + vFolWorld.y * 0.8 + folDryH * 31.0));
+          float folDry = smoothstep(0.80, 0.93, folDryH) * smoothstep(0.45, 0.8, folNoise(vFolWorld.xz * 1.1 + vFolWorld.y * 0.8 + folDryH * 31.0)) * (1.0 - uWet * 0.75); // ROUND 95: rain re-greens dry patches
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.22, 1.02, 0.55), folDry * 0.55 * ${f(strength)});
           float folUpW = smoothstep(-0.7, 0.9, vFolUp);
           diffuseColor.rgb *= mix(vec3(0.87, 0.93, 1.02), vec3(1.09, 1.05, 0.90), folUpW);
@@ -975,12 +1023,33 @@ export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, st
           float folSpeck = mix(0.04, step(0.94, folHash2(floor(vFolWorld.xz * 7.0) + floor(vFolWorld.y * 7.0))), clamp(1.0 - max(fwidth(vFolWorld.x), fwidth(vFolWorld.z)) * 7.0 * 1.4, 0.0, 1.0));
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.35, 1.15, 0.55), folSpeck * folFade * 0.55 * ${f(strength)});
           diffuseColor.rgb *= mix(0.88, 1.0, smoothstep(-0.9, 0.1, vFolUp));
+          // ROUND 95 crown interior depth (stylised mirror of the
+          // R91 real-mode cluster pockets): deep cool pockets
+          // between leaf clusters so the crown reads as leaf mass
+          // with depth, not a lit green surface.
+          float folPocket = folNoise(vFolWorld.xz * 1.9 + vFolWorld.y * 1.4 + folH * 53.0);
+          diffuseColor.rgb *= mix(0.76, 1.05, smoothstep(0.22, 0.85, folPocket)) ;
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.86, 0.96, 0.90), (1.0 - smoothstep(0.22, 0.85, folPocket)) * 0.45);
+          ${span > 2 ? `
+          // ROUND 95 branch hints: dark radial limb streaks on the
+          // crown underside, seeded per tree, fading into the leaf
+          // mass — the trunk no longer meets a featureless ball.
+          float folUnder = smoothstep(0.05, -0.45, vFolUp);
+          if (folUnder > 0.001) {
+            float folAng = atan(vFolLocal.z, vFolLocal.x);
+            float folLimb = smoothstep(0.72, 0.96, 0.5 + 0.5 * sin(folAng * 5.0 + folH * 39.0 + folNoise(vFolLocal.xz * 1.3 + folH * 17.0) * 2.4));
+            float folRadial = smoothstep(2.3, 0.5, length(vFolLocal.xz));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.42, 0.38, 0.30), folLimb * folUnder * folRadial * folFade * 0.65);
+          }` : ''}
+          // ROUND 95 wet foliage: rain deepens and saturates leaves
+          // (same uWet dose as ground/bark — consistent wetting).
+          if (uWet > 0.001) diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.70, 0.84, 0.64), uWet * 0.6);
           float folHgt = clamp((vFolLocal.y - ${f(base)}) / ${f(span)}, 0.0, 1.0);
           diffuseColor.rgb *= mix(1.0 - 0.24 * ${f(grad)}, 1.0 + 0.13 * ${f(grad)}, folHgt);
         }`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|foliage${base}/${span}/${strength}/${grad}/${edge}|folback`;
+  mat.customProgramCacheKey = () => `${prevKey}|foliage${base}/${span}/${strength}/${grad}/${edge}|folback95`;
   mat.needsUpdate = true;
 }
 
@@ -991,6 +1060,42 @@ float barkNoise(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0
 `;
 
 /**
+ * ROUND 95 root flare: trunks widen into buttress roots at the soil
+ * line instead of meeting the ground as a plain tapered cylinder.
+ * Vertex-shader only (same 3-segment trunk, zero new triangles):
+ * the base ring pushes out with an angular buttress modulation
+ * seeded per instance, easing to nothing by 0.55 m up the trunk.
+ * Shared by the stylised bark patch and the real-mode bark surface
+ * so both modes root the same trees.
+ */
+export function patchRootFlare(mat: THREE.Material) {
+  if (mat.userData.rootFlarePatched) return;
+  mat.userData.rootFlarePatched = true;
+  mat.userData.rootFlare = 1;
+  const prev = mat.onBeforeCompile.bind(mat);
+  const prevKey = mat.customProgramCacheKey();
+  mat.onBeforeCompile = (shader, renderer) => {
+    prev(shader, renderer);
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+      {
+        float flareSeed = 0.0;
+        #ifdef USE_INSTANCING
+          flareSeed = dot(instanceMatrix[3].xz, vec2(0.37, 0.53));
+        #endif
+        float flareK = 1.0 - smoothstep(0.0, 0.55, position.y);
+        flareK *= flareK;
+        float buttress = 0.55 + 0.45 * pow(abs(sin(atan(position.z, position.x) * 2.0 + flareSeed)), 1.5);
+        transformed.xz *= 1.0 + flareK * buttress * 0.85;
+      }`,
+    );
+  };
+  mat.customProgramCacheKey = () => `${prevKey}|rootFlare95`;
+  mat.needsUpdate = true;
+}
+
+/**
  * Vegetation Round 1 bark tone for tree trunks in the stylised view
  * (real mode has its own bark surface): per-trunk tint from an
  * instance-origin hash (every trunk varies, not only the special
@@ -999,12 +1104,14 @@ float barkNoise(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0
  */
 export function patchBarkTone(mat: THREE.Material) {
   if (mat.userData.barkTonePatched) return;
+  patchRootFlare(mat); // ROUND 95 buttress root flare at the soil line
   mat.userData.barkTonePatched = true;
   mat.userData.barkTone = 1;
   const prev = mat.onBeforeCompile.bind(mat);
   const prevKey = mat.customProgramCacheKey();
   mat.onBeforeCompile = (shader, renderer) => {
     prev(shader, renderer);
+    shader.uniforms.uWet = visualUniforms.uWet; // ROUND 95 wet bark
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vBarkLocal;\nvarying vec2 vBarkInst;')
       .replace(
@@ -1019,7 +1126,7 @@ export function patchBarkTone(mat: THREE.Material) {
         }`,
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vBarkLocal;\nvarying vec2 vBarkInst;\n${BARK_NOISE}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vBarkLocal;\nvarying vec2 vBarkInst;\nuniform float uWet;\n${BARK_NOISE}`)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -1034,6 +1141,9 @@ export function patchBarkTone(mat: THREE.Material) {
           float barkGrain = mix(0.5, barkNoise(vec2(dot(vBarkLocal.xz, vec2(-0.6, 0.8)) * 16.0, vBarkLocal.y * 2.2) + barkH * 29.0), clamp(1.0 - barkFw * 16.0 * 1.4, 0.0, 1.0));
           diffuseColor.rgb *= 0.78 + 0.34 * barkFiss + 0.14 * barkGrain;
           diffuseColor.rgb *= mix(0.74, 1.0, smoothstep(0.0, 0.65, vBarkLocal.y));
+          // ROUND 95: rain-soaked bark darkens (wettest low, where
+          // splash-back and stemflow keep it damp longest).
+          diffuseColor.rgb *= 1.0 - uWet * mix(0.34, 0.18, smoothstep(0.0, 2.2, vBarkLocal.y));
           // ROUND 91: banana/bamboo stems carry a green instance
           // tint (VEG_PROFILE_SCALE) — where green dominates, draw
           // smooth culm segment rings + a waxy sheen band instead
@@ -1050,7 +1160,7 @@ export function patchBarkTone(mat: THREE.Material) {
         }`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|barkTone`;
+  mat.customProgramCacheKey = () => `${prevKey}|barkTone95`;
   mat.needsUpdate = true;
 }
 

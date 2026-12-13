@@ -4,8 +4,9 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { BAZAAR_RADIUS } from './bazaar';
 import { applyLimbMotion, applyTint, applyVehicleDetail, BICYCLE_LIMBS, WALKER_LIMBS } from './traffic';
 import type { VehicleKind } from './trafficModel';
-import { lin3, patchCrownSway } from './visualPatches';
+import { lin3, patchCrownSway, patchRootFlare } from './visualPatches';
 import { ENV_PATCH, patchEnvDetail } from './envRealism';
+import { MOON_DISC_GLSL } from './natureRealism';
 import { patchTextureDetail, type TexKindName } from './texturePipeline';
 import { GROUND_AO_DECLS, groundAOSampleGLSL, type GroundAOUniforms, WATER_DAMP_DECLS, waterDampSampleGLSL, waterDampRoughGLSL, type WaterDampUniforms } from './groundAO';
 
@@ -417,7 +418,8 @@ const SURFACES = {
       // Lawn: two scales of colour variation, dry patches, blade grain.
       float n = rFbm(p * 0.12);
       vec3 lush = vec3(0.13, 0.25, 0.05), dry = vec3(0.32, 0.33, 0.13);
-      vec3 grass = mix(lush, dry, smoothstep(0.45, 0.8, rFbm(p * 0.035 + 7.0)) * 0.7);
+      // ROUND 95: soaked grass re-greens (dry drift fades with uWet).
+      vec3 grass = mix(lush, dry, smoothstep(0.45, 0.8, rFbm(p * 0.035 + 7.0)) * 0.7 * (1.0 - uWet * 0.85));
       grass *= 0.75 + 0.5 * n;
       // Fields (non-park, non-scrub green): a touch drier in patches
       // than kept lawn (parametric season character, not crop state).
@@ -454,13 +456,26 @@ const SURFACES = {
       float dewSpec = pow(max(dot(dewView, reflect(-uGlitterDir, vec3(0.0, 1.0, 0.0))), 0.0), 8.0);
       float dew = step(0.965, rHash(floor(p * 24.0) + 211.0)) * dewSpec * uGlitterAmt;
       diffuseColor.rgb += vec3(0.9, 0.95, 1.0) * dew * 0.35 * rAA(p.x * 24.0);
-      rRough = 0.97;
+      // ROUND 95 wet grass deepens/saturates + glossier when soaked
+      // (same uWet dose as stylised ground/foliage/bark).
+      if (uWet > 0.001) diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.72, 0.84, 0.66), uWet * 0.55);
+      rRough = mix(0.97, 0.55, uWet);
       rH = blade * 0.04;
     } else {
       // Plazas and car parks: concrete slabs.
       vec2 f = fract(p / 3.0);
       float joint = smoothstep(0.0, 0.015, min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)));
       diffuseColor.rgb *= (0.8 + 0.3 * rFbm(p * 0.4)) * mix(0.75, 1.0, joint);
+      // ROUND 95 rain splash rings on wet plaza paving.
+      if (uWet > 0.001) {
+        vec2 splashCell = floor(p * 3.0);
+        float splashH = rHash(splashCell + 733.0);
+        float splashPhase = fract(uTime * 1.4 + splashH * 7.0);
+        float splashRing = (1.0 - smoothstep(0.0, 0.05, abs(length(fract(p * 3.0) - 0.5) - splashPhase * 0.42)))
+          * (1.0 - splashPhase) * step(0.55, splashH);
+        diffuseColor.rgb += vec3(0.10, 0.11, 0.11) * splashRing * uWet * rAA(p.x * 3.0)
+          * clamp(1.0 - length(vViewPosition) / 90.0, 0.0, 1.0);
+      }
       rRough = mix(0.9, 0.4, uWet);
       rH = joint * 0.02;
     }
@@ -490,6 +505,18 @@ const SURFACES = {
     float stoneC = step(0.92, rHash(floor(p * 8.0) + 233.0)) * smoothstep(0.5, 0.8, rFbm(p * 0.09 + 239.0));
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.29, 0.26), stoneC * 0.55 * rAA(p.x * 8.0));
     rH += stoneC * 0.01;
+    // ROUND 95 wet earth darkens + splash rings while soaked.
+    if (uWet > 0.001) {
+      diffuseColor.rgb *= 1.0 - uWet * 0.24;
+      vec2 splashCell = floor(p * 3.0);
+      float splashH = rHash(splashCell + 733.0);
+      float splashPhase = fract(uTime * 1.4 + splashH * 7.0);
+      float splashRing = (1.0 - smoothstep(0.0, 0.05, abs(length(fract(p * 3.0) - 0.5) - splashPhase * 0.42)))
+        * (1.0 - splashPhase) * step(0.55, splashH);
+      diffuseColor.rgb += vec3(0.10, 0.11, 0.11) * splashRing * uWet * rAA(p.x * 3.0)
+        * clamp(1.0 - length(vViewPosition) / 90.0, 0.0, 1.0);
+      rRough = mix(rRough, 0.5, uWet);
+    }
     rH = rNoise(p * 5.0) * 0.03;
   `,
   concrete: /* glsl */ `
@@ -518,7 +545,7 @@ const SURFACES = {
     // trees carries straw-brown dry patches (mirrors the stylised
     // foliage patch; parametric, never a per-tree species claim).
     float dryH = fract(vFolHash * 7.31 + 0.173);
-    float dry = smoothstep(0.80, 0.93, dryH) * smoothstep(0.45, 0.8, rNoise(p * 0.42 + dryH * 31.0));
+    float dry = smoothstep(0.80, 0.93, dryH) * smoothstep(0.45, 0.8, rNoise(p * 0.42 + dryH * 31.0)) * (1.0 - uWet * 0.75); // ROUND 95 rain re-greens
     diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.22, 1.02, 0.55), dry * 0.55);
     float upW = smoothstep(-0.7, 0.9, vWNormal.y);
     diffuseColor.rgb *= mix(vec3(0.88, 0.94, 1.0), vec3(1.08, 1.04, 0.90), upW);
@@ -541,7 +568,15 @@ const SURFACES = {
     diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.85, 0.95, 0.9), (1.0 - smoothstep(0.25, 0.85, cluster)) * 0.5);
     float folRim = 1.0 - abs(dot(normalize(vWNormal), normalize(cameraPosition - vWPos)));
     diffuseColor.rgb *= 1.0 - smoothstep(0.65, 1.0, folRim) * 0.22;
-    rRough = 0.85;
+    // ROUND 95 branch hints on the crown underside (dark limb
+    // streaks seeded per tree) + wet foliage deepening.
+    float folUnder = smoothstep(0.05, -0.45, vWNormal.y);
+    if (folUnder > 0.001) {
+      float limb = smoothstep(0.62, 0.9, rNoise(vec2(dot(vWPos.xz, vec2(0.83, 0.55)) * 1.6 + vFolHash * 41.0, vWPos.y * 0.35)));
+      diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.42, 0.38, 0.30), limb * folUnder * 0.55);
+    }
+    if (uWet > 0.001) diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.70, 0.84, 0.64), uWet * 0.6);
+    rRough = mix(0.85, 0.5, uWet);
     rH = leaf * 0.35 + sparkle * 0.12;
   `,
   bark: /* glsl */ `
@@ -551,7 +586,9 @@ const SURFACES = {
     float grain = mix(0.5, rNoise(vec2((vWPos.x - vWPos.z) * 14.0, vWPos.y * 7.0)), rAA((vWPos.x - vWPos.z) * 14.0));
     diffuseColor.rgb *= 0.62 + 0.45 * fiss + 0.18 * grain;
     diffuseColor.rgb *= mix(0.72, 1.0, smoothstep(0.0, 0.7, vWPos.y));
-    rRough = 0.95;
+    // ROUND 95 rain-soaked bark darkens, wettest at the root flare.
+    diffuseColor.rgb *= 1.0 - uWet * mix(0.34, 0.18, smoothstep(0.0, 2.2, vWPos.y));
+    rRough = mix(0.95, 0.6, uWet);
     rH = fiss * 0.08;
   `,
   paint: /* glsl */ `
@@ -592,6 +629,7 @@ export function surfaceMaterial(orig: THREE.Material, surface: Surface, o: Surfa
   // replacementFor over this fresh material).
   delete mat.userData.envDetailPatched;
   delete mat.userData.texPatched; // ROUND 89: re-applied below
+  delete mat.userData.rootFlarePatched; // ROUND 95: re-applied below for bark
   // Bazaar-core band (centre rides in the source material's userData from
   // the stylised patches): asphalt gets cracks/potholes, soil gets the
   // micro-detail treatment, inside the band only.
@@ -677,7 +715,7 @@ export function surfaceMaterial(orig: THREE.Material, surface: Surface, o: Surfa
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\nnormal = rBump(-vViewPosition, normal, rH * rFade());`);
       addFade(shader);
     };
-    mat.customProgramCacheKey = () => `real-${surface}${bz ? 'Bz' : ''}${ml ? 'Ml' : ''}${bs ? 'Bs' : ''}${mu ? 'Mu' : ''}${da ? 'Da' : ''}${aoU ? 'AOS' : ''}${dampU ? 'WDWR' : ''}${surface === 'greens' ? 'DW' : ''}`;
+    mat.customProgramCacheKey = () => `real95-${surface}${bz ? 'Bz' : ''}${ml ? 'Ml' : ''}${bs ? 'Bs' : ''}${mu ? 'Mu' : ''}${da ? 'Da' : ''}${aoU ? 'AOS' : ''}${dampU ? 'WDWR' : ''}${surface === 'greens' ? 'DW' : ''}`;
   // ROUND 89: real textures under the procedural real-mode surface.
   const texKind: Partial<Record<Surface, TexKindName>> = {
     asphalt: 'asphalt', pavers: 'plaster', greens: 'dirt', soil: 'soil',
@@ -685,6 +723,9 @@ export function surfaceMaterial(orig: THREE.Material, surface: Surface, o: Surfa
   };
   if (texKind[surface]) patchTextureDetail(mat, texKind[surface]);
   }
+  // ROUND 95: real-mode trunks root with the same buttress flare
+  // as the stylised bark patch (vertex shader, zero new tris).
+  if (surface === 'bark') patchRootFlare(mat);
   return mat;
 }
 
@@ -772,6 +813,15 @@ export function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial 
           vec2 leafP = p * 1.7 + vec2(uTime * 0.03, uTime * 0.017);
           float leafFleck = step(0.965, rHash(floor(leafP) + 241.0)) * rAA(leafP.x);
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.10, 0.13, 0.05), leafFleck * clamp(1.0 - length(vViewPosition) / 500.0, 0.0, 1.0) * 0.6);
+          // ROUND 95 algae/duckweed on still water only (mirrors
+          // stylised; flowing channels stay clear).
+          ${flow ? 'float stillK = 1.0 - clamp(length(vFlow) * 4.0, 0.0, 1.0);' : 'float stillK = 1.0;'}
+          if (stillK > 0.001) {
+            float algae = smoothstep(0.52, 0.78, rFbm(p * 0.045 + vec2(uTime * 0.004, 0.0) + 811.0)) * stillK;
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05, 0.11, 0.04), algae * 0.55);
+            float duck = step(0.90, rHash(floor(p * 9.0) + 823.0)) * rAA(p.x * 9.0);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.10, 0.17, 0.05), duck * algae * clamp(1.0 - length(vViewPosition) / 500.0, 0.0, 1.0) * 0.7);
+          }
           // REALISM COMPLETION: reflected sky gradient + broad
           // sun/moon sheen path (mirrors the stylised water). The
           // env-map reflection stays; this adds the view-dependent
@@ -780,7 +830,10 @@ export function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial 
           vec3 vDirR = normalize(vWPos - cameraPosition);
           float fresR = pow(1.0 - abs(vDirR.y), 3.0);
           vec3 reflR = reflect(vDirR, vec3(0.0, 1.0, 0.0));
-          vec3 skyR = mix(vec3(0.55, 0.63, 0.72), vec3(0.22, 0.38, 0.58), clamp(reflR.y * 1.6, 0.0, 1.0));
+          // ROUND 95: reflect the LIVE sky (R92 fixed the stylised
+          // water; real mode still mirrored hardcoded day-blue at
+          // dusk/overcast/night). uSkyTop/Horizon ride realUniforms.
+          vec3 skyR = mix(uSkyHorizon, uSkyTop, clamp(reflR.y * 1.6, 0.0, 1.0));
           skyR *= 0.2 + 0.8 * clamp(uGlitterAmt, 0.0, 1.0);
           diffuseColor.rgb = mix(diffuseColor.rgb, skyR, fresR * 0.5);
           diffuseColor.rgb += vec3(0.28, 0.32, 0.36) * pow(max(dot(reflR, uGlitterDir), 0.0), 6.0) * uGlitterAmt * fresR;
@@ -804,6 +857,14 @@ export function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial 
             float bankF = smoothstep(0.68, 0.97, abs(vLat));
             float foam = clamp(bankF * smoothstep(0.42, 0.72, foamN) * 0.8 + vFoam * smoothstep(0.3, 0.65, foamN), 0.0, 1.0) * foamFade;
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.85, 0.9, 0.9), foam * 0.8);
+            // ROUND 95 sediment banks + current streaks + edge foam
+            // line (mirrors stylised water).
+            float sediment = smoothstep(0.45, 0.95, abs(vLat)) * (0.45 + 0.55 * rNoise(vec2(fpC.x * 0.05 - uTime * 0.10 * fAmtC, fpC.y * 0.22)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.14, 0.15, 0.09), sediment * 0.38 * foamFade);
+            float streak = smoothstep(0.58, 0.85, rNoise(vec2(fpC.x * 0.10 - uTime * 0.55 * fAmtC * profC, fpC.y * 2.6)));
+            diffuseColor.rgb *= 1.0 + (streak - 0.5) * 0.16 * foamFade * profC;
+            float edgeFoam = smoothstep(0.93, 0.995, abs(vLat)) * smoothstep(0.35, 0.7, foamN);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.82, 0.87, 0.87), edgeFoam * foamFade * 0.55);
           }` : ''}
         }`,
       )
@@ -816,7 +877,10 @@ export function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial 
           float hx = waveH(p + vec2(e, 0.0)) - waveH(p - vec2(e, 0.0));
           float hz = waveH(p + vec2(0.0, e)) - waveH(p - vec2(0.0, e));
           float k = 1.4 * clamp(1.0 - length(vViewPosition) / 2500.0, 0.25, 1.0);
-          vec3 nW = normalize(vec3(-hx * k, 1.0, -hz * k));
+          // ROUND 95 rain dimples on real water (stylised had them
+          // since R92; real mode ignored uWet on the surface).
+          float dimple = uWet * rNoise(p * 9.0 + vec2(uTime * 2.6, -uTime * 2.1));
+          vec3 nW = normalize(vec3(-hx * k + (dimple - 0.5) * 0.08 * uWet, 1.0, -hz * k + (0.5 - dimple) * 0.06 * uWet));
           normal = normalize((viewMatrix * vec4(nW, 0.0)).xyz);
           // REALISM ROUND 6: sun/moon glitter from the perturbed normal
           // (added to outgoingLight after the lighting pass).
@@ -834,7 +898,7 @@ export function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial 
     prev(shader, r);
     addFade(shader);
   };
-  mat.customProgramCacheKey = () => (flow ? 'real-waterRF' : 'real-waterR');
+  mat.customProgramCacheKey = () => (flow ? 'real-waterR95F' : 'real-waterR95');
   return mat;
 }
 
@@ -1380,8 +1444,10 @@ export function applyNightSkyPatch(sky: Sky) {
   u.uStars = { value: 0 };
   u.uMoonDir = { value: new THREE.Vector3(0, -1, 0) };
   u.uMoonAmt = { value: 0 };
+  u.uMoonIllum = { value: 0 }; // ROUND 95 terminator phase
+  u.uMoonSunDir = { value: new THREE.Vector3(0, -1, 0) };
   u.uTime = realUniforms.uTime;
-  sky.material.fragmentShader = 'uniform float uStars;\nuniform vec3 uMoonDir;\nuniform float uMoonAmt;\nuniform float uTime;\nfloat starHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }\n' + sky.material.fragmentShader;
+  sky.material.fragmentShader = 'uniform float uStars;\nuniform vec3 uMoonDir;\nuniform float uMoonAmt;\nuniform float uMoonIllum;\nuniform vec3 uMoonSunDir;\nuniform float uTime;\nfloat starHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }\n' + MOON_DISC_GLSL + '\n' + sky.material.fragmentShader;
   sky.material.fragmentShader = sky.material.fragmentShader.replace('#include <tonemapping_fragment>', `vec3 skyCol = mix(uBg, min(gl_FragColor.rgb * 0.2, vec3(1.1)), uFade);
         vec3 sp = direction * 160.0;
         float sh = starHash(floor(sp));
@@ -1390,7 +1456,7 @@ export function applyNightSkyPatch(sky: Sky) {
         star *= 0.8 + 0.2 * sin(uTime * 2.5 + sh * 43.0);
         skyCol += vec3(0.9, 0.95, 1.0) * star * uStars * smoothstep(0.02, 0.25, direction.y) * 0.8;
         float md = max(dot(direction, uMoonDir), 0.0);
-        skyCol += vec3(0.92, 0.95, 1.0) * (smoothstep(0.9993, 0.9997, md) * 0.85 + pow(md, 350.0) * 0.25) * uMoonAmt;
+        skyCol += vec3(0.92, 0.95, 1.0) * (moonDisc(direction, uMoonDir, uMoonSunDir, uMoonIllum) * 0.85 + pow(md, 350.0) * 0.25 * uMoonIllum) * uMoonAmt; // ROUND 95 crescent terminator
         // REALISM ROUND 8: interleaved-gradient dither (±1/255) breaks
         // 8-bit banding in the Preetham gradient at dawn/dusk (mirrors
         // the stylised dome in CityScene).
@@ -1660,7 +1726,11 @@ export class Realism {
     // cloud cover; the moon also scales with its illuminated fraction.
     u.uStars.value = night * (1 - cloud * 0.8);
     if (moonDir) (u.uMoonDir.value as THREE.Vector3).copy(moonDir);
-    u.uMoonAmt.value = moonDir ? night * moonIllum * THREE.MathUtils.smoothstep(moonDir.y, -0.02, 0.08) * (1 - cloud * 0.85) : 0;
+    // ROUND 95: amount no longer scales by illumination — the
+    // terminator shapes the disc, a crescent stays bright.
+    u.uMoonIllum.value = moonIllum;
+    (u.uMoonSunDir.value as THREE.Vector3).copy(sunDir);
+    u.uMoonAmt.value = moonDir ? night * THREE.MathUtils.smoothstep(moonDir.y, -0.02, 0.08) * (1 - cloud * 0.85) : 0;
     this.sky.visible = u.uFade.value > 0.001 || u.uStars.value > 0.001 || u.uMoonAmt.value > 0.001;
   }
 

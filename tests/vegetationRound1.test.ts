@@ -181,7 +181,7 @@ describe('VEGETATION ROUND 1 — stylised foliage/bark patches', () => {
     // three water-damp uniforms (same pattern/lifecycle) join them.
     // REALISM ROUND 10 re-pin: the shared uGroundAOSun sun-stretch
     // uniform (groundAO.ts) joins them too.
-    expect(Object.keys(s.uniforms).sort()).toEqual(['uGroundAO', 'uGroundAOBounds', 'uGroundAOStrength', 'uGroundAOSun', 'uWaterDamp', 'uWaterDampBounds', 'uWaterDampStrength']);
+    expect(Object.keys(s.uniforms).sort()).toEqual(['uGroundAO', 'uGroundAOBounds', 'uGroundAOStrength', 'uGroundAOSun', 'uTime', 'uWaterDamp', 'uWaterDampBounds', 'uWaterDampStrength', 'uWet'] /* ROUND 95 re-pin: shared uWet/uTime for wet grass + splash rings */);
   });
 
   it('serialize round-trip re-applies foliage and bark patches', () => {

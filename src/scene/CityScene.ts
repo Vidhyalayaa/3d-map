@@ -33,6 +33,7 @@ import type { WorldAudio } from './worldAudio';
 import { WeatherSystem, cloudDrift, lampFlickerFactor, type WeatherState } from './weather';
 import { presetFor, type QualityPreset } from './qualityPresets';
 import { exposureFor, gradeFor, GRADE_FRAGMENT, bloomFor, shadowBiasFor, fogRangeFor, sunDiscAmount, starAmount, backingCapFor } from './lightingGrade';
+import { skyGradient, cloudLobes, cloudTint, RAIN_VERTEX, RAIN_FRAGMENT, MOON_DISC_GLSL } from './natureRealism';
 import { setTextureQuality } from './texturePipeline';
 import { lighting, sunState, type SunState } from './sun';
 import { Traffic } from './traffic';
@@ -675,23 +676,33 @@ export class CityScene {
         uNight: { value: 0 },
         uMoonDir: { value: new THREE.Vector3(0, -1, 0) },
         uMoonAmt: { value: 0 },
+        uMoonIllum: { value: 0 }, // ROUND 95 terminator phase
         uTime: { value: 0 },
         // Round 81 lightning flash (capped, photosensitivity-safe).
         uFlash: { value: 0 },
       },
       vertexShader: 'varying vec3 vDir; void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: `uniform vec3 uZenith, uHorizon, uGround, uSunDir, uSunTint, uMoonDir; uniform float uSunAmt; uniform float uNight; uniform float uMoonAmt; uniform float uTime; uniform float uFlash; varying vec3 vDir;
+      fragmentShader: `uniform vec3 uZenith, uHorizon, uGround, uSunDir, uSunTint, uMoonDir; uniform float uSunAmt; uniform float uNight; uniform float uMoonAmt; uniform float uMoonIllum; uniform float uTime; uniform float uFlash; varying vec3 vDir;
+        ${MOON_DISC_GLSL}
         float starHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
         void main() {
           vec3 d = normalize(vDir);
           vec3 c = d.y > 0.0 ? mix(uHorizon, uZenith, pow(d.y, 0.55)) : mix(uHorizon, uGround, pow(-d.y, 0.5));
           // Sun disc + halo + broad glow so the sky has a light source, not just a gradient.
+          // ROUND 95: limb-darkened disc with a soft edge (was a
+          // pow() blob) and a forward-scattering aureole that
+          // widens/reddens as the sun nears the horizon (Terai haze).
           float s = max(dot(d, uSunDir), 0.0);
-          c += uSunTint * (pow(s, 600.0) * 1.6 + pow(s, 90.0) * 0.45 + pow(s, 6.0) * 0.14) * uSunAmt;
+          float sunDisc = smoothstep(0.99955, 0.99985, s);
+          float sunLimb = 0.78 + 0.22 * smoothstep(0.99955, 0.99997, s);
+          float aureole = pow(s, mix(18.0, 90.0, clamp(uSunDir.y * 2.2, 0.0, 1.0)));
+          c += uSunTint * (sunDisc * sunLimb * 1.7 + aureole * 0.42 + pow(s, 6.0) * 0.14) * uSunAmt;
           // REALISM ROUND 5: moon disc + halo at the computed moon position
           // (slightly oversized vs the true 0.5° for legibility at map scale).
           float md = max(dot(d, uMoonDir), 0.0);
-          c += vec3(0.92, 0.95, 1.0) * (smoothstep(0.9993, 0.9997, md) * 0.85 + pow(md, 350.0) * 0.25) * uMoonAmt;
+          // ROUND 95: terminator-cut crescent/gibbous disc (was a
+          // full disc dimmed by phase) + phase-scaled halo.
+          c += vec3(0.92, 0.95, 1.0) * (moonDisc(d, uMoonDir, uSunDir, uMoonIllum) * 0.85 + pow(md, 350.0) * 0.25 * uMoonIllum) * uMoonAmt;
           // REALISM ROUND 3: stars fade in with night — generic sky
           // sparkle (no constellations or positions claimed).
           vec3 sp = d * 160.0;
@@ -1359,14 +1370,15 @@ export class CityScene {
   private applySky() {
     const sky = monoSky(this.lastSky, colorModeUniforms.uMono.value);
     this.scene.background = sky;
-    // Terai haze: by day the fog warms towards a pale dusty tone so distance
-    // fades into warm air instead of flat blue; at night it matches the sky.
-    const haze = new THREE.Color('#e6d3a8');
-    const fogCol = sky.clone().lerp(haze, 0.38 * (1 - this.night) * (1 - colorModeUniforms.uMono.value));
+    // ROUND 95 (natureRealism.skyGradient): fog === dome horizon at
+    // every hour; the dusty-haze pull is midday-only (dawn/dusk fog
+    // takes the warm sky, overcast fog goes grey), and the zenith
+    // stays blue-grey at twilight instead of dark orange overhead.
+    const grad = skyGradient(sky, this.sunDir.y, this.night, this.cloud, colorModeUniforms.uMono.value);
+    const fogCol = new THREE.Color(grad.fog.r, grad.fog.g, grad.fog.b);
     (this.scene.fog as THREE.Fog).color.copy(fogCol);
-    // Gradient dome: deeper zenith, horizon at the haze colour, earthy below.
     const u = this.skyDomeMat.uniforms;
-    (u.uZenith.value as THREE.Color).copy(sky).multiplyScalar(0.78);
+    (u.uZenith.value as THREE.Color).setRGB(grad.zenith.r, grad.zenith.g, grad.zenith.b);
     (u.uHorizon.value as THREE.Color).copy(fogCol);
     (u.uGround.value as THREE.Color).copy(this.hemi.groundColor).multiplyScalar(0.85);
     // Sun glow follows the real sun; fades out as it sets and through the night.
@@ -1377,7 +1389,8 @@ export class CityScene {
     // REALISM ROUND 5: moon disc follows the computed moon (night-gated,
     // phase-scaled, cloud-dimmed like the stars).
     (u.uMoonDir.value as THREE.Vector3).copy(this.moonDir);
-    u.uMoonAmt.value = this.night * this.moonIllum * THREE.MathUtils.smoothstep(this.moonDir.y, -0.02, 0.08) * (1 - this.cloud * 0.85);
+    u.uMoonIllum.value = this.moonIllum; // ROUND 95 terminator
+    u.uMoonAmt.value = this.night * THREE.MathUtils.smoothstep(this.moonDir.y, -0.02, 0.08) * (1 - this.cloud * 0.85);
     if (this.light) (u.uSunTint.value as THREE.Color).copy(monoSky(this.light.sunColor, colorModeUniforms.uMono.value));
     // ROUND 92: water reflects this exact sky (mono-adjusted).
     visualUniforms.uSkyHorizon.value.copy(fogCol);
@@ -1491,7 +1504,17 @@ export class CityScene {
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    this.rain = new THREE.Points(g, new THREE.PointsMaterial({ color: '#cfe3ff', size: 1.1, transparent: true, opacity: 0 }));
+    // ROUND 95: streak-sprite shader (tapered, wind-slanted) over
+    // the same pooled points — rain reads as falling streaks, not
+    // round dots. Same one draw call, hidden when dry.
+    this.rain = new THREE.Points(g, new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false,
+      uniforms: {
+        uSize: { value: 1.1 }, uOpacity: { value: 0 },
+        uSlant: { value: 0 }, uTint: { value: new THREE.Color('#cfe3ff') },
+      },
+      vertexShader: RAIN_VERTEX, fragmentShader: RAIN_FRAGMENT,
+    }));
     this.rain.name = 'rain';
     this.rain.frustumCulled = false;
     this.rain.visible = false;
@@ -1504,16 +1527,23 @@ export class CityScene {
    *  created lazily and hidden under a clear sky (bench-safe). */
   private ensureClouds() {
     if (this.cloudLayer) return;
-    const size = 128;
+    const size = 256;
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = size;
     const g = canvas.getContext('2d')!;
-    const grad = g.createRadialGradient(size / 2, size / 2, 4, size / 2, size / 2, size / 2);
-    grad.addColorStop(0, 'rgba(255,255,255,0.85)');
-    grad.addColorStop(0.55, 'rgba(255,255,255,0.38)');
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
-    g.fillStyle = grad;
-    g.fillRect(0, 0, size, size);
+    // ROUND 95: seeded multi-lobe puff (was one radial-gradient
+    // disc — 48 identical soft ellipses). Overlapping lobes with
+    // varied alpha break the edge and give internal value; the
+    // flatter vertical spread reads as a cloud deck, not a ball.
+    for (const lobe of cloudLobes(95)) {
+      const cx = lobe.x * size, cy = lobe.y * size, r = lobe.r * size;
+      const grad = g.createRadialGradient(cx, cy, r * 0.08, cx, cy, r);
+      grad.addColorStop(0, `rgba(255,255,255,${lobe.a.toFixed(3)})`);
+      grad.addColorStop(0.55, `rgba(255,255,255,${(lobe.a * 0.45).toFixed(3)})`);
+      grad.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = grad;
+      g.fillRect(cx - r, cy - r, r * 2, r * 2);
+    }
     const tex = new THREE.CanvasTexture(canvas);
     const geo = new THREE.PlaneGeometry(1, 1);
     geo.rotateX(-Math.PI / 2);
@@ -1540,6 +1570,15 @@ export class CityScene {
       x: (rnd() - 0.5) * 2600, y: 250 + rnd() * 110,
       z: (rnd() - 0.5) * 2600, scale: 260 + rnd() * 380, rot: rnd() * Math.PI,
     }));
+    // ROUND 95 per-puff value tint so neighbours differ (instance
+    // colour multiplies the shared material colour; shadow layer
+    // keeps its flat dark tone).
+    const tintCol = new THREE.Color();
+    this.cloudPuffs.forEach((puff, i) => {
+      const t = cloudTint(i * 7 + puff.scale);
+      this.cloudLayer!.setColorAt(i, tintCol.setRGB(t, t, Math.min(1, t * 1.02)));
+    });
+    if (this.cloudLayer.instanceColor) this.cloudLayer.instanceColor.needsUpdate = true;
     this.cloudLayer.visible = false;
     this.cloudShadow.visible = false;
     this.scene.add(this.cloudLayer, this.cloudShadow);
@@ -2100,8 +2139,14 @@ export class CityScene {
       rain.visible = true;
       const focus = this.exploration.position ?? this.controls.target;
       rain.position.set(focus.x, Math.max(0, this.camera.position.y - 30), focus.z);
-      const mat = rain.material as THREE.PointsMaterial;
-      mat.opacity = 0.15 + this.weather.rain * 0.5;
+      const mat = rain.material as THREE.ShaderMaterial;
+      mat.uniforms.uOpacity.value = 0.15 + this.weather.rain * 0.5;
+      mat.uniforms.uSlant.value = this.weather.wind * this.weather.gust * 0.55;
+      // ROUND 95: rain tint follows the light (pale by day, dim
+      // blue-grey at night, warm under a low sun).
+      (mat.uniforms.uTint.value as THREE.Color).set('#cfe3ff')
+        .lerp(new THREE.Color('#5a6a80'), this.night * 0.75)
+        .lerp(this.light.sunColor, Math.max(0, 0.35 - Math.abs(this.sunDir.y)) * 0.5 * (1 - this.night));
       const draw = Math.floor(6000 * this.weather.rain * presetFor(this.quality).scatterScale);
       rain.geometry.setDrawRange(0, Math.max(0, draw));
       const p = rain.geometry.attributes.position as THREE.BufferAttribute;

@@ -3461,3 +3461,48 @@ pre-existing PCFSoftShadowMap warning), snapshot 167c4fb intact.
 QC: hidden_files/REALISM-R94-BUILDINGS-STREETS-QC.md — QUALITY
 INSPECTION complete. FULLY COMPLETED not claimed.
 Agent clone, NOT pushed — queued after rounds 61-93.
+
+## Round 95 — Nature/water/sky/weather realism (2026-12-13)
+Audit (R87/R91/R92 QC + code): vegetation/water/sky/weather already
+rich, not rebuilt. Genuine gaps: real-mode water still reflected
+hardcoded day-blue (R92 fixed stylised only) and ignored rain on
+the surface; still ponds had leaf flecks but no algae/duckweed;
+river had foam/depth bands but no sediment banks, current streaks
+or edge foam line; moon was a full disc dimmed by phase (no
+crescent); sun was a pow() blob; fog washed pale at dawn/dusk
+while the sky burned warm and zenith went dark orange overhead;
+all 48 cloud puffs shared one radial-gradient disc; rain was
+round points; foliage/bark/grass ignored wetness while roads
+wetted (inconsistent), dry patches stayed straw in rain; crowns
+had no interior pockets (stylised) or branch hints; trunks met
+the ground with no root flare; no rain splash on ground.
+Built (shader-first, seeded, zero new tris/calls, Terai no-snow):
+natureRealism.ts pure skyGradient (fog===horizon all hours,
+midday-only haze pull, blue-grey twilight zenith, overcast
+flattening), moonDiscLit terminator + shared MOON_DISC_GLSL
+(crescent/gibbous, earthshine, maria) both skies, seeded
+cloudLobes/cloudTint, rain streak-sprite shaders. CityScene:
+limb-darkened sun disc + horizon aureole, multi-lobe cloud
+texture + per-puff instance tint, streak rain with wind slant +
+light-following tint. visualPatches + realistic mirrors:
+still-water algae/duckweed, sediment banks, downstream current
+streaks, edge foam line, real live-sky water + rain dimples,
+crown interior pockets + underside branch hints, buttress root
+flare (vertex, both modes), wet foliage/bark/grass deepening +
+dry-patch re-greening, ground/plaza/soil splash rings.
+Tools: procedural TS/GLSL only; Blender not integrated (shader
+work), Higgsfield/Anthropic keys invalid, ElevenLabs not
+connected, Mixamo no connector — none claimed, no spending.
+Verify: typecheck clean, 1440/1440 tests (130 files, +18
+realismR95Nature; re-pins: ground uniform list +uTime/uWet in
+vegetationRound1/detailRound3), build clean (dist
+38,383,437 -> 38,409,516 B), bench same-session color
+38/275,198 at 13:16 slider -> 38/271,066 at 13:25 slider
+(zero geometry added, delta is clock density; mono 38/270,606,
+real 38/496,950; GLSL 0 shader/page errors color/mono/real,
+only pre-existing PCFSoftShadowMap warning; one duplicate
+uSkyTop decl caught by GLSL check and fixed), snapshot 167c4fb
+intact, 721 trees untouched.
+QC: hidden_files/REALISM-R95-NATURE-QC.md — QUALITY INSPECTION
+complete. FULLY COMPLETED not claimed.
+Agent clone, NOT pushed — queued after rounds 61-94.
