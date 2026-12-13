@@ -2288,3 +2288,48 @@ in the snapshot (27 south plots) / streamed world / larger demo
 bbox, not in the small pinned demo bbox (0 south plots). QC in
 hidden_files/AREA-009-STAGE3-QC.md. Agent clone only, queued for
 push after overhaul rounds 61–64.
+
+### AAA Stage 4 / A2 — close-up main character (round 66, 2026-12-12)
+
+One archetype only: hoodieYouth (young man in a hoodie) —
+residential-pool resident for AREA-009, sole user of the hoodie
+rig (kurtaWoman's woman-casual template is shared with
+schoolgirl), 62-bone rig with individual finger bones and
+separate brow/eye materials. Fictional archetype, no identity
+invented. Detail merged into the existing per-anchor accessory
+meshes (head/chest gain face/clothing detail; two new merged
+wrist meshes carry cuffs+hands on this archetype's bodies only,
+~1.9k tris/body, bench unchanged): nose bridge/tip/base, lips,
+ears, brow ridge, eyelid crease, hair fringe/side panels/
+sideburns; ribbed collar, zip tape/teeth/pull, drawstrings
+with aglets, shoulder/side seams, hem band, pocket stitching;
+cuffs with stitch rings, palm mounds, knuckles, fingernails at
+measured bind-pose finger spacing. Detail is authored in bind
+space (measured rig: eyes dy +0.12, nose front dz -0.08,
+wrist-to-fingertip 0.21 m) and oriented by the anchor bone's
+rotation delta from bind (followBone), so it stays registered
+through idle/walk/run/greeting. Material pass on this
+archetype only: template metallic 0.4 plastic response removed
+(cloth/skin/hair/eyes matte, two-tone footwear sole sheen).
+Pose layer (src/scene/closeUpCharacter.ts, pure): breathing
+~15/min at rest, idle weight shift + gaze, counter-phased arm
+swing, swing-phase knee lift, ankle roll, run lean,
+enveloped raise-and-wave greeting with slight bow; stride
+rate exactly speed/nominal (no foot slide in range, wider
+slow-creep floor than the shared cast clamp). Shared-infra
+fix recorded: GLTFLoader strips bone-name dots (UpperArm.L ->
+UpperArmL), so Phase 2 arm-gesture/wrist-anchor regexes never
+matched; dot made optional, restoring intended gestures and
+wrist accessories (bags/phone) for all archetypes — no other
+archetype's geometry, colours or counts changed (test-pinned
+<=140 accessory tris). Limits: no morph targets in the GLB
+(no blink/lip-sync), footwear geometry not added (stride bind
+pose makes foot-anchor registration unreliable; material pass
++ ankle roll instead), additive pose polishes authored clips,
+not mocap. 1051/1051 tests (+11 aaaStage4Character), bench
+38/243,890-244,008 (budget 40/300k; people outside bench
+scene, buildMs/mainThreadMaxMs SwiftShader artefacts as
+before), GLSL 0 errors color/mono/real, snapshot hash 167c4fb
+intact, build clean. QC: hidden_files/AAA-STAGE4-CHARACTER-QC.md.
+Agent clone only, NOT pushed — queued after rounds 61-65;
+snapshot tar hidden_files/round66-stage4-character-sync.tar.
