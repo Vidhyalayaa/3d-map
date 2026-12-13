@@ -997,6 +997,37 @@ function furniture(batch: BoxBatch, it: InteriorItem, pal: InteriorLayout['palet
 }
 
 /** Low-mesh Phase-2 cast figure for interiors (~16 nodes). */
+/**
+ * ROUND 99 browse motion (pure): dwell at a shelf, walk to the
+ * next, dwell — instead of the constant sine slide (feet glided
+ * with no step bob, facing swinging continuously). 16 s cycle,
+ * offset -1.1..1.1 m, `moving` 0..1 for step bob/facing.
+ * Hostile-safe.
+ */
+export function browseMotion(time: number): { offset: number; moving: number } {
+  if (!Number.isFinite(time)) return { offset: 0, moving: 0 };
+  const cycle = 16;
+  const t = ((time % cycle) + cycle) % cycle;
+  const seg = (from: number, to: number, t0: number, t1: number) => {
+    const f = Math.min(1, Math.max(0, (t - t0) / (t1 - t0)));
+    const s = f * f * (3 - 2 * f);
+    return { offset: from + (to - from) * s, moving: Math.sin(f * Math.PI) };
+  };
+  if (t < 5) return { offset: -1.1, moving: 0 }; // dwell, browsing
+  if (t < 8) return seg(-1.1, 1.1, 5, 8); // walk along the shelf
+  if (t < 13) return { offset: 1.1, moving: 0 }; // dwell
+  return seg(1.1, -1.1, 13, 16); // walk back
+}
+
+/** ROUND 99 occupant blink (pure): seeded period/phase, 0..1. */
+export function occupantBlink(time: number, seed: number): number {
+  if (!Number.isFinite(time) || !Number.isFinite(seed)) return 0;
+  const period = 2.8 + interiorHash(seed, 41) * 2.4;
+  const local = (((time + interiorHash(seed, 43) * 5) % period) + period) % period;
+  if (local > 0.32) return 0;
+  return local < 0.09 ? local / 0.09 : local < 0.16 ? 1 : 1 - (local - 0.16) / 0.16;
+}
+
 function occupantFigure(o: InteriorOccupant, seed: number): THREE.Group {
   const a = ARCHETYPE_BY_ID.get(o.archetype)!;
   const { top, bottom } = archetypeColour(a, seed);
@@ -1052,6 +1083,14 @@ function occupantFigure(o: InteriorOccupant, seed: number): THREE.Group {
   if (a.accessory === 'police') { hb.box(0, 0.3, 0, 0.26, 0.09, 0.26, '#173a6b', 0, 'fabric'); hb.box(0, 0.26, 0.17, 0.24, 0.03, 0.12, '#10294d', 0, 'fabric'); }
   if (a.accessory === 'hood') hb.box(0, 0.14, -0.1, 0.3, 0.34, 0.14, top, 0, 'fabric');
   head.add(hb.build('occupant-head'));
+  // ROUND 99 eyelids: separate skin boxes over the eyes, scaled
+  // by occupantBlink in update (occupant eyes never blinked).
+  const lidBatch = new BoxBatch(seed + 19);
+  for (const sx of [-1, 1] as const) lidBatch.box(sx * eyeX, 0, 0, 0.038, 0.032, 0.014, skin, 0, 'skin');
+  const eyelids = lidBatch.build('occupant-eyelids');
+  eyelids.position.set(0, 0.145, 0.124);
+  eyelids.visible = false;
+  head.add(eyelids);
   g.add(head);
   for (const side of [-1, 1] as const) {
     const arm = new THREE.Group();
@@ -1392,6 +1431,8 @@ function buildInterior(eb: EnterableBuilding, layout: InteriorLayout, store: Int
       const fig = occupantFigure(o, eb.hash + i * 17);
       group.add(fig);
       const head = fig.getObjectByName('head');
+      const eyelids = fig.getObjectByName('occupant-eyelids');
+      const headBaseY = head ? head.position.y : 0;
       const armL = fig.getObjectByName('arm-l');
       const armR = fig.getObjectByName('arm-r');
       const baseX = o.x;
@@ -1402,8 +1443,12 @@ function buildInterior(eb: EnterableBuilding, layout: InteriorLayout, store: Int
         update(_dt, time, p, greeted) {
           const t = time + i * 1.7;
           if (o.activity === 'browse') {
-            fig.position.x = baseX + Math.sin(t * 0.22) * 1.1;
-            fig.rotation.y = o.yaw + Math.cos(t * 0.22) * 0.9;
+            // ROUND 99 dwell-walk-dwell with step bob (was a
+            // constant sine slide, feet gliding).
+            const bm = browseMotion(t);
+            fig.position.x = baseX + bm.offset;
+            fig.rotation.y = o.yaw + bm.moving * 0.9;
+            fig.position.y = o.floor * FLOOR_H + Math.abs(Math.sin(t * 5.2)) * 0.018 * bm.moving;
           }
           if (armR) armR.rotation.x = o.activity === 'counter' ? -0.55 + Math.sin(t * 1.8) * 0.22
             : o.activity === 'wait' ? -0.25 + Math.sin(t * 0.7) * 0.1
@@ -1418,7 +1463,15 @@ function buildInterior(eb: EnterableBuilding, layout: InteriorLayout, store: Int
             const wrapped = Math.atan2(Math.sin(want), Math.cos(want));
             head.rotation.y += (THREE.MathUtils.clamp(wrapped, -0.85, 0.85) - head.rotation.y) * 0.08;
           } else if (head) head.rotation.y = Math.sin(t * 0.4) * 0.25;
-          fig.position.y = o.floor * FLOOR_H + Math.sin(t * 1.6) * 0.008; // breathing
+          // ROUND 99 breathing moves the head/shoulders, not the
+          // whole figure (feet floated 8 mm before); eyelids blink.
+          if (o.activity !== 'browse') fig.position.y = o.floor * FLOOR_H;
+          if (head) head.position.y = headBaseY + Math.sin(t * 1.6) * 0.004;
+          if (eyelids) {
+            const blink = occupantBlink(t, eb.hash + i * 17);
+            eyelids.visible = blink > 0.05;
+            eyelids.scale.y = Math.max(0.05, blink);
+          }
         },
       });
     });

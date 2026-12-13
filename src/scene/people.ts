@@ -30,6 +30,7 @@ import { activityFor, ambientGreetAllowed, AMBIENT_GREET_COOLDOWN_S, contextualG
 import { castVariation } from './castRealism';
 import { JOB_DEFS, dayPlanFor, jobForArchetype, planAt, reactionFor, type NpcJob } from './npcLife';
 import { canStepUp } from './groundContact';
+import { slopePitchFor, talkTurn } from './closeUpCharacter'; // ROUND 99
 
 /**
  * Ambient people: locals who live in the scene — walking
@@ -140,6 +141,8 @@ interface Person {
   /** Stage 5 (round 67): smoothed ground height under the feet;
    *  null until first sampled (then snapped, never popped). */
   groundY: number | null;
+  /** ROUND 99 damped ground pitch along facing (slope ankle/body). */
+  slopePitch: number;
   /** Realism Completion: seated on a bench (body pose via setSeated). */
   seated?: boolean;
   /** OVERHAUL PHASE 2: Nepali cast archetype + spawn context. */
@@ -901,7 +904,7 @@ export class PeopleManager {
       const person: Person = {
         body, mode: 'walk', route, cum, total: cum[cum.length - 1], dist: 0, dir: rnd() > .5 ? 1 : -1,
         speed, curSpeed: speed, headYaw: 0, blend: 0, offset: (rnd() - .5) * 1.1, avoidOff: 0,
-        yaw: 0, baseYaw: 0, seed: rnd() * 10, pos: new THREE.Vector3(), groundY: null,
+        yaw: 0, baseYaw: 0, seed: rnd() * 10, pos: new THREE.Vector3(), groundY: null, slopePitch: 0,
         archetype, castIndex: index, context, greetT: 0, activity: 'stroll', job: jobForArchetype(archetype.id, seed * 1000), workPhase: 'social', watchT: 0, greetCount: 0, lastGreetAt: -1e9, reactT: 0, ambientT: 0,
       };
       person.dist = rnd() * person.total;
@@ -926,7 +929,7 @@ export class PeopleManager {
       if (seated) body.setSeated(true);
       const person: Person = {
         body, mode: 'idle', route: [], cum: [0], total: 0, dist: 0, dir: 1, speed: 0, curSpeed: 0, headYaw: 0, blend: 0, avoidOff: 0,
-        offset: 0, yaw, baseYaw: yaw, seed: rnd() * 10, pos: new THREE.Vector3(at[0], 0, at[1]), groundY: null, seated,
+        offset: 0, yaw, baseYaw: yaw, seed: rnd() * 10, pos: new THREE.Vector3(at[0], 0, at[1]), groundY: null, slopePitch: 0, seated,
         archetype, castIndex: index, context, greetT: 0, activity: 'stroll', job: jobForArchetype(archetype.id, seed * 1000), workPhase: 'social', watchT: 0, greetCount: 0, lastGreetAt: -1e9, reactT: 0, ambientT: 0,
       };
       m.people.push(person);
@@ -1378,7 +1381,7 @@ export class PeopleManager {
     }
   }
 
-  private gestureFor(person: Person): GestureKind {
+  private gestureFor(person: Person, now = performance.now() / 1000): GestureKind {
     if (person.greetT > 0) return 'greet';
     // ROUND 82: work-routine idle — vendor at the stall, teacher/
     // health worker talking, carrier with bag, office phone.
@@ -1386,12 +1389,18 @@ export class PeopleManager {
       return JOB_DEFS[person.job].gesture;
     }
     if (person.watchT > 0) return 'talk';
-    if (person.context === 'group' || person.context === 'shopfront') {
+    if (person.context === 'group' || person.context === 'shopfront'
+      || (person.mode === 'idle' && person.context === 'seated')) {
+      // ROUND 99 conversation turn-taking: pair members (consecutive
+      // cast indices) alternate speaker/listener instead of every
+      // group member talking + gesturing simultaneously forever.
+      const speaking = talkTurn(now + Math.floor(person.castIndex / 2) * 1.37,
+        (person.castIndex % 2) * 0.5) > 0.5;
+      if (!speaking) return 'listen';
       return person.archetype.id === 'vendor' ? 'vendor' : 'talk';
     }
     if (person.mode === 'idle' && person.archetype.gesture === 'phone') return 'phone';
     if (person.archetype.gesture === 'carry') return 'carry';
-    if (person.mode === 'idle' && person.context === 'seated') return 'talk';
     return 'none';
   }
 
@@ -1449,20 +1458,41 @@ export class PeopleManager {
         // Skip the skeletal animation while off-screen; it resumes on return.
         // PEOPLE REALISM ROUND: idlers slowly look around (wandering
         // gaze, per-person phase) instead of staring dead ahead.
+        const gesture = this.gestureFor(person, now);
+        // ROUND 99 head tracking: talkers/listeners/greeters look
+        // at their partner (small natural shifts), not the wide
+        // wandering gaze that turned faces away mid-conversation.
+        const conversing = gesture === 'talk' || gesture === 'listen'
+          || gesture === 'vendor' || gesture === 'greet';
         const gaze = noticeYaw !== 0
           ? noticeYaw * 0.65
-          : Math.sin(now * .23 + person.seed * 2.7) * .4 * (.5 + .5 * Math.sin(now * .061 + person.seed));
-        if (visible) person.body.update(step, 0, gaze, this.gestureFor(person));
+          : conversing
+            ? Math.sin(now * .5 + person.seed * 3.1) * .08
+            : Math.sin(now * .23 + person.seed * 2.7) * .4 * (.5 + .5 * Math.sin(now * .061 + person.seed));
+        root.rotation.x = 0;
+        if (visible) person.body.update(step, 0, gaze, gesture);
       } else {
         person.blend = Math.min(1, person.blend + step * 3);
         this.advance(person, step);
         // The clip rate follows the ACTUAL eased pace, so feet stay planted
         // through starts, stops and turns. Animation Round 2: the head
         // leads into turns (damped in advance()).
-        if (visible) person.body.update(step, person.curSpeed, noticeYaw !== 0 ? noticeYaw : person.headYaw, this.gestureFor(person));
+        // ROUND 99 slope adaptation: sample ground ahead/behind
+        // along facing; body pitches a share, ankles/chest take
+        // the rest in the pose layer (feet were flat on ramps).
+        if (this.groundAt) {
+          const fx = -Math.sin(person.yaw), fz = -Math.cos(person.yaw);
+          const ahead = this.groundAt(person.pos.x + fx * 0.4, person.pos.z + fz * 0.4);
+          const behind = this.groundAt(person.pos.x - fx * 0.4, person.pos.z - fz * 0.4);
+          const target = Number.isFinite(ahead) && Number.isFinite(behind)
+            && canStepUp(behind, ahead) ? slopePitchFor(ahead - behind, 0.8) : 0;
+          person.slopePitch = THREE.MathUtils.damp(person.slopePitch, target, 5, step);
+        }
+        if (visible) person.body.update(step, person.curSpeed, noticeYaw !== 0 ? noticeYaw : person.headYaw, this.gestureFor(person, now), person.slopePitch);
         person.pos.y = this.footY(person, step);
         root.position.copy(person.pos);
         root.rotation.y = person.yaw;
+        root.rotation.x = person.slopePitch * 0.35;
       }
       root.visible = visible;
     }

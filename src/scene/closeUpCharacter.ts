@@ -134,6 +134,83 @@ export function mouthAmount(time: number, life: LifeVariation, talking: number):
   return clamp01(syllable * gate) * clamp01(talking);
 }
 
+
+/**
+ * ROUND 99 — conversation turn-taking (pure): who is speaking.
+ * Before this round every member of a standing group/seated pair
+ * ran the 'talk' gesture (mouth + arm gestures) simultaneously
+ * forever. One 9 s cycle: speak ~4.2 s, 0.6 s hand-over, listen
+ * the rest. Pair members offset by phase 0.5 are exact
+ * complements, so exactly one of a pair speaks at a time.
+ * Returns speaker amount 0..1 (smooth hand-over).
+ */
+export function talkTurn(time: number, phase01: number): number {
+  if (!Number.isFinite(time) || !Number.isFinite(phase01)) return 0;
+  const cycle = 9;
+  const t = (((time + phase01 * cycle) % cycle) + cycle) % cycle;
+  // Trapezoid symmetric about the half-cycle so phase-0.5 pair
+  // members sum to exactly 1 through both hand-overs.
+  if (t < 3.9) return 1;
+  if (t < 4.5) return 1 - smooth((t - 3.9) / 0.6);
+  if (t < 8.4) return 0;
+  return smooth((t - 8.4) / 0.6);
+}
+
+/** ROUND 99 listener nod (pure): occasional small agreement nods
+ * while the partner speaks — never a metronome. 0..1. */
+export function listenerNod(time: number, life: LifeVariation): number {
+  if (!Number.isFinite(time)) return 0;
+  const slot = Math.floor(time / 2.3);
+  if (lifeHash(life.fidgetSeed + slot * 97) < 0.45) return 0;
+  const local = time - slot * 2.3;
+  if (local > 0.9) return 0;
+  return Math.sin((local / 0.9) * Math.PI * 2) * 0.5 + 0.5 > 0
+    ? Math.pow(Math.max(0, Math.sin((local / 0.9) * Math.PI * 2)), 1.5) : 0;
+}
+
+/**
+ * ROUND 99 idle fidget (pure): every ~11 s a seeded subset of
+ * people briefly tilt the head / lift a forearm (adjusting a
+ * sleeve, shifting weight) instead of only swaying. Envelope
+ * 1.4 s, smooth in/out, 0 while moving (caller scales by idle).
+ */
+export function fidgetAt(time: number, life: LifeVariation): { headTilt: number; armLift: number } {
+  if (!Number.isFinite(time)) return { headTilt: 0, armLift: 0 };
+  const slot = Math.floor(time / 11);
+  const gate = lifeHash(life.fidgetSeed + slot * 131);
+  if (gate < 0.4) return { headTilt: 0, armLift: 0 };
+  const start = slot * 11 + 2 + gate * 6;
+  const local = time - start;
+  if (local < 0 || local > 1.4) return { headTilt: 0, armLift: 0 };
+  const env = Math.sin((local / 1.4) * Math.PI);
+  const side = lifeHash(life.fidgetSeed + slot * 57) < 0.5 ? -1 : 1;
+  return { headTilt: side * 0.06 * env, armLift: 0.16 * env };
+}
+
+/**
+ * ROUND 99 slope pitch (pure): ground pitch along facing from
+ * ahead/behind heights, clamped to a walkable ±0.4 rad. Feet
+ * were flat on every slope/kerb ramp before (single smoothed
+ * foot height only). Hostile-safe.
+ */
+export function slopePitchFor(dyAhead: number, runM: number): number {
+  if (!Number.isFinite(dyAhead) || !Number.isFinite(runM) || runM <= 0.05) return 0;
+  return Math.max(-0.4, Math.min(0.4, Math.atan2(dyAhead, runM)));
+}
+
+/**
+ * ROUND 99 seated transition (pure): blend 0 standing .. 1
+ * seated, eased at ~1.5/s. setSeated snapped hip drop + leg
+ * rotations in one frame before. Hostile-safe.
+ */
+export function seatBlendStep(current: number, target: number, dt: number): number {
+  const cur = Number.isFinite(current) ? Math.min(1, Math.max(0, current)) : 0;
+  const tgt = Number.isFinite(target) ? Math.min(1, Math.max(0, target)) : 0;
+  if (!Number.isFinite(dt) || dt <= 0) return cur;
+  const step = 1.5 * Math.min(dt, 0.1);
+  return cur + Math.max(-step, Math.min(step, tgt - cur));
+}
+
 export interface CloseUpPoseInput {
   /** Seconds (any monotonic clock; per-body phase is added by caller). */
   time: number;
@@ -143,6 +220,8 @@ export interface CloseUpPoseInput {
   phase: number;
   /** Seconds since the greeting started, or null when not greeting. */
   greeting: number | null;
+  /** ROUND 99 ground pitch along facing, radians (+ uphill). */
+  slope?: number;
 }
 
 export interface CloseUpPose {
@@ -152,6 +231,8 @@ export interface CloseUpPose {
   chestYaw: number;
   headPitch: number;
   headYaw: number;
+  /** ROUND 99 resting head tilt + idle fidget (rotateZ). */
+  headRoll: number;
   shoulderL: number;
   shoulderR: number;
   /** R86: inward arm roll (namaste palms together), rotateZ. */
@@ -218,6 +299,10 @@ export function closeUpPose(
   // little more (seeded, ±7% max) — mirror-perfect gait was
   // the robotic tell. No life variation = perfectly symmetric.
   const asym = life ? life.asym : 0;
+  // ROUND 99: personal posture/age/slope. No life = R93 pose.
+  const bounce = profile.bounce * (life ? life.bounceScale : 1);
+  const slope = Number.isFinite(input.slope) ? Math.max(-0.4, Math.min(0.4, input.slope!)) : 0;
+  const fidget = life ? fidgetAt(time, life) : { headTilt: 0, armLift: 0 };
   const asymL = 1 + asym * 0.07, asymR = 1 - asym * 0.07;
 
   // Locomotion polish, counter-phased like a real gait: arms
@@ -227,14 +312,16 @@ export function closeUpPose(
   const swingAmp = (0.07 + runFactor * 0.10) * moving * profile.armSwing;
   const swingL = Math.sin(gait);
   const swingR = Math.sin(gait + Math.PI);
-  const kneeAmp = (0.10 + runFactor * 0.16) * moving * (0.6 + profile.bounce * 0.4);
+  const kneeAmp = (0.10 + runFactor * 0.16) * moving * (0.6 + bounce * 0.4);
   const ankleAmp = (0.08 + runFactor * 0.06) * moving;
 
   const pose: CloseUpPose = {
     // R86: profile stoop (elders lean, police upright) rides the
     // breathing pitch; chest roll carries the profile bounce.
-    chestPitch: breath * breathAmp + runFactor * 0.09 + moving * 0.02 + profile.stoop,
-    chestRoll: shift * 0.02 + Math.sin(gait) * 0.025 * moving * profile.bounce,
+    chestPitch: breath * breathAmp + runFactor * 0.09 + moving * 0.02 + profile.stoop
+      + (life ? life.stoopJitter : 0) + slope * 0.30 * moving,
+    chestRoll: shift * 0.02 + Math.sin(gait) * 0.025 * moving * bounce
+      + (life ? life.shoulderDrop * 0.55 : 0),
     // ROUND 91: shoulders counter-rotate against the pelvis each
     // stride (the clip alone reads stiff/robotic from the front),
     // head bobs twice per cycle and counter-yaws a hint so gaze
@@ -242,26 +329,27 @@ export function closeUpPose(
     // bend + carry angle instead of hanging dead straight.
     chestYaw: Math.sin(gait) * 0.055 * moving * profile.armSwing,
     headPitch: -breath * breathAmp * 0.4 - runFactor * 0.04 + gazePitch
-      + Math.sin(gait * 2 + 0.6) * 0.014 * moving * profile.bounce,
+      + Math.sin(gait * 2 + 0.6) * 0.014 * moving * bounce - slope * 0.18 * moving,
     headYaw: gaze - Math.sin(gait) * 0.02 * moving,
+    headRoll: (life ? life.headTilt - life.shoulderDrop * 0.35 : 0) + fidget.headTilt * idle,
     shoulderL: -swingL * swingAmp * asymL,
     shoulderR: -swingR * swingAmp * asymR,
     armRollL: 0.05 + 0.02 * moving,
     armRollR: -0.05 - 0.02 * moving,
-    elbowL: -0.07 * idle - 0.12 * moving * Math.max(0, swingL) * asymL - 0.05 * moving,
+    elbowL: -0.07 * idle - fidget.armLift * idle - 0.12 * moving * Math.max(0, swingL) * asymL - 0.05 * moving,
     elbowR: -0.07 * idle - 0.12 * moving * Math.max(0, swingR) * asymR - 0.05 * moving,
     kneeL: kneeAmp * asymL * Math.pow(Math.max(0, Math.sin(gait - 0.7)), 1.5),
     kneeR: kneeAmp * asymR * Math.pow(Math.max(0, Math.sin(gait + Math.PI - 0.7)), 1.5),
     // Foot roll with a toe-off push: the extra lobe just before
     // swing-through is the plantar-flexion at push-off, absent
     // before (pure sine read as a rocking foot).
-    ankleL: ankleAmp * asymL * (Math.sin(gait + 0.9) + 0.35 * Math.pow(Math.max(0, Math.sin(gait + 2.2)), 3)),
-    ankleR: ankleAmp * asymR * (Math.sin(gait + Math.PI + 0.9) + 0.35 * Math.pow(Math.max(0, Math.sin(gait + Math.PI + 2.2)), 3)),
+    ankleL: ankleAmp * asymL * (Math.sin(gait + 0.9) + 0.35 * Math.pow(Math.max(0, Math.sin(gait + 2.2)), 3)) + slope * 0.55 * moving,
+    ankleR: ankleAmp * asymR * (Math.sin(gait + Math.PI + 0.9) + 0.35 * Math.pow(Math.max(0, Math.sin(gait + Math.PI + 2.2)), 3)) + slope * 0.55 * moving,
     // Pelvis counter-yaws against the chest and rolls through
     // stance; at rest it carries the weight shift (one hip
     // drops a hint, chest counter-rolls via chestRoll above).
     hipsYaw: -Math.sin(gait) * 0.045 * moving * profile.armSwing,
-    hipsRoll: shift * 0.03 + Math.sin(gait + 0.4) * 0.02 * moving * profile.bounce,
+    hipsRoll: shift * 0.03 + Math.sin(gait + 0.4) * 0.02 * moving * bounce,
     // Wrists lag the arm swing and relax at rest instead of
     // holding the clip's rigid angle.
     wristL: -0.10 * idle + Math.sin(gait - 0.8) * 0.09 * moving * asymL,

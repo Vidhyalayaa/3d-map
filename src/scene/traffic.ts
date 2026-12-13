@@ -1131,6 +1131,14 @@ export function applyTint(mat: THREE.Material, cloth = false) {
                 * (1.0 - smoothstep(0.014, 0.024, abs(vClothPos.x)));
               float cheek = (1.0 - smoothstep(0.02, 0.05, length(vec2(abs(vClothPos.x) - 0.07, vClothPos.y - 1.55))));
               diffuseColor.rgb *= 1.0 - faceFade * (eye * 0.75 + brow * 0.65 + nose * 0.22 + mouth * 0.45 + cheek * 0.08);
+              // ROUND 99 walker eye catchlight + lip tint: eyes
+              // were flat dark dots, mouth a dark line only.
+              float catchD = length(vec2((abs(vClothPos.x) - 0.037) * 1.6, vClothPos.y - 1.613));
+              float catch99 = (1.0 - smoothstep(0.002, 0.006, catchD)) * (1.0 - blink);
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.94, 0.96), faceFade * catch99 * 0.85);
+              float lip = (1.0 - smoothstep(0.006, 0.012, abs(vClothPos.y - 1.496)))
+                * (1.0 - smoothstep(0.016, 0.026, abs(vClothPos.x)));
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.20, 0.16), faceFade * lip * 0.55);
             }
             if (vClothTint > 0.5 && vClothTint < 1.5 && vClothPos.z > 0.13 && vClothPos.y > 0.88 && vClothPos.y < 1.45) {
               float folds = 0.5 + 0.5 * sin(vClothPos.x * 46.0 + vClothHash * 19.0);

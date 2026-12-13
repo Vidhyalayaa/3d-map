@@ -246,6 +246,37 @@ export interface LifeVariation {
   hairVolume: number;
   /** Cloth drape-fold phase so neighbours' folds differ. */
   foldPhase: number;
+  /** ROUND 99 posture: personal stoop offset, radians (profile
+   * stoop was identical for every neighbour of an archetype). */
+  stoopJitter: number;
+  /** ROUND 99 posture: resting head tilt (roll), radians. */
+  headTilt: number;
+  /** ROUND 99 posture: one shoulder carried lower, radians. */
+  shoulderDrop: number;
+  /** ROUND 99 age: 0 = full hair colour, 1 = fully grey. Adults
+   * grey gradually, elders mostly grey, children/youth never. */
+  greyMix: number;
+  /** ROUND 99 age: gait bounce scale (elders flatter). */
+  bounceScale: number;
+  /** ROUND 99 idle fidget seed (occasional head/arm adjust). */
+  fidgetSeed: number;
+  /** ROUND 99 cloth sun-fade amount 0..0.22 (worn, not new). */
+  fadeAmt: number;
+}
+
+/**
+ * ROUND 99 — blend a hair hex toward grey by `mix` (ageing).
+ * Pure, hostile-safe: bad hex/mix returns the input unchanged
+ * (or a safe dark brown for a non-string).
+ */
+export function greyBlendHex(hex: string, mix: number): string {
+  if (typeof hex !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(hex)) return '#1e150f';
+  const m = Number.isFinite(mix) ? Math.min(1, Math.max(0, mix)) : 0;
+  if (m === 0) return hex;
+  const grey = [0xb8, 0xb2, 0xa6];
+  const rgb = [1, 3, 5].map((i, j) =>
+    Math.round(parseInt(hex.slice(i, i + 2), 16) * (1 - m) + grey[j] * m));
+  return `#${rgb.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
 }
 
 export function lifeVariation(a: NepaliArchetype, seed: number): LifeVariation {
@@ -254,6 +285,8 @@ export function lifeVariation(a: NepaliArchetype, seed: number): LifeVariation {
   const s = Math.floor(Math.abs(safeSeed)) * 12 + (arch ? (ARCHETYPE_INDEX.get(arch.id) ?? 0) : 0) * 7919;
   const h = (salt: number) => hash01(s * 17 + salt * 1013);
   const child = arch?.age === 'child';
+  const older = arch?.age === 'older';
+  const adult = arch?.age === 'adult';
   return {
     blinkPeriod: (child ? 2.2 : 2.6) + h(21) * 2.6,
     blinkPhase: h(22) * 5,
@@ -266,5 +299,14 @@ export function lifeVariation(a: NepaliArchetype, seed: number): LifeVariation {
     handCurlR: 0.25 + h(29) * 0.55,
     hairVolume: 0.85 + h(30) * 0.35,
     foldPhase: h(31) * Math.PI * 2,
+    // ROUND 99 posture/age/fidget/fade (salts 32+; earlier fields
+    // byte-identical so existing neighbours keep their identity).
+    stoopJitter: (h(32) * 2 - 1) * (child ? 0.008 : older ? 0.03 : 0.02),
+    headTilt: (h(33) * 2 - 1) * 0.045,
+    shoulderDrop: (h(34) * 2 - 1) * 0.05,
+    greyMix: older ? 0.55 + h(35) * 0.45 : adult ? h(35) * h(35) * 0.42 : 0,
+    bounceScale: older ? 0.78 + h(36) * 0.22 : 0.88 + h(36) * 0.27,
+    fidgetSeed: Math.floor(h(37) * 100000),
+    fadeAmt: h(38) * 0.22,
   };
 }

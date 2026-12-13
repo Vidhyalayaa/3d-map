@@ -3661,3 +3661,54 @@ pumps untouched.
 QC: hidden_files/REALISM-R98-SOUND-QC.md — QUALITY INSPECTION
 complete. FULLY COMPLETED not claimed.
 Agent clone, NOT pushed — queued after rounds 61-97.
+
+## Round 99 — People close-up + animation/life (2026-12-13)
+Audit-first (castRealism/closeUpCharacter/humanModel/nepaliCast/
+people/npcLife/cityLife/interiors occupants + R86/R91/R93 QC,
+people aspect #3 of the R97 ranking): talk mouth had no teeth/
+cavity/tongue behind the dropping lower lip; ears two smooth
+ellipsoids (no helix/tragus/lobe), palms smooth mounds, hair a
+solid matte cap; rig eyes floored at roughness 0.7 with brows
+(no wetness/catchlight), lips dry at 0.9; posture identical per
+archetype (stoop only), age binary (adults never grey), cloth
+uniformly new with rigid hanging drape; every group/seated
+member talked+gestured simultaneously forever, gaze wandering
+away from the partner; feet flat on slopes (single foot height,
+no ankle adaptation); setSeated snapped in one frame; carry arm
+static, bag hand swinging free; phone head frozen; idle sway
+only; interior occupants sine-slid with gliding feet, breathing
+bob floated the whole figure, eyes never blinked; instanced
+walkers flat eye dots + dark mouth line.
+Built seeded, shader-first/merged geometry (cast excluded from
+bench scene, bench tris unchanged by construction): lifeVariation
+posture (stoop jitter/head tilt/shoulder drop), age greyMix +
+greyBlendHex (adults gradual, elders mostly, youth/child never)
++ bounceScale, fidget seed, cloth sun-fade; mouth cavity/teeth/
+tongue, ear helix/tragus/lobe, palm creases, hair flyaways;
+eye-wetness patch (0.14 roughness, catchlight; brows matte),
+lip sheen, hair sheen, fabric fade patches, cloth-sway vertex
+shader on chest/hips drape (zero tris/calls); talkTurn
+conversation turn-taking (pair complements, one speaks) +
+listen gesture (nods, mouth closed) + head tracking to partner;
+idle fidgets; slopePitchFor feed (ankle/chest/head + partial
+body pitch); eased sit/stand seatBlendStep; carry load sway,
+phone thumb-scroll; occupant eyelid blink, browse dwell-walk-
+dwell step bob, breathing on head not feet; walker catchlight
++ lip tint.
+Tools: procedural TS/GLSL only; Mixamo no connector (user:
+Adobe sign-in at mixamo.com, download FBX animations, hand
+files over for retargeting), ElevenLabs not connected (user:
+connect account via connector link), Higgsfield/Anthropic keys
+invalid, Blender not integrated (glTF attr limits) — none
+claimed, no spending.
+Verify: typecheck clean, 1500/1500 tests (134 files, +16
+realismR99People, no re-pins), build clean, bench color
+38/251,774 @14:55 slider (mono 38/251,774 @14:56, real
+38/478,582 @14:57) within 40/300k gate, GLSL 0 errors
+color/mono/real + 12-archetype accessory render probe 53
+calls/21,048 tris color and mono 0 errors, dist 38,452,624 ->
+38,463,957 B, snapshot 167c4fb intact, 721 trees untouched,
+MAH files untouched, hand pumps untouched.
+QC: hidden_files/REALISM-R99-PEOPLE-QC.md — QUALITY
+INSPECTION complete. FULLY COMPLETED not claimed.
+Agent clone, NOT pushed — queued after rounds 61-98.

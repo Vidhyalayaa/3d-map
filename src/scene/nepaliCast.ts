@@ -34,7 +34,7 @@ export type CastContext =
   | 'street' | 'park' | 'station' | 'office' | 'education'
   | 'residential' | 'shopfront' | 'group' | 'seated' | 'travel';
 
-export type GestureKind = 'none' | 'talk' | 'phone' | 'vendor' | 'greet' | 'carry';
+export type GestureKind = 'none' | 'talk' | 'listen' | 'phone' | 'vendor' | 'greet' | 'carry'; // ROUND 99: 'listen' = conversation turn-taking
 
 export interface NepaliArchetype {
   id: NepaliArchetypeId;
