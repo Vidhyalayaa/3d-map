@@ -29,18 +29,48 @@ export function createRideVehicle(kind:RideVehicleKind):THREE.Group {
     return group;
   }
   function rider(helmet:boolean,parent:THREE.Object3D,x:number,y:number,z:number){
-    const person=new THREE.Group();person.name='rider';person.position.set(x,y,z);parent.add(person);
+    // R86 character uplift: face shading, helmet shell/visor/strap
+    // or hair, jacket zip/collar/pocket, gripping fingers, boot
+    // toe/sole. Plain colours only — no logos or text invented.
+    const person=new THREE.Group();person.name='rider';person.userData.helmeted=helmet;person.position.set(x,y,z);parent.add(person);
     const torso=sphere(.19,.29,.14,shirt,0,.39,-.02,person);torso.rotation.x=-.12;
+    const zip=box(.018,.42,.012,frame,0,.4,-.155,person);zip.name='r86-jacket-zip';zip.rotation.x=-.12;
+    const collar=mesh(new THREE.TorusGeometry(.085,.022,6,14),frame,0,.64,-.05,person);collar.name='r86-collar';collar.rotation.x=Math.PI/2-.25;
+    box(.09,.1,.014,material('#2c4a73',.85,0),-.1,.48,-.145,person).name='r86-chest-pocket';
     sphere(.105,.13,.1,skin,0,.77,-.06,person);
-    if(helmet){sphere(.167,.17,.165,yellow,0,.80,-.05,person);sphere(.153,.08,.05,frame,0,.80,-.196,person);}
-    else {sphere(.11,.05,.11,frame,0,.88,-.05,person);}
+    const dark=material('#241a12',.9,0),lip=material('#8a5548',.85,0);
+    sphere(.016,.02,.014,skin,0,.755,-.158,person).name='r86-nose';
+    box(.04,.011,.01,lip,0,.705,-.15,person).name='r86-mouth';
+    for(const side of [-1,1]){
+      sphere(.013,.016,.008,dark,side*.04,.795,-.152,person).name='r86-eye';
+      const brow=box(.04,.009,.008,dark,side*.04,.832,-.15,person);brow.name='r86-brow';brow.rotation.z=-side*.12;
+      sphere(.02,.032,.014,skin,side*.105,.77,-.055,person).name='r86-ear';
+    }
+    if(helmet){
+      sphere(.167,.17,.165,yellow,0,.80,-.05,person).name='r86-helmet-shell';
+      const visor=sphere(.14,.075,.045,glass,0,.81,-.185,person);visor.name='r86-visor';
+      box(.05,.014,.2,red,0,.965,-.05,person).name='r86-helmet-stripe';
+      box(.2,.05,.06,yellow,0,.68,-.17,person).name='r86-chin-bar';
+      for(const side of [-1,1]){
+        box(.014,.16,.03,frame,side*.13,.7,-.08,person).name='r86-helmet-strap';
+        box(.03,.012,.05,frame,side*.07,.945,-.13,person).name='r86-helmet-vent';
+      }
+    } else {
+      sphere(.112,.06,.112,dark,0,.875,-.05,person).name='r86-hair';
+      box(.15,.04,.03,dark,0,.86,-.145,person).name='r86-fringe';
+      for(const side of [-1,1])box(.028,.12,.09,dark,side*.1,.82,-.04,person).name='r86-hair-side';
+    }
     for(const side of [-1,1]){
       strut([side*.15,.57,-.03],[side*.22,.38,-.31],.058,shirt,person);
+      const cuff=mesh(new THREE.TorusGeometry(.052,.016,6,12),frame,side*.235,.365,-.36,person);cuff.name='r86-cuff';cuff.rotation.x=1.1;
       strut([side*.22,.38,-.31],[side*.27,.33,-.56],.047,skin,person);
       sphere(.055,.047,.05,skin,side*.27,.33,-.56,person);
+      for(let f=0;f<4;f++)sphere(.016,.02,.016,skin,side*.27+(f-1.5)*.024,.305,-.585,person).name='r86-finger';
       strut([side*.1,.12,.04],[side*.23,-.08,-.25],.075,pants,person);
       strut([side*.23,-.08,-.25],[side*.22,-.29,-.05],.061,pants,person);
       box(.13,.08,.23,rubber,side*.22,-.31,-.11,person);
+      box(.135,.025,.24,frame,side*.22,-.355,-.11,person).name='r86-boot-sole';
+      sphere(.062,.04,.07,rubber,side*.22,-.32,-.21,person).name='r86-boot-toe';
     }
     return person;
   }

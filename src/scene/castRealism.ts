@@ -1,0 +1,211 @@
+import { ARCHETYPE_INDEX, type NepaliArchetype, type NepaliArchetypeId } from './nepaliCast';
+
+/**
+ * REALISM ROUND 86 — characters close-up uplift, all 12 cast
+ * archetypes (round 66 gave hoodieYouth alone a close-up pass;
+ * this round brings every archetype to that standard and beyond).
+ *
+ * Higgsfield is NOT available (no connector/skill) — this is an
+ * in-engine procedural uplift only; no Runway/Krea/FLUX asset is
+ * used or claimed. Parametric everyday dressing only: no invented
+ * names, logos, insignia or text (police badge stays a plain disc).
+ *
+ * This module is pure (no THREE state): per-archetype realism
+ * profiles (face/hair/clothing/gait/greeting) plus the seeded
+ * per-instance variation that makes neighbours differ — skin tone,
+ * hair colour/style, build, accent colour, glasses/watch/bangle
+ * variants and gait phase all derive deterministically from the
+ * spawn index, consuming no shared RNG stream.
+ */
+
+export type GreetStyle = 'wave' | 'namaste' | 'nod' | 'beckon';
+
+export interface CastProfile {
+  /** Face detail scale (children read rounder/larger-eyed). */
+  faceScale: number;
+  browThick: number;
+  /** Lip tone (parametric, age/sex appropriate, never cosmetic-bright). */
+  lip: string;
+  wrinkles: boolean;
+  /** Extra chest stoop in the pose layer (elders), radians. */
+  stoop: number;
+  /** Arm-swing multiplier in the gait polish (police restrained, children loose). */
+  armSwing: number;
+  /** Vertical bounce multiplier (children springy, elders flat). */
+  bounce: number;
+  /** Breaths per second at rest. */
+  breathRate: number;
+  greet: GreetStyle;
+  /** Clothing detail tokens implemented in humanModel (QC audit). */
+  clothing: readonly string[];
+  /** Seeded-variant accessories this archetype may wear. */
+  variants: readonly string[];
+}
+
+export const CAST_PROFILES: Record<NepaliArchetypeId, CastProfile> = {
+  hoodieYouth: {
+    faceScale: 1, browThick: 1, lip: '#8a5548', wrinkles: false,
+    stoop: 0, armSwing: 1, bounce: 1, breathRate: 0.25, greet: 'wave',
+    clothing: ['hood', 'ribbed collar', 'zip tape+teeth+pull', 'drawstrings+aglets', 'shoulder/side seams', 'kangaroo pocket stitch', 'hem band', 'jeans pocket stitch+fly seam', 'ribbed cuffs'],
+    variants: ['watch', 'hair fringe/side-part/crop'],
+  },
+  kurtaWoman: {
+    faceScale: 0.96, browThick: 0.8, lip: '#9a4a44', wrinkles: false,
+    stoop: 0.01, armSwing: 0.85, bounce: 0.8, breathRate: 0.24, greet: 'namaste',
+    clothing: ['kurta flare+hem border', 'side-slit shading', 'embroidered placket dots', 'neckline trim', 'dupatta drape+border+fringe', 'sleeve cuffs', 'salwar fold strips', 'shopping bag handles/flap/clasp'],
+    variants: ['bangles', 'earrings', 'bindi', 'necklace', 'ponytail length/tie colour'],
+  },
+  studentBoy: {
+    faceScale: 0.98, browThick: 0.9, lip: '#8a5548', wrinkles: false,
+    stoop: 0.02, armSwing: 1.05, bounce: 1.05, breathRate: 0.26, greet: 'wave',
+    clothing: ['shirt collar', 'button placket+buttons', 'chest pocket', 'sleeve cuffs', 'backpack straps/zip/front pocket/bottle pocket+bottle', 'trouser crease+pockets'],
+    variants: ['glasses', 'watch', 'hair fringe/side-part/crop'],
+  },
+  schoolgirl: {
+    faceScale: 1.02, browThick: 0.7, lip: '#96504a', wrinkles: false,
+    stoop: 0, armSwing: 0.95, bounce: 1.1, breathRate: 0.28, greet: 'wave',
+    clothing: ['uniform collar', 'tie knot/blade/tip stripe', 'shirt buttons', 'skirt pleats+hem band', 'school bag straps/zip/flap'],
+    variants: ['hair ribbon', 'ponytail length/tie colour', 'bangles'],
+  },
+  elderTopi: {
+    faceScale: 0.98, browThick: 1.1, lip: '#7d4f42', wrinkles: true,
+    stoop: 0.05, armSwing: 0.6, bounce: 0.4, breathRate: 0.2, greet: 'namaste',
+    clothing: ['Dhaka topi patterned bands (colour only)', 'daura cross-over panel+ties', 'vest buttons/pocket/seams', 'suruwal drawstring+fold strips', 'shirt cuffs'],
+    variants: ['glasses', 'grey moustache', 'prayer beads'],
+  },
+  elderShawl: {
+    faceScale: 0.96, browThick: 0.8, lip: '#7d4a40', wrinkles: true,
+    stoop: 0.06, armSwing: 0.55, bounce: 0.35, breathRate: 0.2, greet: 'namaste',
+    clothing: ['shawl/sari drape+border+fringe', 'shoulder border', 'blouse sleeve cuffs', 'sari pleats+border hem', 'shopping bag handles/flap'],
+    variants: ['bangles', 'earrings', 'bindi', 'grey bun+hairpin'],
+  },
+  worker: {
+    faceScale: 1, browThick: 1.1, lip: '#85503f', wrinkles: false,
+    stoop: 0.02, armSwing: 1, bounce: 0.85, breathRate: 0.25, greet: 'nod',
+    clothing: ['jacket collar+zip', 'chest pocket flaps', 'shoulder seams', 'cuffs', 'belt+plain buckle', 'jeans pockets/crease', 'work bag straps/flap'],
+    variants: ['watch', 'glasses', 'towel over shoulder'],
+  },
+  jerseyBoy: {
+    faceScale: 1.12, browThick: 0.7, lip: '#96504a', wrinkles: false,
+    stoop: 0, armSwing: 1.2, bounce: 1.5, breathRate: 0.32, greet: 'wave',
+    clothing: ['jersey V collar', 'sleeve bands', 'chest band+side panels', 'shorts hem bands', 'wristband'],
+    variants: ['hair fringe/crop', 'wristband colour'],
+  },
+  floralGirl: {
+    faceScale: 1.12, browThick: 0.65, lip: '#9a554c', wrinkles: false,
+    stoop: 0, armSwing: 1.1, bounce: 1.4, breathRate: 0.32, greet: 'wave',
+    clothing: ['dress bodice seams', 'floral pattern dots on skirt', 'sash+sash bow', 'puff sleeve cuffs', 'hem lace band'],
+    variants: ['hair clips/ribbon', 'ponytail length/tie colour', 'bangles'],
+  },
+  police: {
+    faceScale: 1, browThick: 1.05, lip: '#85503f', wrinkles: false,
+    stoop: -0.02, armSwing: 0.7, bounce: 0.7, breathRate: 0.23, greet: 'nod',
+    clothing: ['cap band+brim', 'plain badge disc (no insignia/text)', 'plain epaulettes', 'chest pocket flaps+buttons', 'placket buttons', 'belt+plain buckle+pouch', 'trouser crease', 'whistle cord (plain)'],
+    variants: ['watch', 'cap tilt'],
+  },
+  vendor: {
+    faceScale: 1, browThick: 1.05, lip: '#85503f', wrinkles: false,
+    stoop: 0.03, armSwing: 0.9, bounce: 0.8, breathRate: 0.25, greet: 'beckon',
+    clothing: ['apron neck strap+waist ties', 'apron pocket divisions+stitch', 'shirt collar+buttons', 'rolled cuffs', 'trouser pockets', 'waist pouch (plain)'],
+    variants: ['towel over shoulder', 'watch', 'hair fringe/crop'],
+  },
+  shopkeeper: {
+    faceScale: 1, browThick: 1, lip: '#8a5548', wrinkles: false,
+    stoop: 0.01, armSwing: 0.85, bounce: 0.8, breathRate: 0.24, greet: 'namaste',
+    clothing: ['shirt collar+buttons', 'chest pocket+plain pen', 'sleeve cuffs', 'belt+plain buckle', 'trouser crease+pockets', 'phone screen/edge/camera dot'],
+    variants: ['glasses', 'watch', 'moustache'],
+  },
+};
+
+/** R86 audit inventory: every archetype + the helmeted rider. */
+export const CAST_AUDIT_R86: readonly string[] = [
+  'hoodieYouth', 'kurtaWoman', 'studentBoy', 'schoolgirl', 'elderTopi',
+  'elderShawl', 'worker', 'jerseyBoy', 'floralGirl', 'police', 'vendor',
+  'shopkeeper', 'helmetedRider',
+];
+
+/**
+ * Skin-tone ramp: absolute hex for authored face/hand detail plus
+ * the multiplier applied to the rig's own skin material, paired so
+ * authored detail and body skin stay in the same warm family.
+ * Lightest first; every entry is a plausible local skin tone.
+ */
+export const SKIN_RAMP: readonly { hex: string; mul: string }[] = [
+  { hex: '#c98f66', mul: '#ffffff' },
+  { hex: '#bd845c', mul: '#f0d7b8' },
+  { hex: '#b07a52', mul: '#e3bc8f' },
+  { hex: '#9c6a44', mul: '#cb9a68' },
+  { hex: '#855637', mul: '#a9764a' },
+];
+
+const HAIR_YOUNG = ['#17120e', '#1e150f', '#241a12', '#2e2016', '#17120e'] as const;
+const HAIR_GREY = ['#a49a8c', '#b8b2a6', '#8f867a', '#c4beb2'] as const;
+/** Accent colours for ties/ribbons/bangles/bags — plain, no logos. */
+export const ACCENT_COLOURS = ['#b91c2e', '#176b5d', '#d9a441', '#7c3aed', '#2563eb', '#e8e2d4', '#9d2c4a', '#0f766e'] as const;
+
+const hash01 = (n: number) => {
+  let x = Math.imul((n | 0) + 1, 2654435761) >>> 0;
+  x ^= x >>> 15;
+  x = Math.imul(x, 2246822519) >>> 0;
+  x ^= x >>> 13;
+  return (x >>> 0) / 4294967296;
+};
+
+export interface CastVariation {
+  skinHex: string;
+  skinMul: string;
+  hairHex: string;
+  /** 0 fringe, 1 side-part, 2 crop (short hair); ponytail length class otherwise. */
+  hairStyle: number;
+  /** Height scale jitter around the archetype height. */
+  heightScale: number;
+  /** Width/build scale jitter around the archetype build. */
+  buildScale: number;
+  accent: string;
+  glasses: boolean;
+  watch: boolean;
+  bangles: boolean;
+  bindi: boolean;
+  moustache: boolean;
+  towel: boolean;
+  beads: boolean;
+  necklace: boolean;
+  /** Gait/idle phase offset (seconds) so neighbours never sync. */
+  phase: number;
+}
+
+/**
+ * Seeded per-instance variation. Deterministic in (archetype, seed);
+ * consecutive spawn seeds differ in several fields at once, so two
+ * neighbours of the same archetype never read as clones at 2 m.
+ * Age gates are respected: children never get glasses/moustache,
+ * elders always read grey, bindi/bangles only where the profile
+ * lists them.
+ */
+export function castVariation(a: NepaliArchetype, seed: number): CastVariation {
+  const s = Math.floor(Math.abs(seed)) * 12 + (ARCHETYPE_INDEX.get(a.id) ?? 0) * 7919;
+  const h = (salt: number) => hash01(s * 17 + salt * 1013);
+  const profile = CAST_PROFILES[a.id];
+  const has = (token: string) => profile.variants.some((v) => v.includes(token));
+  const skin = SKIN_RAMP[Math.min(SKIN_RAMP.length - 1, Math.floor(h(1) * SKIN_RAMP.length))];
+  const hairPool = a.age === 'older' ? HAIR_GREY : HAIR_YOUNG;
+  const child = a.age === 'child';
+  return {
+    skinHex: skin.hex,
+    skinMul: skin.mul,
+    hairHex: hairPool[Math.floor(h(2) * hairPool.length) % hairPool.length],
+    hairStyle: Math.floor(h(3) * 3) % 3,
+    heightScale: child ? 0.97 + h(4) * 0.06 : 0.96 + h(4) * 0.08,
+    buildScale: 0.93 + h(5) * 0.14,
+    accent: ACCENT_COLOURS[Math.floor(h(6) * ACCENT_COLOURS.length) % ACCENT_COLOURS.length],
+    glasses: has('glasses') && !child && h(7) < 0.3,
+    watch: has('watch') && h(8) < 0.45,
+    bangles: has('bangles') && h(9) < 0.65,
+    bindi: has('bindi') && h(10) < 0.55,
+    moustache: has('moustache') && !child && h(11) < 0.5,
+    towel: has('towel') && h(12) < 0.4,
+    beads: has('beads') && h(14) < 0.5,
+    necklace: has('necklace') && h(15) < 0.5,
+    phase: h(13) * 1.33,
+  };
+}

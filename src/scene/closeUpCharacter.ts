@@ -1,4 +1,5 @@
 import type { NepaliArchetypeId } from './nepaliCast';
+import { CAST_PROFILES, type CastProfile } from './castRealism';
 
 /**
  * AAA STAGE 4 / A2 (round 66) — one production-quality main
@@ -26,6 +27,12 @@ import type { NepaliArchetypeId } from './nepaliCast';
  * forward is rotateX negative, chest stoop/lean forward is
  * rotateX positive, knee flexion is rotateX positive on the
  * shin (the seated pose's convention).
+ *
+ * REALISM ROUND 86: the pose layer now serves every archetype,
+ * parameterised by its castRealism profile (breath rate, stoop,
+ * arm swing, bounce, greeting style — wave / namaste / nod /
+ * beckon). The default profile is hoodieYouth's, so round 66
+ * behaviour is byte-identical when no profile is passed.
  */
 
 export const CLOSE_UP_ARCHETYPE: NepaliArchetypeId = 'hoodieYouth';
@@ -80,6 +87,9 @@ export interface CloseUpPose {
   headYaw: number;
   shoulderL: number;
   shoulderR: number;
+  /** R86: inward arm roll (namaste palms together), rotateZ. */
+  armRollL: number;
+  armRollR: number;
   elbowL: number;
   elbowR: number;
   kneeL: number;
@@ -96,7 +106,10 @@ export interface CloseUpPose {
  * with a slight bow), it does not replace them. Everything
  * fades by actual speed so idle → walk → run has no pops.
  */
-export function closeUpPose(input: CloseUpPoseInput): CloseUpPose {
+export function closeUpPose(
+  input: CloseUpPoseInput,
+  profile: CastProfile = CAST_PROFILES[CLOSE_UP_ARCHETYPE],
+): CloseUpPose {
   const { time, speed } = input;
   const phase = ((input.phase % 1) + 1) % 1;
   const gait = phase * Math.PI * 2;
@@ -104,9 +117,10 @@ export function closeUpPose(input: CloseUpPoseInput): CloseUpPose {
   const runFactor = clamp01((speed - 2.2) / 1.6);
   const idle = 1 - moving;
 
-  // Breathing: ~15 breaths/min at rest, shallower and quicker
-  // under way; chest rises, head counter-pitches a hint.
-  const breathRate = 0.25 + runFactor * 0.35;
+  // Breathing: profile rate at rest (children quicker, elders
+  // slower), shallower and quicker under way; chest rises, head
+  // counter-pitches a hint.
+  const breathRate = profile.breathRate + runFactor * 0.35;
   const breath = Math.sin(time * Math.PI * 2 * breathRate);
   const breathAmp = 0.02 * idle + 0.008 * moving;
 
@@ -118,19 +132,23 @@ export function closeUpPose(input: CloseUpPoseInput): CloseUpPose {
   // swing opposite their same-side leg, elbows bend a little
   // more on the forward swing, the swing knee lifts, and the
   // ankle rolls heel-to-toe through stance.
-  const swingAmp = (0.07 + runFactor * 0.10) * moving;
+  const swingAmp = (0.07 + runFactor * 0.10) * moving * profile.armSwing;
   const swingL = Math.sin(gait);
   const swingR = Math.sin(gait + Math.PI);
-  const kneeAmp = (0.10 + runFactor * 0.16) * moving;
+  const kneeAmp = (0.10 + runFactor * 0.16) * moving * (0.6 + profile.bounce * 0.4);
   const ankleAmp = (0.08 + runFactor * 0.06) * moving;
 
   const pose: CloseUpPose = {
-    chestPitch: breath * breathAmp + runFactor * 0.09 + moving * 0.02,
-    chestRoll: shift * 0.02 + Math.sin(gait) * 0.025 * moving,
+    // R86: profile stoop (elders lean, police upright) rides the
+    // breathing pitch; chest roll carries the profile bounce.
+    chestPitch: breath * breathAmp + runFactor * 0.09 + moving * 0.02 + profile.stoop,
+    chestRoll: shift * 0.02 + Math.sin(gait) * 0.025 * moving * profile.bounce,
     headPitch: -breath * breathAmp * 0.4 - runFactor * 0.04,
     headYaw: gaze,
     shoulderL: -swingL * swingAmp,
     shoulderR: -swingR * swingAmp,
+    armRollL: 0,
+    armRollR: 0,
     elbowL: -0.10 * moving * Math.max(0, swingL),
     elbowR: -0.10 * moving * Math.max(0, swingR),
     kneeL: kneeAmp * Math.pow(Math.max(0, Math.sin(gait - 0.7)), 1.5),
@@ -139,17 +157,42 @@ export function closeUpPose(input: CloseUpPoseInput): CloseUpPose {
     ankleR: ankleAmp * Math.sin(gait + Math.PI + 0.9),
   };
 
-  // Greeting: right arm raises into a wave with a slight bow,
-  // enveloped so it eases in and out; overrides the right-arm
-  // swing while active. The wave rides the envelope, so it
-  // also fades instead of stopping mid-swing.
+  // Greeting, enveloped so it eases in and out and overrides the
+  // arm swing while active. R86 styles per profile: wave (youth/
+  // children, round 66), namaste (palms together at the chest
+  // with a bow — elders, kurta, shopkeeper), nod (police/worker:
+  // respectful head dip, hand half-raised), beckon (vendor's
+  // come-and-look forearm curl). Motion rides the envelope, so
+  // it fades instead of stopping mid-gesture.
   if (input.greeting !== null) {
     const env = greetingEnvelope(input.greeting);
     if (env > 0) {
-      pose.shoulderR = pose.shoulderR * (1 - env) + (-2.45) * env;
-      pose.elbowR = pose.elbowR * (1 - env) + Math.sin(time * 7) * 0.42 * env;
-      pose.chestPitch += 0.07 * env;
-      pose.headPitch += 0.10 * env;
+      const mix = (cur: number, target: number) => cur * (1 - env) + target * env;
+      if (profile.greet === 'namaste') {
+        pose.shoulderL = mix(pose.shoulderL, -0.62);
+        pose.shoulderR = mix(pose.shoulderR, -0.62);
+        pose.elbowL = mix(pose.elbowL, -1.72);
+        pose.elbowR = mix(pose.elbowR, -1.72);
+        pose.armRollL = 0.38 * env;
+        pose.armRollR = -0.38 * env;
+        pose.chestPitch += 0.10 * env;
+        pose.headPitch += 0.14 * env;
+      } else if (profile.greet === 'nod') {
+        pose.shoulderR = mix(pose.shoulderR, -0.85);
+        pose.elbowR = mix(pose.elbowR, -0.55);
+        pose.chestPitch += 0.05 * env;
+        pose.headPitch += 0.16 * env;
+      } else if (profile.greet === 'beckon') {
+        pose.shoulderR = mix(pose.shoulderR, -0.78);
+        pose.elbowR = mix(pose.elbowR, -1.15 + Math.sin(time * 5.2) * 0.34);
+        pose.chestPitch += 0.04 * env;
+        pose.headPitch += 0.05 * env;
+      } else {
+        pose.shoulderR = mix(pose.shoulderR, -2.45);
+        pose.elbowR = mix(pose.elbowR, Math.sin(time * 7) * 0.42);
+        pose.chestPitch += 0.07 * env;
+        pose.headPitch += 0.10 * env;
+      }
       pose.headYaw *= 1 - env;
     }
   }

@@ -2810,7 +2810,8 @@ export class Explore {
       'woman-casual': 'kurtaWoman', 'woman-dress': 'kurtaWoman', anne: 'kurtaWoman',
     };
     const arch = ARCHETYPE_BY_ID.get(this.playerArchetype ?? byModel[this.playerModel] ?? 'hoodieYouth');
-    return createCharacterBody(this.playerModel, PLAYER_HEIGHT, this.playerTint, arch);
+    // R86: fixed seed — the player's own variation is stable.
+    return createCharacterBody(this.playerModel, PLAYER_HEIGHT, this.playerTint, arch, 7);
   }
 
   refreshWalkerModel() {

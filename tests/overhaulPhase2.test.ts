@@ -182,7 +182,7 @@ describe('Overhaul Phase 2 — geometry + wiring', () => {
     for (const a of NEPALI_CAST) {
       const parts = buildArchetypeAccessories(a, a.tops[0], a.bottoms[0], a.height);
       expect(parts.length, a.id).toBeGreaterThanOrEqual(1);
-      expect(parts.length, a.id).toBeLessThanOrEqual(4); // head/chest/hips/wrist
+      expect(parts.length, a.id).toBeLessThanOrEqual(5); // head/chest/hips/wristL/wristR (R86)
       for (const part of parts) {
         expect(part.mesh.name).toContain(a.id);
         expect(tris(part.mesh.geometry)).toBeGreaterThan(0);

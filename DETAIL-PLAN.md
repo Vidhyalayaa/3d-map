@@ -3066,3 +3066,62 @@ zero traffic geometry), snapshot hash 167c4fb intact.
 QC: hidden_files/REALISM-R85-VEHICLES-QC.md — QUALITY
 INSPECTION complete. FULLY COMPLETED not claimed. Agent clone,
 NOT pushed — queued after rounds 61–84.
+
+## Round 86 — Realism uplift: CHARACTERS (2026-12-12)
+
+User order: everything more realistic. Higgsfield is NOT
+available (no connector/skill) — in-engine procedural uplift
+used instead; no Runway/Krea/FLUX asset used or claimed.
+
+Audit: 12 Nepali cast archetypes (nepaliCast.ts) on rigged
+GLTF bodies (humanModel/people), instanced crowd walkers
+(traffic aCast), player body (explore), helmeted moto rider +
+bicycle rider (traffic shader) and ride-model rider
+(rideVehicles). Round 66 close-up detail covered hoodieYouth
+only; the other 11 archetypes had token accessories (≤140 tris).
+
+Uplift: (1) new castRealism.ts — per-archetype profiles
+(face/hair/clothing/gait/breath/greeting) + seeded per-instance
+variation (skin ramp paired hex/multiplier, hair colour/style,
+height/build, accent, glasses/watch/bangles/bindi/moustache/
+towel/beads/necklace, phase; age gates; neighbours differ).
+(2) humanModel: every archetype gets face detail (nose/lips/
+mouth line/ears/brow ridge/eyelid/under-eye/cheek+chin shading,
+elder wrinkles, seeded glasses/moustache/bindi/earrings), hair
+styles (fringe/side-part/crop, ponytail length+tie+ribbon, bun+
+wrap+pin, covered side hair), both hands (cuffs/sleeve bands,
+palm+thumb mounds, knuckles, nails, finger shading, watch/
+bangles/beads/wristband) and per-archetype clothing seams/
+folds/patterns (kurta+dupatta, daura suruwal+Dhaka topi pattern
+dots, school uniform pleats+tie, sari/shawl drape+border+
+fringe, jacket/jeans, jersey bands, floral dress pattern dots,
+police plain badge/epaulettes/pockets/belt — no insignia text,
+vendor apron straps/pockets/ties, student backpack, shopkeeper
+shirt+phone). Merged per anchor (5 meshes/body, 1.46–2.15k
+tris), followBone-registered, matte material pass cast-wide,
+only chest/hips detail casts shadows (body casts contact).
+(3) closeUpCharacter pose layer profile-driven for all:
+breathing rate, stoop, arm swing, bounce; greetings wave/
+namaste/nod/beckon enveloped; stride matching cast-wide.
+(4) people/explore seed wiring (spawn index / player seed 7),
+dress() from the same variation so skin/hair/build agree with
+authored detail; no RNG stream consumed. (5) traffic instanced
+crowd: fragment face shading + garment folds/placket/pocket/
+crease (zero tris, walker pin 114/118 intact), per-archetype
+gait (child bounce, elder/police arm damp), moto helmet visor/
+chin bar/stripe/vents + jacket detail and bicycle rider face
+in the vehicle shader. (6) rideVehicles rider: helmet shell/
+visor/strap/chin bar or hair, face, jacket zip/collar/pocket,
+cuffs, gripping fingers, boot sole/toe. No invented names/
+logos/text; hand pumps untouched.
+
+Verify: typecheck clean, 1346/1346 tests (+10 realismR86
+Characters; round-66 exclusivity + anchor pins in
+aaaStage4Character/overhaulPhase2 updated as superseded),
+build clean (dist 37,070,769 B), bench 37 calls / 266,278 tris
+color (gate ≤40/300k; GLSL run color 37/265,818, mono
+37/265,590, real 37/652,177 — 0 shader/page errors, only the
+pre-existing PCFSoftShadowMap warning), snapshot hash 167c4fb
+intact. QC: hidden_files/REALISM-R86-CHARACTERS-QC.md —
+QUALITY INSPECTION complete. FULLY COMPLETED not claimed.
+Agent clone, NOT pushed — queued after rounds 61–85.

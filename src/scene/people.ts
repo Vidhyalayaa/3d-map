@@ -27,6 +27,7 @@ import {
   type CastContext, type GestureKind, type NepaliArchetype, type PlaceHint,
 } from './nepaliCast';
 import { activityFor, ambientGreetAllowed, AMBIENT_GREET_COOLDOWN_S, contextualGreeting, identityFor, vehicleReaction, type NpcActivity } from './cityLife';
+import { castVariation } from './castRealism';
 import { JOB_DEFS, dayPlanFor, jobForArchetype, planAt, reactionFor, type NpcJob } from './npcLife';
 import { canStepUp } from './groundContact';
 
@@ -63,8 +64,10 @@ export const ARCHETYPE_MODEL: Record<NepaliArchetype['id'], CharacterModel> = {
   police: 'worker', vendor: 'farmer', shopkeeper: 'businessman',
 };
 
-function makeBody(spec: CastSpec, tint?: { top?: string; trousers?: string }, archetype?: NepaliArchetype): Body {
-  if (archetype) return createCharacterBody(ARCHETYPE_MODEL[archetype.id], archetype.height, tint, archetype);
+function makeBody(spec: CastSpec, tint?: { top?: string; trousers?: string }, archetype?: NepaliArchetype, seed = 0): Body {
+  // R86: the spawn index seeds per-instance variation (skin, hair,
+  // build, accessories) inside the body; no RNG stream is consumed.
+  if (archetype) return createCharacterBody(ARCHETYPE_MODEL[archetype.id], archetype.height, tint, archetype, seed);
   return createCharacterBody(spec.model, spec.height, tint);
 }
 
@@ -141,6 +144,8 @@ interface Person {
   seated?: boolean;
   /** OVERHAUL PHASE 2: Nepali cast archetype + spawn context. */
   archetype: NepaliArchetype;
+  /** R86: spawn index seeding this person's cast variation. */
+  castIndex: number;
   context: CastContext;
   /** Greeting wave timer after the player talks to this person. */
   greetT: number;
@@ -858,16 +863,19 @@ export class PeopleManager {
     // phase and build scale from the person's existing seed — no
     // new rnd() draws, so the cast stream is unchanged.
     const dress = (person: Person) => {
-      person.body.setSkinTone(skinToneFor(person.seed));
-      // Phase 2: elders read grey, children/youth near-black.
-      person.body.setHairColour(
-        person.archetype.age === 'older' ? '#a49a8c'
-          : person.archetype.age === 'child' || person.archetype.age === 'youth' ? '#17120e'
-            : hairColourFor(person.seed),
+      // R86: skin/hair/phase/build from the same seeded variation
+      // the body's authored detail used, so face, hands and body
+      // skin agree and neighbours differ. (skinToneFor/hairColourFor/
+      // bodyScaleFor remain exported for their existing tests.)
+      const variation = castVariation(person.archetype, person.castIndex);
+      person.body.setSkinTone(variation.skinMul);
+      person.body.setHairColour(variation.hairHex);
+      person.body.setPhase(variation.phase);
+      person.body.root.scale.set(
+        variation.buildScale * person.archetype.build,
+        variation.heightScale,
+        variation.buildScale * person.archetype.build,
       );
-      person.body.setPhase(phaseFor(person.seed));
-      const [w, h] = bodyScaleFor(person.seed);
-      person.body.root.scale.set(w * person.archetype.build, h, w * person.archetype.build);
     };
     // OVERHAUL PHASE 2: archetype assignment sequence — the recent
     // window is excluded so no character repeats in one visible area.
@@ -886,7 +894,7 @@ export class PeopleManager {
       void TOP_TINTS[Math.floor(rnd() * TOP_TINTS.length)];
       void TROUSER_TINTS[Math.floor(rnd() * TROUSER_TINTS.length)];
       const colours = archetypeColour(archetype, index);
-      const body = makeBody(spec, { top: colours.top, trousers: colours.bottom }, archetype);
+      const body = makeBody(spec, { top: colours.top, trousers: colours.bottom }, archetype, index);
       speed *= archetype.speed;
       const cum = [0];
       for (let i = 1; i < route.length; i++) cum.push(cum[i - 1] + Math.hypot(route[i][0] - route[i - 1][0], route[i][1] - route[i - 1][1]));
@@ -894,7 +902,7 @@ export class PeopleManager {
         body, mode: 'walk', route, cum, total: cum[cum.length - 1], dist: 0, dir: rnd() > .5 ? 1 : -1,
         speed, curSpeed: speed, headYaw: 0, blend: 0, offset: (rnd() - .5) * 1.1, avoidOff: 0,
         yaw: 0, baseYaw: 0, seed: rnd() * 10, pos: new THREE.Vector3(), groundY: null,
-        archetype, context, greetT: 0, activity: 'stroll', job: jobForArchetype(archetype.id, seed * 1000), workPhase: 'social', watchT: 0, greetCount: 0, lastGreetAt: -1e9, reactT: 0, ambientT: 0,
+        archetype, castIndex: index, context, greetT: 0, activity: 'stroll', job: jobForArchetype(archetype.id, seed * 1000), workPhase: 'social', watchT: 0, greetCount: 0, lastGreetAt: -1e9, reactT: 0, ambientT: 0,
       };
       person.dist = rnd() * person.total;
       const start = m.sample(person, person.dist); // place at the start spot
@@ -911,7 +919,7 @@ export class PeopleManager {
       void TOP_TINTS[Math.floor(rnd() * TOP_TINTS.length)];
       void TROUSER_TINTS[Math.floor(rnd() * TROUSER_TINTS.length)];
       const colours = archetypeColour(archetype, index);
-      const body = makeBody(spec, { top: colours.top, trousers: colours.bottom }, archetype);
+      const body = makeBody(spec, { top: colours.top, trousers: colours.bottom }, archetype, index);
       const yaw = Math.atan2(-(face[0] - at[0]), -(face[1] - at[1]));
       body.root.position.set(at[0], 0, at[1]);
       body.root.rotation.y = yaw;
@@ -919,7 +927,7 @@ export class PeopleManager {
       const person: Person = {
         body, mode: 'idle', route: [], cum: [0], total: 0, dist: 0, dir: 1, speed: 0, curSpeed: 0, headYaw: 0, blend: 0, avoidOff: 0,
         offset: 0, yaw, baseYaw: yaw, seed: rnd() * 10, pos: new THREE.Vector3(at[0], 0, at[1]), groundY: null, seated,
-        archetype, context, greetT: 0, activity: 'stroll', job: jobForArchetype(archetype.id, seed * 1000), workPhase: 'social', watchT: 0, greetCount: 0, lastGreetAt: -1e9, reactT: 0, ambientT: 0,
+        archetype, castIndex: index, context, greetT: 0, activity: 'stroll', job: jobForArchetype(archetype.id, seed * 1000), workPhase: 'social', watchT: 0, greetCount: 0, lastGreetAt: -1e9, reactT: 0, ambientT: 0,
       };
       m.people.push(person);
       dress(person);

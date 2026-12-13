@@ -835,6 +835,39 @@ export function applyTint(mat: THREE.Material, cloth = false) {
             float hem = smoothstep(0.035, 0.0, abs(vClothPos.y - 0.9));
             float collar = smoothstep(0.03, 0.0, abs(vClothPos.y - 1.43));
             diffuseColor.rgb *= 1.0 - hem * 0.12 - collar * 0.08;
+          }
+          // REALISM ROUND 86: instanced-crowd close-up detail at
+          // zero triangles. Face shading on the head front plane
+          // (eyes/brows/nose/mouth, distance-faded so the crowd
+          // never sparkles), garment folds/placket/pocket on the
+          // torso front, trouser creases. Local-space only; the
+          // rigged cast carries the full 2 m detail.
+          {
+            float faceFw = max(fwidth(vClothPos.x), fwidth(vClothPos.y));
+            float faceFade = clamp(1.0 - faceFw * 55.0, 0.0, 1.0);
+            if (vClothTint < 0.5 && vClothPos.z > 0.105 && vClothPos.y > 1.46 && vClothPos.y < 1.74 && abs(vClothPos.x) < 0.125) {
+              float eyeD = length(vec2((abs(vClothPos.x) - 0.045) * 1.6, vClothPos.y - 1.605));
+              float eye = 1.0 - smoothstep(0.008, 0.016, eyeD);
+              float brow = (1.0 - smoothstep(0.006, 0.013, abs(vClothPos.y - 1.652)))
+                * (1.0 - smoothstep(0.02, 0.032, abs(abs(vClothPos.x) - 0.045)));
+              float nose = (1.0 - smoothstep(0.006, 0.014, abs(vClothPos.x)))
+                * step(1.525, vClothPos.y) * step(vClothPos.y, 1.60);
+              float mouth = (1.0 - smoothstep(0.004, 0.009, abs(vClothPos.y - 1.505)))
+                * (1.0 - smoothstep(0.014, 0.024, abs(vClothPos.x)));
+              float cheek = (1.0 - smoothstep(0.02, 0.05, length(vec2(abs(vClothPos.x) - 0.07, vClothPos.y - 1.55))));
+              diffuseColor.rgb *= 1.0 - faceFade * (eye * 0.75 + brow * 0.65 + nose * 0.22 + mouth * 0.45 + cheek * 0.08);
+            }
+            if (vClothTint > 0.5 && vClothTint < 1.5 && vClothPos.z > 0.13 && vClothPos.y > 0.88 && vClothPos.y < 1.45) {
+              float folds = 0.5 + 0.5 * sin(vClothPos.x * 46.0 + vClothHash * 19.0);
+              float placket = 1.0 - smoothstep(0.004, 0.01, abs(vClothPos.x));
+              float pocket = step(abs(vClothPos.x + 0.11), 0.045) * step(abs(vClothPos.y - 1.24), 0.055);
+              float pocketEdge = pocket * step(0.04, max(abs(vClothPos.x + 0.11) * 1.22, abs(vClothPos.y - 1.24)));
+              diffuseColor.rgb *= 1.0 - faceFade * (folds * 0.07 + placket * 0.22 + pocketEdge * 0.3);
+            }
+            if (vClothTint > 1.5 && vClothPos.z > 0.11 && vClothPos.y > 0.12 && vClothPos.y < 0.85) {
+              float crease = 1.0 - smoothstep(0.003, 0.009, abs(abs(vClothPos.x) - 0.09));
+              diffuseColor.rgb *= 1.0 + faceFade * crease * 0.16;
+            }
           }`,
         );
       // PEOPLE REALISM ROUND: wrap lighting for people — direct light
@@ -847,7 +880,7 @@ export function applyTint(mat: THREE.Material, cloth = false) {
       }
     }
   };
-  mat.customProgramCacheKey = () => 'tinted-' + mat.type + (cloth ? '-cloth' : '');
+  mat.customProgramCacheKey = () => 'tinted-' + mat.type + (cloth ? '-cloth-r86' : '');
   return mat;
 }
 
@@ -1242,6 +1275,16 @@ export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
         // Elder stoop: upper body leans gently forward (+Z front).
         if ((abs(aCast - 4.0) < 0.5 || abs(aCast - 5.0) < 0.5) && transformed.y > 0.85) {
           transformed.z += (transformed.y - 0.85) * 0.11;
+        }
+        // REALISM ROUND 86: gait character per archetype in the
+        // instanced crowd — children bounce, elders and police
+        // swing their arms less. Zero triangles/draw calls.
+        float r86Child = step(abs(aCast - 7.0), 0.5) + step(abs(aCast - 8.0), 0.5);
+        transformed.y += r86Child * abs(sin(aPhase)) * 0.028 * aAnim.x;
+        if ((limb > 0.5 && limb < 2.5) || (limb > 9.5 && limb < 11.5)) {
+          float r86Elder = step(abs(aCast - 4.0), 0.5) + step(abs(aCast - 5.0), 0.5);
+          float r86Police = step(abs(aCast - 9.0), 0.5);
+          transformed.z *= 1.0 - clamp(r86Elder, 0.0, 1.0) * 0.3 - r86Police * 0.18;
         }` : ''}
         ${cfg.door ? `
         if (limb > 6.5 && limb < 7.5) {
@@ -1255,7 +1298,7 @@ export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
         }` : ''}`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|limb2/${cfg.amp12}/${cfg.amp3}/${cfg.kneeAmp ?? 0}/${cfg.kneeY ?? 0}/${cfg.gait12 ?? '-'}/${cfg.gait3 ? 1 : 0}/${cfg.head ? 1 : 0}/${cfg.wheels ? 1 : 0}/${cfg.steer ? 1 : 0}/${cfg.door ? 1 : 0}/${cfg.elbows ? 1 : 0}/${cfg.cast ? 1 : 0}`;
+  mat.customProgramCacheKey = () => `${prevKey}|limb2/${cfg.amp12}/${cfg.amp3}/${cfg.kneeAmp ?? 0}/${cfg.kneeY ?? 0}/${cfg.gait12 ?? '-'}/${cfg.gait3 ? 1 : 0}/${cfg.head ? 1 : 0}/${cfg.wheels ? 1 : 0}/${cfg.steer ? 1 : 0}/${cfg.door ? 1 : 0}/${cfg.elbows ? 1 : 0}/${cfg.cast ? 1 : 0}${cfg.cast ? '/r86' : ''}`;
   return mat;
 }
 
@@ -2006,7 +2049,44 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.1), chainB * 0.85);
             float ringB = 1.0 - smoothstep(0.0, 0.02, abs(length(vec2(vp.z - 0.02, vp.y - 0.38)) - 0.11));
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.3, 0.31, 0.33), ringB * 0.8 * micro);`}
-          }` : ''}
+          }
+          // REALISM ROUND 86: rider close-up shading (zero tris).
+          ${kind === 'moto' ? `
+          // Helmeted rider: tinted visor band + chin bar + crown
+          // stripe + vents on the helmet front, jacket zip/collar/
+          // pocket on the torso front. Plain, no logos/text.
+          if (vn.z > 0.5 && vp.y > 1.3 && vp.y < 1.65 && abs(vp.x) < 0.16) {
+            float visor = step(1.46, vp.y) * step(vp.y, 1.59) * step(abs(vp.x), 0.125);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05, 0.07, 0.1) * (0.8 + fres), visor * 0.92 * micro);
+            float chin = step(1.32, vp.y) * step(vp.y, 1.42);
+            diffuseColor.rgb *= 1.0 - chin * 0.18 * micro;
+            float vent = step(abs(abs(vp.x) - 0.06), 0.014) * step(abs(vp.y - 1.62), 0.012);
+            diffuseColor.rgb *= 1.0 - vent * 0.5 * micro;
+          }
+          if (vn.y > 0.5 && vp.y > 1.6 && abs(vp.x) < 0.045 && vp.z > -0.24 && vp.z < 0.08) {
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.45, 0.08, 0.1), 0.75 * micro); // crown stripe
+          }
+          if (vVehPaint > 0.5 && vn.z > 0.5 && vp.y > 0.85 && vp.y < 1.47) {
+            float zip = 1.0 - smoothstep(0.005, 0.012, abs(vp.x));
+            float collar = step(1.36, vp.y);
+            float pocketR = step(abs(vp.x + 0.12), 0.05) * step(abs(vp.y - 1.18), 0.06)
+              * step(0.045, max(abs(vp.x + 0.12) * 1.2, abs(vp.y - 1.18)));
+            diffuseColor.rgb *= 1.0 - micro * (zip * 0.35 + collar * 0.2 + pocketR * 0.3);
+          }` : `
+          // Bicycle rider: face shading on the head front, shirt
+          // placket/buttons on the torso front.
+          if (vn.z > 0.5 && vp.y > 1.45 && vp.y < 1.74 && abs(vp.x) < 0.13) {
+            float eyeB = 1.0 - smoothstep(0.008, 0.016, length(vec2((abs(vp.x) - 0.045) * 1.6, vp.y - 1.62)));
+            float browB = (1.0 - smoothstep(0.006, 0.013, abs(vp.y - 1.665)))
+              * (1.0 - smoothstep(0.02, 0.032, abs(abs(vp.x) - 0.045)));
+            float mouthB = (1.0 - smoothstep(0.004, 0.009, abs(vp.y - 1.52)))
+              * (1.0 - smoothstep(0.014, 0.024, abs(vp.x)));
+            diffuseColor.rgb *= 1.0 - micro * (eyeB * 0.75 + browB * 0.65 + mouthB * 0.45);
+          }
+          if (vVehPaint > 0.5 && vn.z > 0.5 && vp.y > 0.85 && vp.y < 1.47) {
+            float placketB = 1.0 - smoothstep(0.005, 0.012, abs(vp.x));
+            diffuseColor.rgb *= 1.0 - micro * placketB * 0.28;
+          }`}` : ''}
           if (vVehLimb > 3.5 && vVehLimb < 5.5) {
             // Wheels: 5-spoke rim + hub on the caps, sidewall ring,
             // tread grooves on the band. vVehPos is post-spin, so the
@@ -2068,7 +2148,7 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
         totalEmissiveRadiance += vehGlow;`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|vehdetail-r85/${kind}/${limbs ? 1 : 0}/${variant}`;
+  mat.customProgramCacheKey = () => `${prevKey}|vehdetail-r86/${kind}/${limbs ? 1 : 0}/${variant}`;
   return mat;
 }
 

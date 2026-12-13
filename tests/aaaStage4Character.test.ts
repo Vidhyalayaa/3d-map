@@ -38,9 +38,11 @@ describe('AAA Stage 4 — archetype choice', () => {
 });
 
 describe('AAA Stage 4 — close-up geometry', () => {
-  it('detail merges per anchor: head/chest/wristL/wristR, bounded tris, followBone', () => {
+  it('detail merges per anchor: head/chest/hips/wristL/wristR, bounded tris, followBone', () => {
+    // R86 supersedes the round-66 anchor set: jeans front detail
+    // adds the hips anchor to hoodieYouth like every archetype.
     const parts = buildArchetypeAccessories(hoodie, hoodie.tops[0], hoodie.bottoms[0], hoodie.height);
-    expect(parts.map((p) => p.anchor).sort()).toEqual(['chest', 'head', 'wristL', 'wristR']);
+    expect(parts.map((p) => p.anchor).sort()).toEqual(['chest', 'head', 'hips', 'wristL', 'wristR']);
     expect(parts.every((p) => p.followBone)).toBe(true);
     const total = parts.reduce((n, p) => n + tris(p.mesh.geometry), 0);
     expect(total).toBeGreaterThan(600); // real detail, not a token box
@@ -74,14 +76,15 @@ describe('AAA Stage 4 — close-up geometry', () => {
     }
   });
 
-  it('no other archetype gains detail, anchors or followBone', () => {
+  it('R86 supersedes round 66 exclusivity: every archetype now has close-up detail', () => {
     for (const a of NEPALI_CAST) {
       if (a.id === CLOSE_UP_ARCHETYPE) continue;
       const parts = buildArchetypeAccessories(a, a.tops[0], a.bottoms[0], a.height);
-      expect(parts.every((p) => !p.followBone), a.id).toBe(true);
-      expect(parts.some((p) => p.anchor === 'wristL'), a.id).toBe(false);
+      expect(parts.every((p) => p.followBone), a.id).toBe(true);
+      expect(parts.some((p) => p.anchor === 'wristL'), a.id).toBe(true);
       const total = parts.reduce((n, p) => n + tris(p.mesh.geometry), 0);
-      expect(total, a.id).toBeLessThanOrEqual(140); // pre-round-66 ceiling (elderShawl)
+      expect(total, a.id).toBeGreaterThan(600); // R86 close-up floor
+      expect(total, a.id).toBeLessThan(2600); // bounded per body
     }
   });
 });
@@ -164,7 +167,10 @@ describe('AAA Stage 4 — wiring + protected content', () => {
     expect(human).toContain('cloned.metalness = 0');
     // GLTFLoader strips the dot: UpperArm.L loads as UpperArmL.
     expect(human).toContain('upperarm\\.?l');
-    expect(human).toContain("gesture === 'greet' && !closeUp");
+    // R86: greeting is profile-driven for every archetype; the
+    // snap-wave fallback remains only for non-archetype bodies.
+    expect(human).toContain("gesture === 'greet' && !archetype");
+    expect(human).toContain('CAST_PROFILES[archetype.id]');
   });
 
   it('people/residential wiring and hand pumps untouched', () => {

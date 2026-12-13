@@ -6,7 +6,8 @@ import { APP_ROOT } from '../config';
 import { CHARACTER_MODELS, type CharacterModel } from './characterModels';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { GestureKind, NepaliArchetype } from './nepaliCast';
-import { CLOSE_UP_ARCHETYPE, closeUpPose, strideTimeScale } from './closeUpCharacter';
+import { closeUpPose, strideTimeScale } from './closeUpCharacter';
+import { CAST_PROFILES, castVariation } from './castRealism';
 export { CHARACTER_MODELS, type CharacterModel } from './characterModels';
 
 /**
@@ -242,23 +243,25 @@ function coloured(geo: THREE.BufferGeometry, hex: string): THREE.BufferGeometry 
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   return g;
 }
-const aBox = (w: number, h: number, d: number, x: number, y: number, z: number, hex: string, rx = 0, rz = 0) =>
-  coloured(new THREE.BoxGeometry(w, h, d).rotateX(rx).rotateZ(rz).translate(x, y, z), hex);
+const aBox = (w: number, h: number, d: number, x: number, y: number, z: number, hex: string, rx = 0, rz = 0, ry = 0) =>
+  coloured(new THREE.BoxGeometry(w, h, d).rotateX(rx).rotateZ(rz).rotateY(ry).translate(x, y, z), hex);
 const aCyl = (rt: number, rb: number, h: number, x: number, y: number, z: number, hex: string, seg = 10) =>
   coloured(new THREE.CylinderGeometry(rt, rb, h, seg, 1, true).translate(x, y, z), hex);
 const aBall = (r: number, x: number, y: number, z: number, hex: string) =>
-  coloured(new THREE.SphereGeometry(r, 8, 6).translate(x, y, z), hex);
+  coloured(new THREE.SphereGeometry(r, 6, 4).translate(x, y, z), hex);
 const aEllipsoid = (r: number, sx: number, sy: number, sz: number, x: number, y: number, z: number, hex: string) =>
-  coloured(new THREE.SphereGeometry(r, 8, 6).scale(sx, sy, sz).translate(x, y, z), hex);
+  coloured(new THREE.SphereGeometry(r, 6, 4).scale(sx, sy, sz).translate(x, y, z), hex);
 const aRing = (r: number, h: number, zScale: number, x: number, y: number, z: number, hex: string, seg = 12) =>
   coloured(new THREE.CylinderGeometry(r, r, h, seg, 1, true).scale(1, 1, zScale).translate(x, y, z), hex);
 const darken = (hex: string, f: number) => `#${new THREE.Color(hex).multiplyScalar(f).getHexString()}`;
+const lighten = (hex: string, f: number) => `#${new THREE.Color(hex).lerp(new THREE.Color('#ffffff'), f).getHexString()}`;
 
 export function buildArchetypeAccessories(
   a: NepaliArchetype,
   top: string,
   bottom: string,
   height: number,
+  seed = 0,
 ): ArchetypeAccessory[] {
   const k = height / 1.7;
   const byAnchor = new Map<AccessoryAnchor, THREE.BufferGeometry[]>();
@@ -267,139 +270,417 @@ export function buildArchetypeAccessories(
     list.push(geo);
     byAnchor.set(anchor, list);
   };
-  const hairHex = a.age === 'older' ? '#b8b2a6' : '#1c1410';
-  // Hair reads (the GLTF hair itself is restyled by colour only).
-  if (a.hair === 'bun' || a.hair === 'greyBun') add('head', aBall(0.055 * k, 0, 0.15 * k, 0.105 * k, hairHex));
-  if (a.hair === 'ponytail') add('head', aBox(0.07 * k, 0.30 * k, 0.055 * k, 0, -0.01 * k, 0.125 * k, hairHex, 0.18));
+  // REALISM ROUND 86: every archetype gets the close-up treatment
+  // round 66 gave hoodieYouth alone — face, hands, hair and
+  // clothing detail authored in bind-pose root space (the 62-bone
+  // rigs share one skeleton, the two women share another; head
+  // anchor offsets measured on the hoodie rig transfer), merged
+  // into the same per-anchor meshes, followBone-registered.
+  // Seeded variation (castRealism) makes neighbours differ.
+  const v = castVariation(a, seed);
+  const p = CAST_PROFILES[a.id];
+  const skin = v.skinHex, skinDark = darken(skin, 0.86), skinSoft = darken(skin, 0.94);
+  const hair = v.hairHex, accent = v.accent;
+  const darkTop = darken(top, 0.72), lightTop = lighten(top, 0.22);
+  const darkBottom = darken(bottom, 0.7);
+  const stitch = '#e8e2d4', metal = '#9aa3ad', gold = '#c9a227', white = '#f4f1ea';
+  const fs = p.faceScale;
+
+  // ---- Face (all archetypes): nose, lips, ears, brow ridge,
+  // eyelid crease over the rig's own eyes/brows, cheek/jaw
+  // shading; elders gain wrinkles, women seeded bindi/earrings.
+  add('head', aBox(0.018 * k * fs, 0.055 * k, 0.02 * k, 0, 0.105 * k, -0.066 * k, skin, 0.3)); // nose bridge
+  add('head', aBall(0.016 * k * fs, 0, 0.082 * k, -0.072 * k, skin)); // nose tip
+  add('head', aBox(0.034 * k * fs, 0.012 * k, 0.016 * k, 0, 0.072 * k, -0.066 * k, skin)); // nose base
+  add('head', aBox(0.026 * k * fs, 0.006 * k, 0.01 * k, 0, 0.066 * k, -0.064 * k, skinDark)); // nostril shadow
+  add('head', aBox(0.042 * k * fs, 0.011 * k, 0.012 * k, 0, 0.045 * k, -0.064 * k, p.lip)); // upper lip
+  add('head', aBox(0.032 * k * fs, 0.009 * k, 0.01 * k, 0, 0.035 * k, -0.062 * k, p.lip)); // lower lip
+  add('head', aBox(0.036 * k * fs, 0.004 * k, 0.008 * k, 0, 0.040 * k, -0.066 * k, darken(p.lip, 0.62))); // mouth line
+  add('head', aEllipsoid(0.026 * k, 0.9, 0.55, 0.5, 0, 0.012 * k, -0.052 * k, skinSoft)); // chin shading
+  for (const sx of [-1, 1]) {
+    add('head', aEllipsoid(0.02 * k, 0.45, 1, 0.7, sx * 0.092 * k, 0.11 * k, -0.005 * k, skin)); // ear
+    add('head', aEllipsoid(0.012 * k, 0.3, 0.7, 0.45, sx * 0.098 * k, 0.11 * k, -0.008 * k, skinDark)); // inner ear
+    add('head', aBox(0.038 * k * fs, 0.008 * k * p.browThick, 0.01 * k, sx * 0.032 * k, 0.15 * k, -0.06 * k, hair, 0, -sx * 0.12)); // brow ridge
+    add('head', aBox(0.034 * k * fs, 0.006 * k, 0.008 * k, sx * 0.032 * k, 0.133 * k, -0.063 * k, skin)); // eyelid crease
+    add('head', aBox(0.03 * k * fs, 0.004 * k, 0.006 * k, sx * 0.032 * k, 0.118 * k, -0.061 * k, skinSoft)); // under-eye shading
+    add('head', aEllipsoid(0.03 * k, 0.8, 0.6, 0.35, sx * 0.056 * k, 0.072 * k, -0.052 * k, skinSoft)); // cheek shading
+    if (a.female) add('head', aBall(0.008 * k, sx * 0.094 * k, 0.082 * k, -0.006 * k, gold)); // earring
+  }
+  if (p.wrinkles) {
+    add('head', aBox(0.09 * k, 0.004 * k, 0.006 * k, 0, 0.172 * k, -0.058 * k, skinDark)); // forehead line
+    add('head', aBox(0.08 * k, 0.004 * k, 0.006 * k, 0, 0.186 * k, -0.054 * k, skinDark));
+    for (const sx of [-1, 1]) {
+      add('head', aBox(0.02 * k, 0.004 * k, 0.006 * k, sx * 0.058 * k, 0.128 * k, -0.054 * k, skinDark, 0, sx * 0.5)); // crow's foot
+      add('head', aBox(0.006 * k, 0.04 * k, 0.006 * k, sx * 0.026 * k, 0.055 * k, -0.06 * k, skinDark, 0, sx * 0.35)); // nasolabial line
+    }
+  }
+  if (v.bindi) add('head', aBall(0.006 * k, 0, 0.162 * k, -0.062 * k, '#7f1d2c'));
+  if (v.moustache) {
+    for (const sx of [-1, 1]) {
+      add('head', aBox(0.026 * k, 0.01 * k, 0.01 * k, sx * 0.016 * k, 0.056 * k, -0.066 * k, hair, 0, sx * 0.28));
+    }
+  }
+  if (v.glasses) {
+    const frame = seed % 2 ? '#2b2118' : metal;
+    for (const sx of [-1, 1]) {
+      add('head', aBox(0.044 * k, 0.005 * k, 0.005 * k, sx * 0.033 * k, 0.142 * k, -0.07 * k, frame)); // frame top
+      add('head', aBox(0.044 * k, 0.005 * k, 0.005 * k, sx * 0.033 * k, 0.112 * k, -0.07 * k, frame)); // frame bottom
+      add('head', aBox(0.005 * k, 0.034 * k, 0.005 * k, sx * 0.055 * k, 0.127 * k, -0.07 * k, frame)); // frame outer
+      add('head', aBox(0.005 * k, 0.005 * k, 0.085 * k, sx * 0.078 * k, 0.14 * k, -0.028 * k, frame)); // temple arm
+    }
+    add('head', aBox(0.02 * k, 0.005 * k, 0.005 * k, 0, 0.14 * k, -0.07 * k, frame)); // bridge
+  }
+
+  // ---- Hair styles (seeded): short fringe/side-part/crop,
+  // ponytail length + tie, bun, covered side hair.
+  if (a.hair === 'short') {
+    for (const sx of [-1, 1]) {
+      add('head', aBox(0.03 * k, 0.15 * k, 0.1 * k, sx * 0.09 * k, 0.165 * k, 0.012 * k, hair)); // side panel
+      add('head', aBox(0.014 * k, 0.05 * k, 0.02 * k, sx * 0.09 * k, 0.105 * k, -0.035 * k, hair)); // sideburn
+    }
+    if (v.hairStyle === 0) add('head', aBox(0.15 * k, 0.045 * k, 0.03 * k, 0, 0.2 * k, -0.058 * k, hair, -0.35)); // fringe
+    else if (v.hairStyle === 1) {
+      add('head', aBox(0.16 * k, 0.04 * k, 0.1 * k, 0.012 * k, 0.215 * k, -0.02 * k, hair, -0.15, 0.1)); // side-part sweep
+      add('head', aBox(0.006 * k, 0.03 * k, 0.09 * k, -0.045 * k, 0.21 * k, -0.02 * k, skinSoft)); // parting line
+    } else add('head', aBox(0.15 * k, 0.03 * k, 0.09 * k, 0, 0.222 * k, -0.015 * k, hair)); // crop
+    add('head', aBox(0.14 * k, 0.07 * k, 0.03 * k, 0, 0.14 * k, 0.085 * k, hair, 0.2)); // nape
+  } else if (a.hair === 'ponytail') {
+    for (const sx of [-1, 1]) add('head', aBox(0.026 * k, 0.13 * k, 0.09 * k, sx * 0.088 * k, 0.175 * k, 0.015 * k, hair));
+    add('head', aBox(0.15 * k, 0.04 * k, 0.06 * k, 0, 0.215 * k, -0.035 * k, hair, -0.25)); // hairline sweep
+    add('head', aBall(0.022 * k, 0, 0.185 * k, 0.095 * k, accent)); // hair tie
+    const tailLen = [0.24, 0.32, 0.4][v.hairStyle];
+    for (let i = 0; i < 3; i++) {
+      const wdt = (0.07 - i * 0.014) * k;
+      add('head', aBox(wdt, (tailLen / 3) * k, 0.05 * k, 0, (0.14 - (i + 0.5) * (tailLen / 3)) * k, (0.115 + i * 0.012) * k, hair, 0.16 + i * 0.05));
+    }
+    if (a.id === 'schoolgirl' || a.id === 'floralGirl') {
+      for (const sx of [-1, 1]) add('head', aBox(0.045 * k, 0.03 * k, 0.012 * k, sx * 0.035 * k, 0.2 * k, 0.085 * k, accent, 0, sx * 0.5)); // ribbon bow
+    }
+  } else if (a.hair === 'bun' || a.hair === 'greyBun') {
+    for (const sx of [-1, 1]) add('head', aBox(0.026 * k, 0.12 * k, 0.09 * k, sx * 0.088 * k, 0.175 * k, 0.015 * k, hair));
+    add('head', aBox(0.15 * k, 0.04 * k, 0.06 * k, 0, 0.215 * k, -0.035 * k, hair, -0.25));
+    add('head', aBall(0.055 * k, 0, 0.16 * k, 0.105 * k, hair)); // bun
+    add('head', aRing(0.052 * k, 0.018 * k, 1, 0, 0.135 * k, 0.105 * k, accent)); // bun wrap
+    add('head', aBox(0.09 * k, 0.006 * k, 0.006 * k, 0, 0.185 * k, 0.11 * k, gold, 0, 0.4)); // hairpin
+  } else { // covered (Dhaka topi / police cap): side hair + sideburns
+    for (const sx of [-1, 1]) {
+      add('head', aBox(0.024 * k, 0.08 * k, 0.09 * k, sx * 0.09 * k, 0.135 * k, 0.01 * k, hair));
+      add('head', aBox(0.014 * k, 0.045 * k, 0.02 * k, sx * 0.09 * k, 0.105 * k, -0.035 * k, hair));
+    }
+  }
+
+  // ---- Hands (both wrists, all archetypes): cuff/sleeve end,
+  // palm + thumb mounds, knuckles, nails, finger shading;
+  // seeded watch / bangles / prayer beads.
+  const shortSleeve = a.id === 'jerseyBoy' || a.id === 'floralGirl';
+  const cuffHex = a.id === 'schoolgirl' || a.id === 'studentBoy' ? white
+    : a.id === 'kurtaWoman' || a.id === 'elderShawl' ? accent
+    : a.id === 'police' ? darkTop : top;
+  const fingerDz = [-0.023, 0.002, 0.027, 0.047];
+  for (const [anchor, sx] of [['wristL', -1], ['wristR', 1]] as const) {
+    if (shortSleeve) {
+      add(anchor, aRing(0.052 * k, 0.05 * k, 0.9, 0, 0.1 * k, 0, top)); // sleeve band
+      add(anchor, aRing(0.042 * k, 0.12 * k, 0.9, 0, 0.01 * k, 0, skin)); // bare forearm
+    } else {
+      add(anchor, aRing(0.05 * k, 0.075 * k, 0.9, 0, 0.025 * k, 0, cuffHex)); // cuff
+      add(anchor, aRing(0.052 * k, 0.02 * k, 0.9, 0, 0.055 * k, 0, darkTop)); // cuff band
+      add(anchor, aRing(0.051 * k, 0.008 * k, 0.9, 0, -0.008 * k, 0, stitch)); // cuff stitch
+    }
+    add(anchor, aRing(0.04 * k, 0.006 * k, 0.9, 0, -0.028 * k, 0, skinDark)); // wrist crease
+    add(anchor, aEllipsoid(0.028 * k, 0.7, 1.35, 0.95, sx * 0.012 * k, -0.075 * k, -0.028 * k, skin)); // palm mound
+    add(anchor, aEllipsoid(0.02 * k, 0.6, 1.1, 0.8, sx * 0.02 * k, -0.09 * k, -0.052 * k, skin)); // thumb mound
+    add(anchor, aBox(0.005 * k, 0.018 * k, 0.014 * k, sx * 0.032 * k, -0.125 * k, -0.055 * k, '#d9bda6')); // thumb nail
+    for (const dz of fingerDz) {
+      add(anchor, aBall(0.0135 * k, sx * 0.018 * k, -0.138 * k, dz * k, skin)); // knuckle
+      add(anchor, aBox(0.005 * k, 0.02 * k, 0.015 * k, sx * 0.03 * k, -0.188 * k, dz * k, '#d9bda6')); // fingernail
+    }
+    for (const dz of [-0.011, 0.015, 0.037]) {
+      add(anchor, aBox(0.004 * k, 0.05 * k, 0.004 * k, sx * 0.026 * k, -0.165 * k, dz * k, skinDark)); // finger separation
+    }
+  }
+  if (v.watch) {
+    add('wristL', aRing(0.046 * k, 0.028 * k, 0.9, 0, -0.012 * k, 0, '#2b2118')); // strap
+    add('wristL', aBox(0.012 * k, 0.04 * k, 0.04 * k, -0.048 * k, -0.012 * k, 0, metal)); // case
+    add('wristL', aBox(0.006 * k, 0.032 * k, 0.032 * k, -0.055 * k, -0.012 * k, 0, white)); // plain face
+  }
+  if (v.bangles) {
+    for (let i = 0; i < 3; i++) {
+      add('wristL', aRing(0.045 * k, 0.008 * k, 0.92, 0, (-0.02 - i * 0.016) * k, 0, i === 1 ? gold : accent));
+    }
+  }
+  if (v.beads) add('wristR', aRing(0.044 * k, 0.016 * k, 0.92, 0, -0.018 * k, 0, '#5b3a29'));
+  if (a.id === 'jerseyBoy') add('wristR', aRing(0.045 * k, 0.03 * k, 0.92, 0, -0.015 * k, 0, accent)); // wristband
+
+  // Shared clothing helpers: collar ring, button placket, chest
+  // pocket, fold strips around a flare, trouser front detail.
+  const collar = (hex: string) => add('chest', aRing(0.088 * k, 0.045 * k, 0.82, 0, 0.115 * k, -0.01 * k, hex));
+  const placket = (hex: string, btnHex: string, n = 4) => {
+    add('chest', aBox(0.03 * k, 0.34 * k, 0.012 * k, 0, -0.1 * k, -0.152 * k, hex));
+    for (let i = 0; i < n; i++) add('chest', aBox(0.014 * k, 0.014 * k, 0.008 * k, 0, (0.02 - i * 0.085) * k, -0.16 * k, btnHex));
+  };
+  const chestPocket = (hex: string, sx = -1) => {
+    add('chest', aBox(0.09 * k, 0.11 * k, 0.014 * k, sx * 0.095 * k, -0.04 * k, -0.15 * k, hex));
+    add('chest', aBox(0.09 * k, 0.03 * k, 0.016 * k, sx * 0.095 * k, 0.025 * k, -0.152 * k, darken(hex, 0.85))); // flap
+  };
+  const shoulderSeams = (hex: string) => {
+    for (const sx of [-1, 1]) {
+      add('chest', aBox(0.014 * k, 0.02 * k, 0.22 * k, sx * 0.155 * k, 0.075 * k, -0.01 * k, hex, 0, sx * 0.45));
+      add('chest', aBox(0.01 * k, 0.36 * k, 0.01 * k, sx * 0.185 * k, -0.18 * k, -0.02 * k, hex)); // side seam
+    }
+  };
+  const foldStrips = (anchor: AccessoryAnchor, rTop: number, rBot: number, yTop: number, yBot: number, hex: string, count = 9) => {
+    for (let i = 0; i < count; i++) {
+      const ang = (i / (count - 1) - 0.5) * Math.PI * 1.5; // front + sides
+      const rMid = ((rTop + rBot) / 2 + 0.004) * k;
+      add(anchor, aBox(0.012 * k, (yTop - yBot) * k, 0.01 * k,
+        Math.sin(ang) * rMid, ((yTop + yBot) / 2) * k, -Math.cos(ang) * rMid * 0.92, hex, 0, 0, -ang));
+    }
+  };
+  const trouserFront = (beltHex: string | null) => {
+    if (beltHex) {
+      add('hips', aRing(0.185 * k, 0.05 * k, 0.72, 0, 0.06 * k, 0, beltHex));
+      add('hips', aBox(0.05 * k, 0.04 * k, 0.014 * k, 0, 0.06 * k, -0.14 * k, metal)); // plain buckle
+    }
+    add('hips', aBox(0.012 * k, 0.16 * k, 0.01 * k, 0, -0.06 * k, -0.135 * k, darkBottom)); // fly seam
+    for (const sx of [-1, 1]) {
+      add('hips', aBox(0.07 * k, 0.012 * k, 0.01 * k, sx * 0.11 * k, -0.01 * k, -0.125 * k, stitch, 0, sx * 0.5)); // pocket stitch
+      add('hips', aBox(0.008 * k, 0.3 * k, 0.008 * k, sx * 0.085 * k, -0.24 * k, -0.115 * k, lighten(bottom, 0.12))); // crease
+    }
+  };
+  const bagDetail = (anchor: AccessoryAnchor, x: number, y: number, hex: string) => {
+    add(anchor, aBox(0.2 * k, 0.26 * k, 0.09 * k, x * k, y * k, 0, hex)); // body
+    add(anchor, aBox(0.2 * k, 0.09 * k, 0.095 * k, x * k, (y + 0.1) * k, 0, darken(hex, 0.8))); // flap
+    add(anchor, aBox(0.04 * k, 0.03 * k, 0.012 * k, x * k, (y + 0.04) * k, -0.052 * k, metal)); // clasp
+    for (const sx of [-1, 1]) add(anchor, aBox(0.014 * k, 0.14 * k, 0.014 * k, (x + sx * 0.06) * k, (y + 0.19) * k, 0, darken(hex, 0.7))); // handles
+  };
+
   switch (a.accessory) {
     case 'hood': {
       add('head', aBox(0.24 * k, 0.20 * k, 0.07 * k, 0, -0.03 * k, 0.13 * k, top, 0.25));
       add('chest', aBox(0.20 * k, 0.16 * k, 0.03 * k, 0, -0.34 * k, -0.155 * k, top)); // kangaroo pocket
-      // AAA STAGE 4 / A2 (round 66): close-up detail for the one
-      // chosen archetype only (see closeUpCharacter.ts), authored
-      // in bind-pose root space from the measured hoodie rig
-      // (head bone at eye dy +0.12, brow dy +0.14, nose front
-      // dz -0.08; wrist-to-fingertip 0.21 m) and merged into the
-      // same per-anchor meshes — head/chest gain detail with no
-      // new mesh; the two wrist anchors are new merged meshes
-      // (cuffs + hands) on this archetype's bodies only.
-      if (a.id === CLOSE_UP_ARCHETYPE) {
-        const skin = '#a97a55', lip = '#8a5548', hair = '#17120e';
-        const stitch = '#e8e2d4', metal = '#9aa3ad', darkTop = darken(top, 0.72);
-        // Face: nose bridge/tip/base, lips, ears, brow ridge and
-        // eyelid crease over the rig's own eyes/brows, hair
-        // fringe/side panels/sideburns shaping the hairline.
-        add('head', aBox(0.018 * k, 0.055 * k, 0.02 * k, 0, 0.105 * k, -0.066 * k, skin, 0.3));
-        add('head', aBall(0.016 * k, 0, 0.082 * k, -0.072 * k, skin));
-        add('head', aBox(0.034 * k, 0.012 * k, 0.016 * k, 0, 0.072 * k, -0.066 * k, skin));
-        add('head', aBox(0.042 * k, 0.011 * k, 0.012 * k, 0, 0.045 * k, -0.064 * k, lip));
-        add('head', aBox(0.032 * k, 0.009 * k, 0.01 * k, 0, 0.035 * k, -0.062 * k, lip));
-        for (const sx of [-1, 1]) {
-          add('head', aEllipsoid(0.02 * k, 0.45, 1, 0.7, sx * 0.092 * k, 0.11 * k, -0.005 * k, skin)); // ear
-          add('head', aBox(0.038 * k, 0.008 * k, 0.01 * k, sx * 0.032 * k, 0.15 * k, -0.06 * k, hair, 0, -sx * 0.12)); // brow ridge
-          add('head', aBox(0.034 * k, 0.006 * k, 0.008 * k, sx * 0.032 * k, 0.133 * k, -0.063 * k, skin)); // eyelid crease
-          add('head', aBox(0.03 * k, 0.15 * k, 0.1 * k, sx * 0.09 * k, 0.165 * k, 0.012 * k, hair)); // hair side panel
-          add('head', aBox(0.014 * k, 0.05 * k, 0.02 * k, sx * 0.09 * k, 0.105 * k, -0.035 * k, hair)); // sideburn
-        }
-        add('head', aBox(0.15 * k, 0.045 * k, 0.03 * k, 0, 0.2 * k, -0.058 * k, hair, -0.35)); // fringe
-        // Clothing: ribbed collar, zip tape/teeth/pull,
-        // drawstrings with aglets, shoulder + side seams, hem
-        // band, kangaroo-pocket stitching.
-        add('chest', aRing(0.088 * k, 0.05 * k, 0.82, 0, 0.115 * k, -0.01 * k, darkTop));
-        add('chest', aBox(0.024 * k, 0.32 * k, 0.012 * k, 0, -0.1 * k, -0.136 * k, darkTop));
-        add('chest', aBox(0.009 * k, 0.32 * k, 0.014 * k, 0, -0.1 * k, -0.14 * k, metal));
-        add('chest', aBox(0.016 * k, 0.038 * k, 0.008 * k, 0, 0.03 * k, -0.148 * k, metal, 0.2));
-        for (const sx of [-1, 1]) {
-          add('chest', aBox(0.012 * k, 0.17 * k, 0.012 * k, sx * 0.042 * k, -0.015 * k, -0.146 * k, stitch, 0, -sx * 0.08)); // drawstring
-          add('chest', aBall(0.011 * k, sx * 0.049 * k, -0.105 * k, -0.146 * k, metal)); // aglet
-          add('chest', aBox(0.014 * k, 0.02 * k, 0.22 * k, sx * 0.155 * k, 0.075 * k, -0.01 * k, darkTop, 0, sx * 0.45)); // shoulder seam
-          add('chest', aBox(0.01 * k, 0.36 * k, 0.01 * k, sx * 0.185 * k, -0.18 * k, -0.02 * k, darkTop)); // side seam
-          add('chest', aBox(0.008 * k, 0.15 * k, 0.006 * k, sx * 0.096 * k, -0.34 * k, -0.172 * k, stitch)); // pocket stitch side
-        }
-        add('chest', aRing(0.205 * k, 0.065 * k, 0.66, 0, -0.43 * k, 0, darkTop));
-        add('chest', aBox(0.2 * k, 0.008 * k, 0.006 * k, 0, -0.268 * k, -0.172 * k, stitch));
-        add('chest', aBox(0.2 * k, 0.008 * k, 0.006 * k, 0, -0.412 * k, -0.172 * k, stitch));
-        // Hands + cuffs, per wrist: ribbed cuff with stitch
-        // ring, palm mound, four knuckles and fingernails at
-        // measured bind-pose finger spacing (index front to
-        // pinky back in root space).
-        const fingerDz = [-0.023, 0.002, 0.027, 0.047];
-        for (const [anchor, sx] of [['wristL', -1], ['wristR', 1]] as const) {
-          add(anchor, aRing(0.05 * k, 0.075 * k, 0.9, 0, 0.025 * k, 0, top));
-          add(anchor, aRing(0.052 * k, 0.02 * k, 0.9, 0, 0.055 * k, 0, darkTop));
-          add(anchor, aRing(0.051 * k, 0.008 * k, 0.9, 0, -0.008 * k, 0, stitch));
-          add(anchor, aEllipsoid(0.028 * k, 0.7, 1.35, 0.95, sx * 0.012 * k, -0.075 * k, -0.028 * k, skin)); // palm mound
-          for (const dz of fingerDz) {
-            add(anchor, aBall(0.0135 * k, sx * 0.018 * k, -0.138 * k, dz * k, skin)); // knuckle
-            add(anchor, aBox(0.005 * k, 0.02 * k, 0.015 * k, sx * 0.03 * k, -0.188 * k, dz * k, '#d9bda6')); // fingernail
-          }
-        }
+      collar(darkTop);
+      add('chest', aBox(0.024 * k, 0.32 * k, 0.012 * k, 0, -0.1 * k, -0.136 * k, darkTop)); // zip tape
+      add('chest', aBox(0.009 * k, 0.32 * k, 0.014 * k, 0, -0.1 * k, -0.14 * k, metal)); // zip teeth
+      add('chest', aBox(0.016 * k, 0.038 * k, 0.008 * k, 0, 0.03 * k, -0.148 * k, metal, 0.2)); // pull
+      for (const sx of [-1, 1]) {
+        add('chest', aBox(0.012 * k, 0.17 * k, 0.012 * k, sx * 0.042 * k, -0.015 * k, -0.146 * k, stitch, 0, -sx * 0.08)); // drawstring
+        add('chest', aBall(0.011 * k, sx * 0.049 * k, -0.105 * k, -0.146 * k, metal)); // aglet
+        add('chest', aBox(0.008 * k, 0.15 * k, 0.006 * k, sx * 0.096 * k, -0.34 * k, -0.172 * k, stitch)); // pocket stitch
       }
+      shoulderSeams(darkTop);
+      add('chest', aRing(0.205 * k, 0.065 * k, 0.66, 0, -0.43 * k, 0, darkTop)); // hem band
+      add('chest', aBox(0.2 * k, 0.008 * k, 0.006 * k, 0, -0.268 * k, -0.172 * k, stitch));
+      add('chest', aBox(0.2 * k, 0.008 * k, 0.006 * k, 0, -0.412 * k, -0.172 * k, stitch));
+      trouserFront(null);
       break;
     }
-    case 'kurta':
-      add('hips', aCyl(0.185 * k, 0.27 * k, 0.52 * k, 0, -0.20 * k, 0, top, 12));
+    case 'kurta': {
+      add('hips', aCyl(0.185 * k, 0.27 * k, 0.52 * k, 0, -0.20 * k, 0, top, 12)); // kurta flare
+      add('hips', aCyl(0.262 * k, 0.275 * k, 0.06 * k, 0, -0.43 * k, 0, accent, 12)); // hem border
+      foldStrips('hips', 0.19, 0.27, 0.02, -0.4, darkTop);
+      for (const sx of [-1, 1]) add('hips', aBox(0.012 * k, 0.2 * k, 0.012 * k, sx * 0.24 * k, -0.36 * k, -0.06 * k, darkTop)); // side slits
+      collar(accent);
       add('chest', aBox(0.05 * k, 0.34 * k, 0.02 * k, 0, -0.10 * k, -0.16 * k, '#e8c476')); // embroidered placket
-      add('wristR', aBox(0.20 * k, 0.26 * k, 0.09 * k, 0.03 * k, -0.24 * k, 0, '#7c4a2d')); // shopping bag
+      for (let i = 0; i < 5; i++) add('chest', aBox(0.016 * k, 0.016 * k, 0.008 * k, 0, (0.04 - i * 0.07) * k, -0.172 * k, accent, 0, Math.PI / 4));
+      // Dupatta: diagonal drape with border + fringe over one shoulder.
+      add('chest', aBox(0.16 * k, 0.52 * k, 0.02 * k, 0.07 * k, -0.16 * k, -0.158 * k, lighten(top, 0.3), 0, 0.32));
+      add('chest', aBox(0.03 * k, 0.52 * k, 0.022 * k, 0.145 * k, -0.16 * k, -0.158 * k, accent, 0, 0.32));
+      for (let i = 0; i < 4; i++) add('chest', aBox(0.008 * k, 0.05 * k, 0.008 * k, (0.16 + i * 0.035) * k, -0.44 * k, -0.15 * k, accent));
+      if (v.necklace) {
+        for (let i = 0; i < 7; i++) {
+          const ang = (i / 6 - 0.5) * 1.9;
+          add('chest', aBall(0.009 * k, Math.sin(ang) * 0.075 * k, (0.06 - Math.cos(ang) * 0.055) * k, -0.145 * k, gold));
+        }
+      }
+      foldStrips('hips', 0.16, 0.17, -0.48, -0.78, darkBottom, 5); // salwar folds below hem
+      bagDetail('wristR', 0.03, -0.24, '#7c4a2d');
       break;
-    case 'backpack':
-      add('chest', aBox(0.30 * k, 0.42 * k, 0.16 * k, 0, -0.06 * k, 0.21 * k, '#334155'));
-      add('chest', aBox(0.24 * k, 0.18 * k, 0.05 * k, 0, -0.16 * k, 0.30 * k, '#b45309'));
+    }
+    case 'backpack': {
+      collar(lightTop);
+      placket(lightTop, darkTop);
+      chestPocket(lightTop);
+      shoulderSeams(darkTop);
+      add('chest', aBox(0.30 * k, 0.42 * k, 0.16 * k, 0, -0.06 * k, 0.21 * k, '#334155')); // pack body
+      add('chest', aBox(0.24 * k, 0.18 * k, 0.05 * k, 0, -0.16 * k, 0.30 * k, accent)); // front pocket
+      add('chest', aBox(0.26 * k, 0.014 * k, 0.012 * k, 0, 0.08 * k, 0.295 * k, metal)); // zip line
+      add('chest', aBox(0.014 * k, 0.3 * k, 0.012 * k, 0, -0.08 * k, 0.295 * k, darken('#334155', 0.7))); // centre seam
+      for (const sx of [-1, 1]) {
+        add('chest', aBox(0.055 * k, 0.34 * k, 0.02 * k, sx * 0.11 * k, -0.08 * k, -0.155 * k, '#334155', 0, -sx * 0.12)); // shoulder strap
+        add('chest', aBox(0.05 * k, 0.16 * k, 0.1 * k, sx * 0.175 * k, -0.18 * k, 0.21 * k, darken('#334155', 0.8))); // side pocket
+      }
+      add('chest', aCyl(0.032 * k, 0.032 * k, 0.16 * k, 0.175 * k, -0.08 * k, 0.21 * k, '#7fb3d5', 8)); // water bottle
+      add('chest', aCyl(0.016 * k, 0.016 * k, 0.04 * k, 0.175 * k, 0.02 * k, 0.21 * k, accent, 8)); // bottle cap
+      trouserFront('#2b2118');
       break;
-    case 'uniform':
-      add('hips', aCyl(0.175 * k, 0.26 * k, 0.36 * k, 0, -0.14 * k, 0, bottom, 12));
-      add('chest', aBox(0.055 * k, 0.30 * k, 0.02 * k, 0, -0.13 * k, -0.16 * k, '#1d4e89', 0.06)); // tie
+    }
+    case 'uniform': {
+      collar(white);
+      placket(white, '#1d4e89', 3);
+      add('chest', aBox(0.05 * k, 0.045 * k, 0.024 * k, 0, 0.075 * k, -0.162 * k, '#1d4e89')); // tie knot
+      add('chest', aBox(0.055 * k, 0.30 * k, 0.02 * k, 0, -0.13 * k, -0.16 * k, '#1d4e89', 0.06)); // tie blade
+      add('chest', aBox(0.055 * k, 0.035 * k, 0.022 * k, 0, -0.26 * k, -0.168 * k, accent, 0.06)); // tie tip stripe
+      add('hips', aCyl(0.175 * k, 0.26 * k, 0.36 * k, 0, -0.14 * k, 0, bottom, 12)); // skirt
+      add('hips', aCyl(0.252 * k, 0.265 * k, 0.045 * k, 0, -0.30 * k, 0, darkBottom, 12)); // hem band
+      foldStrips('hips', 0.18, 0.26, 0.02, -0.28, darkBottom, 11); // pleats
       add('chest', aBox(0.28 * k, 0.40 * k, 0.15 * k, 0, -0.06 * k, 0.20 * k, '#7c2d3e')); // school bag
+      add('chest', aBox(0.24 * k, 0.014 * k, 0.012 * k, 0, 0.06 * k, 0.28 * k, metal)); // bag zip
+      add('chest', aBox(0.2 * k, 0.14 * k, 0.04 * k, 0, -0.18 * k, 0.285 * k, darken('#7c2d3e', 0.78))); // bag flap pocket
+      for (const sx of [-1, 1]) add('chest', aBox(0.05 * k, 0.32 * k, 0.02 * k, sx * 0.105 * k, -0.08 * k, -0.155 * k, '#7c2d3e', 0, -sx * 0.12)); // straps
       break;
+    }
     case 'topiVest': {
-      // Dhaka topi: patterned band + crown (colours only, no text).
+      // Dhaka topi: patterned bands (colours/dots only, no text).
       add('head', aCyl(0.105 * k, 0.115 * k, 0.075 * k, 0, 0.175 * k, 0, '#9a3b4f', 12));
       add('head', aCyl(0.085 * k, 0.105 * k, 0.06 * k, 0, 0.235 * k, 0, '#c46a7d', 12));
+      add('head', aCyl(0.116 * k, 0.117 * k, 0.016 * k, 0, 0.142 * k, 0, '#e8c476', 12)); // band trim
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2;
+        add('head', aBox(0.016 * k, 0.016 * k, 0.008 * k, Math.sin(ang) * 0.112 * k, 0.185 * k, -Math.cos(ang) * 0.112 * k, i % 2 ? '#e8c476' : '#176b5d', 0, Math.PI / 4, -ang));
+      }
+      collar(darken(top, 0.85));
+      // Daura: cross-over front panel with diagonal seam + ties.
+      add('chest', aBox(0.3 * k, 0.4 * k, 0.016 * k, -0.02 * k, -0.14 * k, -0.148 * k, lighten(top, 0.1), 0, 0.42));
+      add('chest', aBox(0.014 * k, 0.42 * k, 0.01 * k, 0.045 * k, -0.14 * k, -0.158 * k, darkTop, 0, 0.42));
+      for (let i = 0; i < 3; i++) add('chest', aBox(0.05 * k, 0.01 * k, 0.008 * k, (0.09 - i * 0.05) * k, (-0.02 - i * 0.11) * k, -0.16 * k, stitch, 0, 0.5));
+      // Vest panels, buttons, pocket, seams.
       add('chest', aBox(0.13 * k, 0.46 * k, 0.03 * k, -0.115 * k, -0.10 * k, -0.145 * k, '#4a4038'));
       add('chest', aBox(0.13 * k, 0.46 * k, 0.03 * k, 0.115 * k, -0.10 * k, -0.145 * k, '#4a4038'));
       add('chest', aBox(0.36 * k, 0.46 * k, 0.03 * k, 0, -0.10 * k, 0.145 * k, '#4a4038'));
+      for (const sx of [-1, 1]) {
+        for (let i = 0; i < 3; i++) add('chest', aBox(0.016 * k, 0.016 * k, 0.01 * k, sx * 0.055 * k, (0.02 - i * 0.13) * k, -0.165 * k, gold));
+        add('chest', aBox(0.01 * k, 0.44 * k, 0.01 * k, sx * 0.175 * k, -0.10 * k, -0.13 * k, darken('#4a4038', 0.7))); // vest side seam
+      }
+      add('chest', aBox(0.08 * k, 0.09 * k, 0.014 * k, -0.115 * k, -0.24 * k, -0.162 * k, darken('#4a4038', 0.82))); // vest pocket
+      // Suruwal: drawstring waist + fold strips.
+      add('hips', aRing(0.185 * k, 0.045 * k, 0.72, 0, 0.05 * k, 0, bottom));
+      add('hips', aBox(0.012 * k, 0.12 * k, 0.01 * k, -0.02 * k, -0.04 * k, -0.14 * k, stitch, 0, 0.25)); // drawstring ends
+      add('hips', aBox(0.012 * k, 0.12 * k, 0.01 * k, 0.02 * k, -0.04 * k, -0.14 * k, stitch, 0, -0.25));
+      foldStrips('hips', 0.17, 0.19, 0.0, -0.42, darkBottom, 7);
       break;
     }
     case 'shawl': {
-      const drape = aBox(0.42 * k, 0.52 * k, 0.035 * k, 0.03 * k, -0.14 * k, -0.15 * k, '#6d213c', 0, 0.22);
-      add('chest', drape);
-      add('chest', aBox(0.40 * k, 0.10 * k, 0.30 * k, 0, 0.10 * k, 0, '#7f1d3a')); // over the shoulders
-      add('hips', aCyl(0.19 * k, 0.27 * k, 0.46 * k, 0, -0.20 * k, 0, bottom, 12)); // patterned skirt read
-      add('wristR', aBox(0.18 * k, 0.24 * k, 0.08 * k, 0.03 * k, -0.23 * k, 0, '#8a6d3b'));
+      collar(darkTop);
+      const drape = aBox(0.42 * k, 0.52 * k, 0.035 * k, 0.03 * k, -0.14 * k, -0.15 * k, top, 0, 0.22);
+      add('chest', drape); // shawl/sari drape
+      add('chest', aBox(0.4 * k, 0.05 * k, 0.04 * k, 0.085 * k, -0.38 * k, -0.15 * k, gold, 0, 0.22)); // drape border
+      for (let i = 0; i < 5; i++) add('chest', aBox(0.008 * k, 0.055 * k, 0.008 * k, (-0.08 + i * 0.07) * k, -0.44 * k, -0.15 * k, gold)); // fringe
+      add('chest', aBox(0.40 * k, 0.10 * k, 0.30 * k, 0, 0.10 * k, 0, lighten(top, 0.12))); // over the shoulders
+      add('chest', aBox(0.4 * k, 0.03 * k, 0.31 * k, 0, 0.045 * k, 0, gold)); // shoulder border
+      add('hips', aCyl(0.19 * k, 0.27 * k, 0.46 * k, 0, -0.20 * k, 0, bottom, 12)); // sari skirt
+      add('hips', aCyl(0.262 * k, 0.275 * k, 0.055 * k, 0, -0.405 * k, 0, gold, 12)); // border hem
+      foldStrips('hips', 0.195, 0.27, 0.0, -0.38, darkBottom, 9); // pleats
+      bagDetail('wristR', 0.03, -0.23, '#8a6d3b');
       break;
     }
-    case 'jersey':
-      add('chest', aBox(0.38 * k, 0.09 * k, 0.30 * k, 0, -0.02 * k, 0, '#f8fafc')); // chest band
-      add('chest', aBox(0.38 * k, 0.05 * k, 0.30 * k, 0, -0.30 * k, 0, '#f8fafc'));
+    case 'none': { // worker jacket + jeans
+      collar(darkTop);
+      add('chest', aBox(0.02 * k, 0.36 * k, 0.012 * k, 0, -0.12 * k, -0.15 * k, darkTop)); // zip tape
+      add('chest', aBox(0.008 * k, 0.36 * k, 0.014 * k, 0, -0.12 * k, -0.154 * k, metal)); // zip teeth
+      chestPocket(darkTop, -1);
+      chestPocket(darkTop, 1);
+      shoulderSeams(darkTop);
+      add('chest', aRing(0.2 * k, 0.05 * k, 0.68, 0, -0.4 * k, 0, darkTop)); // jacket hem
+      if (v.towel) add('chest', aBox(0.11 * k, 0.34 * k, 0.025 * k, -0.16 * k, -0.12 * k, -0.13 * k, accent, 0, 0.08)); // towel over shoulder
+      trouserFront('#2b2118');
+      bagDetail('wristR', 0.03, -0.24, '#5b4a36');
       break;
-    case 'dress':
-      add('hips', aCyl(0.17 * k, 0.28 * k, 0.42 * k, 0, -0.17 * k, 0, top, 12));
+    }
+    case 'jersey': {
+      add('chest', aBox(0.09 * k, 0.07 * k, 0.02 * k, -0.035 * k, 0.09 * k, -0.15 * k, white, 0, 0.6)); // V collar L
+      add('chest', aBox(0.09 * k, 0.07 * k, 0.02 * k, 0.035 * k, 0.09 * k, -0.15 * k, white, 0, -0.6)); // V collar R
+      add('chest', aBox(0.38 * k, 0.09 * k, 0.30 * k, 0, -0.02 * k, 0, white)); // chest band
+      add('chest', aBox(0.38 * k, 0.05 * k, 0.30 * k, 0, -0.30 * k, 0, white)); // hem band
+      for (const sx of [-1, 1]) {
+        add('chest', aBox(0.03 * k, 0.34 * k, 0.26 * k, sx * 0.185 * k, -0.16 * k, 0, darkTop)); // side panel
+        add('hips', aRing(0.105 * k, 0.05 * k, 0.85, sx * 0.09 * k, -0.3 * k, 0, white)); // shorts hem band
+      }
+      add('hips', aRing(0.18 * k, 0.045 * k, 0.72, 0, 0.04 * k, 0, bottom)); // shorts waistband
+      add('hips', aBox(0.012 * k, 0.1 * k, 0.01 * k, 0, -0.04 * k, -0.135 * k, stitch)); // drawstring
+      break;
+    }
+    case 'dress': {
+      collar(white);
+      add('chest', aBox(0.012 * k, 0.3 * k, 0.01 * k, 0, -0.14 * k, -0.15 * k, darkTop)); // bodice seam
+      for (const sx of [-1, 1]) add('chest', aBox(0.01 * k, 0.3 * k, 0.01 * k, sx * 0.1 * k, -0.14 * k, -0.145 * k, darkTop, 0, sx * 0.15)); // princess seams
+      add('hips', aCyl(0.17 * k, 0.28 * k, 0.42 * k, 0, -0.17 * k, 0, top, 12)); // skirt
+      add('hips', aCyl(0.272 * k, 0.285 * k, 0.04 * k, 0, -0.36 * k, 0, white, 12)); // hem lace band
+      foldStrips('hips', 0.175, 0.28, 0.02, -0.34, darkTop, 9);
+      // Floral pattern: seeded diamond dots over the skirt cone.
+      for (let i = 0; i < 20; i++) {
+        const ang = ((i * 0.618 + (seed % 7) * 0.11) % 1 - 0.5) * Math.PI * 1.6;
+        const t = ((i * 0.37 + 0.13) % 1);
+        const r = (0.185 + t * 0.09) * k;
+        add('hips', aBox(0.024 * k, 0.024 * k, 0.008 * k, Math.sin(ang) * r, (0.0 - t * 0.32) * k, -Math.cos(ang) * r * 0.92,
+          i % 3 === 0 ? white : accent, 0, Math.PI / 4, -ang));
+      }
       add('chest', aBox(0.30 * k, 0.06 * k, 0.26 * k, 0, -0.28 * k, 0, '#fff7ed')); // sash
+      for (const sx of [-1, 1]) add('chest', aBox(0.09 * k, 0.06 * k, 0.02 * k, sx * 0.06 * k, -0.28 * k, 0.145 * k, '#fff7ed', 0, sx * 0.55)); // sash bow
       break;
-    case 'police':
-      add('head', aCyl(0.115 * k, 0.12 * k, 0.07 * k, 0, 0.17 * k, 0, '#142f57', 12));
-      add('head', aBox(0.20 * k, 0.02 * k, 0.11 * k, 0, 0.135 * k, -0.14 * k, '#0f2444')); // cap brim
-      add('chest', aBox(0.07 * k, 0.09 * k, 0.02 * k, -0.11 * k, 0.02 * k, -0.16 * k, '#c9a227')); // plain badge, no insignia
+    }
+    case 'police': {
+      const tilt = (seed % 3 - 1) * 0.03;
+      add('head', aCyl(0.115 * k, 0.12 * k, 0.07 * k, 0, 0.17 * k, 0, '#142f57', 12)); // cap crown
+      add('head', aCyl(0.121 * k, 0.122 * k, 0.022 * k, 0, 0.14 * k, 0, '#0f2444', 12)); // cap band
+      add('head', aBox(0.20 * k, 0.02 * k, 0.11 * k, 0, (0.135 + tilt) * k, -0.14 * k, '#0f2444')); // brim
+      add('head', aCyl(0.02 * k, 0.02 * k, 0.01 * k, 0, 0.165 * k, -0.118 * k, gold, 10)); // plain cap disc
+      collar(darkTop);
+      placket(darkTop, metal);
+      chestPocket(darkTop, -1);
+      chestPocket(darkTop, 1);
+      add('chest', aCyl(0.026 * k, 0.026 * k, 0.012 * k, -0.11 * k, 0.06 * k, -0.16 * k, gold, 10)); // plain badge disc, no insignia
+      for (const sx of [-1, 1]) {
+        add('chest', aBox(0.11 * k, 0.018 * k, 0.09 * k, sx * 0.15 * k, 0.095 * k, -0.01 * k, darkTop, 0, sx * 0.35)); // plain epaulette
+        add('chest', aBall(0.011 * k, sx * 0.185 * k, 0.082 * k, -0.01 * k, gold)); // epaulette button
+      }
+      add('chest', aBox(0.012 * k, 0.3 * k, 0.008 * k, 0.06 * k, -0.08 * k, -0.158 * k, white, 0, 0.45)); // whistle cord (plain)
       add('hips', aBox(0.36 * k, 0.07 * k, 0.28 * k, 0, 0.02 * k, 0, '#1c1917')); // belt
+      add('hips', aBox(0.06 * k, 0.05 * k, 0.016 * k, 0, 0.02 * k, -0.148 * k, metal)); // plain buckle
+      add('hips', aBox(0.09 * k, 0.13 * k, 0.05 * k, 0.17 * k, -0.04 * k, -0.05 * k, '#1c1917')); // belt pouch (plain)
+      for (const sx of [-1, 1]) add('hips', aBox(0.008 * k, 0.34 * k, 0.008 * k, sx * 0.085 * k, -0.26 * k, -0.115 * k, lighten(bottom, 0.15))); // trouser crease
       break;
-    case 'apron':
-      add('chest', aBox(0.34 * k, 0.58 * k, 0.03 * k, 0, -0.28 * k, -0.16 * k, '#d6cdb8'));
-      add('chest', aBox(0.20 * k, 0.14 * k, 0.035 * k, 0, -0.42 * k, -0.165 * k, '#b8ab8f')); // apron pocket
+    }
+    case 'apron': { // vendor
+      collar(lightTop);
+      placket(lightTop, darkTop, 3);
+      if (v.towel) add('chest', aBox(0.11 * k, 0.32 * k, 0.025 * k, 0.16 * k, -0.1 * k, -0.13 * k, accent, 0, -0.08)); // towel over shoulder
+      add('chest', aBox(0.05 * k, 0.2 * k, 0.016 * k, -0.07 * k, 0.06 * k, -0.145 * k, '#b8ab8f', 0, 0.35)); // apron neck strap L
+      add('chest', aBox(0.05 * k, 0.2 * k, 0.016 * k, 0.07 * k, 0.06 * k, -0.145 * k, '#b8ab8f', 0, -0.35)); // neck strap R
+      add('chest', aBox(0.34 * k, 0.58 * k, 0.03 * k, 0, -0.28 * k, -0.16 * k, '#d6cdb8')); // apron body
+      add('chest', aBox(0.34 * k, 0.03 * k, 0.032 * k, 0, -0.02 * k, -0.16 * k, '#b8ab8f')); // apron top band
+      add('chest', aBox(0.2 * k, 0.14 * k, 0.035 * k, 0, -0.42 * k, -0.165 * k, '#b8ab8f')); // apron pocket
+      add('chest', aBox(0.01 * k, 0.14 * k, 0.01 * k, 0, -0.42 * k, -0.185 * k, darken('#b8ab8f', 0.75))); // pocket division
+      add('chest', aBox(0.2 * k, 0.008 * k, 0.008 * k, 0, -0.355 * k, -0.185 * k, stitch)); // pocket stitch
+      for (const sx of [-1, 1]) {
+        add('chest', aBox(0.11 * k, 0.025 * k, 0.02 * k, sx * 0.19 * k, -0.18 * k, -0.08 * k, '#b8ab8f', 0, 0, sx * 0.7)); // waist ties
+        add('chest', aBox(0.008 * k, 0.5 * k, 0.008 * k, sx * 0.155 * k, -0.28 * k, -0.178 * k, stitch)); // apron side stitch
+      }
+      add('hips', aBox(0.12 * k, 0.1 * k, 0.05 * k, -0.16 * k, -0.02 * k, -0.1 * k, '#5b3a29')); // waist pouch (plain)
+      trouserFront(null);
       break;
-    case 'phone':
-      add('wristR', aBox(0.075 * k, 0.15 * k, 0.018 * k, 0, -0.06 * k, -0.03 * k, '#111827', -0.5));
+    }
+    case 'phone': { // shopkeeper
+      collar(lightTop);
+      placket(lightTop, darkTop);
+      chestPocket(lightTop);
+      add('chest', aBox(0.014 * k, 0.07 * k, 0.014 * k, -0.075 * k, 0.03 * k, -0.16 * k, accent)); // plain pen in pocket
+      shoulderSeams(darkTop);
+      trouserFront('#2b2118');
+      add('wristR', aBox(0.075 * k, 0.15 * k, 0.018 * k, 0, -0.06 * k, -0.03 * k, '#111827', -0.5)); // phone body
+      add('wristR', aBox(0.062 * k, 0.132 * k, 0.006 * k, 0, -0.055 * k, -0.042 * k, '#33566b', -0.5)); // plain screen
+      add('wristR', aBall(0.008 * k, 0.02 * k, -0.005 * k, -0.018 * k, metal)); // camera dot
       break;
-    case 'none':
-      add('wristR', aBox(0.19 * k, 0.25 * k, 0.09 * k, 0.03 * k, -0.24 * k, 0, '#5b4a36')); // work bag
-      break;
+    }
   }
   const out: ArchetypeAccessory[] = [];
   for (const [anchor, parts] of byAnchor) {
     const geo = mergeGeometries(parts)!;
     const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, side: THREE.DoubleSide }));
     mesh.name = `cast-${a.id}-${anchor}`;
-    mesh.castShadow = true;
-    out.push({ mesh, anchor, offset: new THREE.Vector3(), followBone: a.id === CLOSE_UP_ARCHETYPE });
+    // R86 perf: the rigged body casts the contact shadow; only the
+    // bulky chest/hips detail joins the shadow pass.
+    mesh.castShadow = anchor === 'chest' || anchor === 'hips';
+    out.push({ mesh, anchor, offset: new THREE.Vector3(), followBone: true });
   }
   return out;
 }
@@ -433,7 +714,7 @@ export function findLegBones(root: THREE.Object3D): { thighs: THREE.Bone[]; shin
 const WALK_NOMINAL = 1.27;
 const RUN_NOMINAL = 3.1;
 
-export function createCharacterBody(model: CharacterModel, targetHeight: number, tint: ClothingTint = {}, archetype?: NepaliArchetype): CharacterBody {
+export function createCharacterBody(model: CharacterModel, targetHeight: number, tint: ClothingTint = {}, archetype?: NepaliArchetype, seed = 0): CharacterBody {
   const tpl = templates.get(model);
   if (!tpl) throw new Error(`character template not loaded: ${model}`);
   const root = new THREE.Group();
@@ -478,9 +759,13 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
   const anchorBones: Record<AccessoryAnchor, THREE.Bone | null> = {
     head: headBone, chest: chestBone, hips: hipsBone, wristR, wristL,
   };
-  const closeUp = archetype?.id === CLOSE_UP_ARCHETYPE;
+  // R86: every archetype body is a close-up body now (round 66
+  // was hoodieYouth only) — detail geometry, matte materials,
+  // pose layer and stride matching apply cast-wide, parameterised
+  // by the archetype profile + seeded variation.
+  const closeUp = archetype !== undefined;
   const accessories = archetype
-    ? buildArchetypeAccessories(archetype, tint.top ?? archetype.tops[0], tint.trousers ?? archetype.bottoms[0], targetHeight)
+    ? buildArchetypeAccessories(archetype, tint.top ?? archetype.tops[0], tint.trousers ?? archetype.bottoms[0], targetHeight, seed)
     : [];
   let gesturePhase = 0;
   let seated = false;
@@ -508,7 +793,7 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
       // PEOPLE REALISM ROUND: wrap-lit skin on the cast's skin clones.
       if (tpl.skinMaterials.has(mat.name)) { patchSkinSoft(cloned); skinEntries.push({ material: cloned, original: cloned.color.clone() }); }
       if (tpl.hairMaterials.has(mat.name)) hairEntries.push({ material: cloned, original: cloned.color.clone() });
-      // Stage 4 material pass (close-up archetype only): the
+      // Stage 4 material pass (R86: every archetype body): the
       // template ships metallic 0.4 / roughness 0.42 on every
       // material, which reads as plastic at inspection range.
       // Cloth, skin, hair and eyes go matte non-metal; the
@@ -550,6 +835,14 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
   };
   if (tint.top) setTint('top', tint.top);
   if (tint.trousers) setTint('trousers', tint.trousers);
+  // R86: seeded skin tone + hair colour, paired with the authored
+  // face/hand detail from the same variation (people.ts dress()
+  // re-applies the identical values from the same seed).
+  if (archetype) {
+    const variation = castVariation(archetype, seed);
+    setSkinTone(variation.skinMul);
+    setHairColour(variation.hairHex);
+  }
 
   const mixer = new THREE.AnimationMixer(inner);
   const action = (name: string) => {
@@ -613,11 +906,14 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
       // after the mixer (rewritten every frame, never accumulates).
       // Arm forward is rotateX negative in the native +Z-facing rig.
       const t = performance.now() / 1000 + gesturePhase * 7;
-      if (archetype?.age === 'older' && chestBone) chestBone.rotateX(0.13);
+      // Elder stoop: 0.08 here + profile stoop in the pose layer
+      // below keeps the pre-R86 total (~0.13 rad).
+      if (archetype?.age === 'older' && chestBone) chestBone.rotateX(0.08);
       // Stage 4 close-up pose layer (breathing / idle shift /
       // gait polish / enveloped greeting), additive after the
-      // mixer like every other gesture here.
-      if (closeUp) {
+      // mixer like every other gesture here. R86: profile-driven
+      // for every archetype (namaste/nod/beckon/wave greetings).
+      if (closeUp && archetype) {
         greetClock = gesture === 'greet' ? (greetClock ?? 0) + dt : null;
         const dominant = (run?.getEffectiveWeight() ?? 0) > (walk?.getEffectiveWeight() ?? 0) ? run : walk;
         const clip = dominant?.getClip();
@@ -625,12 +921,14 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
           time: t, speed,
           phase: dominant && clip && clip.duration > 0 ? dominant.time / clip.duration : 0,
           greeting: greetClock,
-        });
+        }, CAST_PROFILES[archetype.id]);
         chestBone?.rotateX(pose.chestPitch);
         chestBone?.rotateZ(pose.chestRoll);
         if (headBone) { headBone.rotateX(pose.headPitch); headBone.rotateY(pose.headYaw); }
         upperArmL?.rotateX(pose.shoulderL);
         upperArmR?.rotateX(pose.shoulderR);
+        if (pose.armRollL) upperArmL?.rotateZ(pose.armRollL);
+        if (pose.armRollR) upperArmR?.rotateZ(pose.armRollR);
         lowerArmL?.rotateX(pose.elbowL);
         lowerArmR?.rotateX(pose.elbowR);
         lowerLegL?.rotateX(pose.kneeL);
@@ -651,7 +949,7 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
         lowerArmR?.rotateX(-0.38 + Math.cos(t * 2.2) * 0.20);
         upperArmL?.rotateX(-0.34 + Math.cos(t * 1.9) * 0.12);
         lowerArmL?.rotateX(-0.42);
-      } else if (gesture === 'greet' && !closeUp) {
+      } else if (gesture === 'greet' && !archetype) {
         upperArmR?.rotateX(-2.55);
         lowerArmR?.rotateX(Math.sin(t * 7) * 0.45); // wave
       } else if (gesture === 'carry') {
