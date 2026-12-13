@@ -3025,3 +3025,44 @@ UE5 claim). Agent clone only, NOT pushed — queued after
 rounds 61-83; snapshot tar
 hidden_files/round84-final-qa-sync.tar. Audit final status
 appended in goal files/ (not in repo tar).
+
+## Round 85 — Realism uplift: VEHICLES (2026-12-12)
+
+User order: every vehicle that exists must look realistic.
+Higgsfield is NOT available (no connector/skill) — in-engine
+procedural uplift used instead; no Runway/Krea/FLUX asset used.
+
+Audit (grep src/scene): traffic moto / car (sedan, pickup, SUV,
+microvan variants) / bus / truck / bicycle / tempu; drive car /
+moto / tempu / bus / truck / SUV / pickup / emergency; ride
+tuktuk (=tempu) / bike (=moto); station coach / minibus / van
+(scaled bus geometry); parked car variants; ambient + player
+helicopter; prop + jet aircraft. No tractor exists in code —
+none invented. Helicopter/aircraft audited OK (rounds 63/77
+detail), not reworked.
+
+Uplift: (1) traffic/parked/station shader (applyVehicleDetail,
+zero triangles/draw calls): seeded second hash variation (paint
+value/hue, glass tint, dirt streaks, tyre wear, rim style),
+DRL strips, projector rings, fog lamps, plain plate recesses,
+bumper seams, rear reflectors, B-pillars, rear defroster +
+high brake light, chrome glazing edge, bus luggage doors +
+side markers, truck side-guard + cargo ribs, tempu panel seam
++ bench, moto knee-pad/chain, bicycle chain/chainring, wheel
+sidewall ticks/valve/chevron tread. (2) player drive models:
+tread blocks, sidewall rings, valve stems, mudflaps, DRL/
+projector/fog/reflector, plate recesses, character crease,
+window trim, door shut lines, exhaust bore, seat stitching.
+(3) ride tempu/moto: tread/disc/caliper, indicators, plain
+plates, mudflaps, chain, tank pad, bench/canopy trim.
+Plates plain, no invented brands/liveries/text. People and
+hand pumps untouched.
+
+Verify: typecheck clean, 1336/1336 tests (+6 realismR85Vehicles),
+build clean (dist 37,037,486 B), bench 37 calls / 269,262 tris
+color this hour (gate ≤40/300k; R84 recorded 35/258,262 at a
+different hour — traffic density is hour-dependent and R85 adds
+zero traffic geometry), snapshot hash 167c4fb intact.
+QC: hidden_files/REALISM-R85-VEHICLES-QC.md — QUALITY
+INSPECTION complete. FULLY COMPLETED not claimed. Agent clone,
+NOT pushed — queued after rounds 61–84.

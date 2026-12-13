@@ -75,3 +75,5 @@ record per-section what is done vs data/engine-limited.
 A section is COMPLETE only when every relevant category passes close-up,
 ground-level, and aerial inspection. Features that do not belong in a place
 are not forced in; data-limited items are recorded, never invented.
+
+| REALISM-R85 | Vehicles close-up uplift (all kinds) | QUALITY INSPECTION complete (2026-12-12, Round 85) | Audit: moto/car-sedan/pickup/SUV/microvan/emergency/bus/coach/minibus/van/truck/tempu/bicycle uplifted (traffic shader zero-tri + player drive/ride geometry); helicopter + prop/jet aircraft audited-OK; no tractor in code, none invented. Higgsfield unavailable — procedural in-engine uplift, no external asset. 1336/1336 tests (+6), bench 37/269,262 this hour (gate 40/300k, hour-dependent density, zero geometry added to traffic), snapshot 167c4fb. FULLY COMPLETED not claimed (stylized Three.js ceiling). See REALISM-R85-VEHICLES-QC.md (hidden_files). Agent clone, NOT pushed — queued after rounds 61–84. |

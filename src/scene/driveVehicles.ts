@@ -44,6 +44,10 @@ const PAINTS: Record<DriveKind, string> = {
   suv: '#5a6b5d', pickup: '#7a4a2b', emergency: '#eef0f2',
 };
 
+function doorZForR85(_kind: DriveKind, P: (typeof DRIVE_PROFILES)[DriveKind]): number {
+  return P.seats.driver[2] + 0.52;
+}
+
 export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group {
   if (kind === 'tempu' || kind === 'moto') {
     // Tempu/motorbike reuse the detailed ride models (rider aboard,
@@ -206,6 +210,26 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
   const [exX, exY] = POWERTRAINS[kind].exhaustAt;
   const exhaust = mesh(new THREE.CylinderGeometry(0.045, 0.05, 0.22, 10), trim, exX, exY, rearZ - 0.05, root, 'exhaust');
   exhaust.rotation.x = Math.PI / 2;
+  // R85: DRL strips + projector rings + fog lamps, plain plate
+  // recesses, bumper seams, exhaust bore, character crease +
+  // chrome window trim + door shut lines on both flanks.
+  for (const s of [-1, 1]) {
+    box(W * 0.28, 0.035, 0.065, headlamp, s * W * 0.32, lampY + 0.07, frontZ, root, 'r85-drl');
+    const proj = mesh(new THREE.TorusGeometry(0.055, 0.014, 6, 18), trim, s * W * 0.32, lampY - 0.01, frontZ - 0.02, root, 'r85-projector-ring');
+    void proj;
+    const fog = mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.04, 14), headlamp, s * (W / 2 - 0.22), 0.36, frontZ, root, 'r85-fog-lamp');
+    fog.rotation.x = Math.PI / 2;
+    box(W * 0.24, 0.04, 0.065, tailLamp, s * W * 0.33, 0.34, rearZ, root, 'r85-rear-reflector');
+    box(0.02, 0.03, L - 0.7, trim, s * (W / 2 + 0.005), beltY * 0.84, 0, root, 'r85-character-crease');
+    box(0.02, 0.025, cabLen - 0.15, trim, s * (W / 2 - 0.08), beltY + 0.02, (cabFront + cabBack) / 2, root, 'r85-window-trim');
+    box(0.015, beltY - 0.36, 0.02, dark, s * (W / 2 + 0.004), (beltY + 0.34) / 2, doorZForR85(kind, P), root, 'r85-door-shut');
+  }
+  box(0.56, 0.19, 0.02, dark, 0, 0.52, frontZ - 0.005, root, 'r85-plate-recess-front');
+  box(0.56, 0.19, 0.02, dark, 0, 0.58, rearZ + 0.005, root, 'r85-plate-recess-rear');
+  box(W - 0.1, 0.02, 0.02, dark, 0, 0.5, frontZ - 0.03, root, 'r85-bumper-seam-front');
+  box(W - 0.1, 0.02, 0.02, dark, 0, 0.52, rearZ + 0.03, root, 'r85-bumper-seam-rear');
+  const bore = mesh(new THREE.CylinderGeometry(0.034, 0.034, 0.02, 10), dark, exX, exY, rearZ + 0.05, root, 'r85-exhaust-bore');
+  bore.rotation.x = Math.PI / 2;
 
   // --- Wheels: tyre, rim spokes, hub; front pair steers ---
   const axleF = -P.wheelbase / 2, axleR = P.wheelbase / 2;
@@ -230,6 +254,21 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
     }
     const hub = mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.27, 10), dark, 0, 0, 0, wheel, 'hub');
     hub.rotation.z = Math.PI / 2;
+    // R85 close-up: tread blocks around the band, raised sidewall
+    // rings + plain tick ring (no lettering), valve stem, mudflap
+    // behind each wheel. All inside the tyre envelope / above ground.
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const tb = box(0.25, 0.025, 0.08, rubber, 0, Math.cos(a) * (P.wheelRadius - 0.032), Math.sin(a) * (P.wheelRadius - 0.032), wheel, 'r85-tread-block');
+      tb.rotation.x = -a + (i % 2 ? 0.18 : -0.18);
+    }
+    for (const fx of [-0.125, 0.125]) {
+      const ring = mesh(new THREE.TorusGeometry(P.wheelRadius * 0.82, 0.012, 6, 28), rubber, fx, 0, 0, wheel, 'r85-sidewall-ring');
+      ring.rotation.y = Math.PI / 2;
+    }
+    const valve = mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.05, 6), dark, s * 0.13, P.wheelRadius * 0.62, 0, wheel, 'r85-valve-stem');
+    valve.rotation.z = Math.PI / 2;
+    box(0.26, 0.3, 0.03, dark, s * (W / 2 - 0.12), 0.22, wheelZ[a] + P.wheelRadius + 0.1, root, 'r85-mudflap');
     // Wheel-arch lip
     const arch = mesh(new THREE.TorusGeometry(P.wheelRadius + 0.07, 0.045, 6, 14, Math.PI), paintMat, s * (W / 2 - 0.02), P.wheelRadius + 0.02, wheelZ[a]);
     arch.rotation.y = Math.PI / 2;
@@ -323,6 +362,12 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
     const back = box(0.52, 0.68, 0.13, seatMat, 0, baseY + 0.4, 0.3, g, 'seat-back');
     back.rotation.x = 0.14;
     box(0.26, 0.16, 0.1, seatMat, 0, baseY + 0.85, 0.36, g, 'headrest');
+    // R85: cushion/back stitch seams + side bolster shading strips.
+    for (const sx of [-0.16, 0.16]) {
+      box(0.015, 0.02, 0.46, dark, sx, baseY + 0.075, 0, g, 'r85-seat-stitch');
+      const bs = box(0.015, 0.56, 0.02, dark, sx, baseY + 0.4, 0.245, g, 'r85-seat-stitch');
+      bs.rotation.x = 0.14;
+    }
     box(0.4, baseY - 0.1, 0.4, dark, 0, (baseY - 0.05) / 2 + 0.1, 0, g, 'seat-pedestal');
     return g;
   };

@@ -21,6 +21,11 @@ export function createRideVehicle(kind:RideVehicleKind):THREE.Group {
     const tire=mesh(new THREE.CylinderGeometry(radius,radius,width,20),rubber,0,0,0,group);tire.rotation.z=Math.PI/2;
     const hub=mesh(new THREE.CylinderGeometry(radius*.52,radius*.52,width+.012,12),chrome,0,0,0,group);hub.rotation.z=Math.PI/2;
     for(let i=0;i<6;i++){const a=i*Math.PI/3;strut([0,0,0],[0,Math.cos(a)*radius*.73,Math.sin(a)*radius*.73],.012,chrome,group);}
+    // R85: tread blocks, sidewall rings, brake disc + caliper.
+    for(let i=0;i<14;i++){const a=i/14*Math.PI*2;const tb=box(width+.01,.022,.06,rubber,0,Math.cos(a)*(radius-.03),Math.sin(a)*(radius-.03),group);tb.name='r85-tread-block';tb.rotation.x=-a+(i%2?.16:-.16);}
+    for(const fx of [-width/2,width/2]){const ring=mesh(new THREE.TorusGeometry(radius*.8,.01,6,24),rubber,fx,0,0,group);ring.name='r85-sidewall-ring';ring.rotation.y=Math.PI/2;}
+    const disc=mesh(new THREE.CylinderGeometry(radius*.42,radius*.42,.018,18),chrome,width/2+.012,0,0,group);disc.name='r85-brake-disc';disc.rotation.z=Math.PI/2;
+    const cal=box(.05,.09,.07,red,width/2+.02,radius*.34,-radius*.2,group);cal.name='r85-brake-caliper';
     return group;
   }
   function rider(helmet:boolean,parent:THREE.Object3D,x:number,y:number,z:number){
@@ -75,6 +80,17 @@ export function createRideVehicle(kind:RideVehicleKind):THREE.Group {
     for(const side of [-1,1])strut([side*.105,0,0],[side*.105,.65,.12],.026,chrome,steering);
     strut([0,.56,.11],[0,.86,.21],.026,frame,steering);
     strut([-.28,.86,.21],[.28,.86,.21],.023,chrome,steering);
+    // R85 tempu: indicators, plain plates, mudflaps, bench seams,
+    // canopy drip trim, exhaust tip.
+    for(const side of [-1,1]){
+      const ind=box(.1,.07,.04,material('#c77414',.4,.1),side*.52,.82,-1.24);ind.name='r85-indicator-front';
+      const indR=box(.1,.07,.04,material('#c77414',.4,.1),side*.6,.67,1.25);indR.name='r85-indicator-rear';
+      const mf=box(.2,.26,.025,frame,side*.62,.2,1.18);mf.name='r85-mudflap';
+      box(.015,.02,.42,frame,side*.28,.965,.68).name='r85-bench-seam';
+      box(.04,.04,1.96,yellow,side*.71,1.89,.29).name='r85-canopy-trim';
+    }
+    box(.44,.13,.025,chrome,0,.5,-1.26).name='r85-plate-front-plain';
+    const ex=mesh(new THREE.CylinderGeometry(.035,.04,.16,10),chrome,.42,.3,1.24);ex.name='r85-exhaust';ex.rotation.x=Math.PI/2;
     rider(false,root,0,.72,-.35);
   }else{
     wheel('wheel-rear',0,.32,.77,.32,.16);
@@ -102,6 +118,18 @@ export function createRideVehicle(kind:RideVehicleKind):THREE.Group {
     const headlight=mesh(new THREE.CylinderGeometry(.105,.105,.1,16),lamp,0,.55,.02,steering);headlight.rotation.x=Math.PI/2;
     box(.17,.08,.045,tailLamp,0,.84,1.0);
     box(.18,.14,.028,chrome,0,.65,1.0);
+    // R85 moto: indicators, chain run, plain front plate, tank pad,
+    // seat stitching, exhaust bore.
+    for(const side of [-1,1]){
+      const ind=box(.09,.06,.04,material('#c77414',.4,.1),side*.24,.62,-.72,steering);ind.name='r85-indicator-front';
+      const indR=box(.09,.06,.04,material('#c77414',.4,.1),side*.2,.82,.98);indR.name='r85-indicator-rear';
+      box(.015,.02,.6,frame,side*.1,.97,.36).name='r85-seat-stitch';
+    }
+    strut([-.14,.36,.72],[-.14,.4,.05],.022,frame).name='r85-chain';
+    strut([-.14,.28,.72],[-.14,.3,.05],.022,frame).name='r85-chain';
+    box(.2,.15,.025,chrome,0,.48,-.92,steering).name='r85-plate-front-plain';
+    sphere(.13,.05,.2,frame,0,.96,-.18).name='r85-tank-pad';
+    const bore=mesh(new THREE.CylinderGeometry(.045,.045,.02,12),frame,.26,.4,.92);bore.name='r85-exhaust-bore';bore.rotation.x=Math.PI/2;
     rider(true,root,0,.77,.22);
   }
   return root;
