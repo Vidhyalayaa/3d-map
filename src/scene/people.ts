@@ -27,6 +27,7 @@ import {
   type CastContext, type GestureKind, type NepaliArchetype, type PlaceHint,
 } from './nepaliCast';
 import { activityFor, greetingWithMemory, identityFor, vehicleReaction, type NpcActivity } from './cityLife';
+import { canStepUp } from './groundContact';
 
 /**
  * Ambient people: locals who live in the scene — walking
@@ -132,6 +133,9 @@ interface Person {
   baseYaw: number;
   seed: number;
   pos: THREE.Vector3;
+  /** Stage 5 (round 67): smoothed ground height under the feet;
+   *  null until first sampled (then snapped, never popped). */
+  groundY: number | null;
   /** Realism Completion: seated on a bench (body pose via setSeated). */
   seated?: boolean;
   /** OVERHAUL PHASE 2: Nepali cast archetype + spawn context. */
@@ -353,6 +357,31 @@ export class PeopleManager {
    * null (default) keeps the old behaviour exactly.
    */
   trafficBlocks: ((x: number, z: number, r: number) => boolean) | null = null;
+  /**
+   * AAA STAGE 5 / A7 (round 67): ground-height sampler (road
+   * heights + kerb blend) wired by CityScene. Feet follow it
+   * with a step-up limit and a rate limit, so NPCs neither
+   * float over a raised carriageway nor sink into it, and
+   * never climb a bridge deck from the street below. Null
+   * (default) keeps the flat-plane behaviour exactly.
+   */
+  groundAt: ((x: number, z: number) => number) | null = null;
+
+  /** Smoothed foot height for a person at their current spot. */
+  private footY(person: Person, dt: number): number {
+    if (!this.groundAt) return 0;
+    const target = this.groundAt(person.pos.x, person.pos.z);
+    if (!Number.isFinite(target)) return person.groundY ?? 0;
+    if (person.groundY === null) { person.groundY = target; return target; }
+    // A jump beyond step-up height is a deck/wall above, not
+    // ground: hold current height (route ramps rise gradually
+    // and are followed normally).
+    if (!canStepUp(person.groundY, target)) return person.groundY;
+    const maxStep = 2.4 * Math.max(dt, 0);
+    const diff = target - person.groundY;
+    person.groundY += Math.max(-maxStep, Math.min(maxStep, diff));
+    return person.groundY;
+  }
   /** OVERHAUL PHASE 2: player ground position (scene coords) when
    * walking, null otherwise — NPCs notice, look, step aside. */
   private playerPos: { x: number; z: number } | null = null;
@@ -810,7 +839,7 @@ export class PeopleManager {
       const person: Person = {
         body, mode: 'walk', route, cum, total: cum[cum.length - 1], dist: 0, dir: rnd() > .5 ? 1 : -1,
         speed, curSpeed: speed, headYaw: 0, blend: 0, offset: (rnd() - .5) * 1.1, avoidOff: 0,
-        yaw: 0, baseYaw: 0, seed: rnd() * 10, pos: new THREE.Vector3(),
+        yaw: 0, baseYaw: 0, seed: rnd() * 10, pos: new THREE.Vector3(), groundY: null,
         archetype, context, greetT: 0, activity: 'stroll', greetCount: 0, lastGreetAt: -1e9, reactT: 0,
       };
       person.dist = rnd() * person.total;
@@ -835,7 +864,7 @@ export class PeopleManager {
       if (seated) body.setSeated(true);
       const person: Person = {
         body, mode: 'idle', route: [], cum: [0], total: 0, dist: 0, dir: 1, speed: 0, curSpeed: 0, headYaw: 0, blend: 0, avoidOff: 0,
-        offset: 0, yaw, baseYaw: yaw, seed: rnd() * 10, pos: new THREE.Vector3(at[0], 0, at[1]), seated,
+        offset: 0, yaw, baseYaw: yaw, seed: rnd() * 10, pos: new THREE.Vector3(at[0], 0, at[1]), groundY: null, seated,
         archetype, context, greetT: 0, activity: 'stroll', greetCount: 0, lastGreetAt: -1e9, reactT: 0,
       };
       m.people.push(person);
@@ -1285,7 +1314,7 @@ export class PeopleManager {
         const sway = Math.sin(now * .45 + person.seed * 1.7) * .022;
         root.position.set(
           person.pos.x + Math.cos(person.baseYaw) * sway,
-          0,
+          this.footY(person, step),
           person.pos.z - Math.sin(person.baseYaw) * sway,
         );
         root.rotation.z = Math.sin(now * .45 + person.seed * 1.7) * .012;
@@ -1303,6 +1332,7 @@ export class PeopleManager {
         // through starts, stops and turns. Animation Round 2: the head
         // leads into turns (damped in advance()).
         if (visible) person.body.update(step, person.curSpeed, noticeYaw !== 0 ? noticeYaw : person.headYaw, this.gestureFor(person));
+        person.pos.y = this.footY(person, step);
         root.position.copy(person.pos);
         root.rotation.y = person.yaw;
       }

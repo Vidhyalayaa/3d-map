@@ -412,6 +412,86 @@ export function layoutInterior(eb: EnterableBuilding): InteriorLayout {
 }
 
 // ------------------------------------------------------------------
+/**
+ * AAA STAGE 5 / A7 (round 67) — building-door swing timing.
+ * Replaces the old exponential damp (fast start, long creep,
+ * collision unlocked the instant E was pressed) with a timed,
+ * eased swing: a short handle/latch pause, ease-in-out travel,
+ * and a soft latch at the end of closing (no slam, no overshoot
+ * through the frame). The doorway is only passable once the
+ * panel has actually swung clear (passable()), so entry/exit
+ * can never clip through a still-closed-looking door. A locked
+ * attempt rattles the panel a few degrees and settles shut —
+ * visible feedback alongside the locked prompt/sound. If the
+ * player stands in the swing arc the swing holds instead of
+ * pushing through them (update's `blocked` argument).
+ */
+export const DOOR_OPEN_ANGLE = 1.85;
+export const DOOR_PASSABLE_ANGLE = 1.0;
+const DOOR_OPEN_TIME = 0.8;
+const DOOR_CLOSE_TIME = 0.62;
+const DOOR_LATCH_PAUSE = 0.09;
+const easeInOut = (t: number) => t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+
+export class DoorSwing {
+  angle = 0;
+  private from = 0;
+  private to = 0;
+  private t = 1;
+  private duration = DOOR_OPEN_TIME;
+  private pause = 0;
+  private rattleT = 0;
+
+  constructor(open = false) {
+    this.angle = this.from = this.to = open ? DOOR_OPEN_ANGLE : 0;
+  }
+
+  get moving(): boolean { return this.t < 1 || this.pause > 0; }
+  get targetOpen(): boolean { return this.to > 0; }
+  /** True only when the panel has swung clear of the doorway. */
+  passable(): boolean { return this.angle >= DOOR_PASSABLE_ANGLE; }
+
+  setOpen(open: boolean): void {
+    const target = open ? DOOR_OPEN_ANGLE : 0;
+    if (target === this.to && this.moving) return;
+    if (target === this.angle && !this.moving) { this.to = target; return; }
+    this.from = this.angle;
+    this.to = target;
+    this.t = 0;
+    // Full travel takes the full time; a reversal mid-swing
+    // takes proportionally less, so speed stays believable.
+    const frac = Math.abs(this.to - this.from) / DOOR_OPEN_ANGLE;
+    this.duration = Math.max(0.12, (open ? DOOR_OPEN_TIME : DOOR_CLOSE_TIME) * frac);
+    this.pause = DOOR_LATCH_PAUSE;
+    this.rattleT = 0;
+  }
+
+  /** Locked-door feedback: a short decaying rattle, stays shut. */
+  rattle(): void {
+    if (this.to === 0 && !this.moving) this.rattleT = 0.45;
+  }
+
+  update(dt: number, blocked = false): number {
+    if (!Number.isFinite(dt) || dt <= 0) return this.angle;
+    if (this.rattleT > 0) {
+      this.rattleT = Math.max(0, this.rattleT - dt);
+      const k = this.rattleT / 0.45;
+      this.angle = Math.abs(Math.sin(this.rattleT * 34)) * 0.045 * k;
+      if (this.rattleT === 0) this.angle = 0;
+      return this.angle;
+    }
+    if (this.pause > 0) { this.pause = Math.max(0, this.pause - dt); return this.angle; }
+    if (this.t >= 1) return this.angle;
+    // Player in the swing arc: hold the panel, never push/clip.
+    if (blocked) return this.angle;
+    this.t = Math.min(1, this.t + dt / this.duration);
+    const k = easeInOut(this.t);
+    this.angle = this.from + (this.to - this.from) * k;
+    if (this.t >= 1) this.angle = this.to;
+    return this.angle;
+  }
+}
+
 // Persistent in-session state: doors, locks, keys, objects, wallet
 // ------------------------------------------------------------------
 
@@ -608,6 +688,7 @@ export function interiorCollides(
   eb: EnterableBuilding, layout: InteriorLayout,
   lx: number, lz: number, radius: number,
   doorOpen: boolean, groundY: number,
+  doorAngle?: number,
 ): boolean {
   const hx = eb.width / 2 - 0.18, hz = eb.depth / 2 - 0.18;
   const floor = Math.max(0, Math.min(eb.floors - 1, Math.round(groundY / FLOOR_H)));
@@ -616,7 +697,11 @@ export function interiorCollides(
   if (Math.abs(lx) > hx - radius) return true;
   if (lz < -hz + radius) return true;
   if (lz > hz - radius) {
-    const throughDoor = floor === 0 && doorOpen && Math.abs(lx - eb.doorX) < 0.52 - radius * 0.4;
+    // Stage 5: when the live swing angle is known, the doorway
+    // only opens once the panel has swung clear of it.
+    const throughDoor = floor === 0 && doorOpen
+      && (doorAngle === undefined || doorAngle >= DOOR_PASSABLE_ANGLE)
+      && Math.abs(lx - eb.doorX) < 0.52 - radius * 0.4;
     if (!throughDoor) return true;
   }
   // Stairwell hole guard on upper floors: only the stair strip is open.
@@ -916,6 +1001,10 @@ export interface InteriorGroup {
   /** Animate door/fan/TV/occupants; playerLocal null when outside. */
   update(dt: number, time: number, playerLocal: { x: number; z: number } | null, greeted: boolean): void;
   setDoorAngle(a: number): void;
+  /** Live panel angle (radians) for doorway collision gating. */
+  doorAngle(): number;
+  /** Locked-door rattle feedback. */
+  rattleDoor(): void;
   dispose(): void;
 }
 
@@ -987,8 +1076,8 @@ function buildInterior(eb: EnterableBuilding, layout: InteriorLayout, store: Int
     group.add(keyMesh);
   }
 
-  let doorAngle = store.doorState(eb) === 'open' ? 1.85 : 0;
-  let doorTarget = doorAngle;
+  const swing = new DoorSwing(store.doorState(eb) === 'open');
+  doorPivot.rotation.y = swing.angle;
 
   if (!doorOnly) {
     const ihx = hx - 0.18, ihz = hz - 0.18;
@@ -1214,12 +1303,18 @@ function buildInterior(eb: EnterableBuilding, layout: InteriorLayout, store: Int
   return {
     group,
     layout,
-    setDoorAngle(a: number) { doorTarget = a; },
+    setDoorAngle(a: number) { swing.setOpen(a > 0.5); },
+    doorAngle() { return swing.angle; },
+    rattleDoor() { swing.rattle(); },
     update(dt, time, playerLocal, greeted) {
-      const target = store.doorState(eb) === 'open' ? 1.85 : 0;
-      doorTarget = target;
-      doorAngle += (doorTarget - doorAngle) * Math.min(1, dt * 5.5);
-      doorPivot.rotation.y = doorAngle;
+      swing.setOpen(store.doorState(eb) === 'open');
+      // Swing arc is inside the front wall (panel rotates
+      // inward from the hinge at doorX-0.5): hold the swing if
+      // the player is standing in it, never push through them.
+      const inArc = playerLocal !== null
+        && playerLocal.z < hz && playerLocal.z > hz - 1.25
+        && playerLocal.x > eb.doorX - 0.75 && playerLocal.x < eb.doorX + 0.85;
+      doorPivot.rotation.y = swing.update(dt, inArc);
       if (keyMesh) keyMesh.visible = !store.hasKey(eb);
       // Reveal plane fades once the player is at/through the threshold.
       const nearDoor = playerLocal !== null && Math.abs(playerLocal.x - eb.doorX) < 1.2 && playerLocal.z > hz - 1.6;

@@ -158,7 +158,11 @@ describe('overhaul phase 3 — entry / exit / takeover (§4)', () => {
     runEntry(entry, 3);
     expect(entry.seated).toBe(true);
     expect(entry.occupantOut).toBe(true); // still standing at the kerb
-    expect(entry.occupantAt).toEqual(door);
+    // Round 67 re-baseline: the yielding driver now steps
+    // rearward clear of the door swing / player path instead
+    // of standing in the exact spot the player walks to.
+    expect(entry.occupantAt).not.toEqual(door);
+    expect(Math.hypot(entry.occupantAt!.x - door.x, entry.occupantAt!.z - door.z)).toBeCloseTo(1.05, 5);
   });
 
   it('passenger seat: engine stays with the driver seat, seats switch at rest', () => {

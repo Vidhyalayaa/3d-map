@@ -61,19 +61,25 @@ export class RidePhysics {
     return -this.velocity.x*Math.sin(this.yaw)-this.velocity.z*Math.cos(this.yaw);
   }
 
-  update(dt:number,raw:RideInput,surface:RideSurface='road',collision?:(x:number,z:number)=>boolean,wet=0):void {
+  /**
+   * AAA STAGE 5 / A7 (round 67): `grade` = signed road grade
+   * along the heading (+ uphill). Gravity pulls the ride
+   * downhill; the brake holds it only within the surface
+   * grip limit, past which it slides. Grade 0 = legacy.
+   */
+  update(dt:number,raw:RideInput,surface:RideSurface='road',collision?:(x:number,z:number)=>boolean,wet=0,grade=0):void {
     const surf:DriveSurface=surface==='road'?'asphalt':surface;
     this.collided=false;
     if(!Number.isFinite(dt)||dt<=0)return;
     const input={throttle:clampInput(raw.throttle),steer:clampInput(raw.steer),brake:!!raw.brake};
     this.accumulator+=Math.min(dt,.25);
     while(this.accumulator+1e-10>=STEP){
-      this.step(input,surf,collision,wet);
+      this.step(input,surf,collision,wet,Number.isFinite(grade)?MathUtils.clamp(grade,-1.2,1.2):0);
       this.accumulator=Math.max(0,this.accumulator-STEP);
     }
   }
 
-  private step(input:RideInput,surface:DriveSurface,collision:((x:number,z:number)=>boolean)|undefined,wet:number):void {
+  private step(input:RideInput,surface:DriveSurface,collision:((x:number,z:number)=>boolean)|undefined,wet:number,grade:number):void {
     const config=SETTINGS[this.kind],road=surface!=='offroad',base=SURFACE_GRIP[surface],wf=wetGripFactor(wet);
     const mul=wf===1?base:{grip:base.grip*wf,accel:base.accel*(0.85+0.15*wf),brake:base.brake*wf};
     const fx=-Math.sin(this.yaw),fz=-Math.cos(this.yaw),rx=Math.cos(this.yaw),rz=-Math.sin(this.yaw);
@@ -88,7 +94,10 @@ export class RidePhysics {
     this.drive=MathUtils.damp(this.drive,input.throttle,7,STEP);
     let acceleration=0;
     if(input.brake){
-      acceleration=-Math.sign(longitudinal)*config.braking*mul.brake;
+      // Stage 5: brake force capped by tyre grip on a slope.
+      const brakeDecel=grade===0?config.braking*mul.brake
+        :Math.min(config.braking*mul.brake,Math.max(.12,mul.grip*.95)*9.81);
+      acceleration=-Math.sign(longitudinal)*brakeDecel;
       this.drive=0;
     }else if(input.throttle>0){
       acceleration=longitudinal<-.05?config.braking*mul.brake:Math.max(0,this.drive)*config.acceleration*mul.accel;
@@ -101,6 +110,13 @@ export class RidePhysics {
     const drag=(road?.15:.55)+.0025*longitudinal*longitudinal;
     longitudinal=Math.sign(longitudinal)*Math.max(0,Math.abs(longitudinal)-drag*STEP);
     longitudinal=MathUtils.clamp(longitudinal,-config.reverseMax,limit);
+    if(grade!==0){
+      const mu=Math.max(.12,mul.grip*.95);
+      const held=input.brake&&Math.abs(grade)<=mu;
+      if(!held)longitudinal+=(-9.81*grade/Math.sqrt(1+grade*grade))*STEP;
+      else if(Math.abs(longitudinal)<.08)longitudinal=0;
+      longitudinal=MathUtils.clamp(longitudinal,-config.reverseMax-6,limit+6);
+    }
     lateral*=Math.exp(-config.grip*mul.grip*STEP);
     this.velocity.set(fx*longitudinal+rx*lateral,0,fz*longitudinal+rz*lateral);
     const yawRate=-longitudinal/config.wheelbase*Math.tan(this.steering);

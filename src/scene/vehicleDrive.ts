@@ -153,6 +153,11 @@ export const ENTRY_RANGE = 3.2;
 export const ENTRY_MAX_SPEED = 0.6;
 const DOOR_TIME = 0.55;
 const SEAT_TIME = 0.85;
+/** AAA STAGE 5 / A7 (round 67): fraction of the unseating move
+ *  spent opening the door BEFORE the body moves, so the player
+ *  never clips through a still-closed panel on exit (the old
+ *  timing moved the body and door together). */
+const EXIT_DOOR_LEAD = 0.38;
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 const ease = (t: number) => t * t * (3 - 2 * t);
@@ -178,6 +183,12 @@ export class VehicleEntry {
   occupantOut = false;
   occupantAt: { x: number; z: number } | null = null;
   reaction = '';
+  /** Stage 5: why the last exit was refused ('' when it ran). */
+  exitRefusal = '';
+  /** Stage 5: chosen clear standing point for the current exit
+   *  (door side normally; other side / front / rear when the
+   *  door side is blocked by a wall or traffic). */
+  exitAt: { x: number; z: number } | null = null;
   private t = 0;
   private from = { x: 0, z: 0 };
   /** Player world position during transitions (eye height added by caller). */
@@ -189,15 +200,38 @@ export class VehicleEntry {
   get seated(): boolean { return this.phase === 'seated'; }
   get transitioning(): boolean { return this.phase !== 'onFoot' && this.phase !== 'seated'; }
 
-  /** World point beside the door for a seat (standing room). */
-  doorPoint(seat: SeatId): { x: number; z: number } {
+  /** World point beside the door for a seat (standing room).
+   *  `extra` stands that much further out from the bodywork. */
+  doorPoint(seat: SeatId, extra = 0): { x: number; z: number } {
     const p = this.profile;
     const side = p.doorSide[seat];
-    const [sx, , sz] = p.seats[seat];
-    const lx = side * (p.width / 2 + 0.55);
+    const [, , sz] = p.seats[seat];
+    const lx = side * (p.width / 2 + 0.55 + extra);
     const lz = sz + (p.hasDoors ? 0.15 : 0.3);
-    void sx;
     return this.localToWorld(lx, lz);
+  }
+
+  /**
+   * Stage 5: ordered exit standing candidates, best first —
+   * own door side, further out on the same side, the other
+   * side, then clear of the nose and tail. Every candidate is
+   * outside the vehicle footprint, so stepping out can never
+   * end inside the bodywork; the caller picks the first one
+   * its world query calls clear (no wall, no traffic).
+   */
+  exitCandidates(): { x: number; z: number }[] {
+    const p = this.profile;
+    const other: SeatId = this.seat === 'driver' ? 'passenger' : 'driver';
+    const side = p.doorSide[this.seat];
+    return [
+      this.doorPoint(this.seat),
+      this.doorPoint(this.seat, 0.65),
+      this.doorPoint(other),
+      this.localToWorld(side * (p.width / 2 + 0.55), -(p.length / 2 + 0.7)),
+      this.localToWorld(side * (p.width / 2 + 0.55), p.length / 2 + 0.7),
+      this.localToWorld(0, -(p.length / 2 + 0.85)),
+      this.localToWorld(0, p.length / 2 + 0.85),
+    ];
   }
 
   seatPoint(seat: SeatId): { x: number; z: number } {
@@ -226,9 +260,20 @@ export class VehicleEntry {
     return null;
   }
 
-  /** Begin entering `seat` from the player's current position. */
-  beginEnter(player: { x: number; z: number }, seat: SeatId = 'driver'): boolean {
+  /**
+   * Begin entering `seat` from the player's current position.
+   * Stage 5: when a world-clear query is supplied and the door
+   * side standing point is blocked (wall/traffic tight against
+   * the vehicle), entry is refused with a reason instead of
+   * arcing the player through the obstruction.
+   */
+  beginEnter(player: { x: number; z: number }, seat: SeatId = 'driver',
+    clear?: (x: number, z: number) => boolean): boolean {
     if (this.refusal(player)) return false;
+    if (clear && !clear(this.doorPoint(seat).x, this.doorPoint(seat).z)) {
+      this.reaction = 'Door side is blocked — try the other side';
+      return false;
+    }
     this.seat = seat;
     this.from = { ...player };
     this.playerAt = { ...player };
@@ -238,7 +283,13 @@ export class VehicleEntry {
       // Takeover: occupant yields and steps out to the kerb,
       // remaining present beside the vehicle.
       this.occupantOut = true;
-      this.occupantAt = this.doorPoint('driver');
+      // Stage 5: the yielding driver steps clear of the door
+      // swing and the player's path (rearward along the body),
+      // instead of standing in the exact spot the player
+      // walks to.
+      const dp = this.doorPoint('driver');
+      const yaw = this.vehicle.yaw;
+      this.occupantAt = { x: dp.x + Math.sin(yaw) * 1.05, z: dp.z + Math.cos(yaw) * 1.05 };
       this.reaction = 'Driver steps out and stands aside';
     } else if (this.vehicle.occupied) {
       this.reaction = 'Driver nods — hop in';
@@ -248,9 +299,28 @@ export class VehicleEntry {
     return true;
   }
 
-  beginExit(): boolean {
-    if (this.phase !== 'seated') return false;
-    if (Math.abs(this.vehicle.speed) > ENTRY_MAX_SPEED) return false;
+  /**
+   * Begin getting out. Stage 5: with a world-clear query the
+   * exit standing point is the first clear candidate (door
+   * side, further out, other side, nose, tail); if every side
+   * is blocked the exit is refused with a reason and the
+   * player stays seated — never placed inside a wall or in
+   * traffic. Without a query the door side is used, as before.
+   */
+  beginExit(clear?: (x: number, z: number) => boolean): boolean {
+    if (this.phase !== 'seated') { this.exitRefusal = 'Not seated'; return false; }
+    if (Math.abs(this.vehicle.speed) > ENTRY_MAX_SPEED) {
+      this.exitRefusal = 'Stop the vehicle before getting out';
+      return false;
+    }
+    const candidates = this.exitCandidates();
+    const chosen = clear ? candidates.find((c) => clear(c.x, c.z)) : candidates[0];
+    if (!chosen) {
+      this.exitRefusal = 'No clear space to step out — move the vehicle first';
+      return false;
+    }
+    this.exitRefusal = '';
+    this.exitAt = chosen;
     this.engineOn = false;
     this.t = 0;
     this.phase = 'unseating';
@@ -308,12 +378,25 @@ export class VehicleEntry {
       }
       case 'unseating': {
         this.t += dt / SEAT_TIME;
-        const k = ease(clamp01(this.t));
-        this.doorOpen = this.profile.hasDoors ? Math.min(1, k * 1.6) : 0;
-        this.playerAt = {
-          x: seat.x + (door.x - seat.x) * k,
-          z: seat.z + (door.z - seat.z) * k,
-        };
+        const exit = this.exitAt ?? door;
+        if (this.profile.hasDoors) {
+          // Door first, body second: the panel is fully open
+          // before the player starts moving through the
+          // aperture, so exit never clips the closed door.
+          this.doorOpen = ease(clamp01(this.t / EXIT_DOOR_LEAD));
+          const k = ease(clamp01((this.t - EXIT_DOOR_LEAD) / (1 - EXIT_DOOR_LEAD)));
+          this.playerAt = {
+            x: seat.x + (exit.x - seat.x) * k,
+            z: seat.z + (exit.z - seat.z) * k,
+          };
+        } else {
+          const k = ease(clamp01(this.t));
+          this.doorOpen = 0;
+          this.playerAt = {
+            x: seat.x + (exit.x - seat.x) * k,
+            z: seat.z + (exit.z - seat.z) * k,
+          };
+        }
         if (this.t >= 1) {
           this.t = 0;
           this.phase = this.profile.hasDoors ? 'doorClosing' : 'onFoot';
@@ -324,7 +407,7 @@ export class VehicleEntry {
       case 'doorClosing': {
         this.t += dt / DOOR_TIME;
         this.doorOpen = 1 - ease(clamp01(this.t));
-        this.playerAt = door;
+        this.playerAt = this.exitAt ?? door;
         if (this.t >= 1) { this.phase = 'onFoot'; this.t = 0; this.doorOpen = 0; return true; }
         return false;
       }
@@ -338,7 +421,13 @@ export class VehicleEntry {
     const seatY = this.profile.seats[this.seat][1];
     if (this.phase === 'seated') return seatY;
     if (this.phase === 'seating') return standEye + (seatY - standEye) * ease(clamp01(this.t));
-    if (this.phase === 'unseating') return seatY + (standEye - seatY) * ease(clamp01(this.t));
+    if (this.phase === 'unseating') {
+      // Eye stays at seat height while the door opens first.
+      const k = this.profile.hasDoors
+        ? ease(clamp01((this.t - EXIT_DOOR_LEAD) / (1 - EXIT_DOOR_LEAD)))
+        : ease(clamp01(this.t));
+      return seatY + (standEye - seatY) * k;
+    }
     return standEye;
   }
 }

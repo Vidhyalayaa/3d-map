@@ -8,7 +8,8 @@ import { moveWalking } from './walkCollision';
 import { movementNavigation } from './navigation';
 import { FlightMotion } from './playerMotion';
 import { createHelicopterCockpit, updateHelicopterCockpit } from './helicopterCockpit';
-import { HelicopterPhysics } from './helicopterPhysics';
+import { HelicopterPhysics, assessRotorStrike, ROTOR_PLANE_OFFSET_M, ROTOR_RADIUS_M } from './helicopterPhysics';
+import { GroundContact, RoadGroundSampler, slopeSlide, slopeSpeedFactor, STEP_UP_MAX } from './groundContact';
 import { RidePhysics, type RideKind } from './ridePhysics';
 import { createRideVehicle } from './rideVehicles';
 import { CarPhysics } from './carPhysics';
@@ -106,6 +107,10 @@ export class Explore {
   private checkpointIndex = 0;
   private raceStarted = false;
   private roadSegments: { a: THREE.Vector3; b: THREE.Vector3; width: number; surface: RoadSurfaceKind }[] = [];
+  /** Stage 5 (round 67): grid-indexed ground sampler over the
+   *  same road segments + the player's foot-contact resolver. */
+  private groundSampler: RoadGroundSampler | null = null;
+  private walkGround = new GroundContact();
   private elapsed = 0;
   private finished = false;
   private crashed = false;
@@ -282,6 +287,31 @@ export class Explore {
       this.activeInterior = null; this.insideInterior = false; this.interiorGround = 0; this.seatedAt = null;
     }
     this.roadSegments=paths.filter(p=>p.road.cls!=='path'&&!p.road.tunnel).flatMap(p=>p.pts.slice(1).map((b,i)=>({a:new THREE.Vector3(p.pts[i][0],p.heights[i],p.pts[i][1]),b:new THREE.Vector3(b[0],p.heights[i+1],b[1]),width:p.road.width||6,surface:roadSurfaceKind(p.road)})));
+    this.groundSampler=new RoadGroundSampler(this.roadSegments.map(seg=>({
+      ax:seg.a.x,az:seg.a.z,bx:seg.b.x,bz:seg.b.z,ay:seg.a.y,by:seg.b.y,
+      width:seg.width,surface:seg.surface,
+    })));
+  }
+
+  /**
+   * Stage 5: ground height under a walker at (x,z) — interior
+   * floor inside, door step at the threshold, road height with
+   * kerb blend outside. A road deck far above the feet (bridge
+   * overhead) is not ground and is ignored.
+   */
+  private walkGroundTarget(x:number,z:number):number{
+    if(this.insideInterior)return this.interiorGround;
+    let target=this.groundSampler?this.groundSampler.sample(x,z).height:0;
+    if(target-this.walkGround.y>1.2)target=0;
+    const eb=this.activeInterior?.eb??this.doorView?.eb;
+    if(eb){
+      const l=toLocal(eb,x,z);
+      // Door step slab (interiors.ts: 1.5 x 0.8 m, top 0.14 m).
+      if(Math.abs(l.x-eb.doorX)<0.75&&l.z>eb.depth/2+0.02&&l.z<eb.depth/2+0.82){
+        target=Math.max(target,0.14);
+      }
+    }
+    return target;
   }
 
   private indexFootprints() {
@@ -645,17 +675,48 @@ export class Explore {
     h.update(dt,{forward:THREE.MathUtils.clamp(this.cyclic.forward+k('KeyW')-k('KeyS'),-1,1),lateral:THREE.MathUtils.clamp(this.cyclic.lateral+k('KeyD')-k('KeyA'),-1,1),yaw:k('KeyQ','ArrowLeft')-k('KeyE','ArrowRight'),lift:k('ArrowUp','Space')-k('ArrowDown'),boost:!!k('ShiftLeft','ShiftRight')});
     if(!h.crashed) {
       if(this.worldReady&&!this.worldReady(h.position.x,h.position.z)){h.position.copy(previous);h.velocity.set(0,0,0);this.waitingForWorld=true;}
-      const samples=Math.max(1,Math.ceil(previous.distanceTo(h.position)/1.5));
+      // Stage 5: tighter sweep sampling (0.9 m) so fast flight
+      // cannot tunnel past a narrow obstacle between samples.
+      const samples=Math.max(1,Math.ceil(previous.distanceTo(h.position)/.9));
       for(let i=1;i<=samples;i++){
         const p=previous.clone().lerp(h.position,i/samples);
-        // Rotor/body clearance, with several samples along the swept movement.
-        if([[0,0],[2,0],[-2,0],[0,2],[0,-2]].some(([x,z])=>this.blocked(p.x+x,p.z+z,p.y))){
+        const bodyHit=[[0,0],[2,0],[-2,0],[0,2],[0,-2]].some(([x,z])=>this.blocked(p.x+x,p.z+z,p.y));
+        // Stage 5 rotor strike: probe the actual disc — a ring
+        // at blade radius on the rotor plane, plus the tail
+        // rotor. Obstacles/trees only; people are never strike
+        // targets (blocked() with radius 0 ignores dynamic
+        // bodies, and the disc is above head height at rest).
+        let rotorHit=false;
+        if(!bodyHit&&h.rotorSpeed>.25){
+          const planeY=p.y+ROTOR_PLANE_OFFSET_M;
+          for(let a=0;a<8&&!rotorHit;a++){
+            const ang=a*Math.PI/4;
+            rotorHit=this.blocked(p.x+Math.cos(ang)*(ROTOR_RADIUS_M-.3),
+              p.z+Math.sin(ang)*(ROTOR_RADIUS_M-.3),planeY+.9);
+          }
+          if(!rotorHit){
+            const tx=p.x+.22*Math.cos(h.yaw)+5.6*Math.sin(h.yaw);
+            const tz=p.z-.22*Math.sin(h.yaw)+5.6*Math.cos(h.yaw);
+            rotorHit=this.blocked(tx,tz,p.y+.57+.9);
+          }
+        }
+        if(bodyHit||rotorHit){
           // Phase 7 (§12/§13): a slow scrape damages the airframe
           // and bounces clear; a fast impact crashes. Damage can
           // kill the engine, forcing an autorotation landing.
           const impactSpeed=preVelocity.length();
           h.position.copy(previous);
-          if(impactSpeed>11){h.crash('Building impact');}
+          // A rotor strike above 11 m/s destroys the disc:
+          // crash, same threshold as a body impact.
+          if(impactSpeed>11){h.crash(rotorHit?'Rotor strike':'Building impact');}
+          else if(rotorHit){
+            const strike=assessRotorStrike(impactSpeed,h.rotorSpeed);
+            h.rotorStrikes++;
+            const broke=h.applyDamage(Math.max(strike.damage,.04));
+            h.velocity.copy(preVelocity).multiplyScalar(-.25);
+            this.showNotice(broke?'Rotor strike — engine failed, autorotate down'
+              :`Rotor strike (${strike.kind}) — airframe damage ${Math.round(h.damage*100)}%, fly clear of obstacles`,4);
+          }
           else{
             const broke=h.applyDamage(.06+impactSpeed*.035);
             h.velocity.copy(preVelocity).multiplyScalar(-.25);
@@ -704,6 +765,19 @@ export class Explore {
     if(!h.grounded&&!h.crashed&&h.agl<35){
       const clear=![[0,0],[4,0],[-4,0],[0,4],[0,-4]].some(([x,z])=>this.blocked(h.position.x+x,h.position.z+z,2.5));
       landingHint=clear?' · Clear to land below':' · Obstructed below — find open ground';
+      // Stage 5: warn before the disc reaches an obstacle —
+      // anything tall enough to enter the band 1.6 m below the
+      // rotor plane at blade radius.
+      if(h.rotorSpeed>.25){
+        const bandY=h.position.y+ROTOR_PLANE_OFFSET_M-1.6+.9;
+        let near=false;
+        for(let a=0;a<8&&!near;a++){
+          const ang=a*Math.PI/4;
+          near=this.blocked(h.position.x+Math.cos(ang)*(ROTOR_RADIUS_M-.3),
+            h.position.z+Math.sin(ang)*(ROTOR_RADIUS_M-.3),bandY);
+        }
+        if(near)landingHint+=' · Rotor clearance low';
+      }
     }
     this.status=h.crashed?`Helicopter crashed · ${h.crashReason} · You wake up unhurt`
       :h.engineFailed?`ENGINE FAILED · Autorotate · ${Math.round(h.agl)} m · flare with collective near the ground`
@@ -843,14 +917,19 @@ export class Explore {
   }
 
   private roadSurface(position: THREE.Vector3) {
-    let distance=Infinity, height=0, width=6, surface: RoadSurfaceKind='asphalt';
-    for(const s of this.roadSegments) {
-      const dx=s.b.x-s.a.x,dz=s.b.z-s.a.z;
-      const t=THREE.MathUtils.clamp(((position.x-s.a.x)*dx+(position.z-s.a.z)*dz)/(dx*dx+dz*dz||1),0,1);
-      const d=Math.hypot(position.x-s.a.x-dx*t,position.z-s.a.z-dz*t);
-      if(d<distance){distance=d;height=THREE.MathUtils.lerp(s.a.y,s.b.y,t);width=s.width;surface=s.surface;}
-    }
-    return {onRoad:distance<width/2, height:distance<width/2+1?height:0, surface:distance<width/2?surface:'offroad' as const};
+    // Stage 5: grid-indexed sampler (was an O(n) scan per call,
+    // several times per frame while driving). Kerb blend now
+    // eases height to the plane past the carriageway edge.
+    if(!this.groundSampler)return {onRoad:false,height:0,surface:'offroad' as const};
+    const s=this.groundSampler.sample(position.x,position.z);
+    return {onRoad:s.onRoad,height:s.height,
+      surface:(s.onRoad?s.surface:'offroad') as RoadSurfaceKind|'offroad'};
+  }
+
+  /** Stage 5: signed road grade along a vehicle heading. */
+  private gradeAlong(position:THREE.Vector3,yaw:number):number{
+    if(!this.groundSampler)return 0;
+    return this.groundSampler.gradeAlong(position.x,position.z,-Math.sin(yaw),-Math.cos(yaw));
   }
 
   private updateCar(dt:number, throttle:number, steering:number, handbrake=false, snap=false) {
@@ -866,7 +945,7 @@ export class Explore {
         if(this.worldReady && !this.worldReady(x,z)){this.waitingForWorld=true;return true;}
         const y=car.position.y+1;
         return this.blocked(x,z,y,1) || this.blocked(x+1,z,y) || this.blocked(x-1,z,y) || this.blocked(x,z+1,y) || this.blocked(x,z-1,y);
-      }, this.weatherWet);
+      }, this.weatherWet, this.gradeAlong(car.position,car.yaw));
       car.position.y=THREE.MathUtils.damp(car.position.y,this.roadSurface(car.position).height+.25,12,dt);
       this.handleCollisionEdge(car,preVel,preSpeed,'car');
       const nextCheckpoint=Math.min((this.checkpointIndex+1)*80,this.routeLength);
@@ -908,7 +987,7 @@ export class Explore {
         if(this.blocked(x+Math.cos(ride.yaw)*shift,z-Math.sin(ride.yaw)*shift,1.7,.3))return true;
       }
       return false;
-    },this.weatherWet);
+    },this.weatherWet,this.gradeAlong(ride.position,ride.yaw));
     ride.position.y=THREE.MathUtils.damp(ride.position.y,this.roadSurface(ride.position).height+.03,12,dt);
     vehicle.position.copy(ride.position);vehicle.rotation.set(0,ride.yaw,ride.lean,'YXZ');
     const steering=vehicle.getObjectByName('steering');if(steering)steering.rotation.y=-ride.steering;
@@ -952,11 +1031,29 @@ export class Explore {
     // Smooth starts/stops: velocity ramps toward the input instead of
     // snapping, and slides along walls via moveWalking's axis split.
     // Zoomed-in inspection also slows the pace (lookScale < 1 up close).
-    const pace=(running?5:this.crouched?0.9:2)*this.lookScale();
+    // Stage 5 slope footing: uphill slows, past grip the feet
+    // slide downhill (never harmed). Inside, floors/stairs are
+    // handled by interiorGround + the contact resolver.
+    let pace=(running?5:this.crouched?0.9:2)*this.lookScale();
+    let slide={x:0,z:0};
+    if(!this.insideInterior&&this.groundSampler){
+      if(move.lengthSq()>0.001){
+        pace*=slopeSpeedFactor(this.groundSampler.gradeAlong(previous.x,previous.z,move.x,move.z,1.2));
+      }
+      const grad=this.groundSampler.gradient(previous.x,previous.z);
+      if(Math.abs(grad.x)<2&&Math.abs(grad.z)<2)slide=slopeSlide(grad.x,grad.z);
+    }
     this.walkMove.x=THREE.MathUtils.damp(this.walkMove.x,move.x*pace,10,seconds);
     this.walkMove.z=THREE.MathUtils.damp(this.walkMove.z,move.z*pace,10,seconds);
     const result=this.seatedAt?{x:previous.x,z:previous.z,blocked:false}
-    :moveWalking({x:previous.x,z:previous.z},{x:this.walkMove.x*seconds,z:this.walkMove.z*seconds},(x,z,radius)=>{
+    :moveWalking({x:previous.x,z:previous.z},
+      {x:(this.walkMove.x+slide.x)*seconds,z:(this.walkMove.z+slide.z)*seconds},(x,z,radius)=>{
+      // Stage 5 step-up limit: a rise beyond STEP_UP_MAX (but
+      // below overhead-deck height) is a wall, not a step.
+      if(!this.insideInterior&&this.jumpY===0){
+        const rise=this.walkGroundTarget(x,z)-this.walkGround.y;
+        if(rise>STEP_UP_MAX&&rise<=1.2)return true;
+      }
       if(this.worldInside?!this.worldInside(x,z):Math.abs(x)>this.halfX||Math.abs(z)>this.halfZ)return true;
       if(this.worldReady&&!this.worldReady(x,z)){this.waitingForWorld=true;return true;}
       if(this.parkedDrive&&this.insideParkedDrive(x,z,radius))return true;
@@ -966,7 +1063,8 @@ export class Explore {
         const l=toLocal(this.activeInterior.eb,x,z);
         if(Math.abs(l.x)<this.activeInterior.eb.width/2+0.6&&l.z<this.activeInterior.eb.depth/2+0.6){
           return interiorCollides(this.activeInterior.eb,this.activeInterior.layout,l.x,l.z,radius,
-            this.interiorStore.doorState(this.activeInterior.eb)==='open',this.interiorGround);
+            this.interiorStore.doorState(this.activeInterior.eb)==='open',this.interiorGround,
+            this.activeInterior.view.doorAngle());
         }
       }
       return this.blocked(x,z,1.7,radius);
@@ -977,8 +1075,16 @@ export class Explore {
     this.walkTime+=seconds;
     if(k('Space')&&this.jumpY===0&&!this.crouched)this.jumpVy=JUMP_VELOCITY;
     [this.jumpY,this.jumpVy]=jumpStep(this.jumpY,this.jumpVy,seconds);
+    // Stage 5 foot contact: feet track the sampled ground
+    // (road/kerb/step/interior floor/stair) with step-up,
+    // step-down and fall handling — no floating or sinking.
+    // Teleports (spawn/respawn/load, flagged by walkSnap) and
+    // sitting snap instead of falling through the world.
+    const groundTarget=this.seatedAt?this.interiorGround:this.walkGroundTarget(result.x,result.z);
+    if(this.walkSnap||this.seatedAt)this.walkGround.snap(groundTarget);
+    else this.walkGround.update(groundTarget,seconds);
     const eyeY=this.seatedAt?this.interiorGround+1.18
-      :this.interiorGround+eyeHeightFor({time:this.walkTime,speed:Math.hypot(this.walkMove.x,this.walkMove.z),phase:this.walkPhase,crouched:this.crouched,jumpY:this.jumpY});
+      :this.walkGround.y+eyeHeightFor({time:this.walkTime,speed:Math.hypot(this.walkMove.x,this.walkMove.z),phase:this.walkPhase,crouched:this.crouched,jumpY:this.jumpY});
     const next=new THREE.Vector3(result.x,eyeY,result.z);
     this.walkVelocity.copy(next).sub(previous).divideScalar(dt>0?dt:1);this.walkVelocity.y=0;
     (this.walkEye??(this.walkEye=new THREE.Vector3())).copy(next);
@@ -988,7 +1094,7 @@ export class Explore {
     if(moving) this.walkPhase+=dt*(running?13:9)*Math.min(1,speedNow/Math.max(pace,.1));
     this.walkerBlend=THREE.MathUtils.damp(this.walkerBlend,moving?1:0,10,dt);
     if(this.walker){
-      this.walker.position.set(eye.x,this.interiorGround+this.jumpY,eye.z);
+      this.walker.position.set(eye.x,this.walkGround.y+this.jumpY,eye.z);
       this.walker.scale.y=THREE.MathUtils.damp(this.walker.scale.y,this.crouched?0.82:1,10,dt);
       this.walker.rotation.y=this.yaw;
       if (this.walkerBody) this.walkerBody.update(dt, Math.hypot(this.walkVelocity.x, this.walkVelocity.z));
@@ -1155,9 +1261,18 @@ export class Explore {
     const px = this.walkEye.x, pz = this.walkEye.z;
     if (this.seatedAt) {
       const s = this.seatedAt;
-      this.seatedAt = null;
       const out = toWorld(s.eb, s.item.x, s.item.z + 0.85);
-      this.walkEye.x = out.x; this.walkEye.z = out.z;
+      // Stage 5: never stand up into furniture/a wall — try
+      // the other sides of the seat first, else stay seated.
+      const act = this.activeInterior;
+      const spots = [[s.item.x, s.item.z + 0.85], [s.item.x, s.item.z - 0.85],
+        [s.item.x + 0.85, s.item.z], [s.item.x - 0.85, s.item.z]] as const;
+      const free = act ? spots.find(([lx, lz]) =>
+        !interiorCollides(act.eb, act.layout, lx, lz, .32, true, this.interiorGround)) : undefined;
+      if (act && !free) return 'No room to stand up here.';
+      const dest = free ? toWorld(s.eb, free[0], free[1]) : out;
+      this.seatedAt = null;
+      this.walkEye.x = dest.x; this.walkEye.z = dest.z;
       return 'You stand up.';
     }
     const act = this.activeInterior;
@@ -1185,7 +1300,9 @@ export class Explore {
       }
       if (Math.hypot(act.eb.door.x - px, act.eb.door.z - pz) < 2.8) {
         const line = this.interiorStore.useDoor(act.eb);
-        playDoorSound(this.interiorStore.doorState(act.eb) === 'open');
+        const lockedNow = this.interiorStore.doorState(act.eb) === 'locked';
+        if (lockedNow) act.view.rattleDoor();
+        playDoorSound(this.interiorStore.doorState(act.eb) === 'open', lockedNow);
         return line;
       }
       const occ = act.layout.occupants.find((o) => o.floor === floor && Math.hypot(o.x - l.x, o.z - l.z) < 2.6);
@@ -1200,7 +1317,11 @@ export class Explore {
     }
     const before = this.interiorStore.doorState(near);
     const line = this.interiorStore.useDoor(near);
-    playDoorSound(this.interiorStore.doorState(near) === 'open', before === 'locked' && this.interiorStore.doorState(near) === 'locked');
+    const stillLocked = before === 'locked' && this.interiorStore.doorState(near) === 'locked';
+    // Stage 5 locked feedback: panel rattles, stays shut.
+    if (stillLocked) (this.activeInterior?.eb.id === near.id
+      ? this.activeInterior.view : this.doorView?.eb.id === near.id ? this.doorView.view : null)?.rattleDoor();
+    playDoorSound(this.interiorStore.doorState(near) === 'open', stillLocked);
     return line;
   }
 
@@ -1237,6 +1358,14 @@ export class Explore {
     return Math.abs(lx) < P.width / 2 + radius && Math.abs(lz) < P.length / 2 + radius;
   }
 
+  /** Stage 5: is a standing point clear of walls/props/traffic?
+   *  (Dynamic collision in drive mode tests traffic only, so a
+   *  pedestrian beside the vehicle never traps the driver.) */
+  private standingClear(x:number,z:number):boolean{
+    if(this.worldInside?!this.worldInside(x,z):Math.abs(x)>this.halfX||Math.abs(z)>this.halfZ)return false;
+    return !this.blocked(x,z,1.7,.32);
+  }
+
   /** F in walk mode: enter the nearest stopped/parked vehicle. */
   tryEnterVehicle(seat: SeatId = 'driver'): boolean {
     if (this.mode !== 'walk' || this.entry || !this.walkEye) return false;
@@ -1245,8 +1374,8 @@ export class Explore {
     if (!found) { this.status = 'No vehicle nearby — walk up to a parked or stopped vehicle'; return false; }
     const entry = new VehicleEntry(found);
     const player = { x: this.walkEye.x, z: this.walkEye.z };
-    if (!entry.beginEnter(player, seat)) {
-      this.status = entry.refusal(player) ?? 'Cannot get in right now';
+    if (!entry.beginEnter(player, seat, (x, z) => this.standingClear(x, z))) {
+      this.status = entry.reaction || entry.refusal(player) || 'Cannot get in right now';
       return false;
     }
     // Claim first: the instanced traffic copy fades out while the
@@ -1281,7 +1410,7 @@ export class Explore {
     if (entry.occupantOut && entry.occupantAt) {
       // The yielding driver remains present at the kerb.
       this.occupantFigure = createWalker();
-      this.occupantFigure.position.set(entry.occupantAt.x, 0, entry.occupantAt.z);
+      this.occupantFigure.position.set(entry.occupantAt.x, this.roadSurface(new THREE.Vector3(entry.occupantAt.x,0,entry.occupantAt.z)).height, entry.occupantAt.z);
       this.occupantFigure.rotation.y = found.yaw + Math.PI / 2;
       this.objects.add(this.occupantFigure);
     }
@@ -1293,8 +1422,8 @@ export class Explore {
   tryExitVehicle(): boolean {
     if (this.mode !== 'drive' || !this.entry || !this.car) return false;
     this.syncEntryVehicle();
-    if (!this.entry.beginExit()) {
-      this.status = 'Stop the vehicle before getting out';
+    if (!this.entry.beginExit((x, z) => this.standingClear(x, z))) {
+      this.status = this.entry.exitRefusal || 'Stop the vehicle before getting out';
       return false;
     }
     this.status = 'Getting out…';
@@ -1418,7 +1547,7 @@ export class Explore {
       const y = car.position.y + 1;
       const r = Math.min(1.6, DRIVE_PROFILES[entry.vehicle.kind].width * 0.55);
       return this.blocked(x, z, y, r) || this.blocked(x + r, z, y) || this.blocked(x - r, z, y) || this.blocked(x, z + r, y) || this.blocked(x, z - r, y);
-    }, this.weatherWet);
+    }, this.weatherWet, this.gradeAlong(car.position, car.yaw));
     car.position.y = THREE.MathUtils.damp(car.position.y, this.roadSurface(car.position).height + .02, 12, dt);
     this.handleCollisionEdge(car, preVel, preSpeed, entry.vehicle.kind);
     this.syncEntryVehicle();

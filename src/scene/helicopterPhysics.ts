@@ -26,6 +26,44 @@ export function assessTouchdown(verticalSpeed: number, horizontalSpeed: number, 
   return { kind: 'gentle', damage: 0 };
 }
 
+/** AAA STAGE 5 / A7 (round 67): main-rotor disc geometry of
+ *  the modelled helicopter — blade radius and disc height
+ *  above the physics origin (playerVehicles.ts: blades reach
+ *  4.58 m, rotor group at +1.65 m). Rotor strike is assessed
+ *  against obstacles/ground only; people are never harmed
+ *  (the disc sits ~2.9 m up at rest, above head height, and
+ *  no person is ever a strike target). */
+export const ROTOR_RADIUS_M = 4.58;
+export const ROTOR_PLANE_OFFSET_M = 1.65;
+
+export type RotorStrikeKind = 'none' | 'graze' | 'strike' | 'severe';
+/**
+ * Classify a rotor-disc contact from airspeed and rotor speed.
+ * A slow graze at low RPM damages the blades; a fast strike
+ * at full RPM can break the engine (damage 1 via applyDamage
+ * path in Explore). Returns airframe damage 0..1.
+ */
+export function assessRotorStrike(airspeed: number, rotorSpeed: number):
+  { kind: RotorStrikeKind; damage: number } {
+  const v = Number.isFinite(airspeed) ? Math.abs(airspeed) : 0;
+  const rpm = Number.isFinite(rotorSpeed) ? MathUtils.clamp(rotorSpeed, 0, 1) : 0;
+  if (rpm < .25) return { kind: 'none', damage: 0 };
+  const energy = v * rpm;
+  if (energy > 11) return { kind: 'severe', damage: .55 };
+  if (energy > 4.5) return { kind: 'strike', damage: .22 };
+  return { kind: 'graze', damage: .07 };
+}
+
+/**
+ * Lowest rotor-tip height above the skid-touch plane for a
+ * given tilt: the disc tilts with the fuselage, so the low
+ * tip drops by sin(tilt) * radius. Negative = tip in ground.
+ */
+export function rotorTipClearance(agl: number, groundHeight: number, tilt: number): number {
+  return agl + groundHeight + ROTOR_PLANE_OFFSET_M
+    - Math.sin(Math.min(Math.abs(tilt), 1.2)) * ROTOR_RADIUS_M;
+}
+
 const STEP = 1 / 120;
 const GRAVITY = 9.81;
 const NEUTRAL_SINK_SPEED = 1.4;
@@ -82,6 +120,10 @@ export class HelicopterPhysics {
   readonly wind = new Vector3();
   /** Last touchdown classification, for status/QC. */
   lastTouchdown: TouchdownKind | null = null;
+  /** Stage 5: rotor strikes recorded (ground tip contact in
+   *  the physics step; obstacle strikes counted by Explore). */
+  rotorStrikes = 0;
+  private rotorStrikeCooldown = 0;
   private yawRate = 0;
   private accumulator = 0;
 
@@ -231,6 +273,25 @@ export class HelicopterPhysics {
       return;
     }
     this.grounded = false;
+
+    // Stage 5 rotor-vs-ground strike: at extreme tilt very low
+    // the descending blade tip reaches the ground plane. The
+    // strike damages the airframe, levels the disc (the pilot
+    // instinctively centres cyclic) and is rate-limited so one
+    // contact is one event, not per-step shredding. People are
+    // never involved: this is disc-vs-ground only.
+    this.rotorStrikeCooldown = Math.max(0, this.rotorStrikeCooldown - STEP);
+    if (this.rotorSpeed > .3 && this.rotorStrikeCooldown === 0
+      && rotorTipClearance(this.agl, this.groundHeight, Math.hypot(this.pitch, this.roll)) <= .05) {
+      const strike = assessRotorStrike(Math.hypot(this.velocity.x, this.velocity.z), this.rotorSpeed);
+      if (strike.kind !== 'none') {
+        this.rotorStrikes++;
+        this.rotorStrikeCooldown = 1.2;
+        this.applyDamage(strike.damage);
+        this.pitch *= .35;
+        this.roll *= .35;
+      }
+    }
 
     const forwardAcceleration = -Math.tan(this.pitch) * GRAVITY;
     const rightAcceleration = -Math.tan(this.roll) * GRAVITY;

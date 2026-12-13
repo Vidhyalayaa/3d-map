@@ -52,7 +52,14 @@ export class CarPhysics {
     return this.velocity.x * -Math.sin(this.yaw) + this.velocity.z * -Math.cos(this.yaw);
   }
 
-  update(dt: number, input: CarInput, surface: CarSurface = 'road', collision?: (x: number, z: number) => boolean, wet = 0): void {
+  /**
+   * AAA STAGE 5 / A7 (round 67): `grade` is the signed road
+   * grade along the heading (rise/run, + uphill). Gravity
+   * pulls the vehicle downhill; past the surface grip limit
+   * the tyres cannot hold it and it slides/rolls downhill
+   * even at rest with no throttle. Grade 0 = exact legacy.
+   */
+  update(dt: number, input: CarInput, surface: CarSurface = 'road', collision?: (x: number, z: number) => boolean, wet = 0, grade = 0): void {
     this.collided = false;
     if (!Number.isFinite(dt) || dt <= 0) return;
     // Drop excess elapsed time after a long stall instead of teleporting across the model.
@@ -61,12 +68,12 @@ export class CarPhysics {
     const steer = Number.isFinite(input.steer) ? MathUtils.clamp(input.steer, -1, 1) : 0;
     const surf: DriveSurface = surface === 'road' ? 'asphalt' : surface;
     while (this.accumulator + 1e-10 >= STEP) {
-      this.step({ throttle, steer, handbrake: input.handbrake }, surf, collision, wet);
+      this.step({ throttle, steer, handbrake: input.handbrake }, surf, collision, wet, Number.isFinite(grade) ? MathUtils.clamp(grade, -1.2, 1.2) : 0);
       this.accumulator = Math.max(0, this.accumulator - STEP);
     }
   }
 
-  private step(input: CarInput, surface: DriveSurface, collision: ((x: number, z: number) => boolean) | undefined, wet: number): void {
+  private step(input: CarInput, surface: DriveSurface, collision: ((x: number, z: number) => boolean) | undefined, wet: number, grade: number): void {
     const P = this.profile;
     // OVERHAUL PHASE 8 (§20): wet ground cuts grip/braking (dry = exact legacy).
     const wf = wetGripFactor(wet);
@@ -101,10 +108,26 @@ export class CarPhysics {
     // A brake step reaches rest before the opposite input engages the reverse gear.
     if (oldLongitudinal * longitudinal < 0 && oldLongitudinal * acceleration < 0) longitudinal = 0;
     const rolling = surface === 'offroad' || surface === 'sand' || surface === 'grass' ? .55 : .2;
-    const resistance = (rolling + .004 * longitudinal * longitudinal + (input.handbrake ? 9 : 0)) * STEP;
+    // Stage 5: handbrake friction is capped by tyre grip on a
+    // slope (flat ground keeps the exact legacy 9 m/s²).
+    const handbrakeDecel = grade === 0 ? 9 : Math.min(9, Math.max(.12, gripMul.grip * .95) * 9.81);
+    const resistance = (rolling + .004 * longitudinal * longitudinal + (input.handbrake ? handbrakeDecel : 0)) * STEP;
     longitudinal = Math.sign(longitudinal) * Math.max(0, Math.abs(longitudinal) - resistance);
     const top = surface === 'offroad' ? P.offroadTopSpeed : P.topSpeed;
     longitudinal = MathUtils.clamp(longitudinal, -P.reverseMax, top);
+    // Stage 5 slope: gravity component along the road. The
+    // handbrake / service brake holds the vehicle only while
+    // the grade is within the surface grip limit (mu ~ grip);
+    // past it, the vehicle slides downhill regardless.
+    if (grade !== 0) {
+      const mu = Math.max(.12, gripMul.grip * .95);
+      const gravity = -9.81 * grade / Math.sqrt(1 + grade * grade);
+      const held = (input.handbrake || (input.throttle < 0 && longitudinal > -.05)
+        || (input.throttle > 0 && longitudinal < .05)) && Math.abs(grade) <= mu;
+      if (!held) longitudinal += gravity * STEP;
+      else if (Math.abs(longitudinal) < .08 && input.throttle === 0) longitudinal = 0;
+      longitudinal = MathUtils.clamp(longitudinal, -P.reverseMax - 6, top + 6);
+    }
     const grip = input.handbrake ? 1.2 : P.grip * gripMul.grip;
     lateral *= Math.exp(-grip * STEP);
     this.velocity.set(fx * longitudinal + rx * lateral, 0, fz * longitudinal + rz * lateral);
@@ -142,6 +165,35 @@ export class CarPhysics {
         // the span it stopped in must not keep re-tripping the
         // impact response. Deepening steps keep the bounce.
         if (!doesNotDeepen(collision, this.position.x, this.position.z, this.position.x + dx, this.position.z + dz)) {
+          // Stage 5 wall/corner sliding: keep the tangential
+          // component and slide along the obstacle instead of
+          // bouncing off it and sticking. Only a head-on hit
+          // (both axis moves blocked) keeps the small bounce.
+          // Swept axis checks: the destination alone can sit
+          // past a narrow wall the path crosses (tunnelling).
+          const sweptFree = (alongX: boolean) => {
+            const amount = alongX ? dx : dz;
+            if (Math.abs(amount) <= 1e-10) return false;
+            const n = Math.max(1, Math.ceil(Math.abs(amount) / .05));
+            for (let i = 1; i <= n; i++) {
+              const t = i / n;
+              if (collision(this.position.x + (alongX ? dx * t : 0),
+                this.position.z + (alongX ? 0 : dz * t))) return false;
+            }
+            return true;
+          };
+          const freeX = sweptFree(true);
+          const freeZ = sweptFree(false);
+          if (freeX && (!freeZ || Math.abs(dx) >= Math.abs(dz))) {
+            this.position.x += dx;
+            this.velocity.z *= .35; // scrubbed by the scrape
+            return;
+          }
+          if (freeZ) {
+            this.position.z += dz;
+            this.velocity.x *= .35;
+            return;
+          }
           this.velocity.multiplyScalar(-.12);
           return;
         }

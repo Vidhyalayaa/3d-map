@@ -2333,3 +2333,56 @@ before), GLSL 0 errors color/mono/real, snapshot hash 167c4fb
 intact, build clean. QC: hidden_files/AAA-STAGE4-CHARACTER-QC.md.
 Agent clone only, NOT pushed — queued after rounds 61-65;
 snapshot tar hidden_files/round66-stage4-character-sync.tar.
+
+### AAA Stage 5 / A7 — movement, animation, physics, interaction (round 67, 2026-12-12)
+
+One system at a time, each with tests. (1) Foot placement /
+ground contact: new pure `src/scene/groundContact.ts` —
+grid-indexed `RoadGroundSampler` over the real road segments
+(kerb blend past the carriageway edge, replaces the O(n)
+per-frame road scan in Explore), `GroundContact` resolver
+(step-up max 0.45 m, step-down snap 0.6 m, gravity fall +
+single landing, stair-ramp feedforward so feet track at run
+pace), slope pace/slide helpers. Player eye/walker now ride
+the sampled ground (road/kerb/door step/interior floor/stair)
+instead of flat y=0 outside; step-up beyond the limit blocks
+in the walk collision query (overhead bridge decks ignored);
+NPC feet follow the same sampler via `PeopleManager.groundAt`
+wired in CityScene, with step-up refusal so nobody climbs a
+deck from below. (2) Building door/entry timing: `DoorSwing`
+in interiors.ts — latch pause, ease-in-out 0.8 s open / 0.62 s
+close, soft latch, no overshoot; doorway collision only
+passable once the panel has swung past 1.0 rad (was instant
+on E); swing holds if the player stands in the arc; locked
+attempt rattles the panel + locked sound/prompt; standing up
+from a seat checks clear spots instead of teleporting into
+furniture. (3) Vehicle entry/exit: exit opens the door fully
+before the body moves (was simultaneous = panel clip);
+`exitCandidates()` picks the first world-clear standing point
+(door side, further out, other side, nose, tail), boxed-in
+exit refused with reason and player stays seated; entry
+refuses a blocked door side; yielding occupant steps
+rearward clear of the swing/player path (phase-3 pin
+re-baselined). (4) Collision edge cases: car wall/corner
+sliding with swept axis checks (head-on bounce kept, narrow
+wall cannot be tunnelled — both test-pinned); slope gravity
+for car + ride (grade from road data; brake/handbrake holds
+within surface grip, slides past it, flat = exact legacy);
+rotor strike — disc ring probes at blade radius (4.58 m) +
+tail rotor against obstacles/trees, strike classification/
+damage/warning, "Rotor clearance low" pre-warning, ground
+tip-strike in helicopter physics, crash above 11 m/s (explore
+pin re-baselined to 'Rotor strike'); heli sweep sampling
+tightened 1.5 m -> 0.9 m. People are never strike/collision
+targets and never harmed. No new geometry/meshes/shaders;
+hand pumps/signboards/planting/completed areas untouched.
+1070/1070 tests (+19 aaaStage5Movement), bench 38/243,890
+(budget 40/300k; buildMs/mainThreadMaxMs SwiftShader
+artefacts as before), GLSL 0 errors color/mono/real,
+snapshot hash 167c4fb intact, build clean. Limits: flat
+town plane off-road (no terrain heightfield), slope landings
+for the helicopter still flat-skid, no ragdoll/mocap/
+soft-body, rotor strike is disc-probe based not per-blade.
+QC: hidden_files/AAA-STAGE5-MOVEMENT-QC.md. Agent clone only,
+NOT pushed — queued after rounds 61-66; snapshot tar
+hidden_files/round67-stage5-movement-sync.tar.

@@ -213,7 +213,9 @@ describe('player exploration integration', () => {
       const start = explore.position!.clone();
       explore.hold('ArrowUp', true); run(3); explore.hold('ArrowUp', false);
       explore.setHelicopterCyclic(1, 0); run(8);
-      expect(explore.helicopterCrash).toBe('Building impact');
+      // Round 67 re-baseline: the rotor disc now strikes first
+      // (blade-radius probes), so the crash reason names it.
+      expect(explore.helicopterCrash).toBe('Rotor strike');
       expect(explore.status).toContain('Helicopter crashed');
       // The body stops outside the collision footprint instead of passing through it.
       expect(explore.position!.z).toBeGreaterThan(-2);

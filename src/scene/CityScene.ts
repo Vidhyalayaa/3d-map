@@ -18,6 +18,7 @@ import { cityWorker } from '../worker/client';
 import { buildCity } from './buildCity';
 import { buildCentralPark, centralParkColliders, centralParkGateBands, updateParkGates } from './park';
 import { PeopleManager } from './people';
+import { RoadGroundSampler } from './groundContact';
 import { AmbientHelicopter } from './helicopter';
 import { ParkBirds, parkBirdCentre } from './birds';
 import { loadCharacters } from './humanModel';
@@ -203,6 +204,8 @@ export class CityScene {
   readonly controls: MapControls;
   readonly exploration: Explore;
   roadPaths: RoadPath[] = [];
+  /** Stage 5 (round 67): NPC foot-height sampler over road data. */
+  private roadGround: RoadGroundSampler | null = null;
   private parkGateWatch: { group: THREE.Group; sig: string }[] = [];
   private people: PeopleManager | null = null;
   private prevPlayerPos: { x: number; z: number } | null = null;
@@ -779,6 +782,14 @@ export class CityScene {
         // MAH-006 triangular park anchor (it used to require park.ts's
         // manual Central Park group, now removed).
         this.people = PeopleManager.spawn(this.scene, data, proj);
+        if (this.people && this.roadGround) {
+          const sampler = this.roadGround;
+          this.people.groundAt = (x, z) => sampler.sample(x, z).height;
+        }
+        if (this.people && this.traffic) {
+          const traffic = this.traffic;
+          this.people.trafficBlocks = (x, z, r) => traffic.blocksCircle(x, z, r);
+        }
       } catch {
         this.people = null;
       }
@@ -811,6 +822,17 @@ export class CityScene {
       lifePlaces.filter((p) => p.kind === 'market' || p.kind === 'shop')
         .slice(0, 28).map((p) => ({ x: p.x, z: p.z })));
     this.roadPaths = built.paths;
+    // Stage 5: NPC feet follow real road heights/kerbs.
+    this.roadGround = new RoadGroundSampler(
+      built.paths.filter((p) => p.road.cls !== 'path' && !p.road.tunnel)
+        .flatMap((p) => p.pts.slice(1).map((b, i) => ({
+          ax: p.pts[i][0], az: p.pts[i][1], bx: b[0], bz: b[1],
+          ay: p.heights[i], by: p.heights[i + 1], width: p.road.width || 6, surface: 'asphalt',
+        }))));
+    if (this.people && this.roadGround) {
+      const sampler = this.roadGround;
+      this.people.groundAt = (x, z) => sampler.sample(x, z).height;
+    }
     const bzCentre = bazaarCentre(data, proj);
     this.traffic = new Traffic(built.paths, built.railPaths, attractors, MOBILE ? 1100 : 2400, MOBILE ? 300 : 700, ACTIVE_REGION.drivingSide, bzCentre, marketLanesZone(data, proj, bzCentre), busStationZone(data, proj, busParkCentre(data, proj)), municipalZone(data, proj, municipalAnchors(data, proj)), districtAdminZone(data, proj, districtAdminAnchors(data, proj)), mahendraParksZone(data, proj, mahendraParkAnchors(data, proj)), madannChowkZone(data, proj, madannChowkAnchors(data, proj)), eyeHospitalZone(data, proj, eyeHospitalAnchors(data, proj)), highwayZone(data, proj, highwayAnchors(data, proj)), airportRoadZone(data, proj, airportRoadAnchors(data, proj)), hospitalRoadZone(data, proj, hospitalRoadAnchors(data, proj)), universityRoadZone(data, proj, universityRoadAnchors(data, proj)), residentialBlockZone(data, proj, residentialBlockAnchors(data, proj)), westernFrontageZone(data, proj, westernFrontageAnchors(data, proj)), madanChowkZone(data, proj, madanChowkAnchors(data, proj)), mahakaliRiverfrontZone(data, proj, mahakaliRiverfrontAnchors(data, proj)), lifePlaces);
     this.mainThreadSlices.traffic = performance.now() - tTraffic;
