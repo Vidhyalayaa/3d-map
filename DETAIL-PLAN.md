@@ -2970,3 +2970,58 @@ pins unmoved.
 QC: hidden_files/MASTER-R83-ENV-INTERACTIONS-QC.md.
 Agent clone only, NOT pushed — queued after rounds 61-82;
 snapshot tar hidden_files/round83-env-interactions-sync.tar.
+
+## Round 84 — Milestone 10: optimize + test complete experience (2026-12-12, Master Directive final round)
+
+Full-experience QA, no new feature scope. Probes (headless +
+pure, tests/finalQa.test.ts +27): menus/settings/remap/pause,
+missions/events/progression, map/waypoint, save slots 1-3 +
+legacy/corrupt migration, every vehicle kind gearbox/
+indicators/trunk/lock/theft/buy/rent, helicopter takeoff +
+gentle landing, prop+jet rotation/gear/flaps, swim enter/exit,
+mantle, ground contact, every weather state incl. storm
+strikes within flash cap, NPC day plans/shelter/reactions,
+economy/venue hours/containers, audio gains bounded/silent
+at rest (levels unchanged, listen-check still pending),
+quality presets low->ultra, footprint/destructible pool soak,
+CPU soak. Headless preview flow: boot/menu, 5x walk
+start/stop cycles with scene object/geometry/material counts
+identical (496/479/155), resize, GLSL 0 errors color/mono/
+real, no page errors (one external tile ERR_TUNNEL in demo
+flow, network proxy, not app code).
+Defects fixed (11): destructible prop group rendered in map
+mode/bench despite explore-only design (hidden until start,
+hidden on stop — bench 38 -> 35 calls, content unchanged
+while exploring); NaN wallet bought/rented a vehicle free;
+NaN/negative inventory qty/weight bypassed capacity and
+poisoned weight, negative remove grew stacks; NaN transfer
+qty corrupted both stacks; NaN skill xp -> NaN level/bonus/
+swim pace; NaN impact speed/mass poisoned vehicle health/
+repair cost, negative/NaN dt healed burning vehicles and
+poisoned wanted heat; NaN recovery wallet/fine -> NaN fee;
+unknown menu action returned undefined; NaN spatial pan;
+tire-mark wheel-chain map unbounded under unique keys
+(capped 64); unknown NPC archetype crashed day plans.
+Performance: bench 35/258,262 (was 38/260,860 baseline this
+round; gate 40/300k, headroom reclaimed past the <=37
+target, no content removed). Node profile (shared VM):
+Traffic ctor ~119 ms, traffic.update ~7.4 ms/frame at
+2,401 vehicles + 692 people, heap +0.2 MB post-GC over
+3,600 updates (no leak); env/weather/NPC soak cheap.
+Loading slices: deserialize 12-65 ms, traffic constructor
+222-498 ms in SwiftShader VM (pre-existing, hour/load
+variance; slicing the 5k-line Traffic constructor was judged
+too invasive for a QA round and is recorded, not claimed).
+Package: npm run build clean, dist 37,016,004 bytes (36 MB),
+preview boots. 1330/1330 tests (+27), typecheck clean,
+GLSL 0 color/mono/real (35 calls each; 258,262 / 258,262 /
+644,963 tris), snapshot 167c4fb, pins unmoved.
+QC: hidden_files/MASTER-R84-FINAL-QA-QC.md — QUALITY
+INSPECTION complete. FULLY COMPLETED not claimed (audio
+never listen-checked, no GPU/laptop play check, traffic
+constructor slice + buildMs remain VM artefacts over the
+timing budgets, engine ceiling stands: no photoreal/GTA/
+UE5 claim). Agent clone only, NOT pushed — queued after
+rounds 61-83; snapshot tar
+hidden_files/round84-final-qa-sync.tar. Audit final status
+appended in goal files/ (not in repo tar).

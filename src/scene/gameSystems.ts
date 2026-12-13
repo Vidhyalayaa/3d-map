@@ -303,7 +303,8 @@ export function levelForXp(xp: number): number {
   while (xpForLevel(level + 1) <= xp && level < 50) level++;
   return level;
 }
-export const skillLevel = (skillXp: number) => Math.min(10, 1 + Math.floor(Math.max(0, skillXp) / 60));
+export const skillLevel = (skillXp: number) =>
+  Math.min(10, 1 + Math.floor(Math.max(0, Number.isFinite(skillXp) ? skillXp : 0) / 60));
 
 /** Small believable reward bonus: +3% per skill level above 1. */
 export const skillRewardBonus = (skillXp: number) => 1 + (skillLevel(skillXp) - 1) * 0.03;
@@ -651,7 +652,10 @@ export interface Recovery {
  *  player wakes unhurt at a real hospital, or settles at the
  *  police station. Fees are gameplay values. */
 export function recoveryFor(kind: RecoveryKind, wallet: number, wantedFine = 0): Recovery {
-  const pay = (fee: number) => Math.max(0, Math.min(Math.round(fee), Math.max(0, Math.round(wallet))));
+  // Round 84 QA: NaN wallet/fine produced a NaN fee.
+  const safeWallet = Number.isFinite(wallet) ? wallet : 0;
+  const pay = (fee: number) => Math.max(0, Math.min(
+    Math.round(Number.isFinite(fee) ? fee : 0), Math.max(0, Math.round(safeWallet))));
   switch (kind) {
     case 'arrest':
       return {
@@ -721,6 +725,9 @@ export function menuTransition(state: MenuState, action: MenuAction): MenuState 
         ? { screen: 'none', returnTo: 'none', slotMode: state.slotMode }
         : { screen: state.returnTo, returnTo: state.returnTo, slotMode: state.slotMode };
     case 'quit-to-main': return { screen: 'main', returnTo: 'main', slotMode: state.slotMode };
+    // Round 84 QA: unknown action (tampered UI cast) returned
+    // undefined and crashed the menu renderer; stay put instead.
+    default: return state;
   }
 }
 

@@ -505,7 +505,8 @@ export function acquireVehicle(
     };
   }
   const cost = mode === 'buy' ? pt.buyPrice! : pt.rentPerDay;
-  if (wallet < cost) {
+  // Round 84 QA: NaN wallet made `wallet < cost` false — a free car.
+  if (!Number.isFinite(wallet) || wallet < cost) {
     return {
       ok: false, cost, title: null,
       line: `${mode === 'buy' ? 'Buying' : 'Renting'} the ${label} costs Rs ${cost.toLocaleString('en-IN')} — wallet has Rs ${wallet.toLocaleString('en-IN')}. Earn with errands (T).`,
@@ -515,7 +516,8 @@ export function acquireVehicle(
   title.ownership = mode === 'buy' ? 'owned' : 'rented';
   title.keyId = keyIdFor(kind);
   title.locked = false;
-  title.rentUntil = mode === 'rent' ? now + 24 * 3600 * 1000 : 0;
+  title.rentUntil = mode === 'rent'
+    ? (Number.isFinite(now) ? now : 0) + 24 * 3600 * 1000 : 0;
   return {
     ok: true, cost, title,
     line: mode === 'buy'

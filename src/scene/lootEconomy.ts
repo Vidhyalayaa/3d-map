@@ -336,8 +336,11 @@ export function transferItem(
   cap: { kg: number; litres?: number }, destLabel: string,
 ): TransferResult {
   const src = from.find((i) => i.id === id);
-  const want = Math.floor(qty);
-  if (!src || want <= 0) return { ok: false, line: 'Nothing to move.', moved: null };
+  // Round 84 QA: NaN qty slipped past `want <= 0` and corrupted both stacks.
+  const want = Number.isFinite(qty) ? Math.floor(qty) : 0;
+  if (!src || want <= 0 || !Number.isFinite(src.qty) || src.qty <= 0) {
+    return { ok: false, line: 'Nothing to move.', moved: null };
+  }
   const moveQty = Math.min(want, src.qty);
   const addKg = moveQty * src.weight;
   if (itemsWeightKg(to) + addKg > cap.kg + 1e-9) {

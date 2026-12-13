@@ -885,6 +885,11 @@ export class Explore {
     this.scene.add(this.fx.group);
     this.scene.add(this.envFx.group);
     this.propGroup.name = 'phase6-destructible-props';
+    // Round 84 QA: props are explore-only dressing, but the group
+    // rendered in map mode too (3 bench draw calls in the demo, up
+    // to 10 kinds in the snapshot). Hidden until start(), hidden
+    // again on stop() — content unchanged while exploring.
+    this.propGroup.visible = false;
     this.scene.add(this.propGroup);
   }
 
@@ -923,6 +928,7 @@ export class Explore {
     this.stop();
     this.saved = { position: this.camera.position.clone(), target: this.controls.target.clone(), near: this.camera.near, fov: this.camera.fov };
     this.mode = mode === 'fly' ? 'helicopter' : mode;
+    this.propGroup.visible = true;
     this.controls.enabled = false;
     const size = bboxSizeMeters(data.bbox);
     this.halfX = size.width / 2; this.halfZ = size.depth / 2;
@@ -4426,6 +4432,7 @@ export class Explore {
     this.errandPin.hide();this.search=null;this.lootPromptText='';
     if(this.carriedMesh)this.carriedMesh.visible=false;
     if(this.worldItemMesh)this.worldItemMesh.visible=false;
+    this.propGroup.visible=false;
     this.talkPromptText='';this.talkMessage='';this.talkMessageT=0;this.jumpY=0;this.jumpVy=0;this.crouched=false;
     this.resetSwimClimb();
     this.resetEnv();

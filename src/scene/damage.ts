@@ -72,7 +72,9 @@ export interface ImpactResult {
   caughtFire: boolean;
 }
 
-const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+// Round 84 QA: NaN-safe — a NaN input used to poison health/zones
+// permanently (repairCost NaN, performance factors stuck).
+const clamp01 = (v: number) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
 
 /** Which panel takes the blow, from the local impact direction. */
 export function impactZone(localX: number, localZ: number): DamageZone {
@@ -89,8 +91,9 @@ export function impactZone(localX: number, localZ: number): DamageZone {
  */
 export function applyImpact(d: VehicleDamage, input: ImpactInput): ImpactResult {
   const zone = impactZone(input.localX, input.localZ);
-  const speed = Math.max(0, input.closingSpeed);
-  const mass = Math.min(6, Math.max(0.05, input.massRatio));
+  const speed = Number.isFinite(input.closingSpeed) ? Math.max(0, input.closingSpeed) : 0;
+  const mass = Number.isFinite(input.massRatio)
+    ? Math.min(6, Math.max(0.05, input.massRatio)) : 1;
   if (d.burnt || speed < 1.2) {
     return { severity: 'none', zone, healthLost: 0, broke: [], caughtFire: false };
   }
@@ -171,6 +174,8 @@ export type DamageEvent = 'fire' | 'explosion' | null;
  * burnt wreck. Returns the event that fired this tick, if any.
  */
 export function tickDamage(d: VehicleDamage, dt: number): DamageEvent {
+  // Round 84 QA: negative/NaN dt used to heal a burning vehicle.
+  if (!Number.isFinite(dt) || dt <= 0) return null;
   if (d.burnt || d.fire <= 0) return null;
   d.fire = clamp01(d.fire + dt * 0.055);
   d.health = Math.max(0, d.health - dt * (2.2 + d.fire * 5.5));
@@ -280,7 +285,7 @@ export function wantedLevel(w: WantedState): number {
 }
 
 export function addOffense(w: WantedState, kind: OffenseKind): number {
-  w.heat = Math.min(300, w.heat + OFFENSE_HEAT[kind]);
+  w.heat = Math.min(300, (Number.isFinite(w.heat) ? w.heat : 0) + (OFFENSE_HEAT[kind] ?? 0));
   w.sinceOffense = 0;
   w.offenses++;
   return wantedLevel(w);
@@ -292,6 +297,10 @@ export function addOffense(w: WantedState, kind: OffenseKind): number {
  * pursuit pressure pauses decay while they are close.
  */
 export function tickWanted(w: WantedState, dt: number, opts: { policeNear?: boolean; lyingLow?: boolean } = {}): void {
+  // Round 84 QA: NaN/negative dt poisoned heat forever (wanted stuck).
+  if (!Number.isFinite(dt) || dt <= 0) return;
+  if (!Number.isFinite(w.heat)) w.heat = 0;
+  if (!Number.isFinite(w.sinceOffense)) w.sinceOffense = 999;
   w.sinceOffense += dt;
   if (w.heat <= 0 || w.sinceOffense < 6) return;
   const rate = opts.policeNear ? 0.6 : opts.lyingLow ? 7.5 : 3.2;
@@ -346,6 +355,12 @@ export class Inventory {
 
   /** Add (stacking by id). Returns a status line. */
   add(item: InventoryItem): string {
+    // Round 84 QA: NaN/negative qty or weight bypassed the capacity
+    // check and poisoned weightKg (unlimited carry thereafter).
+    const qty = Number.isFinite(item.qty) ? Math.floor(item.qty) : 0;
+    const weight = Number.isFinite(item.weight) ? Math.max(0, item.weight) : 0.5;
+    if (qty <= 0) return `Nothing to pick up.`;
+    item = { ...item, qty, weight };
     if (this.weightKg + item.qty * item.weight > INVENTORY_CAPACITY_KG) {
       return `Too heavy to carry ${item.label} (${this.weightKg.toFixed(1)}/${INVENTORY_CAPACITY_KG} kg).`;
     }
@@ -376,7 +391,10 @@ export class Inventory {
   remove(id: string, qty = 1): InventoryItem | null {
     const item = this.find(id);
     if (!item) return null;
-    const taken = Math.min(qty, item.qty);
+    // Round 84 QA: negative qty used to *increase* the stack.
+    const want = Number.isFinite(qty) ? Math.floor(qty) : 0;
+    if (want <= 0) return null;
+    const taken = Math.min(want, item.qty);
     item.qty -= taken;
     if (item.qty <= 0) this.items = this.items.filter((i) => i.id !== id);
     return { ...item, qty: taken };

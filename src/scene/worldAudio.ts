@@ -36,7 +36,7 @@ export function spatialGain(distance: number, ref = 4, max = 120): number {
 /** Stereo pan from a world offset relative to listener heading (radians, 0 = facing -Z). */
 export function spatialPan(dx: number, dz: number, heading: number): number {
   const dist = Math.hypot(dx, dz);
-  if (dist < 0.001) return 0;
+  if (!Number.isFinite(dist) || dist < 0.001 || !Number.isFinite(heading)) return 0;
   const right = Math.cos(heading) * dx - Math.sin(heading) * dz;
   return Math.max(-1, Math.min(1, right / dist));
 }

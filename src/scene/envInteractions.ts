@@ -254,6 +254,12 @@ export class TireMarkPool {
     slip: number; ground: GroundKind; wet: number; width: number;
   }): boolean {
     if (!Number.isFinite(x) || !Number.isFinite(z)) return false;
+    // Round 84 QA soak: bound the per-wheel chain map — unique keys
+    // (future traffic wheels) must not grow it for a whole session.
+    if (!this.last.has(key) && this.last.size >= 64) {
+      const oldest = this.last.keys().next().value;
+      if (oldest !== undefined) this.last.delete(oldest);
+    }
     const prev = this.last.get(key);
     if (!prev) { this.last.set(key, { x, z, mud: 0 }); return false; }
     const dist = Math.hypot(x - prev.x, z - prev.z);

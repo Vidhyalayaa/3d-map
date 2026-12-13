@@ -104,7 +104,8 @@ const ARCHETYPE_JOBS: Record<NepaliArchetypeId, readonly NpcJob[]> = {
 
 /** Deterministic job for a cast archetype + seed (no RNG stream). */
 export function jobForArchetype(archetype: NepaliArchetypeId, seed: number): NpcJob {
-  const pool = ARCHETYPE_JOBS[archetype];
+  // Round 84 QA: unknown archetype (tampered cast) crashed day plans.
+  const pool = ARCHETYPE_JOBS[archetype] ?? ARCHETYPE_JOBS.hoodieYouth;
   return pool[Math.floor(hash01(seed * 19 + 3) * pool.length) % pool.length];
 }
 
