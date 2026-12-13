@@ -3345,3 +3345,39 @@ pre-existing PCFSoftShadowMap warning), snapshot 167c4fb intact.
 QC: hidden_files/REALISM-R91-CHARACTERS-VEGETATION-QC.md — QUALITY
 INSPECTION complete. FULLY COMPLETED not claimed.
 Agent clone, NOT pushed — queued after rounds 61-90.
+
+## Round 92 — Lighting/post/water/sky + final QA (2026-12-13)
+Audit-first: exposure was pinned 1.08, final pass a constant 0.30
+vignette, bloom threshold stepped at night=0.5, shadow normalBias
+constant 0.6 m (contact shadows detached in near mode), fog far
+750 m at street / extent*8 in map, sun disc + stars ignored cloud,
+water reflected hardcoded day-blue (wrong at dusk/overcast/mono)
+with metalness 0.1, night hemisphere 1.15 washed out lamp pools,
+sodium pools full-saturation orange, litShare(NaN)=NaN.
+Built: src/scene/lightingGrade.ts pure grade — exposureFor
+(day 1.05/overcast +0.07/dusk lift/night 0.94), gradeFor final
+pass (desat 0.92->0.85 night, mono spared, contrast/lift,
+vignette 0.20->0.10), smooth bloomFor, shadowBiasFor texel-scaled
+(near 0.16 m), fogRangeFor (street 420->1600, map extent*1.1->3.2,
+night/weather pull-in), sunDiscAmount/starAmount cloud-damped,
+backingCapFor ultra 3x (1280 CSS x renderScale 1.5 = 3840 backing,
+honest 4K-output path). Sky palette desaturated, night hemi
+1.15->0.62 (day 1.57 unchanged), clouds take sun colour, water
+reflects live uSkyHorizon/uSkyZenith + rain dimples, metalness 0,
+lamp pools muted/tighter/asphalt grain, sky dome 16x10->12x8
+(288->168 tris reclaim). Interiors/facade depth re-audited
+(interior mapping R-completion) — no cheap genuine gap, untouched.
+No ray tracing/Lumen claim. Tools: procedural TS/GLSL only;
+Blender not integrated for shader/post work, Runway/media not
+used, Higgsfield/Anthropic keys invalid, Krea/FLUX/MeltFlex/
+WebCAD/ElevenLabs/Mixamo unavailable — none claimed.
+Verify: typecheck clean, 1401/1401 tests (127 files, +11
+realismR92LightingQa incl. 24h x cloud full-experience probe;
+hemi/fog/sky-segment pins re-baselined), build clean (dist
+38,314,605 -> 38,319,154 B, +4,549), bench color 39/284,828
+(gate <=40/300k; mono 39/284,828, real 39/511,636; GLSL 0
+color/mono/real, only pre-existing PCFSoftShadowMap warning),
+snapshot 167c4fb intact.
+QC: hidden_files/REALISM-R92-LIGHTING-QA-QC.md — QUALITY
+INSPECTION complete. FULLY COMPLETED not claimed.
+Agent clone, NOT pushed — queued after rounds 61-91.

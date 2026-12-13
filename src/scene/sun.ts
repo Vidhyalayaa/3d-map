@@ -106,9 +106,11 @@ export function moonIllumination(date: Date): number {
   return (1 - Math.cos(elong)) / 2;
 }
 
-const DAY_SKY = new THREE.Color('#9fd3f2');
-const DUSK_SKY = new THREE.Color('#f59a52');
-const NIGHT_SKY = new THREE.Color('#101a3d');
+// ROUND 92: sky palette desaturated toward real Terai air — the old
+// #9fd3f2/#f59a52/#101a3d read as cartoon blue/orange/navy.
+const DAY_SKY = new THREE.Color('#a9c9e2');
+const DUSK_SKY = new THREE.Color('#e2a06e');
+const NIGHT_SKY = new THREE.Color('#161e33');
 const DAY_SUN = new THREE.Color('#ffedd0');
 const LOW_SUN = new THREE.Color('#ff9d5c');
 
@@ -126,7 +128,7 @@ export function lighting(s: SunState, cloudIn = 0) {
   // a flat dusk blend.
   const warm = skyWarmth(altDeg, cloud);
   const sky = NIGHT_SKY.clone().lerp(DAY_SKY, 1 - night).lerp(DUSK_SKY, warm.horizonWarm * 0.72);
-  sky.lerp(new THREE.Color('#7fb6e8'), warm.zenithDeep * 0.18 * (1 - night));
+  sky.lerp(new THREE.Color('#84aacd'), warm.zenithDeep * 0.18 * (1 - night));
   sky.lerp(new THREE.Color('#9aa3ad'), cloud * 0.45 * (1 - night));
   const sunColor = LOW_SUN.clone().lerp(DAY_SUN, smooth(0.05, 0.45, elev));
   return {
@@ -137,8 +139,11 @@ export function lighting(s: SunState, cloudIn = 0) {
     // crisper in daylight (the sunny-street reference feel) without
     // lifting the night or overcast balance.
     sunIntensity: Math.max(0, smooth(-0.02, 0.2, elev)) * 2.95 * (1 - cloud * 0.6),
-    hemiIntensity: 1.15 + (1 - night) * 0.42,
-    hemiSky: new THREE.Color('#bcd8ff').lerp(new THREE.Color('#4b5bb0'), night).lerp(new THREE.Color('#f2c9a0'), dusk * 0.3 * (1 - night)),
+    // ROUND 92: night hemisphere was 1.15 (73% of day) — a lifted
+    // grey wash that flattened lamp pools. Day value unchanged
+    // (1.57); night drops to 0.62 so moon + lamps model the scene.
+    hemiIntensity: 0.62 + (1 - night) * 0.95,
+    hemiSky: new THREE.Color('#b4cbe4').lerp(new THREE.Color('#4b5bb0'), night).lerp(new THREE.Color('#f2c9a0'), dusk * 0.3 * (1 - night)),
     hemiGround: new THREE.Color('#dcc7a0').lerp(new THREE.Color('#2b2540'), night).lerp(new THREE.Color('#e8a06a'), warm.horizonWarm * 0.35),
   };
 }

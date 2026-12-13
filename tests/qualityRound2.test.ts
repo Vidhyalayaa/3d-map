@@ -91,8 +91,9 @@ describe('QUALITY ROUND 2 — render quality policy', () => {
     expect(src).toContain('focusDist > 880');
     expect(src).toContain('focusDist < 570');
     expect(src).toContain('focusDist > 630');
-    expect(src).toContain('extent * 2.5');
-    expect(src).toContain('extent * 8');
+    // R92 re-pin: fog ranges moved to fogRangeFor (lightingGrade) —
+    // map aerial depth extent*1.1->*3.2, street haze 420->1600.
+    expect(src).toContain('fogRangeFor(extent');
     const sg = readFileSync('src/scene/spatialGraphics.ts', 'utf8');
     expect(sg).toContain('c.detail ? 220');
   });

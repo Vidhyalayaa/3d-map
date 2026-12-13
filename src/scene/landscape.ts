@@ -626,7 +626,7 @@ export function buildLandscape(
   let water: THREE.Mesh | null = null;
   const waterGeo = merge(waters);
   if (waterGeo) {
-    const waterMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.15, metalness: 0.1, depthWrite: false });
+    const waterMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.12, metalness: 0.0 /* ROUND 92: water is a dielectric — metalness tinted env reflections */, depthWrite: false });
     patchWaterGlint(waterMat, true);
     water = new THREE.Mesh(waterGeo, waterMat);
     water.renderOrder = -8;

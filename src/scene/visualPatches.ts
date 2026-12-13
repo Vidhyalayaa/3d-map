@@ -631,13 +631,17 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
     // REALISM ROUND 6: sun/moon glitter uniforms (shared, CityScene-driven).
     shader.uniforms.uGlitterDir = visualUniforms.uGlitterDir;
     shader.uniforms.uGlitterAmt = visualUniforms.uGlitterAmt;
+    // ROUND 92: live sky colours + wetness (rain dimples).
+    shader.uniforms.uSkyHorizon = visualUniforms.uSkyHorizon;
+    shader.uniforms.uSkyZenith = visualUniforms.uSkyZenith;
+    shader.uniforms.uWet = visualUniforms.uWet;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\n${WORLD_POS}${flow ? '\nattribute vec2 aFlow;\nvarying vec2 vFlow;\nattribute float aLat;\nvarying float vLat;\nattribute float aFoam;\nvarying float vFoam;' : ''}`)
       .replace('#include <project_vertex>', `#include <project_vertex>\nvVpWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;${flow ? '\nvFlow = aFlow;\nvLat = aLat;\nvFoam = aFoam;' : ''}`);
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        `#include <common>\n${WORLD_POS}\nuniform float uTime;\nuniform vec3 uGlitterDir;\nuniform float uGlitterAmt;\nfloat vpGlitter = 0.0;${flow ? '\nvarying vec2 vFlow;\nvarying float vLat;\nvarying float vFoam;' : ''}\n${NOISE}
+        `#include <common>\n${WORLD_POS}\nuniform float uTime;\nuniform vec3 uGlitterDir;\nuniform float uGlitterAmt;\nuniform vec3 uSkyHorizon;\nuniform vec3 uSkyZenith;\nuniform float uWet;\nfloat vpGlitter = 0.0;${flow ? '\nvarying vec2 vFlow;\nvarying float vLat;\nvarying float vFoam;' : ''}\n${NOISE}
         float vpWave(vec2 p) {
           float t = uTime;
           ${flow ? `
@@ -683,7 +687,7 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
           // Grazing angles mirror the sky: lighten towards a pale blue.
           vec3 vDir = normalize(vVpWPos - cameraPosition);
           float fres = pow(1.0 - abs(vDir.y), 3.0);
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.45, 0.58, 0.68), fres * 0.45);
+          diffuseColor.rgb = mix(diffuseColor.rgb, uSkyHorizon * 0.85, fres * 0.45);
           // REALISM COMPLETION: reflected sky — the mirror ray's
           // elevation picks a horizon→zenith gradient (pale at the
           // horizon, deeper overhead), dimmed at night via the
@@ -692,8 +696,10 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
           // direction. Flat-normal reflection; the sharp glitter
           // streak from the perturbed normal is added after lighting.
           vec3 reflDir = reflect(vDir, vec3(0.0, 1.0, 0.0));
-          vec3 skyRefl = mix(vec3(0.62, 0.70, 0.78), vec3(0.25, 0.42, 0.62), clamp(reflDir.y * 1.6, 0.0, 1.0));
-          skyRefl *= 0.2 + 0.8 * clamp(uGlitterAmt, 0.0, 1.0);
+          // ROUND 92: reflect the LIVE sky (dusk/overcast/mono/night
+          // correct) instead of hardcoded day blue.
+          vec3 skyRefl = mix(uSkyHorizon, uSkyZenith, clamp(reflDir.y * 1.6, 0.0, 1.0));
+          skyRefl *= 0.25 + 0.75 * clamp(uGlitterAmt, 0.0, 1.0);
           diffuseColor.rgb = mix(diffuseColor.rgb, skyRefl, fres * 0.55);
           float sheen = pow(max(dot(reflDir, uGlitterDir), 0.0), 6.0) * uGlitterAmt;
           diffuseColor.rgb += vec3(0.30, 0.34, 0.38) * sheen * fres;
@@ -740,7 +746,8 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
         `#include <normal_fragment_maps>
         {
           float fade = clamp(1.0 - length(vViewPosition) / 1500.0, 0.15, 1.0);
-          normal = vpBump(-vViewPosition, normal, vpWave(vVpWPos.xz) * 0.22 * fade);
+          float rainDimple = uWet * vpNoise(vVpWPos.xz * 9.0 + vec2(uTime * 2.6, -uTime * 2.1)) * 0.10;
+          normal = vpBump(-vViewPosition, normal, (vpWave(vVpWPos.xz) * 0.22 + rainDimple) * fade);
           // REALISM ROUND 6: true sun/moon glitter — a view-dependent
           // specular streak from the perturbed normal (the R3 sparkle is
           // noise-only and ignores where the light actually is). Added
@@ -759,7 +766,7 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
         #include <opaque_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|waterGlintR${flow ? 'F' : ''}`;
+  mat.customProgramCacheKey = () => `${prevKey}|waterGlintR92${flow ? 'F' : ''}`;
   mat.needsUpdate = true;
 }
 

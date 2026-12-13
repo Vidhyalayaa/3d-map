@@ -81,9 +81,9 @@ describe('REALISM ROUND 6 — Part A: budget freeing', () => {
     expect(tris(trunks.geometry)).toBe(6);
   });
 
-  it('sky dome uses 16×10 segments (288 tris, was 528)', () => {
+  it('sky dome uses 12×8 segments (168 tris; R92 reclaim, was 16×10/288)', () => {
     const src = readFileSync(new URL('../src/scene/CityScene.ts', import.meta.url), 'utf8');
-    expect(src).toContain('SphereGeometry(8000, 16, 10)');
+    expect(src).toContain('SphereGeometry(8000, 12, 8)');
   });
 });
 

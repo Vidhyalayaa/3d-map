@@ -28,6 +28,11 @@ export const visualUniforms = {
    *  puddle growth and merged-detail wet darkening/sheen.
    *  Driven smoothed from WeatherSystem.wet by CityScene. */
   uWet: { value: 0 },
+  /** ROUND 92: live sky horizon/zenith colours (mono-adjusted in
+   *  CityScene.applySky) so water reflects the actual sky — dusk
+   *  orange, overcast grey, mono tint — instead of hardcoded blue. */
+  uSkyHorizon: { value: new THREE.Color('#d8e2ea') },
+  uSkyZenith: { value: new THREE.Color('#84aacd') },
 };
 
 const LUMA = new THREE.Vector3(0.299, 0.587, 0.114);

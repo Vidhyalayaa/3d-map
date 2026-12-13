@@ -6,7 +6,7 @@ import { visualUniforms } from './colorMode';
  * a few through the night, some again before dawn.
  */
 export function litShare(hour: number): number {
-  const h = ((hour % 24) + 24) % 24;
+  const h = Number.isFinite(hour) ? ((hour % 24) + 24) % 24 : 12; // R92 QA: NaN hour poisoned uLit
   const evening = Math.exp(-((h - 20) ** 2) / 6);
   const morning = Math.exp(-((h - 5.5) ** 2) / 0.8);
   return 0.06 + 0.32 * evening + 0.12 * morning;
@@ -57,7 +57,11 @@ export function createLampPools(bulbs: THREE.InstancedMesh, lampHeight = 6, radi
         float r = length(vUv);
         if (r > 1.0) discard;
         // Bright core under the lamp, long soft tail.
-        float a = exp(-r * r * 3.6) * 0.8 + (1.0 - r) * (1.0 - r) * 0.22;
+        float a = exp(-r * r * 4.2) * 0.78 + (1.0 - r) * (1.0 - r) * 0.2;
+        // ROUND 92: asphalt breakup so pools are not perfect airbrush
+        // discs — cheap hash grain in pool space, subtle.
+        float grain = fract(sin(dot(floor(vUv * 90.0), vec2(12.9898, 78.233))) * 43758.5453);
+        a *= 0.88 + 0.12 * grain;
         gl_FragColor = vec4(vCol * a * uIntensity * vShimmer, 1.0);
       }`,
   });
@@ -66,9 +70,11 @@ export function createLampPools(bulbs: THREE.InstancedMesh, lampHeight = 6, radi
   const p = new THREE.Vector3();
   const q = new THREE.Quaternion();
   const s = new THREE.Vector3();
-  // Mix of old sodium lamps (orange) and newer LED (white), as in Vietnamese cities.
-  const sodium = new THREE.Color(1.0, 0.55, 0.22);
-  const led = new THREE.Color(0.85, 0.88, 1.0);
+  // Mix of old sodium lamps (warm) and newer LED (cool white).
+  // ROUND 92: muted from (1.0,0.55,0.22) — full-saturation orange
+  // pools read as cartoon; real sodium on asphalt is duller.
+  const sodium = new THREE.Color(0.92, 0.58, 0.32);
+  const led = new THREE.Color(0.82, 0.86, 0.92);
   const group = new THREE.Group();
   group.name = 'lampPools';
   group.userData.material = mat;
@@ -80,7 +86,7 @@ export function createLampPools(bulbs: THREE.InstancedMesh, lampHeight = 6, radi
   for (let i = 0; i < n; i++) {
     bulbs.getMatrixAt(i, m);
     m.decompose(p, q, s);
-    const radius = (9 + ((i * 7919) % 5)) * radiusScale;
+    const radius = (7.5 + ((i * 7919) % 5) * 0.8) * radiusScale; // ROUND 92: tighter pools (was 9-13 m)
     pos.set(p.x, p.y - lampHeight + 0.09, p.z);
     scale.set(radius * 2, 1, radius * 2);
     pools.setMatrixAt(i, m.compose(pos, identity, scale));

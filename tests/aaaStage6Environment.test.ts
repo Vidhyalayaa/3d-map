@@ -262,7 +262,7 @@ describe('AAA Stage 6 — environment (A1/A3/A4)', () => {
     expect(night.sunIntensity).toBe(0);
     for (const L of [noon, dusk, night]) {
       expect(L.sunIntensity).toBeLessThanOrEqual(2.95);
-      expect(L.hemiIntensity).toBeGreaterThan(0.9);
+      expect(L.hemiIntensity).toBeGreaterThan(0.5); // R92 re-pin: night hemi 1.15->0.62 (lamp washout fix), day unchanged
       expect(L.hemiIntensity).toBeLessThan(1.7);
       for (const c of [L.sky, L.sunColor, L.hemiSky, L.hemiGround]) {
         expect(c.r).toBeGreaterThanOrEqual(0); expect(c.r).toBeLessThanOrEqual(1);

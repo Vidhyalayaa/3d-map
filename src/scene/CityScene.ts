@@ -32,6 +32,7 @@ import type { AmbientAudio } from './ambientAudio';
 import type { WorldAudio } from './worldAudio';
 import { WeatherSystem, cloudDrift, lampFlickerFactor, type WeatherState } from './weather';
 import { presetFor, type QualityPreset } from './qualityPresets';
+import { exposureFor, gradeFor, GRADE_FRAGMENT, bloomFor, shadowBiasFor, fogRangeFor, sunDiscAmount, starAmount, backingCapFor } from './lightingGrade';
 import { setTextureQuality } from './texturePipeline';
 import { lighting, sunState, type SunState } from './sun';
 import { Traffic } from './traffic';
@@ -249,6 +250,8 @@ export class CityScene {
   }
   private composer: EffectComposer;
   private bloom: UnrealBloomPass;
+  /** ROUND 92 final grade pass (desaturation/contrast/lift/vignette). */
+  private gradePass: ShaderPass;
   /** Ambient occlusion, only in the realistic view (#19). */
   private gtao: GTAOPass;
   private realism: Realism;
@@ -496,7 +499,7 @@ export class CityScene {
   private colorMode: ColorMode = 'color';
   private modeFrom = 0;
   private modeChangedAt = 0;
-  private lastSky = new THREE.Color('#9fd3f2');
+  private lastSky = new THREE.Color('#a9c9e2');
   data: CityData | null = null;
   sunInfo: SunState | null = null;
   onFrame?: () => void;
@@ -515,7 +518,7 @@ export class CityScene {
     this.renderer.shadowMap.needsUpdate = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.05; // ROUND 92: driven per-frame by exposureFor in setTime
     container.appendChild(this.renderer.domElement);
 
     this.camera = new THREE.PerspectiveCamera(35, 1, 1, 20000);
@@ -615,10 +618,13 @@ export class CityScene {
 
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(4096, 4096);
-    this.sun.shadow.bias = -0.0004;
-    this.sun.shadow.normalBias = 0.6;
+    // ROUND 92: bias scaled to shadow texel (shadowBiasFor); the
+    // constant 0.6 m normalBias detached contact shadows in near mode.
+    const sb0 = shadowBiasFor(280, 4096);
+    this.sun.shadow.bias = sb0.bias;
+    this.sun.shadow.normalBias = sb0.normalBias;
     this.scene.add(this.sun, this.sun.target, this.hemi, this.city, this.pin.group);
-    this.scene.fog = new THREE.Fog('#9fd3f2', 2000, 6000);
+    this.scene.fog = new THREE.Fog('#a9c9e2', 2000, 6000);
 
     // QUALITY ROUND 2: multisampled composer target (4× MSAA). Without it every
     // geometry edge and every fine shader pattern (window grills, mullions,
@@ -637,18 +643,20 @@ export class CityScene {
     this.bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), 0.2, 0.5, 0.92);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
-    // Subtle vignette: draws the eye to the street centre and hides the flat
-    // frame edges. Runs after OutputPass (sRGB space) as a plain multiply.
-    this.composer.addPass(new ShaderPass({
-      uniforms: { tDiffuse: { value: null }, uStrength: { value: 0.3 } },
+    // ROUND 92 final grade (after OutputPass, sRGB): natural
+    // desaturation + mild contrast + shadow lift + relaxed night
+    // vignette + dither. Was a constant 0.30 vignette multiply.
+    // Uniforms driven by gradeFor() in setTime/applySky.
+    this.gradePass = new ShaderPass({
+      uniforms: {
+        tDiffuse: { value: null },
+        uSaturation: { value: 0.92 }, uContrast: { value: 1.04 },
+        uLift: { value: 0.004 }, uVignette: { value: 0.2 },
+      },
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: `uniform sampler2D tDiffuse; uniform float uStrength; varying vec2 vUv;
-        void main() {
-          vec4 c = texture2D(tDiffuse, vUv);
-          c.rgb *= 1.0 - uStrength * smoothstep(0.55, 1.05, distance(vUv, vec2(0.5)));
-          gl_FragColor = c;
-        }`,
-    }));
+      fragmentShader: GRADE_FRAGMENT,
+    });
+    this.composer.addPass(this.gradePass);
     this.realism = new Realism(this.renderer);
     this.scene.add(this.realism.sky);
     // Stylised gradient sky: deeper zenith, pale warm horizon (Terai haze), so the
@@ -658,7 +666,7 @@ export class CityScene {
       side: THREE.BackSide,
       depthWrite: false,
       uniforms: {
-        uZenith: { value: new THREE.Color('#7fb5e8') },
+        uZenith: { value: new THREE.Color('#84aacd') },
         uHorizon: { value: new THREE.Color('#e8ddc2') },
         uGround: { value: new THREE.Color('#cbb99a') },
         uSunDir: { value: new THREE.Vector3(0, 1, 0) },
@@ -708,7 +716,7 @@ export class CityScene {
     // REALISM ROUND 6 (Part A): 16×10 segments (was 24×12, 528 tris) — the
     // sky shader normalizes the interpolated direction per fragment, so
     // the gradient, sun disc and stars are unchanged at 288 tris.
-    this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(8000, 16, 10), this.skyDomeMat);
+    this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(8000, 12, 8) /* ROUND 92: 288->168 tris, per-fragment direction unchanged */, this.skyDomeMat);
     this.skyDome.name = 'skyDome';
     this.skyDome.renderOrder = -100;
     this.skyDome.frustumCulled = false;
@@ -732,7 +740,7 @@ export class CityScene {
     const h = this.container.clientHeight || 1;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    const pr = this.pixelMode ? 0.3 : Math.min(2.5, Math.max(0.4, this.pixelRatio * this.renderScale));
+    const pr = this.pixelMode ? 0.3 : Math.min(backingCapFor(this.quality), Math.max(0.4, this.pixelRatio * this.renderScale)); // ROUND 92: ultra 3x = true 4K backing path
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(w, h);
     this.composer.setPixelRatio(pr);
@@ -928,7 +936,10 @@ export class CityScene {
     cam.far = ext * 4;
     cam.updateProjectionMatrix();
     this.shadowExtentState = ext * 0.65;
-    this.scene.fog = new THREE.Fog('#9fd3f2', ext * 1.6, ext * 5);
+    const sbB = shadowBiasFor(ext * 0.65, this.sun.shadow.mapSize.x);
+    this.sun.shadow.bias = sbB.bias;
+    this.sun.shadow.normalBias = sbB.normalBias;
+    this.scene.fog = new THREE.Fog('#a9c9e2', ext * 1.1, ext * 3.2); // ROUND 92 fogRangeFor map range
     this.controls.maxDistance = ext * 3;
     this.controls.minDistance = 6; // close enough to inspect a building face in map mode
     this.resetView();
@@ -1154,7 +1165,7 @@ export class CityScene {
         path.length = path.dist.at(-1) ?? 0;
       }
       for (const u of chunk.uniforms) {
-        u.uNight.value = this.night; u.uLit.value = litShare(this.localHour);
+        u.uNight.value = starAmount(this.night, this.cloud); // ROUND 92: no stars through overcast u.uLit.value = litShare(this.localHour);
         u.uSourceView.value = this.sourceView ? 1 : 0; u.uSelected.value = -1;
       }
       for (const mesh of chunk.pickMeshes) this.worldPickOwners.set(mesh, chunk);
@@ -1300,8 +1311,18 @@ export class CityScene {
     this.lightDirty = true;
     this.lastSky.copy(L.sky);
     this.applySky();
-    this.bloom.strength = 0.06 + s.night * 0.4;
-    this.bloom.threshold = s.night > 0.5 ? 0.8 : 0.95;
+    // ROUND 92: exposure + smooth bloom + final grade follow the
+    // sun/cloud/mono state (were fixed/stepped constants).
+    this.renderer.toneMappingExposure = exposureFor(s.night, this.cloud, s.altitudeDeg);
+    const bl = bloomFor(s.night);
+    this.bloom.strength = bl.strength;
+    this.bloom.threshold = bl.threshold;
+    const gr = gradeFor(s.night, colorModeUniforms.uMono.value);
+    const gu = this.gradePass.uniforms;
+    gu.uSaturation.value = gr.saturation;
+    gu.uContrast.value = gr.contrast;
+    gu.uLift.value = gr.lift;
+    gu.uVignette.value = gr.vignette;
     this.applyStreetGlow();
     if (this.buildingUniforms) this.buildingUniforms.uNight.value = s.night;
     // OVERHAUL PHASE 8 (§20): lamps come on earlier under dark weather.
@@ -1350,7 +1371,7 @@ export class CityScene {
     (u.uGround.value as THREE.Color).copy(this.hemi.groundColor).multiplyScalar(0.85);
     // Sun glow follows the real sun; fades out as it sets and through the night.
     (u.uSunDir.value as THREE.Vector3).copy(this.sunDir);
-    u.uSunAmt.value = Math.max(0, Math.min(1, (this.sunDir.y + 0.03) * 3.5)) * (1 - this.night * 0.85);
+    u.uSunAmt.value = sunDiscAmount(this.sunDir.y, this.night, this.cloud); // ROUND 92: cloud hides the disc
     // REALISM ROUND 3: stars follow the night factor.
     u.uNight.value = this.night;
     // REALISM ROUND 5: moon disc follows the computed moon (night-gated,
@@ -1358,6 +1379,11 @@ export class CityScene {
     (u.uMoonDir.value as THREE.Vector3).copy(this.moonDir);
     u.uMoonAmt.value = this.night * this.moonIllum * THREE.MathUtils.smoothstep(this.moonDir.y, -0.02, 0.08) * (1 - this.cloud * 0.85);
     if (this.light) (u.uSunTint.value as THREE.Color).copy(monoSky(this.light.sunColor, colorModeUniforms.uMono.value));
+    // ROUND 92: water reflects this exact sky (mono-adjusted).
+    visualUniforms.uSkyHorizon.value.copy(fogCol);
+    visualUniforms.uSkyZenith.value.copy(u.uZenith.value as THREE.Color);
+    const gr = gradeFor(this.night, colorModeUniforms.uMono.value);
+    this.gradePass.uniforms.uSaturation.value = gr.saturation;
   }
 
   setColorMode(mode: ColorMode) {
@@ -1597,6 +1623,9 @@ export class CityScene {
       this.sun.shadow.mapSize.set(shadowSize, shadowSize);
       this.sun.shadow.map?.dispose();
       this.sun.shadow.map = null;
+      const sb = shadowBiasFor(this.shadowExtentState || 280, shadowSize);
+      this.sun.shadow.bias = sb.bias;
+      this.sun.shadow.normalBias = sb.normalBias;
       this.renderer.shadowMap.needsUpdate = true;
     }
     // ROUND 89: texture anisotropy/detail follow the preset. Ultra
@@ -2048,9 +2077,12 @@ export class CityScene {
         // QUALITY ROUND 2: map-mode fog pushed out (was extent×1.6 → ×5) so
         // aerial views stay crisp instead of washing into haze; it still
         // hides the far world edge.
-        const fogK = this.weather.fogScale();
-        this.scene.fog.near = (nearMode ? Math.max(flying?550:320, this.camera.position.y * 1.1) : extent * 2.5) * fogK;
-        this.scene.fog.far = (nearMode ? Math.max(flying?1100:750, this.camera.position.y * 1.5) : extent * 8) * fogK;
+        // ROUND 92: fogRangeFor — clear-day street haze 420->1600 m
+        // (was a 750 m washout wall), map mode gets aerial depth
+        // (was extent*8 = none), night pulls in.
+        const fr = fogRangeFor(extent, nearMode, flying, this.camera.position.y, this.weather.fogScale(), this.night);
+        this.scene.fog.near = fr.near;
+        this.scene.fog.far = fr.far;
       }
       if (previous !== this.graphicsStats.visible) this.shadowPending = true;
     }
@@ -2117,8 +2149,11 @@ export class CityScene {
         e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3();
       const cover = Math.min(1, (this.weather.cloud - 0.22) / 0.6);
       (layer.material as THREE.MeshBasicMaterial).opacity = 0.16 + cover * 0.5;
-      (layer.material as THREE.MeshBasicMaterial).color.setScalar(
-        1 - this.weather.cloud * 0.45 - this.night * 0.55);
+      // ROUND 92: clouds take the sun's colour (warm at dusk,
+      // grey overcast, dark at night) instead of flat grey scalar.
+      const cloudTone = Math.max(0.08, 1 - this.weather.cloud * 0.45 - this.night * 0.55);
+      (layer.material as THREE.MeshBasicMaterial).color
+        .copy(this.light.sunColor).lerp(new THREE.Color(1, 1, 1), 0.55).multiplyScalar(cloudTone);
       shadow.visible = this.night < 0.7;
       (shadow.material as THREE.MeshBasicMaterial).opacity =
         cover * 0.13 * (1 - this.night) * (1 - this.weather.rain * 0.5);
@@ -2195,6 +2230,9 @@ export class CityScene {
       cam.right = cam.top = extent;
       cam.updateProjectionMatrix();
       this.shadowExtentState = extent;
+      const sb = shadowBiasFor(extent, this.sun.shadow.mapSize.x);
+      this.sun.shadow.bias = sb.bias;
+      this.sun.shadow.normalBias = sb.normalBias;
     }
     this.renderer.shadowMap.needsUpdate = true;
   }
