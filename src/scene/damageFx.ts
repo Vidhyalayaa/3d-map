@@ -191,6 +191,7 @@ export class DamageFx {
   private flash: THREE.PointLight;
   private flashT = 1e9;
   private smokeAcc = 0;
+  private exhaustAcc = 0;
 
   constructor() {
     this.group.name = 'phase6-damage-fx';
@@ -267,6 +268,28 @@ export class DamageFx {
           r: grey, g: grey, b: grey, drag: 0.5,
         });
       }
+    }
+  }
+
+  /** Round 78 exhaust puffs through the same pooled Points
+   *  (one draw call, hidden when idle): cold-start vapour reads
+   *  pale, diesel smoke under load reads dark; emission rate,
+   *  darkness and exit velocity come from vehicleSystems. */
+  emitExhaust(x: number, y: number, z: number,
+    vx: number, vy: number, vz: number,
+    rate: number, darkness: number, opacity: number, dt: number): void {
+    if (rate <= 0 || opacity <= 0.01) return;
+    this.exhaustAcc += dt * rate;
+    while (this.exhaustAcc >= 1) {
+      this.exhaustAcc -= 1;
+      const j = () => (Math.random() - 0.5) * 0.14;
+      const grey = (0.88 - darkness * 0.8) * Math.min(1, opacity * 1.9);
+      this.spawn({
+        x: x + j(), y: y + j() * 0.5, z: z + j(),
+        vx: vx + j() * 2, vy: vy + Math.random() * 0.35, vz: vz + j() * 2,
+        maxLife: 0.7 + Math.random() * 0.9,
+        r: grey, g: grey, b: grey * 1.02, drag: 1.1, gravity: 0.35,
+      });
     }
   }
 

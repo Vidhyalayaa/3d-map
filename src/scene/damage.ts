@@ -253,10 +253,13 @@ export function propBreaks(kind: PropKind, closingSpeed: number): boolean {
 
 // ---------- Wanted state / police response (§25) ----------
 
-export type OffenseKind = 'takeover' | 'reckless' | 'collision' | 'property' | 'explosion' | 'fleeing';
+export type OffenseKind = 'takeover' | 'reckless' | 'collision' | 'property' | 'explosion' | 'fleeing' | 'theft' | 'forced-entry';
 
 export const OFFENSE_HEAT: Record<OffenseKind, number> = {
   takeover: 45, reckless: 18, collision: 30, property: 12, explosion: 90, fleeing: 25,
+  // Round 78: stealing an unlocked parked vehicle / forcing a
+  // locked one (alarm). Heat only — nobody is ever harmed.
+  theft: 35, 'forced-entry': 60,
 };
 
 export interface WantedState {
@@ -639,6 +642,9 @@ export interface SavedVehicle {
   x: number; z: number; yaw: number;
   damage: VehicleDamage;
   owned: boolean;
+  /** Round 78 ownership title (locked/rented/key/trunk). Old
+   *  saves omit it and restore via restoreTitle defaults. */
+  title?: unknown;
 }
 
 export interface SaveGame {
@@ -702,7 +708,7 @@ export function parseSave(text: string | null | undefined): SaveGame | null {
   const p = raw.player;
   if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.z)) return null;
   let vehicle: SavedVehicle | null = null;
-  if (raw.vehicle && ['car', 'moto', 'tempu', 'bus', 'truck'].includes(raw.vehicle.kind)
+  if (raw.vehicle && ['car', 'moto', 'tempu', 'bus', 'truck', 'suv', 'pickup', 'emergency'].includes(raw.vehicle.kind)
     && Number.isFinite(raw.vehicle.x) && Number.isFinite(raw.vehicle.z)) {
     vehicle = {
       kind: raw.vehicle.kind,
@@ -710,6 +716,7 @@ export function parseSave(text: string | null | undefined): SaveGame | null {
       yaw: num(raw.vehicle.yaw, 0, -Math.PI * 4, Math.PI * 4),
       damage: restoreDamage(raw.vehicle.damage),
       owned: raw.vehicle.owned === true,
+      title: raw.vehicle.title ?? null,
     };
   }
   return {

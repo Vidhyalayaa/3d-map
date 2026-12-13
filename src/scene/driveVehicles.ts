@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { DRIVE_PROFILES, type DriveKind } from './vehicleDrive';
+import { CAR_FAMILY, DRIVE_PROFILES, type DriveKind } from './vehicleDrive';
+import { POWERTRAINS, blinkAt, headlightIntensity, type IndicatorState } from './vehicleSystems';
 import { createRideVehicle } from './rideVehicles';
 
 /**
@@ -22,16 +23,25 @@ export interface DriveVehicleState {
   speed: number;         // m/s signed
   brake: boolean;
   reverse: boolean;
-  indicator: -1 | 0 | 1; // left / off / right
+  indicator: IndicatorState; // left / off / right / hazard
   engineOn: boolean;
   doorOpen: number;      // 0..1 driver door
   passengerDoorOpen?: number;
   night?: number;        // 0..1 headlights
   time?: number;         // s, indicator blink phase
+  /** Round 78: tachometer needle 0..1, gear selector tilt,
+   *  trunk lid 0..1, suspension corner compression [FL,FR,RL,RR],
+   *  emergency light-bar flash phase (seconds, <0 = off). */
+  rpm01?: number;
+  selector?: 'P' | 'R' | 'N' | 'D' | 'M';
+  trunkOpen?: number;
+  suspension?: [number, number, number, number];
+  lightBar?: number;
 }
 
 const PAINTS: Record<DriveKind, string> = {
   car: '#b8bcc2', moto: '#ba3d3b', tempu: '#258d65', bus: '#2e6da4', truck: '#c8641e',
+  suv: '#5a6b5d', pickup: '#7a4a2b', emergency: '#eef0f2',
 };
 
 export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group {
@@ -41,6 +51,7 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
     const ride = createRideVehicle(kind === 'tempu' ? 'tuktuk' : 'bike');
     ride.name = `drive-${kind}`;
     ride.userData.kind = kind;
+    addHeadlight(ride, kind);
     return ride;
   }
   const P = DRIVE_PROFILES[kind];
@@ -82,19 +93,57 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
   }
 
   const W = P.width, L = P.length, H = P.height;
-  const cabFront = kind === 'car' ? -L / 2 + 1.05 : -L / 2 + 0.15;   // windscreen base z
-  const cabBack = kind === 'car' ? L / 2 - 0.85 : kind === 'truck' ? -L / 2 + 1.95 : L / 2 - 0.1;
-  const beltY = kind === 'car' ? 0.95 : 1.55;                          // window sill height
+  const family = CAR_FAMILY.has(kind);
+  // Per-kind cab layout: sedan fastback, tall wagon SUV/emergency,
+  // double-cab pickup with open bed, flat-front bus, truck cab.
+  const cabFront = family ? -L / 2 + 1.05 : -L / 2 + 0.15;   // windscreen base z
+  const cabBack = kind === 'car' ? L / 2 - 0.85
+    : kind === 'pickup' ? 0.42
+    : kind === 'truck' ? -L / 2 + 1.95
+    : family ? L / 2 - 0.18 : L / 2 - 0.1;
+  const beltY = kind === 'car' ? 0.95 : family ? 1.04 : 1.55; // window sill height
   const roofY = H - 0.04;
 
   // --- Body shell: lower body, nose/tail shaping, roof, pillars ---
   box(W, beltY - 0.32, L - 0.1, paintMat, 0, (beltY + 0.32) / 2, 0, root, 'body-lower');
   box(W - 0.06, 0.34, L - 0.04, dark, 0, 0.3, 0, root, 'body-skirt'); // lower valance / shadow gap
-  if (kind === 'car') {
+  if (family) {
     const hood = box(W - 0.14, 0.09, 1.15, paintMat, 0, beltY - 0.04, -L / 2 + 0.58, root, 'hood');
-    hood.rotation.x = 0.1;
-    const trunk = box(W - 0.14, 0.09, 0.8, paintMat, 0, beltY + 0.02, L / 2 - 0.42, root, 'trunk');
-    trunk.rotation.x = -0.06;
+    hood.rotation.x = kind === 'car' ? 0.1 : 0.04;
+    if (kind === 'car') {
+      const trunk = box(W - 0.14, 0.09, 0.8, paintMat, 0, beltY + 0.02, L / 2 - 0.42, root, 'trunk');
+      trunk.rotation.x = -0.06;
+    }
+  }
+  if (kind === 'pickup') {
+    // Open load bed behind the double cab (matches traffic variant 1).
+    const bedZ0 = cabBack + 0.06, bedZ1 = L / 2 - 0.04, bedLen = bedZ1 - bedZ0;
+    box(W - 0.12, 0.1, bedLen, dark, 0, 0.92, (bedZ0 + bedZ1) / 2, root, 'cargo-floor');
+    for (const sd of [-1, 1]) box(0.07, 0.48, bedLen, paintMat, sd * (W / 2 - 0.05), 1.18, (bedZ0 + bedZ1) / 2, root, 'cargo-wall');
+    box(W - 0.12, 0.62, 0.07, paintMat, 0, 1.24, bedZ0, root, 'cargo-headboard');
+    for (let i = 0; i < 4; i++) box(W - 0.3, 0.04, 0.06, dark, 0, 0.99, bedZ0 + 0.3 + i * (bedLen - 0.5) / 3);
+  }
+  if (kind === 'suv' || kind === 'emergency') {
+    // Roof rails + side steps: tall-wagon silhouette, not a recolor.
+    for (const sd of [-1, 1]) {
+      strut([sd * (W / 2 - 0.22), H + 0.02, cabFront + 0.5], [sd * (W / 2 - 0.22), H + 0.02, cabBack - 0.3], 0.03, trim);
+      box(0.16, 0.05, 1.9, dark, sd * (W / 2 + 0.03), 0.34, 0.1, root, 'side-step');
+    }
+  }
+  if (kind === 'emergency') {
+    // Plain markings only: pale body, plain blue stripe, light
+    // bar, bull bar. No agency name or livery text invented.
+    const stripe = new THREE.MeshStandardMaterial({ color: '#2456a8', roughness: .45 });
+    for (const sd of [-1, 1]) box(0.02, 0.22, L - 0.5, stripe, sd * (W / 2 + 0.005), 0.78, 0, root, 'plain-stripe');
+    const barRed = new THREE.MeshStandardMaterial({ color: '#7a1016', emissive: '#ff2020', emissiveIntensity: 0.3 });
+    const barBlue = new THREE.MeshStandardMaterial({ color: '#102a7a', emissive: '#2040ff', emissiveIntensity: 0.3 });
+    root.userData.lightBar = { red: barRed, blue: barBlue };
+    box(1.2, 0.07, 0.32, dark, 0, H + 0.05, cabFront + 0.85, root, 'lightbar-base');
+    box(0.52, 0.14, 0.28, barRed, -0.3, H + 0.15, cabFront + 0.85, root, 'lightbar-red');
+    box(0.52, 0.14, 0.28, barBlue, 0.3, H + 0.15, cabFront + 0.85, root, 'lightbar-blue');
+    for (const sd of [-1, 1]) strut([sd * 0.55, 0.3, -L / 2 - 0.16], [sd * 0.55, 0.85, -L / 2 - 0.16], 0.035, dark);
+    strut([-0.55, 0.85, -L / 2 - 0.16], [0.55, 0.85, -L / 2 - 0.16], 0.035, dark);
+    strut([-0.55, 0.55, -L / 2 - 0.16], [0.55, 0.55, -L / 2 - 0.16], 0.03, dark);
   }
   if (kind === 'truck') {
     // Cargo bed with side walls behind the cab (open load bed).
@@ -110,14 +159,14 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
   box(W - 0.16, 0.09, cabLen + 0.25, paintMat, 0, roofY, (cabFront + cabBack) / 2, root, 'roof');
   const glassH = roofY - beltY - 0.05;
   const wind = box(W - 0.24, glassH + 0.18, 0.03, glass, 0, beltY + glassH / 2, cabFront + 0.12, root, 'windscreen');
-  wind.rotation.x = kind === 'car' ? -0.42 : -0.1;
+  wind.rotation.x = kind === 'car' ? -0.42 : family ? -0.3 : -0.1;
   const rearGlass = box(W - 0.3, glassH, 0.03, glass, 0, beltY + glassH / 2, cabBack - 0.04, root, 'rear-glass');
-  rearGlass.rotation.x = kind === 'car' ? 0.35 : 0.04;
+  rearGlass.rotation.x = kind === 'car' ? 0.35 : kind === 'pickup' ? 0.02 : family ? 0.1 : 0.04;
   for (const s of [-1, 1]) {
     box(0.03, glassH, cabLen - 0.1, glass, s * (W / 2 - 0.1), beltY + glassH / 2, (cabFront + cabBack) / 2, root, 'side-glass');
     // A/B/C pillars
     strut([s * (W / 2 - 0.09), beltY, cabFront + 0.3], [s * (W / 2 - 0.14), roofY, cabFront + 0.55], 0.045, paintMat);
-    box(0.07, glassH + 0.1, 0.09, paintMat, s * (W / 2 - 0.09), beltY + glassH / 2, (cabFront + cabBack) / 2 + (kind === 'car' ? 0.25 : 0));
+    box(0.07, glassH + 0.1, 0.09, paintMat, s * (W / 2 - 0.09), beltY + glassH / 2, (cabFront + cabBack) / 2 + (family ? 0.25 : 0));
     strut([s * (W / 2 - 0.09), beltY, cabBack - 0.25], [s * (W / 2 - 0.14), roofY, cabBack - 0.45], 0.05, paintMat);
     // Mirrors on stalks
     strut([s * (W / 2 - 0.05), beltY + 0.22, cabFront + 0.32], [s * (W / 2 + 0.16), beltY + 0.3, cabFront + 0.3], 0.025, dark);
@@ -125,7 +174,7 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
     box(0.02, 0.17, 0.26, trim, s * (W / 2 + 0.16), beltY + 0.3, cabFront + 0.3);
     // Side indicator + fuel cap + sill
     box(0.03, 0.07, 0.16, s > 0 ? indicatorR : indicatorL, s * (W / 2 + 0.01), beltY - 0.18, cabFront + 0.15);
-    if (kind === 'car' && s > 0) {
+    if (family && s > 0) {
       const cap = mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.02, 14), paintMat, s * (W / 2 + 0.005), beltY - 0.25, L / 2 - 0.75);
       cap.rotation.z = Math.PI / 2;
     }
@@ -133,12 +182,12 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
   // Wipers parked at windscreen base
   for (const s of [-1, 1]) {
     const wiper = box(0.035, 0.02, 0.55, dark, s * W * 0.22, beltY + 0.1, cabFront - 0.02, root, 'wiper');
-    wiper.rotation.set(kind === 'car' ? -0.42 : -0.1, s * 0.5, 0);
+    wiper.rotation.set(kind === 'car' ? -0.42 : family ? -0.3 : -0.1, s * 0.5, 0);
   }
 
   // --- Front / rear faces: lamps, grille, bumpers, blank plates ---
   const frontZ = -L / 2 - 0.01, rearZ = L / 2 + 0.01;
-  const lampY = kind === 'car' ? 0.68 : 0.92;
+  const lampY = family ? 0.72 : 0.92;
   for (const s of [-1, 1]) {
     box(W * 0.3, 0.17, 0.06, headlamp, s * W * 0.32, lampY, frontZ, root, 'headlamp');
     box(0.14, 0.12, 0.06, s > 0 ? indicatorR : indicatorL, s * (W / 2 - 0.1), lampY, frontZ, root, 'indicator-front');
@@ -154,7 +203,8 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
   box(0.46, 0.13, 0.03, trim, 0, 0.52, frontZ - 0.02, root, 'plate-front'); // blank plate
   box(0.46, 0.13, 0.03, trim, 0, 0.58, rearZ + 0.02, root, 'plate-rear');
   // Exhaust outlet + soot-dark tip
-  const exhaust = mesh(new THREE.CylinderGeometry(0.045, 0.05, 0.22, 10), trim, W * 0.3, 0.24, rearZ - 0.05, root, 'exhaust');
+  const [exX, exY] = POWERTRAINS[kind].exhaustAt;
+  const exhaust = mesh(new THREE.CylinderGeometry(0.045, 0.05, 0.22, 10), trim, exX, exY, rearZ - 0.05, root, 'exhaust');
   exhaust.rotation.x = Math.PI / 2;
 
   // --- Wheels: tyre, rim spokes, hub; front pair steers ---
@@ -223,6 +273,15 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
   needlePivot.position.set(0.11, 0, 0.045);
   cluster.add(needlePivot);
   box(0.012, 0.065, 0.008, brakeLamp, 0, 0.028, 0, needlePivot, 'needle');
+  // Round 78: tachometer needle on the second dial + gear lamp.
+  const tachPivot = new THREE.Group();
+  tachPivot.name = 'tach-needle';
+  tachPivot.position.set(-0.11, 0, 0.045);
+  cluster.add(tachPivot);
+  box(0.012, 0.065, 0.008, indicatorR, 0, 0.028, 0, tachPivot, 'needle');
+  const gearLamp = new THREE.MeshStandardMaterial({ color: '#12351c', emissive: '#2fe07a', emissiveIntensity: 0.4 });
+  root.userData.gearLamp = gearLamp;
+  box(0.07, 0.045, 0.02, gearLamp, 0, -0.055, 0.04, cluster, 'gear-indicator');
   // Steering wheel on a tilted column, turns with steering input
   const column = new THREE.Group();
   column.name = 'steering-column';
@@ -242,7 +301,7 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
   // Rear-view mirror
   box(0.3, 0.1, 0.03, dark, 0, roofY - 0.22, cabFront + 0.5, root, 'rearview-mirror');
   // Centre console + gear selector + handbrake + pedals
-  if (kind === 'car' || kind === 'truck') {
+  if (family || kind === 'truck') {
     box(0.34, 0.3, 0.95, cabin, 0, 0.62, dashZ + 0.75, root, 'console');
     const lever = new THREE.Group();
     lever.name = 'gear-selector';
@@ -259,7 +318,7 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
   // Seats: driver + passenger (+ rear bench / bus rows)
   const seatAt = (x: number, z: number, name: string) => {
     const g = new THREE.Group(); g.name = name; g.position.set(x, 0, z); root.add(g);
-    const baseY = kind === 'car' ? 0.55 : 1.05;
+    const baseY = kind === 'car' ? 0.55 : family ? 0.7 : 1.05;
     box(0.52, 0.14, 0.52, seatMat, 0, baseY, 0, g, 'seat-cushion');
     const back = box(0.52, 0.68, 0.13, seatMat, 0, baseY + 0.4, 0.3, g, 'seat-back');
     back.rotation.x = 0.14;
@@ -269,9 +328,10 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
   };
   seatAt(P.seats.driver[0], P.seats.driver[2] + 0.05, 'seat-driver');
   seatAt(P.seats.passenger[0], P.seats.passenger[2] + 0.05, 'seat-passenger');
-  if (kind === 'car') {
-    box(W - 0.5, 0.16, 0.55, seatMat, 0, 0.58, cabBack - 0.45, root, 'rear-bench');
-    const benchBack = box(W - 0.5, 0.62, 0.14, seatMat, 0, 0.95, cabBack - 0.15, root, 'rear-bench-back');
+  if (family) {
+    const benchY = kind === 'car' ? 0.58 : 0.73;
+    box(W - 0.5, 0.16, 0.55, seatMat, 0, benchY, cabBack - 0.45, root, 'rear-bench');
+    const benchBack = box(W - 0.5, 0.62, 0.14, seatMat, 0, benchY + 0.37, cabBack - 0.15, root, 'rear-bench-back');
     benchBack.rotation.x = 0.12;
   }
   if (kind === 'bus') {
@@ -285,7 +345,50 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
   // Interior rear-view + sun visors
   for (const s of [-1, 1]) box(0.42, 0.02, 0.2, cabin, s * W * 0.24, roofY - 0.14, cabFront + 0.55, root, 'sun-visor');
 
+  // Round 78: opening trunk / tailgate / luggage door on a hinge
+  // pivot (storage contents are R79; the aperture + capacity
+  // model land now). Car/SUV/emergency lid lifts at the rear,
+  // pickup/truck tailgate drops, bus side luggage door swings.
+  const trunkPivot = new THREE.Group();
+  trunkPivot.name = 'trunk-lid';
+  if (kind === 'bus') {
+    trunkPivot.position.set(W / 2 + 0.01, 0.95, 2.6);
+    box(0.04, 0.62, 1.7, paintMat, 0, -0.31, 0, trunkPivot, 'luggage-door');
+    box(0.05, 0.06, 0.3, trim, 0.02, -0.55, 0.6, trunkPivot, 'trunk-handle');
+  } else if (kind === 'pickup' || kind === 'truck') {
+    const gateH = kind === 'pickup' ? 0.48 : 0.85;
+    trunkPivot.position.set(0, (kind === 'pickup' ? 0.94 : 1.08), L / 2 - 0.04);
+    box(W - 0.12, gateH, 0.06, paintMat, 0, gateH / 2, 0, trunkPivot, 'tailgate');
+    box(0.3, 0.05, 0.04, trim, 0, gateH - 0.08, 0.05, trunkPivot, 'trunk-handle');
+  } else {
+    trunkPivot.position.set(0, beltY + 0.28, cabBack - 0.1);
+    const lid = box(W - 0.2, 0.06, L / 2 - cabBack + 0.35, paintMat, 0, -0.1, (L / 2 - cabBack + 0.35) / 2, trunkPivot, 'trunk-panel');
+    lid.rotation.x = kind === 'car' ? -0.1 : 0.32;
+    box(0.3, 0.05, 0.04, trim, 0, -0.16, L / 2 - cabBack + 0.28, trunkPivot, 'trunk-handle');
+  }
+  root.add(trunkPivot);
+  addHeadlight(root, kind);
   return root;
+}
+
+/** Round 78: one real SpotLight cone for the player vehicle at
+ *  night (explore drive mode only — never in the map bench, so
+ *  the draw-call/triangle gate is untouched). Intensity is set
+ *  by updateDriveVehicle from the night factor. */
+function addHeadlight(root: THREE.Group, kind: DriveKind): void {
+  const pt = POWERTRAINS[kind];
+  const P = DRIVE_PROFILES[kind];
+  const spot = new THREE.SpotLight('#ffe9b8', 0, pt.beamRange, pt.beamAngle, 0.55, 1.1);
+  spot.name = 'headlight-beam';
+  spot.position.set(0, kind === 'bus' || kind === 'truck' ? 0.95 : 0.75, -P.length / 2);
+  spot.castShadow = false;
+  const target = new THREE.Object3D();
+  target.name = 'headlight-target';
+  target.position.set(0, 0.1, -P.length / 2 - pt.beamRange * 0.8);
+  root.add(target);
+  spot.target = target;
+  root.add(spot);
+  root.userData.headlight = spot;
 }
 
 /** Drive the moving parts + lamp states of a drive vehicle. */
@@ -312,12 +415,50 @@ export function updateDriveVehicle(root: THREE.Group, st: DriveVehicleState, dt:
   const lamps = root.userData.lamps as Record<string, THREE.MeshStandardMaterial> | undefined;
   if (lamps) {
     const night = st.night ?? 0;
-    const blink = Math.floor((st.time ?? 0) * 1.6) % 2 === 0;
+    const blink = blinkAt(st.indicator, st.time ?? 0);
     lamps.headlamp.emissiveIntensity = st.engineOn ? 0.5 + night * 2.2 : 0.15 + night * 0.4;
     lamps.tailLamp.emissiveIntensity = st.engineOn ? 0.8 : 0.25;
     lamps.brakeLamp.emissiveIntensity = st.brake ? 3.2 : 0.2;
     lamps.reverseLamp.emissiveIntensity = st.reverse ? 2.4 : 0.05;
-    lamps.indicatorL.emissiveIntensity = st.indicator === -1 && blink ? 2.6 : 0.1;
-    lamps.indicatorR.emissiveIntensity = st.indicator === 1 && blink ? 2.6 : 0.1;
+    lamps.indicatorL.emissiveIntensity = blink.leftOn ? 2.6 : 0.1;
+    lamps.indicatorR.emissiveIntensity = blink.rightOn ? 2.6 : 0.1;
   }
+  // Round 78 cluster + body systems.
+  const tach = root.getObjectByName('tach-needle');
+  if (tach) tach.rotation.z = 2.25 - Math.min(1, Math.max(0, st.rpm01 ?? 0)) * 4.5;
+  const gearLamp = root.userData.gearLamp as THREE.MeshStandardMaterial | undefined;
+  if (gearLamp) {
+    gearLamp.emissive.set(st.selector === 'R' ? '#ffb02e' : st.selector === 'P' ? '#ff4040' : '#2fe07a');
+    gearLamp.emissiveIntensity = st.engineOn ? 1.6 : 0.4;
+  }
+  const lever = root.getObjectByName('gear-selector');
+  if (lever) {
+    const tilt = { P: -0.32, R: -0.16, N: 0, D: 0.18, M: 0.3 }[st.selector ?? 'D'];
+    lever.rotation.x = tilt;
+  }
+  const trunk = root.getObjectByName('trunk-lid');
+  if (trunk) {
+    const open = Math.min(1, Math.max(0, st.trunkOpen ?? 0));
+    if (kind === 'bus') trunk.rotation.z = -open * 1.25;
+    else if (kind === 'pickup' || kind === 'truck') trunk.rotation.x = open * 1.45;
+    else trunk.rotation.x = -open * 0.95;
+  }
+  if (st.suspension) {
+    // Visible wheel travel: wheels stay planted, the arch gap
+    // closes/opens per corner (steer groups carry the wheels).
+    const order = ['steer-left', 'steer-right', 'wheel-fixed-left', 'wheel-fixed-right'];
+    order.forEach((name, i) => {
+      const g = root.getObjectByName(name);
+      if (g) g.position.y = P.wheelRadius - st.suspension![i] * 0.75;
+    });
+  }
+  const bar = root.userData.lightBar as { red: THREE.MeshStandardMaterial; blue: THREE.MeshStandardMaterial } | undefined;
+  if (bar) {
+    const phase = st.lightBar ?? -1;
+    const flash = phase >= 0 && Math.sin(phase * 9) > 0;
+    bar.red.emissiveIntensity = phase < 0 ? 0.3 : flash ? 3.4 : 0.25;
+    bar.blue.emissiveIntensity = phase < 0 ? 0.3 : flash ? 0.25 : 3.4;
+  }
+  const spot = root.userData.headlight as THREE.SpotLight | undefined;
+  if (spot && kind) spot.intensity = headlightIntensity(kind, st.night ?? 0, st.engineOn);
 }

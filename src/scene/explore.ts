@@ -30,6 +30,13 @@ import { buildRoads, roadSurfaceKind, type RoadSurfaceKind } from './roads';
 import { VehicleEntry, entryPrompt, DRIVE_PROFILES, type DriveKind, type EnterableVehicle, type SeatId } from './vehicleDrive';
 import { createDriveVehicle, updateDriveVehicle } from './driveVehicles';
 import {
+  POWERTRAINS, acquireVehicle, blinkAt, engineHzFor, entryLegality,
+  exhaustEmission, freshGearbox, freshTitle, gearLabel, manualShift, updateGearbox,
+  rentExpired, restoreTitle, rpm01, setLocked, setSelector, setTrunkOpen,
+  suspensionFor, trunkCapacity,
+  type GearboxState, type IndicatorState, type Selector, type VehicleTitle,
+} from './vehicleSystems';
+import {
   InteriorStore, createDoorAssembly, createInteriorGroup, deriveEnterable, doorPrompt,
   interiorCollides, interiorGroundY, layoutInterior, playDoorSound, toLocal, toWorld,
   FLOOR_H, type EnterableBuilding, type InteriorGroup, type InteriorItem, type InteriorLayout,
@@ -42,7 +49,7 @@ import {
   type Errand, type ErrandPlace, type InventoryItem, type PropKind,
   type SaveGame, type VehicleDamage, type WantedState,
 } from './damage';
-import { DamageFx, addPoliceLightBar, applyDamageVisual } from './damageFx';
+import { DamageFx, applyDamageVisual } from './damageFx';
 import { LocationPin } from './locationPin';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
@@ -227,7 +234,7 @@ export class Explore {
   private occupantFigure: THREE.Group | null = null;
   /** The detailed vehicle left parked in the world after exit —
    *  re-enterable; never teleports or vanishes. */
-  private parkedDrive: { kind: DriveKind; x: number; z: number; yaw: number; damage: VehicleDamage; owned: boolean } | null = null;
+  private parkedDrive: { kind: DriveKind; x: number; z: number; yaw: number; damage: VehicleDamage; owned: boolean; title: VehicleTitle } | null = null;
   /** Stage 8: visual of the parked vehicle while the player drives a
    *  different one — it stays in the world instead of vanishing, and
    *  is retired (disposed) when a new vehicle is parked, so at most
@@ -240,6 +247,33 @@ export class Explore {
   readonly wanted: WantedState = freshWanted();
   private damageState: VehicleDamage = freshDamage();
   private vehicleOwned = false;
+  /** Round 78 vehicle systems: gearbox/RPM, indicators/hazard,
+   *  ownership title (lock/key/rent/trunk), night factor for the
+   *  headlight cone, catalogue offer at a workshop POI. */
+  private gearbox: GearboxState = freshGearbox();
+  private indicator: IndicatorState = 0;
+  private indicatorAge = 0;
+  private title: VehicleTitle = freshTitle('car');
+  private trunkAnim = 0;
+  private lightBarOn = false;
+  private nightFactor = 0;
+  private alarmCueT = 0;
+  private offerIndex = 0;
+  onVehicleCue?: (kind: 'indicator-click' | 'gear-shift' | 'alarm' | 'lock') => void;
+  setNightFactor(n: number) { this.nightFactor = Math.min(1, Math.max(0, n)); }
+  private hasKey(title: VehicleTitle = this.title): boolean {
+    return !!title.keyId && !!this.inventory.find(title.keyId);
+  }
+  debugVehicleSystems() {
+    return {
+      gear: gearLabel(this.gearbox), rpm: Math.round(this.gearbox.rpm),
+      indicator: this.indicator, ownership: this.title.ownership,
+      locked: this.title.locked, hasKey: this.hasKey(),
+      trunkOpen: this.title.trunkOpen, alarmT: this.title.alarmT,
+      parkedKind: this.parkedDrive?.kind ?? null,
+      parkedLocked: this.parkedDrive?.title.locked ?? null,
+    };
+  }
   private fx = new DamageFx();
   private prevCollided = false;
   private recklessT = 0;
@@ -323,11 +357,18 @@ export class Explore {
   private latestPaths: RoadPath[] = [];
 
   /** OVERHAUL PHASE 8 (§14): audio state for the layered world sound. */
-  audioState(): { engineRpm: number; engineLoad: number; speed: number; rotor: number; interior: boolean; aircraft: number; aircraftJet: boolean } {
+  audioState(): { engineRpm: number; engineLoad: number; speed: number; rotor: number; interior: boolean; aircraft: number; aircraftJet: boolean; engineHz: number } {
     const driving = ['drive', 'race', 'bike', 'tuktuk'].includes(this.mode);
     const speed = this.car ? Math.abs(this.car.speed) : this.ride ? Math.abs(this.ride.speed) : 0;
+    // Round 78: drive-mode pitch follows the real gearbox RPM
+    // model per kind (diesel growl / petrol / moto).
+    const inDrive = this.mode === 'drive' && this.entry;
     return {
-      engineRpm: driving ? Math.min(1, 0.18 + speed / 32) : -1,
+      engineRpm: inDrive
+        ? (this.entry!.engineOn ? 0.08 + rpm01(this.gearbox, this.entry!.vehicle.kind) * 0.92 : -1)
+        : driving ? Math.min(1, 0.18 + speed / 32) : -1,
+      engineHz: inDrive && this.entry!.engineOn
+        ? engineHzFor(this.entry!.vehicle.kind, this.gearbox) : 0,
       engineLoad: driving ? Math.min(1, Math.abs(this.car?.accel ?? 0) / 6) : 0,
       speed,
       rotor: this.mode === 'helicopter' && this.helicopter ? this.helicopter.rotorSpeed : 0,
@@ -600,6 +641,27 @@ export class Explore {
       if(e.code==='KeyG'&&this.mode==='helicopter'){e.preventDefault();if(!e.repeat&&this.helicopter){this.helicopter.setEngine(!this.helicopter.engineOn);this.status=this.helicopter.engineFailed?'Engine failed — autorotate down, flare with collective near the ground':this.helicopter.engineOn?'Engine started — rotor spooling up':'Engine off — rotor spooling down';}return;}
       if(e.code==='KeyG'&&this.mode==='drive'){e.preventDefault();if(!e.repeat&&this.entry?.toggleEngine())this.status=this.entry.engineOn?'Engine started':'Engine off';return;}
       if(e.code==='KeyV'&&this.mode==='drive'){e.preventDefault();if(!e.repeat)this.entry?.switchSeat();return;}
+      // Round 78 vehicle keys (drive): Q/E indicators, Y hazard,
+      // B selector P-R-N-D-M, [ ] manual shift, L light bar,
+      // K lock/unlock, U trunk. Walk: K/U on the parked vehicle,
+      // O workshop catalogue, Enter rent / Shift+Enter buy.
+      if(this.mode==='drive'&&!e.repeat){
+        if(e.code==='KeyQ'){e.preventDefault();this.indicator=this.indicator===-1?0:-1;this.indicatorAge=0;return;}
+        if(e.code==='KeyE'){e.preventDefault();this.indicator=this.indicator===1?0:1;this.indicatorAge=0;return;}
+        if(e.code==='KeyY'){e.preventDefault();this.indicator=this.indicator==='hazard'?0:'hazard';this.indicatorAge=0;return;}
+        if(e.code==='KeyB'){e.preventDefault();this.cycleSelector();return;}
+        if(e.code==='BracketLeft'){e.preventDefault();if(this.entry&&manualShift(this.gearbox,this.entry.vehicle.kind,-1))this.onVehicleCue?.('gear-shift');return;}
+        if(e.code==='BracketRight'){e.preventDefault();if(this.entry&&manualShift(this.gearbox,this.entry.vehicle.kind,1))this.onVehicleCue?.('gear-shift');return;}
+        if(e.code==='KeyL'){e.preventDefault();this.lightBarOn=!this.lightBarOn;this.status=this.entry?.vehicle.kind==='emergency'?(this.lightBarOn?'Light bar on':'Light bar off'):'Headlights come on automatically at night';return;}
+        if(e.code==='KeyK'){e.preventDefault();this.tryToggleLock();return;}
+        if(e.code==='KeyU'){e.preventDefault();this.tryToggleTrunk();return;}
+      }
+      if(this.mode==='walk'&&!e.repeat){
+        if(e.code==='KeyK'){e.preventDefault();this.tryToggleLock();return;}
+        if(e.code==='KeyU'){e.preventDefault();this.tryToggleTrunk();return;}
+        if(e.code==='KeyO'){e.preventDefault();this.cycleOffer();return;}
+        if(e.code==='Enter'){e.preventDefault();this.confirmOffer(e.shiftKey?'buy':'rent');return;}
+      }
       if(e.code==='KeyE'&&this.mode==='walk'){e.preventDefault();if(!e.repeat){const line=(this.tryLadderAttach()?null:this.tryInteriorInteract()??this.onInteract?.());if(line){this.talkMessage=line;this.talkMessageT=4.5;}}return;}
       if(e.code==='KeyX'&&this.mode==='walk'){e.preventDefault();if(!e.repeat)this.crouched=!this.crouched;return;}
       if(e.code==='KeyR'&&(this.mode==='walk'||this.mode==='drive')){e.preventDefault();if(!e.repeat)this.tryRepair();return;}
@@ -1983,7 +2045,7 @@ export class Explore {
       const d = Math.hypot(this.parkedDrive.x - x, this.parkedDrive.z - z);
       const traffic = this.findVehicle?.(x, z) ?? null;
       if (!traffic || d <= traffic.distance) {
-        return { id: -1, kind: this.parkedDrive.kind, x: this.parkedDrive.x, z: this.parkedDrive.z, yaw: this.parkedDrive.yaw, speed: 0, parked: true, occupied: false, distance: d };
+        return { id: -1, kind: this.parkedDrive.kind, x: this.parkedDrive.x, z: this.parkedDrive.z, yaw: this.parkedDrive.yaw, speed: 0, parked: true, occupied: false, distance: d, locked: this.parkedDrive.title.locked, owned: this.hasKey(this.parkedDrive.title) };
       }
       return traffic;
     }
@@ -2023,6 +2085,14 @@ export class Explore {
     if (this.tryEnterParkedHelicopter()) return true;
     const found = this.nearestVehicle();
     if (!found) { this.status = 'No vehicle nearby — walk up to a parked or stopped vehicle'; return false; }
+    // Round 78: locked parked vehicle + passenger seat is refused
+    // (forcing is a driver-seat theft with alarm, below).
+    const foundTitle = found.id === -1 && this.parkedDrive ? this.parkedDrive.title : null;
+    const foundHasKey = foundTitle ? this.hasKey(foundTitle) : false;
+    if (seat === 'passenger' && found.parked && found.locked && !foundHasKey) {
+      this.status = `Locked ${DRIVE_PROFILES[found.kind].label.toLowerCase()} — no way in as a passenger`;
+      return false;
+    }
     const entry = new VehicleEntry(found);
     const player = { x: this.walkEye.x, z: this.walkEye.z };
     if (!entry.beginEnter(player, seat, (x, z) => this.standingClear(x, z))) {
@@ -2037,15 +2107,40 @@ export class Explore {
     // vehicle as driver draws police attention (wanted foundation).
     if (found.id === -1 && this.parkedDrive) {
       this.damageState = this.parkedDrive.damage;
-      this.vehicleOwned = this.parkedDrive.owned;
+      this.title = this.parkedDrive.title;
+      this.vehicleOwned = this.title.ownership !== 'none';
+      if (this.title.locked && foundHasKey) {
+        setLocked(this.title, false, true);
+        this.onVehicleCue?.('lock');
+      }
     } else {
       this.damageState = freshDamage();
+      this.title = freshTitle(found.kind);
       this.vehicleOwned = false;
-      if (found.occupied && seat === 'driver') {
+      // Round 78 theft rules: own/key = legal, passenger = legal,
+      // occupied takeover / unlocked parked theft / forced locked
+      // entry raise wanted heat (alarm on forced). Nobody harmed.
+      const legality = entryLegality({
+        parked: found.parked, occupied: found.occupied,
+        locked: !!found.locked, hasKey: false, seat,
+      });
+      if (legality === 'forced') {
+        this.title.alarmT = 12;
+        this.alarmCueT = 0;
+        addOffense(this.wanted, 'forced-entry');
+        this.showNotice('Alarm! You forced the locked vehicle — police have been alerted!');
+      } else if (legality === 'takeover') {
         addOffense(this.wanted, 'takeover');
         this.showNotice('You took the vehicle — police have been alerted!');
+      } else if (legality === 'unlocked') {
+        addOffense(this.wanted, 'theft');
+        this.showNotice('You took an unlocked parked vehicle — police have been alerted!', 2.5);
       }
     }
+    this.gearbox = freshGearbox();
+    this.indicator = 0;
+    this.trunkAnim = this.title.trunkOpen ? 1 : 0;
+    this.lightBarOn = false;
     if (this.parkedDrive && found.id === -1) this.parkedDrive = null;
     if (found.id === -1 && this.parkedMesh && !this.vehicle) {
       this.vehicle = this.parkedMesh; this.parkedMesh = null;
@@ -2080,10 +2175,148 @@ export class Explore {
     return true;
   }
 
+  /** Round 78: B cycles the selector P-R-N-D-M (interlocks in
+   *  vehicleSystems refuse P/R at speed). */
+  cycleSelector(): boolean {
+    if (this.mode !== 'drive' || !this.entry || !this.car) return false;
+    const order: Selector[] = ['P', 'R', 'N', 'D', 'M'];
+    const next = order[(order.indexOf(this.gearbox.selector) + 1) % order.length];
+    const ok = setSelector(this.gearbox, next, this.car.speed, this.entry.engineOn);
+    this.status = ok
+      ? `Gear ${gearLabel(this.gearbox)}${next === 'M' ? ' — [ ] shift' : ''}`
+      : `Cannot select ${next} now — stop first${this.entry.engineOn ? '' : ' and start the engine (G)'}`;
+    return ok;
+  }
+
+  /** Round 78: K locks/unlocks your vehicle with its key —
+   *  seated, or standing beside the parked vehicle. */
+  tryToggleLock(): boolean {
+    const seated = this.mode === 'drive' && !!this.entry;
+    const parked = !seated && this.mode === 'walk' && this.parkedDrive && this.walkEye
+      && Math.hypot(this.parkedDrive.x - this.walkEye.x, this.parkedDrive.z - this.walkEye.z) < 9
+      ? this.parkedDrive : null;
+    const title = seated ? this.title : parked?.title;
+    if (!title) { this.showNotice('No vehicle of yours here to lock. Buy or rent one at a workshop (O).'); return false; }
+    if (!this.hasKey(title)) { this.showNotice('You do not have this vehicle\'s key.'); return false; }
+    setLocked(title, !title.locked, true);
+    this.onVehicleCue?.('lock');
+    this.showNotice(title.locked
+      ? `${DRIVE_PROFILES[title.kind].label} locked.`
+      : `${DRIVE_PROFILES[title.kind].label} unlocked.`);
+    return true;
+  }
+
+  /** Round 78: U opens/closes the trunk / tailgate / luggage
+   *  door (capacity model now, contents in R79). */
+  tryToggleTrunk(): boolean {
+    const seated = this.mode === 'drive' && !!this.entry && !!this.car;
+    if (seated && Math.abs(this.car!.speed) > 0.5) {
+      this.showNotice('Stop before opening the trunk.'); return false;
+    }
+    const parked = !seated && this.mode === 'walk' && this.parkedDrive && this.walkEye
+      && Math.hypot(this.parkedDrive.x - this.walkEye.x, this.parkedDrive.z - this.walkEye.z) < 9
+      ? this.parkedDrive : null;
+    const title = seated ? this.title : parked?.title;
+    if (!title) { this.showNotice('Walk up to your parked vehicle to open its trunk.'); return false; }
+    if (!setTrunkOpen(title, !title.trunkOpen, this.hasKey(title))) {
+      this.showNotice('Trunk is locked — unlock the vehicle first (K).'); return false;
+    }
+    const cap = trunkCapacity(title.kind);
+    this.showNotice(title.trunkOpen
+      ? `Trunk open — ${cap.litres} L / ${cap.kg} kg capacity (${title.trunkKgUsed} kg used).`
+      : 'Trunk closed.');
+    return true;
+  }
+
+  private static OFFER_KINDS: DriveKind[] =
+    ['car', 'suv', 'pickup', 'moto', 'tempu', 'bus', 'truck', 'emergency'];
+
+  /** Round 78: O cycles the workshop catalogue (real workshop/
+   *  garage POI from the data; no business invented). Enter
+   *  rents the shown kind for 24 h, Shift+Enter buys it. */
+  cycleOffer(): boolean {
+    if (this.mode !== 'walk' || !this.walkEye) return false;
+    const workshop = this.findPlace?.('workshop', this.walkEye.x, this.walkEye.z) ?? null;
+    if (!workshop || Math.hypot(workshop.x - this.walkEye.x, workshop.z - this.walkEye.z) > 70) {
+      this.showNotice(workshop
+        ? `Vehicle hire is at ${workshop.name} — walk there first.`
+        : 'No workshop or garage nearby to hire a vehicle from.');
+      return false;
+    }
+    const kind = Explore.OFFER_KINDS[this.offerIndex % Explore.OFFER_KINDS.length];
+    this.offerIndex++;
+    const pt = POWERTRAINS[kind];
+    const label = DRIVE_PROFILES[kind].label;
+    this.showNotice(
+      `${workshop.name}: ${label} — rent Rs ${pt.rentPerDay.toLocaleString('en-IN')}/day (Enter)` +
+      (pt.buyPrice ? ` · buy Rs ${pt.buyPrice.toLocaleString('en-IN')} (Shift+Enter)` : ' · rent-only') +
+      ` · wallet Rs ${this.interiorStore.wallet.toLocaleString('en-IN')} · O next vehicle`, 8);
+    return true;
+  }
+
+  confirmOffer(mode: 'buy' | 'rent'): boolean {
+    if (this.mode !== 'walk' || !this.walkEye) return false;
+    const kind = Explore.OFFER_KINDS[(this.offerIndex - 1 + Explore.OFFER_KINDS.length) % Explore.OFFER_KINDS.length];
+    return this.acquireAtWorkshop(kind, mode);
+  }
+
+  /** Legally buy/rent at the nearest real workshop/garage POI.
+   *  The vehicle is parked beside the player, key in inventory,
+   *  title persisted in the save. One player vehicle at a time:
+   *  an owned/rented vehicle must be the one you keep. */
+  acquireAtWorkshop(kind: DriveKind, mode: 'buy' | 'rent'): boolean {
+    if (this.mode !== 'walk' || !this.walkEye) return false;
+    if (this.parkedDrive && this.parkedDrive.title.ownership !== 'none') {
+      this.showNotice(`You already have your ${DRIVE_PROFILES[this.parkedDrive.kind].label.toLowerCase()} — one vehicle at a time.`);
+      return false;
+    }
+    const workshop = this.findPlace?.('workshop', this.walkEye.x, this.walkEye.z) ?? null;
+    if (!workshop || Math.hypot(workshop.x - this.walkEye.x, workshop.z - this.walkEye.z) > 70) {
+      this.showNotice(workshop
+        ? `Vehicle hire is at ${workshop.name} — walk there first.`
+        : 'No workshop or garage nearby to hire a vehicle from.');
+      return false;
+    }
+    const result = acquireVehicle(kind, mode, this.interiorStore.wallet, workshop.name, Date.now());
+    if (!result.ok || !result.title) { this.showNotice(result.line, 7); return false; }
+    // Park it on clear ground beside the player.
+    const P = DRIVE_PROFILES[kind];
+    let spot: { x: number; z: number } | null = null;
+    for (const [dx, dz] of [[4, 0], [-4, 0], [0, 4], [0, -4], [6, 3], [-6, -3]]) {
+      const x = this.walkEye.x + dx, z = this.walkEye.z + dz;
+      if (this.standingClear(x, z) && !this.blocked(x, z, 1.7, Math.min(1.6, P.width * 0.55))) {
+        spot = { x, z }; break;
+      }
+    }
+    if (!spot) { this.showNotice('No clear space here to park the vehicle — move to open ground.'); return false; }
+    this.interiorStore.wallet -= result.cost;
+    this.inventory.add({
+      id: result.title.keyId!, kind: 'key',
+      label: `${P.label} key`, qty: 1, weight: 0.05,
+    });
+    this.title = result.title;
+    this.vehicleOwned = true;
+    this.damageState = freshDamage();
+    this.parkedDrive = {
+      kind, x: spot.x, z: spot.z, yaw: this.yaw,
+      damage: this.damageState, owned: true, title: result.title,
+    };
+    this.disposeObject(this.parkedMesh); this.parkedMesh = null;
+    this.disposeObject(this.vehicle);
+    this.vehicle = createDriveVehicle(kind);
+    this.vehicle.position.set(spot.x,
+      this.roadSurface(new THREE.Vector3(spot.x, 0, spot.z)).height, spot.z);
+    this.vehicle.rotation.set(0, this.yaw, 0);
+    this.objects.add(this.vehicle);
+    this.showNotice(`${result.line} Wallet: Rs ${this.interiorStore.wallet.toLocaleString('en-IN')}.`, 8);
+    return true;
+  }
+
   /** F in drive mode: stop, engine off, step out at the door. */
   tryExitVehicle(): boolean {
     if (this.mode !== 'drive' || !this.entry || !this.car) return false;
     this.syncEntryVehicle();
+    setSelector(this.gearbox, 'P', this.car.speed, this.entry.engineOn);
     if (!this.entry.beginExit((x, z) => this.standingClear(x, z))) {
       this.status = this.entry.exitRefusal || 'Stop the vehicle before getting out';
       return false;
@@ -2112,7 +2345,8 @@ export class Explore {
     if (this.vehicle) {
       updateDriveVehicle(this.vehicle, {
         steering: 0, speed: 0, brake: false, reverse: false, indicator: 0,
-        engineOn: entry.engineOn,
+        engineOn: entry.engineOn, night: this.nightFactor,
+        trunkOpen: this.trunkAnim,
         doorOpen: entry.seat === 'driver' ? entry.doorOpen : 0,
         passengerDoorOpen: entry.seat === 'passenger' ? entry.doorOpen : 0,
         time: this.driveTime += dt,
@@ -2179,7 +2413,7 @@ export class Explore {
       this.camera.position.set(entry.playerAt.x, eyeY, entry.playerAt.z);
       this.camera.lookAt(car.position.x, 1, car.position.z);
       if (done && entry.phase === 'onFoot') {
-        this.parkedDrive = { kind: entry.vehicle.kind, x: car.position.x, z: car.position.z, yaw: car.yaw, damage: this.damageState, owned: this.vehicleOwned };
+        this.parkedDrive = { kind: entry.vehicle.kind, x: car.position.x, z: car.position.z, yaw: car.yaw, damage: this.damageState, owned: this.vehicleOwned, title: this.title };
         // Stage 8: the previously parked mesh is retired now that a
         // new vehicle is parked (bounded at two vehicle meshes).
         this.disposeObject(this.parkedMesh); this.parkedMesh = null;
@@ -2189,18 +2423,51 @@ export class Explore {
         this.lookYaw = this.yaw; this.lookPitch = -0.06; this.pitch = -0.06;
         this.walkView = 'first'; this.walkSnap = true;
         this.entry = null; this.car = null;
-        this.status = 'On foot · F to get back in';
+        this.status = this.hasKey() ? 'On foot · F to get back in · K lock · U trunk' : 'On foot · F to get back in';
       }
       return;
     }
     const k = (...codes: string[]) => codes.some(c => this.keys.has(c)) ? 1 : 0;
     const driving = entry.seat === 'driver' && entry.engineOn && performanceFactors(this.damageState).canDrive;
     const perf = performanceFactors(this.damageState);
-    let throttle = driving ? k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown') : 0;
+    const demand = driving ? k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown') : 0;
+    // Round 78 selector: W/S from P/N auto-engages D/R (legacy
+    // flow kept); B cycles P-R-N-D-M with real interlocks. In
+    // P/N the engine free-revs and only braking input acts; in
+    // R, W brakes and S reverses; D/M drive normally.
+    if (driving && (this.gearbox.selector === 'P' || this.gearbox.selector === 'N')) {
+      if (demand > 0) setSelector(this.gearbox, 'D', car.speed, true);
+      else if (demand < 0 && Math.abs(car.speed) < 0.8) setSelector(this.gearbox, 'R', car.speed, true);
+    }
+    let throttle = demand;
+    if (this.gearbox.selector === 'P' || this.gearbox.selector === 'N') {
+      throttle = demand < 0 && car.speed > 0.1 ? demand : 0;
+    } else if (this.gearbox.selector === 'R') {
+      throttle = demand > 0 && car.speed >= -0.1 ? 0 : demand;
+    }
     // Phase 6: engine damage cuts power and top speed; uneven
     // tyre damage pulls the steering.
     if (throttle > 0) throttle *= perf.accelMul;
     if (throttle > 0 && Math.abs(car.speed) > DRIVE_PROFILES[entry.vehicle.kind].topSpeed * perf.topMul) throttle = 0;
+    // Gearbox/RPM from road speed + demand; shift cue on change.
+    updateGearbox(this.gearbox, entry.vehicle.kind, dt, car.speed, demand, entry.engineOn);
+    if (this.gearbox.shifted) this.onVehicleCue?.('gear-shift');
+    // Indicator auto-cancel after the turn completes.
+    this.indicatorAge += dt;
+    if (this.indicator !== 0 && this.indicator !== 'hazard'
+      && this.indicatorAge > 2.5 && Math.abs(car.steering) < 0.03 && Math.abs(car.speed) > 2) {
+      this.indicator = 0;
+    }
+    if (blinkAt(this.indicator, this.driveTime, this.driveTime - dt).clicked) {
+      this.onVehicleCue?.('indicator-click');
+    }
+    // Forced-entry alarm repeats while it runs.
+    if (this.title.alarmT > 0) {
+      this.title.alarmT = Math.max(0, this.title.alarmT - dt);
+      this.alarmCueT -= dt;
+      if (this.alarmCueT <= 0) { this.onVehicleCue?.('alarm'); this.alarmCueT = 1.35; }
+    }
+    this.trunkAnim = THREE.MathUtils.damp(this.trunkAnim, this.title.trunkOpen ? 1 : 0, 7, dt);
     const steer = (entry.seat === 'driver' ? k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft') : 0)
       + (Math.abs(car.speed) > 2 ? perf.steerPull * 0.35 : 0);
     const surface = this.roadSurface(car.position);
@@ -2216,16 +2483,41 @@ export class Explore {
     car.position.y = THREE.MathUtils.damp(car.position.y, this.roadSurface(car.position).height + .02, 12, dt);
     this.handleCollisionEdge(car, preVel, preSpeed, entry.vehicle.kind);
     this.syncEntryVehicle();
+    // Round 78 suspension: visible wheel travel + body heave/
+    // pitch/roll from accel/brake/cornering, per kind.
+    const P0 = DRIVE_PROFILES[entry.vehicle.kind];
+    const lateralG = car.speed * car.speed * Math.tan(car.steering) / P0.wheelbase / 9.81;
+    const susp = suspensionFor(entry.vehicle.kind, car.accel, lateralG);
     vehicle.position.copy(car.position);
-    vehicle.rotation.set(car.pitch, car.yaw, car.roll, 'YXZ');
+    vehicle.position.y += susp.heave;
+    vehicle.rotation.set(car.pitch + susp.pitch, car.yaw, car.roll + susp.roll, 'YXZ');
     updateDriveVehicle(vehicle, {
       steering: car.steering, speed: car.speed,
       brake: throttle < 0 && car.speed > .1 || !!k('Space'),
       reverse: car.speed < -.1,
-      indicator: Math.abs(steer) > 0 && Math.abs(car.speed) > .5 ? (steer > 0 ? 1 : -1) : 0,
+      indicator: this.indicator,
       engineOn: entry.engineOn, doorOpen: 0, passengerDoorOpen: 0,
-      time: this.driveTime,
+      time: this.driveTime, night: this.nightFactor,
+      rpm01: rpm01(this.gearbox, entry.vehicle.kind),
+      selector: this.gearbox.selector,
+      trunkOpen: this.trunkAnim,
+      suspension: susp.corners,
+      lightBar: this.lightBarOn && entry.vehicle.kind === 'emergency' ? this.driveTime : -1,
     }, dt);
+    // Round 78 exhaust: pooled puffs scaled by throttle/RPM,
+    // cold-start vapour, diesel smoke under load.
+    const emission = exhaustEmission(entry.vehicle.kind, this.gearbox, demand, entry.engineOn);
+    if (emission.rate > 0) {
+      const [ex, ey, ez] = POWERTRAINS[entry.vehicle.kind].exhaustAt;
+      const cos = Math.cos(car.yaw), sin = Math.sin(car.yaw);
+      this.fx.emitExhaust(
+        car.position.x + ex * cos + ez * sin,
+        car.position.y + ey,
+        car.position.z - ex * sin + ez * cos,
+        car.velocity.x + sin * emission.exitSpeed, 0.25,
+        car.velocity.z + cos * emission.exitSpeed,
+        emission.rate, emission.darkness, emission.opacity, dt);
+    }
     const P = DRIVE_PROFILES[entry.vehicle.kind];
     if (this.driveView === 'cockpit') {
       this.cockpitCamera(car.position, car.yaw, P.seats[entry.seat], dt);
@@ -2248,7 +2540,7 @@ export class Explore {
       ? `${label} passenger seat · V switch to driver seat · C camera · F get out`
       : !entry.engineOn
         ? `${label} · G start engine · C camera · V switch seat · F get out`
-        : `${label} · ${Math.round(Math.abs(car.speed) * 3.6)} km/h${car.speed < -.1 ? ' · Reverse' : ''}${surface.onRoad ? ` · ${surface.surface}` : ' · Off-road'}${car.collided ? ' · Barrier: brake or reverse' : ''} · C camera · F get out`) + dmg + want + err;
+        : `${label} · ${Math.round(Math.abs(car.speed) * 3.6)} km/h · ${gearLabel(this.gearbox)}${surface.onRoad ? ` · ${surface.surface}` : ' · Off-road'}${car.collided ? ' · Barrier: brake or reverse' : ''}${this.title.locked ? ' · Locked' : ''}${Math.abs(car.speed) < 0.5 ? ' · B gear · Q/E indicators · Y hazard · U trunk · K lock' : ''} · C camera · F get out`) + dmg + want + err;
     if (this.waitingForWorld) this.status += ' · Loading nearby streets…';
   }
 
@@ -2451,6 +2743,41 @@ export class Explore {
         if (prop.broken <= 0) this.setPropMatrix(prop, false);
       }
     }
+    // Round 78: rental expiry — the yard takes the vehicle back
+    // (parked) or the title lapses (driving; key surrendered).
+    if (this.parkedDrive && rentExpired(this.parkedDrive.title, Date.now())
+      && this.mode !== 'drive') {
+      const label = DRIVE_PROFILES[this.parkedDrive.kind].label.toLowerCase();
+      if (this.parkedDrive.title.keyId) this.inventory.remove(this.parkedDrive.title.keyId, 1);
+      this.disposeObject(this.parkedMesh); this.parkedMesh = null;
+      if (this.vehicle && !this.entry) { this.disposeObject(this.vehicle); this.vehicle = null; }
+      this.parkedDrive = null;
+      this.vehicleOwned = false;
+      this.showNotice(`Rental ended — the yard collected the ${label}.`, 7);
+    } else if (this.mode === 'drive' && rentExpired(this.title, Date.now())) {
+      if (this.title.keyId) this.inventory.remove(this.title.keyId, 1);
+      this.title.ownership = 'none';
+      this.title.keyId = null;
+      this.title.rentUntil = 0;
+      this.vehicleOwned = false;
+      this.showNotice('Rental ended — return the vehicle to a workshop, or it counts as taken.', 7);
+    }
+    // Parked trunk lid animation while on foot.
+    if (this.mode === 'walk' && this.parkedDrive && this.vehicle && !this.entry) {
+      this.trunkAnim = THREE.MathUtils.damp(
+        this.trunkAnim, this.parkedDrive.title.trunkOpen ? 1 : 0, 7, dt);
+      if (this.trunkAnim > 0.001 || this.parkedDrive.title.trunkOpen) {
+        updateDriveVehicle(this.vehicle, {
+          steering: 0, speed: 0, brake: false, reverse: false,
+          indicator: this.parkedDrive.title.alarmT > 0 ? 'hazard' : 0,
+          engineOn: false, doorOpen: 0, time: this.driveTime += dt,
+          night: this.nightFactor, trunkOpen: this.trunkAnim,
+        }, dt);
+      }
+      if (this.parkedDrive.title.alarmT > 0) {
+        this.parkedDrive.title.alarmT = Math.max(0, this.parkedDrive.title.alarmT - dt);
+      }
+    }
     // Errand progress (cheap distance checks) + Stage 7 timer,
     // objective marker and completion/failure feedback.
     if (this.errand && this.errand.state !== 'done' && player) {
@@ -2495,7 +2822,7 @@ export class Explore {
     this.stats.explosions++;
     const kind = this.entry?.vehicle.kind ?? this.parkedDrive?.kind ?? 'car';
     const yaw = this.car?.yaw ?? this.parkedDrive?.yaw ?? 0;
-    this.parkedDrive = { kind, x, z, yaw, damage: this.damageState, owned: this.vehicleOwned };
+    this.parkedDrive = { kind, x, z, yaw, damage: this.damageState, owned: this.vehicleOwned, title: this.title };
     if (this.vehicle) {
       this.vehicle.position.set(x, this.vehicle.position.y, z);
       this.vehicle.rotation.set(0, yaw, 0);
@@ -2554,6 +2881,16 @@ export class Explore {
     repairDamage(d);
     this.stats.repairs++;
     this.vehicleOwned = true;
+    // Round 78: paying for the repair registers the vehicle to
+    // you (legacy owned semantics) — title + key follow.
+    const repairTitle = inDrive ? this.title : this.parkedDrive?.title;
+    if (repairTitle && repairTitle.ownership === 'none') {
+      repairTitle.ownership = 'owned';
+      repairTitle.keyId = `vehicle-key-${repairTitle.kind}`;
+      if (!this.inventory.find(repairTitle.keyId)) {
+        this.inventory.add({ id: repairTitle.keyId, kind: 'key', label: `${DRIVE_PROFILES[repairTitle.kind].label} key`, qty: 1, weight: 0.05 });
+      }
+    }
     if (this.parkedDrive && !inDrive) this.parkedDrive.owned = true;
     this.fx.clearScorch();
     if (this.vehicle) applyDamageVisual(this.vehicle, d);
@@ -2735,8 +3072,10 @@ export class Explore {
       return;
     }
     if (!this.police) {
-      const group = createDriveVehicle('car', '#e8ecf0');
-      const lamps = addPoliceLightBar(group);
+      // Round 78: pursuit uses the plain-marked emergency model
+      // (light bar + plain stripe, no invented livery text).
+      const group = createDriveVehicle('emergency');
+      const lamps = group.userData.lightBar as { red: THREE.MeshStandardMaterial; blue: THREE.MeshStandardMaterial };
       const angle = Math.random() * Math.PI * 2;
       const x = player.x + Math.cos(angle) * 42;
       const z = player.z + Math.sin(angle) * 42;
@@ -2788,9 +3127,9 @@ export class Explore {
   snapshotSave(hour: number, greetings: number[]): SaveGame {
     const player = this.position;
     const vehicle = this.mode === 'drive' && this.entry && this.car
-      ? { kind: this.entry.vehicle.kind, x: this.car.position.x, z: this.car.position.z, yaw: this.car.yaw, damage: this.damageState, owned: this.vehicleOwned }
+      ? { kind: this.entry.vehicle.kind, x: this.car.position.x, z: this.car.position.z, yaw: this.car.yaw, damage: this.damageState, owned: this.vehicleOwned, title: { ...this.title, alarmT: 0, trunkOpen: false } }
       : this.parkedDrive
-        ? { kind: this.parkedDrive.kind, x: this.parkedDrive.x, z: this.parkedDrive.z, yaw: this.parkedDrive.yaw, damage: this.parkedDrive.damage, owned: this.parkedDrive.owned }
+        ? { kind: this.parkedDrive.kind, x: this.parkedDrive.x, z: this.parkedDrive.z, yaw: this.parkedDrive.yaw, damage: this.parkedDrive.damage, owned: this.parkedDrive.owned, title: { ...this.parkedDrive.title, alarmT: 0, trunkOpen: false } }
         : null;
     return {
       version: 1,
@@ -2858,9 +3197,24 @@ export class Explore {
     this.removePolice();
     this.clearTransportForLoad();
     if (save.vehicle) {
-      this.parkedDrive = { ...save.vehicle };
+      // Round 78: restore the ownership title (locked/rented/
+      // key); legacy owned saves synthesize an owned title.
+      const title = restoreTitle(save.vehicle.title, save.vehicle.kind);
+      if (title.ownership === 'none' && save.vehicle.owned) {
+        title.ownership = 'owned';
+        title.keyId = `vehicle-key-${save.vehicle.kind}`;
+      }
+      this.title = title;
+      this.parkedDrive = {
+        kind: save.vehicle.kind, x: save.vehicle.x, z: save.vehicle.z,
+        yaw: save.vehicle.yaw, damage: save.vehicle.damage,
+        owned: title.ownership !== 'none', title,
+      };
       this.damageState = save.vehicle.damage;
-      this.vehicleOwned = save.vehicle.owned;
+      this.vehicleOwned = title.ownership !== 'none';
+      this.gearbox = freshGearbox();
+      this.indicator = 0;
+      this.trunkAnim = 0;
       this.vehicle = createDriveVehicle(save.vehicle.kind);
       this.vehicle.position.set(save.vehicle.x,
         this.roadSurface(new THREE.Vector3(save.vehicle.x, 0, save.vehicle.z)).height,
@@ -2897,6 +3251,9 @@ export class Explore {
     this.wanted.offenses = 0;
     this.damageState = freshDamage();
     this.vehicleOwned = false;
+    this.title = freshTitle('car');
+    this.gearbox = freshGearbox();
+    this.indicator = 0;
     this.parkedDrive = null;
     this.errand = null;
     this.stats.errandsDone = 0;

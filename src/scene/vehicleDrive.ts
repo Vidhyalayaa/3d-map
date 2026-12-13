@@ -11,7 +11,13 @@
  * the driver sits on the right (+X local) in cars/buses/trucks.
  */
 
-export type DriveKind = 'car' | 'moto' | 'tempu' | 'bus' | 'truck';
+export type DriveKind = 'car' | 'moto' | 'tempu' | 'bus' | 'truck' | 'suv' | 'pickup' | 'emergency';
+/** Round 78: kinds sharing the car-family body/interior builder
+ *  with distinct silhouettes (tall SUV, double-cab pickup with
+ *  open bed, plain-marked emergency SUV). Traffic already models
+ *  SUV/pickup as car variants 2/1; emergency has no traffic fleet
+ *  (none evidenced) and exists only as a player variant. */
+export const CAR_FAMILY: ReadonlySet<DriveKind> = new Set(['car', 'suv', 'pickup', 'emergency']);
 export type SeatId = 'driver' | 'passenger';
 export type DriveSurface = 'asphalt' | 'concrete' | 'paving' | 'dirt' | 'gravel' | 'sand' | 'grass' | 'offroad';
 
@@ -95,6 +101,36 @@ export const DRIVE_PROFILES: Record<DriveKind, DriveProfile> = {
     seats: { driver: [0.68, 2.1, -2.7], passenger: [-0.68, 2.1, -2.7] },
     doorSide: { driver: 1, passenger: -1 }, hasDoors: true, leans: false,
   },
+  // Round 78 variants, dimensioned from the traffic car-variant
+  // geometry (SUV 4.56 m tall boxy, pickup 4.60 m double-cab) so
+  // the detailed player model matches the instanced one claimed.
+  suv: {
+    kind: 'suv', label: 'SUV', mass: 1850, wheelbase: 2.8, length: 4.56, width: 1.86, height: 1.82,
+    wheelRadius: 0.36, accel: 6.8, brake: 13, reverseAccel: 4, reverseMax: 8,
+    topSpeed: 38, offroadTopSpeed: 20, grip: 10, steerLockLow: 0.48, steerLockHigh: 0.15,
+    rollPerG: 0.075, pitchPerG: 0.05, cogHeight: 0.72,
+    seats: { driver: [0.4, 1.32, 0.15], passenger: [-0.4, 1.32, 0.15] },
+    doorSide: { driver: 1, passenger: -1 }, hasDoors: true, leans: false,
+  },
+  pickup: {
+    kind: 'pickup', label: 'Pickup', mass: 1950, wheelbase: 3.0, length: 4.6, width: 1.82, height: 1.68,
+    wheelRadius: 0.36, accel: 6.2, brake: 12.5, reverseAccel: 4, reverseMax: 8,
+    topSpeed: 36, offroadTopSpeed: 19, grip: 9.8, steerLockLow: 0.46, steerLockHigh: 0.14,
+    rollPerG: 0.07, pitchPerG: 0.055, cogHeight: 0.7,
+    seats: { driver: [0.4, 1.28, -0.25], passenger: [-0.4, 1.28, -0.25] },
+    doorSide: { driver: 1, passenger: -1 }, hasDoors: true, leans: false,
+  },
+  emergency: {
+    // Plain-marked emergency SUV (light bar + plain stripe, no
+    // agency name/livery text invented). Slightly uprated brakes
+    // and response tune over the SUV it derives from.
+    kind: 'emergency', label: 'Emergency vehicle', mass: 1980, wheelbase: 2.8, length: 4.56, width: 1.88, height: 1.95,
+    wheelRadius: 0.36, accel: 7.4, brake: 14.5, reverseAccel: 4.2, reverseMax: 8,
+    topSpeed: 40, offroadTopSpeed: 20, grip: 10.4, steerLockLow: 0.48, steerLockHigh: 0.15,
+    rollPerG: 0.07, pitchPerG: 0.05, cogHeight: 0.74,
+    seats: { driver: [0.4, 1.32, 0.15], passenger: [-0.4, 1.32, 0.15] },
+    doorSide: { driver: 1, passenger: -1 }, hasDoors: true, leans: false,
+  },
 };
 
 /** Grip/accel multipliers per road surface kind (OSM `surface`
@@ -118,6 +154,14 @@ export function accelAtSpeed(profile: DriveProfile, speed: number, surface: Driv
   const frac = Math.min(1, Math.max(0, speed) / Math.max(top, 0.1));
   const curve = 1 - 0.72 * frac * frac;
   return profile.accel * curve * SURFACE_GRIP[surface].accel;
+}
+
+/** Kerb-to-kerb turning circle diameter (m) at full low-speed
+ *  lock: bicycle model R = wheelbase / tan(lock), plus body
+ *  overhang allowance. Bus/truck circles are far wider than car. */
+export function turningCircle(profile: DriveProfile): number {
+  const r = profile.wheelbase / Math.tan(profile.steerLockLow);
+  return 2 * r + profile.width;
 }
 
 /** Braking distance from `speed` on a surface, metres (v²/2a). */
@@ -147,6 +191,11 @@ export interface EnterableVehicle {
   parked: boolean;
   occupied: boolean;
   distance: number;
+  /** Round 78: locked parked vehicle (needs its key, or forcing
+   *  it is theft with an alarm). Undefined = legacy unlocked. */
+  locked?: boolean;
+  /** Round 78: player owns/rents this vehicle (has its key). */
+  owned?: boolean;
 }
 
 export const ENTRY_RANGE = 3.2;
@@ -437,6 +486,7 @@ export function entryPrompt(v: EnterableVehicle | null): string {
   if (!v || v.distance > ENTRY_RANGE + DRIVE_PROFILES[v.kind].length / 2) return '';
   const label = DRIVE_PROFILES[v.kind].label;
   if (Math.abs(v.speed) > ENTRY_MAX_SPEED) return `${label} moving — wait for it to stop`;
+  if (v.parked && v.locked && !v.owned) return `Locked ${label.toLowerCase()} · F force the door (alarm + police)`;
   if (v.parked) return `F — get in the parked ${label.toLowerCase()} · Shift+F passenger seat`;
   if (v.occupied) return `F — ask the ${label.toLowerCase()} driver to step out · Shift+F ride as passenger`;
   return `F — get in the ${label.toLowerCase()}`;

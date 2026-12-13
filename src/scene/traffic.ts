@@ -3,6 +3,7 @@ import type { RegionProfile } from '../regions';
 import { MovingObstacleIndex, shouldYieldToPlayerAt, type TrafficPlayer } from './movingObstacles';
 import { vehiclePathOffset } from './trafficSide';
 import type { DriveKind, EnterableVehicle } from './vehicleDrive';
+import { parkedLocked } from './vehicleSystems';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { rng } from '../data/rand';
 import type { RoadClass } from '../data/types';
@@ -2489,9 +2490,16 @@ export class Traffic {
       if(distance>maxDist||(best&&distance>=best.distance))continue;
       if(v.dir<0)dir.negate();
       const parked=v.parkState===2;
-      best={id:i,kind:v.kind as DriveKind,x:pos.x,z:pos.z,
+      // Round 78: car body variants claim as their real kind
+      // (1 pickup, 2 SUV; 0 sedan / 3 microvan stay 'car'), and
+      // kerb-parked vehicles carry a deterministic locked state.
+      const driveKind: DriveKind = v.kind === 'car'
+        ? (v.variant === 1 ? 'pickup' : v.variant === 2 ? 'suv' : 'car')
+        : v.kind as DriveKind;
+      best={id:i,kind:driveKind,x:pos.x,z:pos.z,
         yaw:Math.atan2(dir.x,dir.z)+Math.PI,
-        speed:parked?0:Math.max(0,v.speed),parked,occupied:!parked,distance};
+        speed:parked?0:Math.max(0,v.speed),parked,occupied:!parked,distance,
+        locked:parkedLocked(i,parked,!parked)};
     }
     return best;
   }

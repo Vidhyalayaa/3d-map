@@ -523,6 +523,9 @@ export class CityScene {
     this.exploration.onErrandCue = (kind) => this.worldAudio?.oneShot(kind, 1.5);
     // Round 76: swim/wade splash cue (same sound gate as above).
     this.exploration.onSplash = () => this.worldAudio?.oneShot('splash', 1.2);
+    // Round 78 vehicle cues (indicator click / shift / alarm /
+    // lock chirp), same sound gate as above.
+    this.exploration.onVehicleCue = (kind) => this.worldAudio?.oneShot(kind, 1.5);
     // OVERHAUL PHASE 2: vehicles always solid; NPC bodies solid on
     // foot only (a rider/driver must not be trapped by a pedestrian).
     this.exploration.setDynamicCollision((x,z,radius)=>{
@@ -1683,7 +1686,7 @@ export class CityScene {
     this.timer.update();
     const dt = Math.min(this.timer.getDelta(), 0.1);
     if (this.exploration.mode === 'map') this.controls.update();
-    else this.exploration.update(dt);
+    else { this.exploration.setNightFactor(this.night); this.exploration.update(dt); }
     // Central Park gates: swing for whoever is near, and keep the gate
     // colliders in step with the leaves.
     if (this.parkGateWatch.length) {

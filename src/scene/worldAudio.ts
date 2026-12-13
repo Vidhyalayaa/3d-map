@@ -58,6 +58,9 @@ export interface WorldAudioState {
   aircraftJet?: boolean;
   interior: boolean;
   dayFactor: number;
+  /** Round 78: per-kind engine fundamental (diesel growl vs
+   *  petrol vs moto) from the gearbox RPM model; 0 = legacy. */
+  engineHz?: number;
 }
 
 export const SILENT_STATE: WorldAudioState = {
@@ -91,7 +94,8 @@ export function aircraftHz(spool: number, jet: boolean): number {
 
 export type OneShotKind =
   | 'horn' | 'door' | 'step-asphalt' | 'step-dirt' | 'collision' | 'bird' | 'dog'
-  | 'greet' | 'errand-pickup' | 'errand-done' | 'errand-fail' | 'splash';
+  | 'greet' | 'errand-pickup' | 'errand-done' | 'errand-fail' | 'splash'
+  | 'indicator-click' | 'gear-shift' | 'alarm' | 'lock';
 
 /**
  * Stage 7 (A5, round 69): conservative one-shot peak factors.
@@ -108,6 +112,8 @@ export const ONE_SHOT_PEAK: Record<OneShotKind, number> = {
   greet: 0.10, 'errand-pickup': 0.12, 'errand-done': 0.14, 'errand-fail': 0.10,
   // Round 76 swim splash: filtered-noise burst below one-shot level.
   splash: 0.12,
+  // Round 78 vehicle cues, all below the one-shot level.
+  'indicator-click': 0.05, 'gear-shift': 0.07, alarm: 0.16, lock: 0.08,
 };
 
 /** Two-note synthesized cue shapes (Hz, seconds) — soft sine
@@ -118,6 +124,11 @@ export const CUE_NOTES: Partial<Record<OneShotKind, readonly (readonly [number, 
   'errand-pickup': [[587, 0.09], [880, 0.12]],
   'errand-done': [[659, 0.10], [988, 0.16]],
   'errand-fail': [[440, 0.12], [330, 0.16]],
+  // Round 78: flasher click, shift blip, alarm two-tone, lock chirp.
+  'indicator-click': [[1900, 0.03]],
+  'gear-shift': [[320, 0.06], [240, 0.07]],
+  alarm: [[880, 0.16], [660, 0.16], [880, 0.16], [660, 0.16]],
+  lock: [[1200, 0.05], [1600, 0.06]],
 };
 
 export interface WorldAudioOptions {
@@ -266,7 +277,9 @@ export class WorldAudio {
     const t = this.ctx.currentTime;
     const tc = 0.25;
     this.nodes.engineGain.gain.setTargetAtTime(g.engine, t, tc);
-    this.nodes.engineOsc.frequency.setTargetAtTime(engineHz(Math.max(0, this.state.engineRpm)), t, 0.08);
+    this.nodes.engineOsc.frequency.setTargetAtTime(
+      this.state.engineHz && this.state.engineHz > 0
+        ? this.state.engineHz : engineHz(Math.max(0, this.state.engineRpm)), t, 0.08);
     this.nodes.tyreGain.gain.setTargetAtTime(g.tyre, t, tc);
     this.nodes.rainGain.gain.setTargetAtTime(g.rain, t, 1.2);
     this.nodes.windGain.gain.setTargetAtTime(g.wind, t, 1.2);

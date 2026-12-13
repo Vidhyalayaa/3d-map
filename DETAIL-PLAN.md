@@ -2700,3 +2700,43 @@ GLSL 0 shader errors color/mono/real, snapshot 167c4fb, pins
 unmoved. QC: hidden_files/MASTER-R77-AIRCRAFT-QC.md.
 Agent clone only, NOT pushed — queued after rounds 61-76;
 snapshot tar hidden_files/round77-aircraft-sync.tar.
+
+## Round 78 — Vehicle completion (2026-12-12, Master Directive)
+Audit first: bus/truck were already enterable/drivable via
+traffic (nearestEnterable + per-kind profiles + detailed
+interiors/speedometer); gaps were SUV/pickup variant lost on
+claim (kind collapsed to 'car'), no emergency kind, gearbox
+implicit, no exhaust, indicators auto-only, no hazard, no
+headlight cone, no ownership/locking/theft distinction, no
+buy/rent, no trunk. Now 8 drive kinds (car/moto/tempu/bus/
+truck/suv/pickup/emergency): traffic car variants 1/2 claim
+as pickup/SUV with distinct silhouettes (open bed, tall wagon
+roof rails/steps), handling (mass/wheelbase/steering lock/
+braking/turning circle/roll) and interiors; emergency is a
+plain-marked SUV derivative (light bar + plain stripe, no
+agency name/livery invented; no emergency traffic fleet
+evidenced, none added; police pursuit now uses the model).
+Sports/supercar deliberately skipped (no traffic model, not
+believable common in Mahendranagar — ground truth). Pure
+src/scene/vehicleSystems.ts: per-kind powertrain table,
+automatic gearbox (shift points, kickdown, P/R/N/D/M selector
+with interlocks, manual [ ] override), RPM model driving tach
+needle + gear lamp/selector lever + per-kind synth pitch +
+shift cue, exhaust emission (cold-start vapour, diesel smoke
+under load) into the pooled DamageFx points, indicator/hazard
+blink + click cue (Q/E/Y, auto-cancel), suspension corner
+travel + heave/pitch/roll, headlight SpotLight cone at night
+(player vehicle only), ownership title (locked/key/rent
+expiry/trunk), theft legality + heat (forced 60 + alarm,
+takeover 45, unlocked theft 35, own/passenger legal; nobody
+harmed), buy/rent at real workshop/garage POIs (O catalogue,
+Enter rent 24h, Shift+Enter buy; bus/truck/emergency
+rent-only; key in inventory; title persists in save), trunk/
+tailgate/luggage-door open-close + capacity model for R79.
+1198/1198 tests (+20 vehicleSystems; one Stage 8 entry test
+updated to isolate entry from the new theft pursuit), bench
+37/286,166 (budget 40/300k), GLSL 0 errors color/mono/real,
+snapshot 167c4fb, pins unmoved.
+QC: hidden_files/MASTER-R78-VEHICLES-QC.md.
+Agent clone only, NOT pushed — queued after rounds 61-77;
+snapshot tar hidden_files/round78-vehicles-sync.tar.

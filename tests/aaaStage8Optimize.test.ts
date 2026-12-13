@@ -183,6 +183,9 @@ describe('Stage 8 probe: camera transitions + vehicle entry/exit, all kinds', ()
         });
         explore.claimVehicle = () => true;
         expect(explore.tryEnterVehicle('driver')).toBe(true);
+        // Round 78: claiming a parked vehicle is theft now —
+        // isolate entry mechanics from the police pursuit.
+        explore.wanted.heat = 0;
         run(4);
         expect(explore.mode).toBe('drive');
         expect(explore.status).toContain('G start engine');
