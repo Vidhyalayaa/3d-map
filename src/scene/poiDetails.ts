@@ -8,6 +8,7 @@ import { statueParkLayout, triangularParkLayout, type MahendraParkAnchors, type 
 import { madannChowkLayout, type MadannChowkAnchors, type MadannChowkZone } from './madannChowk';
 import { eyeHospitalLayout, type EyeHospitalAnchors, type EyeHospitalZone } from './eyeHospital';
 import { highwayLayout, inHighwayFrontage, type HighwayZone } from './highwayFrontage';
+import { nh01CorridorLayout } from './nh01Corridor';
 import { airportRoadLayout, type AirportRoadZone } from './airportRoad';
 import { hospitalRoadLayout, type HospitalRoadZone } from './hospitalRoad';
 import { universityRoadLayout, type UniversityRoadZone } from './universityRoad';
@@ -2678,6 +2679,21 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
       place(hwTempus, t.x, t.z, t.yaw);
       hwTempuColors.push(new THREE.Color(t.color));
     }
+    // AREA-007 NH01 corridor verge micro-detail
+    // (nh01Corridor.ts, Round 71): plain route markers +
+    // B/W kerb blocks at junction approaches, verge
+    // stones, shoulder shrubs/grass and corner trees —
+    // merged into this same mesh, no new draw call.
+    // Skip-guarded out of the MAH-015 canal-bridge disc;
+    // MAH-009 structures above are never duplicated.
+    const a07 = nh01CorridorLayout(highwayZone,
+      madanZone ? { x: madanZone.centre[0], z: madanZone.centre[1], r: madanZone.radius } : null);
+    for (const m of a07.markers) hwGeos.push(xform(madanRouteMarkerGeometry(), m.x, m.z, m.yaw));
+    for (const k of a07.kerbs) hwGeos.push(xform(madanKerbBlockGeometry(), k.x, k.z, k.yaw));
+    for (const st of a07.stones) hwGeos.push(xform(madanBankStoneGeometry().scale(st.s, st.s, st.s), st.x, st.z, st.yaw));
+    for (const sh of a07.shrubs) hwGeos.push(xform(madanShrubGeometry(sh.s, sh.tone), sh.x, sh.z, sh.tone * Math.PI * 2));
+    for (const g of a07.grass) hwGeos.push(xform(madanGrassGeometry(g.s, g.tone), g.x, g.z, g.tone * Math.PI * 2));
+    for (const t of a07.trees) hwGeos.push(xform(madanTreeGeometry(t.s, t.tone), t.x, t.z, t.tone * Math.PI * 2));
   }
 
   // MAH-010 corridor structures (airportRoad.ts): built

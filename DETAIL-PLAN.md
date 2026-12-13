@@ -2508,3 +2508,21 @@ pending); parked-vehicle retention bounded at two detailed
 meshes. QC: hidden_files/AAA-STAGE8-OPTIMIZE-QC.md.
 Agent clone only, NOT pushed — queued after rounds 61-69;
 snapshot tar hidden_files/round70-stage8-optimize-sync.tar.
+
+## Round 71 — Stage 9 AREA-007 NH01 corridor north (2026-12-12)
+Geographic reference first (AREA-007-GEOGRAPHIC-REFERENCE.md;
+no live Google Earth used — MAH-009/015 studies + bundled data,
+UNVERIFIED labelled). Roadmap items already covered: MAH-009
+corridor + petrol (dark/rusty)/EV, MAH-015 canal bridge disc,
+generic milestones. Genuinely missing slice built only:
+junction-approach plain NH01 route markers (no lettering) +
+B/W kerb blocks, verge stones, shoulder shrubs/grass, corner
+trees — pure layout src/scene/nh01Corridor.ts from the MAH-009
+zone, skip-guarded out of the MAH-015 disc, merged into
+detail-mahendra-highway (no new draw call). Demo: 10 markers /
+20 kerbs / 48 stones / 32 shrubs / 32 grass / 3 trees; snapshot
+null. 1117/1117 tests (+6), bench 37/254,230 (budget 40/300k),
+GLSL 0 errors color/mono/real, snapshot 167c4fb, unculled pin
++4,452 documented (437,577). QC: hidden_files/AREA-007-QC.md.
+Agent clone only, NOT pushed — queued after rounds 61-70;
+snapshot tar hidden_files/round71-area007-sync.tar.
