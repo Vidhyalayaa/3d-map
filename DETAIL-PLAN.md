@@ -3381,3 +3381,42 @@ snapshot 167c4fb intact.
 QC: hidden_files/REALISM-R92-LIGHTING-QA-QC.md — QUALITY
 INSPECTION complete. FULLY COMPLETED not claimed.
 Agent clone, NOT pushed — queued after rounds 61-91.
+
+## Round 93 — Close-up people life (2026-12-13)
+Audit: R86/R91 gave face/hands/hair/clothing form + materials,
+but faces were frozen (R91 limit: no blink/lip motion), idle
+gaze was one shared sine, gait mirror-symmetric with rigid
+pelvis/wrists and a sine-only ankle, thumb was mound+nail
+beside segmented fingers, no nostril wings, resting hand curl
+and hair volume identical for neighbours, cloth folds shared
+one phase, skin had no sheen variation/translucency, instanced
+walkers never blinked.
+Built: castRealism lifeVariation (seeded blink/gaze/asymmetry/
+shift/talk/hand-curl/hair-volume/fold-phase per person);
+closeUpCharacter blinkAmount/gazeAt stepped holds/mouthAmount
+phrase-gated, pose gains hipsYaw/hipsRoll/wrist lag+roll,
+gait asymmetry, toe-off ankle lobe, greeting wrist press/flick;
+humanModel eyelid shells + nostril wings + segmented thumb
+(+~104 tris/body, cast scene only), patchFaceLife vertex masks
+(blink/mouth/brow, 1 uniform/body, 0 draw calls), skin sheen
+variation + warm fresnel translucency rim, fabric drape factor
++ wrinkle frequency + per-person fold phase; traffic walkers
+blink in cloth shader by instance hash (uTime). Player shares
+the archetype body path (seed 7). Matte floors kept.
+Tools: procedural TS/GLSL only; Blender glTF cannot carry
+merged tint/limb/pivot attrs, Higgsfield/Anthropic keys
+invalid, ElevenLabs not connected, Mixamo no connector —
+none claimed. No spending.
+Verify: typecheck clean, 1411/1411 tests (128 files, +10
+realismR93People, no re-pins), build clean (dist 38,319,154
+-> 38,327,867 B, +8,713). Bench: 38 calls; tris are
+clock-driven traffic density (slider UTC+7): 277,854 at
+09:00, 306,912 at 11:00, 310,128 at 12:52 (mono 310,014,
+real 536,708) — R92 39/284,828 was a morning-clock run;
+R93 adds 0 tris to the demo bench scene (cast excluded
+there, traffic change shader-only), so midday >300k is
+pre-existing density, not this round. GLSL 0 shader/page
+errors color/mono/real. Snapshot 167c4fb intact.
+QC: hidden_files/REALISM-R93-PEOPLE-QC.md — QUALITY
+INSPECTION complete. FULLY COMPLETED not claimed.
+Agent clone, NOT pushed — queued after rounds 61-92.

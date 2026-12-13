@@ -214,3 +214,57 @@ export function castVariation(a: NepaliArchetype, seed: number): CastVariation {
     phase: h(13) * 1.33,
   };
 }
+
+/**
+ * ROUND 93 — seeded "life" variation: the micro-behaviour that
+ * stops neighbours reading as clones in close-up. Blink rhythm,
+ * gaze-wander seed, gait asymmetry (everyone favours a side a
+ * little), idle weight-shift period, talk rate, per-hand finger
+ * curl, hair volume and cloth-fold phase all derive from the
+ * same (archetype, seed) pair as castVariation, consuming no
+ * shared RNG stream. Pure and deterministic.
+ */
+export interface LifeVariation {
+  /** Seconds between blinks (2.6–5.2; children a touch faster). */
+  blinkPeriod: number;
+  /** Blink clock offset, seconds. */
+  blinkPhase: number;
+  /** Occasional double-blink (about a third of people). */
+  doubleBlink: boolean;
+  /** Seed for stepped gaze targets (look-around holds). */
+  gazeSeed: number;
+  /** Gait asymmetry −1..1: sign = favoured side, |x| small. */
+  asym: number;
+  /** Idle weight-shift period, seconds (7–14). */
+  shiftPeriod: number;
+  /** Talk-gesture rate multiplier (0.8–1.25). */
+  talkRate: number;
+  /** Resting finger curl per hand, 0..1 (hands never match). */
+  handCurlL: number;
+  handCurlR: number;
+  /** Hair volume scale jitter (0.85–1.2). */
+  hairVolume: number;
+  /** Cloth drape-fold phase so neighbours' folds differ. */
+  foldPhase: number;
+}
+
+export function lifeVariation(a: NepaliArchetype, seed: number): LifeVariation {
+  const arch = a && CAST_PROFILES[a.id] ? a : null;
+  const safeSeed = Number.isFinite(seed) ? seed : 0;
+  const s = Math.floor(Math.abs(safeSeed)) * 12 + (arch ? (ARCHETYPE_INDEX.get(arch.id) ?? 0) : 0) * 7919;
+  const h = (salt: number) => hash01(s * 17 + salt * 1013);
+  const child = arch?.age === 'child';
+  return {
+    blinkPeriod: (child ? 2.2 : 2.6) + h(21) * 2.6,
+    blinkPhase: h(22) * 5,
+    doubleBlink: h(23) < 0.34,
+    gazeSeed: Math.floor(h(24) * 100000),
+    asym: (h(25) * 2 - 1) * 0.85,
+    shiftPeriod: 7 + h(26) * 7,
+    talkRate: 0.8 + h(27) * 0.45,
+    handCurlL: 0.25 + h(28) * 0.55,
+    handCurlR: 0.25 + h(29) * 0.55,
+    hairVolume: 0.85 + h(30) * 0.35,
+    foldPhase: h(31) * Math.PI * 2,
+  };
+}

@@ -6,6 +6,7 @@ import type { DriveKind, EnterableVehicle } from './vehicleDrive';
 import { parkedLocked } from './vehicleSystems';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { rng } from '../data/rand';
+import { visualUniforms } from './colorMode';
 import type { RoadClass } from '../data/types';
 import { MeshBuilder, ribbon, type XZ } from './geometry';
 import { pointAt, type RailPath, type RoadPath, TUNNEL_COVERED } from './roads';
@@ -1060,12 +1061,13 @@ export function applyTint(mat: THREE.Material, cloth = false) {
         #endif`,
       );
     if (cloth) {
+      shader.uniforms.uTime = visualUniforms.uTime; // ROUND 93 walker blink clock
       // QUALITY ROUND 2: clothing pattern breakup (deferred in Detail R6).
       // A per-instance hash subset of shirts (tint=1) gets woven stripes or
       // checks in local space; the pattern fades to plain cloth when its
       // period goes sub-pixel, so distant crowds never sparkle.
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vClothPos;\nvarying float vClothTint;\nvarying float vClothHash;')
+        .replace('#include <common>', '#include <common>\nvarying vec3 vClothPos;\nvarying float vClothTint;\nvarying float vClothHash;\nuniform float uTime;')
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
@@ -1111,6 +1113,16 @@ export function applyTint(mat: THREE.Material, cloth = false) {
             if (vClothTint < 0.5 && vClothPos.z > 0.105 && vClothPos.y > 1.46 && vClothPos.y < 1.74 && abs(vClothPos.x) < 0.125) {
               float eyeD = length(vec2((abs(vClothPos.x) - 0.045) * 1.6, vClothPos.y - 1.605));
               float eye = 1.0 - smoothstep(0.008, 0.016, eyeD);
+              // ROUND 93 instanced walkers blink: per-instance
+              // period/phase from the cloth hash, eyes close to a
+              // lash line for ~0.3 s (riders under helmets and the
+              // rigged cast have their own face paths).
+              float blinkPeriod = 2.8 + vClothHash * 2.6;
+              float blinkLocal = mod(uTime + vClothHash * 23.0, blinkPeriod);
+              float blink = smoothstep(0.0, 0.09, blinkLocal) * (1.0 - smoothstep(0.16, 0.32, blinkLocal));
+              float lash = (1.0 - smoothstep(0.003, 0.007, abs(vClothPos.y - 1.602)))
+                * (1.0 - smoothstep(0.016, 0.026, abs(abs(vClothPos.x) - 0.045)));
+              eye = mix(eye, lash * 0.9, blink);
               float brow = (1.0 - smoothstep(0.006, 0.013, abs(vClothPos.y - 1.652)))
                 * (1.0 - smoothstep(0.02, 0.032, abs(abs(vClothPos.x) - 0.045)));
               float nose = (1.0 - smoothstep(0.006, 0.014, abs(vClothPos.x)))

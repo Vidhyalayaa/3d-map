@@ -1,5 +1,5 @@
 import type { NepaliArchetypeId } from './nepaliCast';
-import { CAST_PROFILES, type CastProfile } from './castRealism';
+import { CAST_PROFILES, type CastProfile, type LifeVariation } from './castRealism';
 
 /**
  * AAA STAGE 4 / A2 (round 66) — one production-quality main
@@ -69,6 +69,71 @@ export function strideTimeScale(speed: number, nominal: number, running: boolean
     : Math.min(2.6, Math.max(0.25, ratio));
 }
 
+
+/**
+ * ROUND 93 — face life (pure): blink envelope, stepped gaze
+ * holds and talk mouth motion. Before this round faces were
+ * frozen (R91 honest limit: no blink/lip motion) and idle gaze
+ * was one slow sine every neighbour shared in shape.
+ */
+const lifeHash = (n: number) => {
+  let x = Math.imul((n | 0) + 1, 2654435761) >>> 0;
+  x ^= x >>> 15; x = Math.imul(x, 2246822519) >>> 0; x ^= x >>> 13;
+  return (x >>> 0) / 4294967296;
+};
+
+/** One blink: ~90 ms close, brief hold, ~140 ms open. 0..1. */
+function singleBlink(dt: number): number {
+  if (dt < 0 || dt > 0.32) return 0;
+  if (dt < 0.09) return smooth(dt / 0.09);
+  if (dt < 0.16) return 1;
+  return 1 - smooth((dt - 0.16) / 0.16);
+}
+
+/** Blink amount 0 (open) .. 1 (closed) at time t for this person. */
+export function blinkAmount(time: number, life: LifeVariation): number {
+  if (!Number.isFinite(time)) return 0;
+  const local = ((time + life.blinkPhase) % life.blinkPeriod + life.blinkPeriod) % life.blinkPeriod;
+  let b = singleBlink(local);
+  if (life.doubleBlink) b = Math.max(b, singleBlink(local - 0.42));
+  return b;
+}
+
+/**
+ * Stepped gaze: the eyes settle on a target, hold it a few
+ * seconds, then saccade to the next (seeded per person) —
+ * instead of drifting in a continuous sine. Yaw ±0.20 rad,
+ * pitch −0.06..+0.10 at rest; caller scales by idle/moving.
+ */
+export function gazeAt(time: number, life: LifeVariation): { yaw: number; pitch: number } {
+  if (!Number.isFinite(time)) return { yaw: 0, pitch: 0 };
+  const hold = 2.6;
+  const idx = Math.floor(time / hold);
+  const frac = (time - idx * hold) / hold;
+  const target = (i: number) => ({
+    yaw: (lifeHash(life.gazeSeed + i * 131) * 2 - 1) * 0.20,
+    pitch: (lifeHash(life.gazeSeed + i * 131 + 57) * 2 - 1) * 0.08 + 0.02,
+  });
+  const cur = target(idx), prev = target(idx - 1);
+  // Saccade in the first ~7% of the hold, then still.
+  const t = smooth(frac / 0.07);
+  return { yaw: prev.yaw + (cur.yaw - prev.yaw) * t, pitch: prev.pitch + (cur.pitch - prev.pitch) * t };
+}
+
+/**
+ * Talk mouth amount 0..1: irregular syllable envelope with
+ * breath pauses (hash-gated), never a metronome sine. Scaled
+ * by `talking` (0 silent .. 1 full conversation).
+ */
+export function mouthAmount(time: number, life: LifeVariation, talking: number): number {
+  if (!Number.isFinite(time) || talking <= 0) return 0;
+  const t = time * life.talkRate;
+  const syllable = 0.5 + 0.5 * Math.sin(t * 11.3 + Math.sin(t * 3.1) * 2.2);
+  const phrase = lifeHash(life.gazeSeed + Math.floor(t / 1.7) * 71);
+  const gate = phrase < 0.22 ? 0.12 : 0.55 + phrase * 0.45;
+  return clamp01(syllable * gate) * clamp01(talking);
+}
+
 export interface CloseUpPoseInput {
   /** Seconds (any monotonic clock; per-body phase is added by caller). */
   time: number;
@@ -98,6 +163,14 @@ export interface CloseUpPose {
   kneeR: number;
   ankleL: number;
   ankleR: number;
+  /** ROUND 93: pelvis counter-yaw/roll (hips were rigid). */
+  hipsYaw: number;
+  hipsRoll: number;
+  /** ROUND 93: wrist lag/relax (hands were rigid extensions). */
+  wristL: number;
+  wristR: number;
+  wristRollL: number;
+  wristRollR: number;
 }
 
 /**
@@ -111,6 +184,7 @@ export interface CloseUpPose {
 export function closeUpPose(
   input: CloseUpPoseInput,
   profile: CastProfile = CAST_PROFILES[CLOSE_UP_ARCHETYPE],
+  life?: LifeVariation,
 ): CloseUpPose {
   const { time, speed } = input;
   const phase = ((input.phase % 1) + 1) % 1;
@@ -127,8 +201,19 @@ export function closeUpPose(
   const breathAmp = 0.02 * idle + 0.008 * moving;
 
   // Idle weight shift + wandering gaze (degree-scale, slow).
-  const shift = Math.sin(time * 0.45) * idle;
-  const gaze = Math.sin(time * 0.23) * 0.05 * idle;
+  // ROUND 93: with a life variation the shift period is the
+  // person's own and gaze steps between held targets (gazeAt);
+  // without one the round-66 sine behaviour is byte-identical.
+  const shift = Math.sin(time * (life ? (Math.PI * 2) / life.shiftPeriod : 0.45)) * idle;
+  const gazeStep = life ? gazeAt(time, life) : null;
+  const gaze = gazeStep ? gazeStep.yaw * idle + gazeStep.yaw * 0.25 * moving
+    : Math.sin(time * 0.23) * 0.05 * idle;
+  const gazePitch = gazeStep ? gazeStep.pitch * idle : 0;
+  // ROUND 93 gait asymmetry: favoured side swings/lifts a
+  // little more (seeded, ±7% max) — mirror-perfect gait was
+  // the robotic tell. No life variation = perfectly symmetric.
+  const asym = life ? life.asym : 0;
+  const asymL = 1 + asym * 0.07, asymR = 1 - asym * 0.07;
 
   // Locomotion polish, counter-phased like a real gait: arms
   // swing opposite their same-side leg, elbows bend a little
@@ -151,19 +236,33 @@ export function closeUpPose(
     // stays steadier than the chest, elbows keep a natural idle
     // bend + carry angle instead of hanging dead straight.
     chestYaw: Math.sin(gait) * 0.055 * moving * profile.armSwing,
-    headPitch: -breath * breathAmp * 0.4 - runFactor * 0.04
+    headPitch: -breath * breathAmp * 0.4 - runFactor * 0.04 + gazePitch
       + Math.sin(gait * 2 + 0.6) * 0.014 * moving * profile.bounce,
     headYaw: gaze - Math.sin(gait) * 0.02 * moving,
-    shoulderL: -swingL * swingAmp,
-    shoulderR: -swingR * swingAmp,
+    shoulderL: -swingL * swingAmp * asymL,
+    shoulderR: -swingR * swingAmp * asymR,
     armRollL: 0.05 + 0.02 * moving,
     armRollR: -0.05 - 0.02 * moving,
-    elbowL: -0.07 * idle - 0.12 * moving * Math.max(0, swingL) - 0.05 * moving,
-    elbowR: -0.07 * idle - 0.12 * moving * Math.max(0, swingR) - 0.05 * moving,
-    kneeL: kneeAmp * Math.pow(Math.max(0, Math.sin(gait - 0.7)), 1.5),
-    kneeR: kneeAmp * Math.pow(Math.max(0, Math.sin(gait + Math.PI - 0.7)), 1.5),
-    ankleL: ankleAmp * Math.sin(gait + 0.9),
-    ankleR: ankleAmp * Math.sin(gait + Math.PI + 0.9),
+    elbowL: -0.07 * idle - 0.12 * moving * Math.max(0, swingL) * asymL - 0.05 * moving,
+    elbowR: -0.07 * idle - 0.12 * moving * Math.max(0, swingR) * asymR - 0.05 * moving,
+    kneeL: kneeAmp * asymL * Math.pow(Math.max(0, Math.sin(gait - 0.7)), 1.5),
+    kneeR: kneeAmp * asymR * Math.pow(Math.max(0, Math.sin(gait + Math.PI - 0.7)), 1.5),
+    // Foot roll with a toe-off push: the extra lobe just before
+    // swing-through is the plantar-flexion at push-off, absent
+    // before (pure sine read as a rocking foot).
+    ankleL: ankleAmp * asymL * (Math.sin(gait + 0.9) + 0.35 * Math.pow(Math.max(0, Math.sin(gait + 2.2)), 3)),
+    ankleR: ankleAmp * asymR * (Math.sin(gait + Math.PI + 0.9) + 0.35 * Math.pow(Math.max(0, Math.sin(gait + Math.PI + 2.2)), 3)),
+    // Pelvis counter-yaws against the chest and rolls through
+    // stance; at rest it carries the weight shift (one hip
+    // drops a hint, chest counter-rolls via chestRoll above).
+    hipsYaw: -Math.sin(gait) * 0.045 * moving * profile.armSwing,
+    hipsRoll: shift * 0.03 + Math.sin(gait + 0.4) * 0.02 * moving * profile.bounce,
+    // Wrists lag the arm swing and relax at rest instead of
+    // holding the clip's rigid angle.
+    wristL: -0.10 * idle + Math.sin(gait - 0.8) * 0.09 * moving * asymL,
+    wristR: -0.10 * idle + Math.sin(gait + Math.PI - 0.8) * 0.09 * moving * asymR,
+    wristRollL: 0.06 * idle + Math.sin(gait - 0.5) * 0.04 * moving,
+    wristRollR: -0.06 * idle + Math.sin(gait + Math.PI - 0.5) * 0.04 * moving,
   };
 
   // Greeting, enveloped so it eases in and out and overrides the
@@ -202,6 +301,11 @@ export function closeUpPose(
         pose.chestPitch += 0.07 * env;
         pose.headPitch += 0.10 * env;
       }
+      // ROUND 93 greeting hands: namaste palms press (wrists
+      // bend back), wave flicks from the wrist, nod/beckon relax.
+      if (profile.greet === 'namaste') { pose.wristL = mix(pose.wristL, 0.55); pose.wristR = mix(pose.wristR, 0.55); }
+      else if (profile.greet === 'wave') pose.wristR = mix(pose.wristR, Math.sin(time * 7 + 0.7) * 0.5);
+      else if (profile.greet === 'beckon') pose.wristR = mix(pose.wristR, -0.4 + Math.sin(time * 5.2 + 0.6) * 0.3);
       pose.headYaw *= 1 - env;
     }
   }

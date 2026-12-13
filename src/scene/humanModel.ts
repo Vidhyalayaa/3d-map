@@ -6,8 +6,8 @@ import { APP_ROOT } from '../config';
 import { CHARACTER_MODELS, type CharacterModel } from './characterModels';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { GestureKind, NepaliArchetype } from './nepaliCast';
-import { closeUpPose, strideTimeScale } from './closeUpCharacter';
-import { CAST_PROFILES, castVariation } from './castRealism';
+import { blinkAmount, closeUpPose, greetingEnvelope, mouthAmount, strideTimeScale } from './closeUpCharacter';
+import { CAST_PROFILES, castVariation, lifeVariation } from './castRealism';
 import { textureFor } from './texturePipeline';
 export { CHARACTER_MODELS, type CharacterModel } from './characterModels';
 
@@ -111,7 +111,21 @@ export function patchSkinSoft(mat: THREE.MeshStandardMaterial): void {
           float tone = skinNoise(vSkinObj * 34.0);
           diffuseColor.rgb *= 1.0 + (pore - 0.5) * 0.07 * poreAA + (tone - 0.5) * 0.06;
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.05, 0.94, 0.88), smoothstep(0.6, 0.9, tone) * 0.35);
-        }`);
+        }`)
+      // ROUND 93 skin life: roughness varies with the tone noise
+      // (matte cheeks, a hint more sheen where skin is oilier --
+      // never glossy), and a warm fresnel translucency rim makes
+      // ears/nose/finger edges glow a little against the light
+      // instead of ending in a hard plastic silhouette. Capped
+      // low; subsurface-ish wrap, not a glow effect.
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = clamp(roughnessFactor + (skinNoise(vSkinObj * 34.0) - 0.5) * 0.14, 0.5, 0.92);`)
+      .replace('#include <opaque_fragment>', `
+        {
+          float skinFres = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 3.0);
+          outgoingLight += diffuseColor.rgb * vec3(0.30, 0.10, 0.05) * skinFres;
+        }
+        #include <opaque_fragment>`);
   };
   mat.customProgramCacheKey = () => 'cast-skin-wrap-pore';
   mat.roughness = Math.max(mat.roughness, 0.62);
@@ -157,18 +171,19 @@ export function patchHairStrands(mat: THREE.MeshStandardMaterial): void {
  * plus soft fold shading bands. Clothing clones + accessory
  * material (low strength there: face/hands share that mesh).
  */
-export function patchCastFabric(mat: THREE.MeshStandardMaterial, strength = 0.5): void {
+export function patchCastFabric(mat: THREE.MeshStandardMaterial, strength = 0.5, foldPhase = 0): void {
   if (mat.userData.castFabric) return;
   mat.userData.castFabric = strength;
   const prev = mat.onBeforeCompile.bind(mat);
   mat.onBeforeCompile = (shader, r) => {
     prev(shader, r);
     shader.uniforms.uCastFabric = { value: textureFor('fabric') };
+    shader.uniforms.uFabPhase = { value: foldPhase };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vFabObj;\nvarying vec3 vFabNorm;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFabObj = position;\nvFabNorm = normal;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vFabObj;\nvarying vec3 vFabNorm;\nuniform sampler2D uCastFabric;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vFabObj;\nvarying vec3 vFabNorm;\nuniform sampler2D uCastFabric;\nuniform float uFabPhase;')
       .replace('#include <color_fragment>', `#include <color_fragment>
         {
           vec3 fabW = pow(abs(normalize(vFabNorm)), vec3(4.0));
@@ -181,13 +196,62 @@ export function patchCastFabric(mat: THREE.MeshStandardMaterial, strength = 0.5)
           float fabAA = clamp(1.0 - fabFw * 90.0, 0.0, 1.0);
           diffuseColor.rgb *= mix(vec3(1.0), fab / vec3(0.7275, 0.6979, 0.6385), ${strength.toFixed(3)} * (0.35 + 0.65 * fabAA));
           // Soft drape folds: slow vertical bands, stronger low on
-          // the garment where cloth hangs.
-          float fold = sin((vFabObj.x * 1.7 + vFabObj.z * 2.3) * 22.0 + sin(vFabObj.y * 9.0) * 1.4);
-          diffuseColor.rgb *= 1.0 + fold * 0.035 * fabAA;
+          // the garment where cloth hangs. ROUND 93: per-person
+          // fold phase (neighbours' folds differ), a second finer
+          // wrinkle frequency, and gravity drape -- folds fade on
+          // upward-facing cloth (shoulders) and deepen on hanging
+          // vertical cloth.
+          float drape = 1.0 - abs(normalize(vFabNorm).y) * 0.65;
+          float fold = sin((vFabObj.x * 1.7 + vFabObj.z * 2.3) * 22.0 + sin(vFabObj.y * 9.0) * 1.4 + uFabPhase);
+          float wrinkle = sin((vFabObj.x * 3.1 - vFabObj.z * 1.3) * 47.0 + vFabObj.y * 26.0 + uFabPhase * 2.7);
+          diffuseColor.rgb *= 1.0 + (fold * 0.035 + wrinkle * 0.014) * fabAA * drape;
         }`);
   };
   const weave = mat.userData.clothWeave ? '-weave' : '';
   mat.customProgramCacheKey = () => `cast-fabric-${strength}${weave}`;
+}
+
+/**
+ * ROUND 93 face life on the head accessory mesh: eyelid shells
+ * close over the rig eyes (blink), the lower lip/mouth line
+ * drop with talk, brows lift with greeting/talk. Vertex-shader
+ * masks in head-anchor bind space (units of k = height/1.7,
+ * the space buildArchetypeAccessories authors in), driven by
+ * one vec3 uniform per body -- zero triangles, zero draw calls,
+ * merged accessory registration untouched. Masks are tight
+ * boxes around the authored face detail; glasses frames
+ * (z < -0.068k) and hair/topi geometry sit outside them.
+ */
+export function patchFaceLife(mat: THREE.MeshStandardMaterial, k: number): { value: THREE.Vector3 } {
+  const uniform = { value: new THREE.Vector3(0, 0, 0) }; // blink, mouth, brow
+  if (mat.userData.faceLife) return mat.userData.faceLife as { value: THREE.Vector3 };
+  mat.userData.faceLife = uniform;
+  const prev = mat.onBeforeCompile.bind(mat);
+  const prevKey = mat.customProgramCacheKey.bind(mat);
+  mat.onBeforeCompile = (shader, r) => {
+    prev(shader, r);
+    shader.uniforms.uFaceLife = uniform;
+    shader.uniforms.uFaceK = { value: k };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform vec3 uFaceLife;\nuniform float uFaceK;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        {
+          vec3 fp = position / max(uFaceK, 0.001);
+          float fz = smoothstep(-0.0685, -0.066, fp.z) * (1.0 - smoothstep(-0.052, -0.046, fp.z));
+          float eyeM = smoothstep(0.006, 0.013, abs(fp.x)) * (1.0 - smoothstep(0.048, 0.056, abs(fp.x)))
+            * smoothstep(0.110, 0.120, fp.y) * (1.0 - smoothstep(0.142, 0.150, fp.y)) * fz;
+          transformed.y -= uFaceLife.x * 0.0135 * uFaceK * eyeM;
+          transformed.z -= uFaceLife.x * 0.0016 * uFaceK * eyeM;
+          float mouthM = (1.0 - smoothstep(0.026, 0.034, abs(fp.x)))
+            * smoothstep(0.024, 0.030, fp.y) * (1.0 - smoothstep(0.048, 0.054, fp.y)) * fz;
+          transformed.y -= uFaceLife.y * 0.0075 * uFaceK * mouthM * (1.0 - smoothstep(0.030, 0.048, fp.y));
+          float browM = smoothstep(0.008, 0.014, abs(fp.x)) * (1.0 - smoothstep(0.050, 0.058, abs(fp.x)))
+            * smoothstep(0.143, 0.148, fp.y) * (1.0 - smoothstep(0.156, 0.162, fp.y)) * fz;
+          transformed.y += uFaceLife.z * 0.0045 * uFaceK * browM;
+        }`);
+  };
+  mat.customProgramCacheKey = () => `${prevKey()}-face93`;
+  return uniform;
 }
 
 interface Template {
@@ -378,6 +442,7 @@ export function buildArchetypeAccessories(
   // into the same per-anchor meshes, followBone-registered.
   // Seeded variation (castRealism) makes neighbours differ.
   const v = castVariation(a, seed);
+  const life = lifeVariation(a, seed); // ROUND 93 seeded micro-variation
   const p = CAST_PROFILES[a.id];
   const skin = v.skinHex, skinDark = darken(skin, 0.86), skinSoft = darken(skin, 0.94);
   const hair = v.hairHex, accent = v.accent;
@@ -393,6 +458,9 @@ export function buildArchetypeAccessories(
   add('head', aBall(0.016 * k * fs, 0, 0.082 * k, -0.072 * k, skin)); // nose tip
   add('head', aBox(0.034 * k * fs, 0.012 * k, 0.016 * k, 0, 0.072 * k, -0.066 * k, skin)); // nose base
   add('head', aBox(0.026 * k * fs, 0.006 * k, 0.01 * k, 0, 0.066 * k, -0.064 * k, skinDark)); // nostril shadow
+  // ROUND 93 nose form: nostril wings (alae) so the nose is not
+  // a bridge+tip peg in profile close-up.
+  for (const sx of [-1, 1]) add('head', aEllipsoid(0.011 * k, 0.8, 0.65, 0.7, sx * 0.017 * k * fs, 0.070 * k, -0.066 * k, skin));
   add('head', aBox(0.042 * k * fs, 0.011 * k, 0.012 * k, 0, 0.045 * k, -0.064 * k, p.lip)); // upper lip
   add('head', aBox(0.032 * k * fs, 0.009 * k, 0.01 * k, 0, 0.035 * k, -0.062 * k, p.lip)); // lower lip
   add('head', aBox(0.036 * k * fs, 0.004 * k, 0.008 * k, 0, 0.040 * k, -0.066 * k, darken(p.lip, 0.62))); // mouth line
@@ -408,6 +476,10 @@ export function buildArchetypeAccessories(
     // hollow and jaw-angle shading so the head reads sculpted,
     // not a smooth egg, at inspection range.
     add('head', aBox(0.032 * k * fs, 0.004 * k, 0.006 * k, sx * 0.032 * k, 0.127 * k, -0.064 * k, '#241a12'));
+    // ROUND 93 eyelid shell: tucked above the eye at rest, the
+    // face-life vertex shader sweeps it down over the rig eye
+    // on blink (patchFaceLife). Skin tone, matte.
+    add('head', aBox(0.034 * k * fs, 0.019 * k, 0.007 * k, sx * 0.032 * k, 0.137 * k, -0.0635 * k, skin));
     add('head', aEllipsoid(0.024 * k, 0.5, 0.85, 0.55, sx * 0.08 * k, 0.145 * k, -0.038 * k, skinSoft)); // temple
     add('head', aEllipsoid(0.022 * k, 0.55, 0.7, 0.6, sx * 0.068 * k, 0.028 * k, -0.03 * k, skinSoft)); // jaw angle
     if (a.female) add('head', aBall(0.008 * k, sx * 0.094 * k, 0.082 * k, -0.006 * k, gold)); // earring
@@ -444,11 +516,12 @@ export function buildArchetypeAccessories(
       add('head', aBox(0.03 * k, 0.15 * k, 0.1 * k, sx * 0.09 * k, 0.165 * k, 0.012 * k, hair)); // side panel
       add('head', aBox(0.014 * k, 0.05 * k, 0.02 * k, sx * 0.09 * k, 0.105 * k, -0.035 * k, hair)); // sideburn
     }
-    if (v.hairStyle === 0) add('head', aBox(0.15 * k, 0.045 * k, 0.03 * k, 0, 0.2 * k, -0.058 * k, hair, -0.35)); // fringe
+    if (v.hairStyle === 0) add('head', aBox(0.15 * k, 0.045 * k * life.hairVolume, 0.03 * k * life.hairVolume, 0, 0.2 * k, -0.058 * k, hair, -0.35)); // fringe (R93 seeded volume)
     else if (v.hairStyle === 1) {
-      add('head', aBox(0.16 * k, 0.04 * k, 0.1 * k, 0.012 * k, 0.215 * k, -0.02 * k, hair, -0.15, 0.1)); // side-part sweep
-      add('head', aBox(0.006 * k, 0.03 * k, 0.09 * k, -0.045 * k, 0.21 * k, -0.02 * k, skinSoft)); // parting line
-    } else add('head', aBox(0.15 * k, 0.03 * k, 0.09 * k, 0, 0.222 * k, -0.015 * k, hair)); // crop
+      const partSide = seed % 2 ? 1 : -1; // R93 parting side varies
+      add('head', aBox(0.16 * k, 0.04 * k * life.hairVolume, 0.1 * k, -partSide * 0.012 * k, 0.215 * k, -0.02 * k, hair, -0.15, partSide * 0.1)); // side-part sweep
+      add('head', aBox(0.006 * k, 0.03 * k, 0.09 * k, partSide * 0.045 * k, 0.21 * k, -0.02 * k, skinSoft)); // parting line
+    } else add('head', aBox(0.15 * k, 0.03 * k * life.hairVolume, 0.09 * k, 0, 0.222 * k, -0.015 * k, hair)); // crop (R93 seeded volume)
     add('head', aBox(0.14 * k, 0.07 * k, 0.03 * k, 0, 0.14 * k, 0.085 * k, hair, 0.2)); // nape
   } else if (a.hair === 'ponytail') {
     for (const sx of [-1, 1]) add('head', aBox(0.026 * k, 0.13 * k, 0.09 * k, sx * 0.088 * k, 0.175 * k, 0.015 * k, hair));
@@ -495,7 +568,17 @@ export function buildArchetypeAccessories(
     add(anchor, aRing(0.04 * k, 0.006 * k, 0.9, 0, -0.028 * k, 0, skinDark)); // wrist crease
     add(anchor, aEllipsoid(0.028 * k, 0.7, 1.35, 0.95, sx * 0.012 * k, -0.075 * k, -0.028 * k, skin)); // palm mound
     add(anchor, aEllipsoid(0.02 * k, 0.6, 1.1, 0.8, sx * 0.02 * k, -0.09 * k, -0.052 * k, skin)); // thumb mound
-    add(anchor, aBox(0.005 * k, 0.018 * k, 0.014 * k, sx * 0.032 * k, -0.125 * k, -0.055 * k, '#d9bda6')); // thumb nail
+    // ROUND 93 segmented thumb: the thumb was mound+nail only
+    // (a mitten nub beside segmented fingers). Two tapered
+    // segments angled across the palm front + nail, curl seeded
+    // per hand like the fingers.
+    const handCurl = anchor === 'wristL' ? life.handCurlL : life.handCurlR;
+    const thumbSeg = (rt: number, rb: number, h: number, y: number, z: number, curl: number) =>
+      coloured(new THREE.CylinderGeometry(rt * k, rb * k, h * k, 5, 1, true)
+        .rotateX(curl).translate(sx * 0.026 * k, y * k, z * k), skin);
+    add(anchor, thumbSeg(0.010, 0.012, 0.038, -0.108, -0.054, 0.25 + handCurl * 0.2));
+    add(anchor, thumbSeg(0.008, 0.010, 0.030, -0.108 - 0.030, -0.058 - handCurl * 0.006, 0.45 + handCurl * 0.35));
+    add(anchor, aBox(0.005 * k, 0.018 * k, 0.014 * k, sx * 0.034 * k, (-0.140 - handCurl * 0.004) * k, (-0.060 - handCurl * 0.006) * k, '#d9bda6')); // thumb nail
     // ROUND 91 segmented fingers: two tapered segments per finger
     // with a slight natural curl and per-finger length (middle
     // longest, little finger shortest), knuckle crease shading and
@@ -507,8 +590,10 @@ export function buildArchetypeAccessories(
       const seg = (rt: number, rb: number, h: number, y: number, curl: number) =>
         coloured(new THREE.CylinderGeometry(rt * k, rb * k, h * k, 5, 1, true)
           .rotateX(curl).translate(sx * 0.02 * k, y * k, dz * k), skin);
-      add(anchor, seg(0.0105, 0.0125, 0.042 * fl, -0.152, 0.06)); // proximal segment
-      add(anchor, seg(0.0085, 0.0105, 0.036 * fl, -0.152 - 0.037 * fl, 0.16)); // distal, curled
+      // ROUND 93 resting curl is seeded per hand (relaxed hands
+      // never hang identically straight or identically curled).
+      add(anchor, seg(0.0105, 0.0125, 0.042 * fl, -0.152, 0.03 + handCurl * 0.10)); // proximal segment
+      add(anchor, seg(0.0085, 0.0105, 0.036 * fl, -0.152 - 0.037 * fl, 0.08 + handCurl * 0.30)); // distal, curled
       add(anchor, aBall(0.0095 * k, sx * 0.02 * k, (-0.152 - 0.056 * fl) * k, (dz + 0.004) * k, skin)); // fingertip
       add(anchor, aBox(0.004 * k, 0.005 * k, 0.016 * k, sx * 0.031 * k, -0.136 * k, dz * k, skinDark)); // knuckle crease
       add(anchor, aBox(0.005 * k, 0.018 * k, 0.013 * k, sx * 0.028 * k, (-0.152 - 0.05 * fl) * k, (dz + 0.004) * k, '#d9bda6')); // fingernail
@@ -792,7 +877,8 @@ export function buildArchetypeAccessories(
   for (const [anchor, parts] of byAnchor) {
     const geo = mergeGeometries(parts)!;
     const accMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide });
-    patchCastFabric(accMat, 0.18); // ROUND 91: gentle fabric grain (face/hands share the mesh)
+    patchCastFabric(accMat, 0.18, life.foldPhase); // ROUND 91 grain; R93 seeded fold phase
+    if (anchor === 'head') patchFaceLife(accMat, k); // ROUND 93 blink/mouth/brow
     const mesh = new THREE.Mesh(geo, accMat);
     mesh.name = `cast-${a.id}-${anchor}`;
     // R86 perf: the rigged body casts the contact shadow; only the
@@ -886,6 +972,7 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
     ? buildArchetypeAccessories(archetype, tint.top ?? archetype.tops[0], tint.trousers ?? archetype.bottoms[0], targetHeight, seed)
     : [];
   let gesturePhase = 0;
+  const life = archetype ? lifeVariation(archetype, seed) : null; // ROUND 93
   let seated = false;
   let greetClock: number | null = null;
   // Stage 4: bind-pose world quaternions of the followBone
@@ -906,7 +993,7 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
       const cloned = mat.clone() as THREE.MeshStandardMaterial;
       const part = tpl.partByMaterial.get(mat.name);
       // REALISM ROUND 3: woven-cloth breakup on clothing clones only.
-      if (part) { patchClothWeave(cloned); patchCastFabric(cloned, 0.5); }
+      if (part) { patchClothWeave(cloned); patchCastFabric(cloned, 0.5, life?.foldPhase ?? 0); }
       if (part) partMaterials[part].push({ material: cloned, original: cloned.color.clone() });
       // PEOPLE REALISM ROUND: wrap-lit skin on the cast's skin clones.
       if (tpl.skinMaterials.has(mat.name)) { patchSkinSoft(cloned); skinEntries.push({ material: cloned, original: cloned.color.clone() }); }
@@ -1039,7 +1126,7 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
           time: t, speed,
           phase: dominant && clip && clip.duration > 0 ? dominant.time / clip.duration : 0,
           greeting: greetClock,
-        }, CAST_PROFILES[archetype.id]);
+        }, CAST_PROFILES[archetype.id], life ?? undefined);
         chestBone?.rotateX(pose.chestPitch);
         chestBone?.rotateZ(pose.chestRoll);
         chestBone?.rotateY(pose.chestYaw);
@@ -1054,11 +1141,38 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
         lowerLegR?.rotateX(pose.kneeR);
         footL?.rotateX(pose.ankleL);
         footR?.rotateX(pose.ankleR);
+        // ROUND 93 pelvis + wrists (rigid before).
+        hipsBone?.rotateY(pose.hipsYaw);
+        hipsBone?.rotateZ(pose.hipsRoll);
+        wristL?.rotateX(pose.wristL);
+        wristR?.rotateX(pose.wristR);
+        wristL?.rotateZ(pose.wristRollL);
+        wristR?.rotateZ(pose.wristRollR);
+        // ROUND 93 face life uniform: blink always; mouth from
+        // talk/vendor/greeting; brow lifts with greeting/talk.
+        if (life) {
+          const headAcc = accessories.find((acc) => acc.anchor === 'head');
+          const faceU = headAcc?.mesh.material instanceof THREE.MeshStandardMaterial
+            ? headAcc.mesh.material.userData.faceLife as { value: THREE.Vector3 } | undefined : undefined;
+          if (faceU) {
+            const greetEnv = greetClock !== null ? greetingEnvelope(greetClock) : 0;
+            const talking = gesture === 'talk' ? 1 : gesture === 'vendor' ? 0.65 : greetEnv * 0.55;
+            faceU.value.set(
+              blinkAmount(t, life),
+              mouthAmount(t, life, talking),
+              Math.min(1, greetEnv * 0.85 + (gesture === 'talk' ? 0.3 + mouthAmount(t, life, 1) * 0.3 : 0)),
+            );
+          }
+        }
       }
       if (gesture === 'talk') {
-        upperArmR?.rotateX(-0.30 + Math.sin(t * 2.7) * 0.16);
-        lowerArmR?.rotateX(-0.55 + Math.sin(t * 3.4 + 1) * 0.28);
-        upperArmL?.rotateX(-0.12 + Math.sin(t * 2.1 + 2) * 0.08);
+        // ROUND 93 talk gestures run at the person's own rate
+        // and ease during mouth pauses (phrase gating).
+        const tr = life?.talkRate ?? 1;
+        const emphasis = life ? 0.6 + mouthAmount(t, life, 1) * 0.6 : 1;
+        upperArmR?.rotateX(-0.30 + Math.sin(t * 2.7 * tr) * 0.16 * emphasis);
+        lowerArmR?.rotateX(-0.55 + Math.sin(t * 3.4 * tr + 1) * 0.28 * emphasis);
+        upperArmL?.rotateX(-0.12 + Math.sin(t * 2.1 * tr + 2) * 0.08);
       } else if (gesture === 'phone') {
         upperArmR?.rotateX(-0.52);
         lowerArmR?.rotateX(-1.12 + Math.sin(t * 0.9) * 0.05);
