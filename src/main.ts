@@ -203,7 +203,7 @@ function pinDestination(p:Place) {
   if(destinationLoaded(p)){city.flyTo(p.lon,p.lat);$('destination-status').textContent='Flying there…';}
 }
 function destinationLoaded(p:Place) {return [...worldAreas.values()].some(b=>p.lon>=b.west&&p.lon<=b.east&&p.lat>=b.south&&p.lat<=b.north);}
-async function travelDestination(walk:boolean, target=destination, helicopter=false) {
+async function travelDestination(walk:boolean, target=destination, helicopter=false, aircraft=false) {
   const p=target,scene=city;if(!p||!scene||!worldStreamer)return;
   const token=++travelToken;travelFocus=p;scene.exploration.stop();
   const go=$<HTMLButtonElement>('destination-go'),view=$<HTMLButtonElement>('destination-focus');go.disabled=view.disabled=true;
@@ -221,9 +221,9 @@ async function travelDestination(walk:boolean, target=destination, helicopter=fa
     if(token!==travelToken)return;
     arenaStage(1,'Destination ready');
     scene.flyTo(p.lon,p.lat);scene.setDestination(p.lon,p.lat,p.name.split(',')[0]);
-    if(helicopter&&scene.worldData){scene.exploration.setHelicopterAirport(scene.worldCoordinate(p.lon,p.lat),MAHENDRANAGAR_AIRPORT.heading,scene.worldCoordinate(MAHENDRANAGAR_AIRPORT.runway.endpoints[0].lon,MAHENDRANAGAR_AIRPORT.runway.endpoints[0].lat).distanceTo(scene.worldCoordinate(MAHENDRANAGAR_AIRPORT.runway.endpoints[1].lon,MAHENDRANAGAR_AIRPORT.runway.endpoints[1].lat)),MAHENDRANAGAR_AIRPORT.runway.width);scene.exploration.start('helicopter',scene.worldData,scene.worldRoadPaths);scene.clearDestination();destination=null;$('destination-card').hidden=true;document.getElementById('world-target')?.remove();}
+    if((helicopter||aircraft)&&scene.worldData){scene.exploration.setHelicopterAirport(scene.worldCoordinate(p.lon,p.lat),MAHENDRANAGAR_AIRPORT.heading,scene.worldCoordinate(MAHENDRANAGAR_AIRPORT.runway.endpoints[0].lon,MAHENDRANAGAR_AIRPORT.runway.endpoints[0].lat).distanceTo(scene.worldCoordinate(MAHENDRANAGAR_AIRPORT.runway.endpoints[1].lon,MAHENDRANAGAR_AIRPORT.runway.endpoints[1].lat)),MAHENDRANAGAR_AIRPORT.runway.width);scene.exploration.start(helicopter?'helicopter':'jet',scene.worldData,scene.worldRoadPaths);scene.clearDestination();destination=null;$('destination-card').hidden=true;document.getElementById('world-target')?.remove();}
     else if(walk&&scene.worldData)scene.exploration.start('walk',scene.worldData,scene.worldRoadPaths);
-    $('destination-status').textContent=helicopter?'Airport ready. Hold Lift + to take off.':walk?'Arrived near the pin. Explore the surrounding streets.':'Destination in view. Choose a travel mode to explore.';
+    $('destination-status').textContent=helicopter?'Airport ready. Hold Lift + to take off.':aircraft?'Airstrip ready. G start engine, taxi to the runway centreline, rotate at Vr. The prop trainer is parked beside the jet.':walk?'Arrived near the pin. Explore the surrounding streets.':'Destination in view. Choose a travel mode to explore.';
   } catch(error) { if(token===travelToken)$('destination-status').textContent=(error as Error).message; }
   finally {if(token===travelToken){travelFocus=null;hideArenaLoad();go.disabled=view.disabled=false;}}
 }
@@ -1298,13 +1298,13 @@ function tick(t: number) {
     helicopterControls.setVisible(city.exploration.mode==='helicopter');
     $('walk-joystick').hidden=city.exploration.mode!=='walk';walkControls.setVisible(city.exploration.mode==='walk');
     const riding=['tuktuk','bike'].includes(city.exploration.mode);$('ride-joystick').hidden=!riding;rideControls.setVisible(riding);
-    const crash=city.exploration.helicopterCrash;
-    if(crash&&!shownHelicopterCrash){shownHelicopterCrash=true;$('helicopter-crash-reason').textContent=crash;helicopterCrash.showModal();}
+    const crash=city.exploration.helicopterCrash??city.exploration.aircraftCrash;
+    if(crash&&!shownHelicopterCrash){shownHelicopterCrash=true;$('helicopter-crash-title').textContent=city.exploration.aircraftCrash?'Aircraft crashed':'Helicopter crashed';$('helicopter-crash-reason').textContent=crash;helicopterCrash.showModal();}
     if(!crash)shownHelicopterCrash=false;
     if (active) {
       $('explore-status').textContent = city.exploration.status;
       const mode = city.exploration.mode;
-      const jetLabels: Record<string,string> = { KeyW:'Thrust +',KeyS:'Thrust −',KeyA:'Bank ←',KeyD:'Bank →',KeyQ:'Yaw ←',KeyE:'Yaw →',Space:'Airbrake',ArrowUp:'Nose ↑',ArrowDown:'Nose ↓',KeyR:'Level',ShiftLeft:'Boost' };
+      const jetLabels: Record<string,string> = { KeyW:'Throttle +',KeyS:'Throttle −',KeyA:'Bank ←',KeyD:'Bank →',KeyQ:'Rudder ←',KeyE:'Rudder →',Space:'Brake',ArrowUp:'Nose ↑',ArrowDown:'Nose ↓',KeyR:'Level',ShiftLeft:'Full thr' };
       const heliLabels:Record<string,string>={KeyQ:'Yaw left',KeyE:'Yaw right',ArrowUp:'Lift up',ArrowDown:'Lower'};
       const heliIcons:Record<string,IconName>={KeyQ:'rotateLeft',KeyE:'rotateRight',ArrowUp:'arrowUp',ArrowDown:'arrowDown'};
       const defaultLabels: Record<string,string> = {KeyW:'↑',KeyS:'↓',KeyA:'←',KeyD:'→',KeyQ:'−',KeyE:'+',Space:'Brake'};
@@ -1318,7 +1318,7 @@ function tick(t: number) {
         const label=(mode==='jet'?jetLabels:mode==='helicopter'?heliLabels:defaultLabels)[code];
         if(label && b.dataset.controlLabel!==`${mode}:${label}`){b.dataset.controlLabel=`${mode}:${label}`;b.innerHTML=mode==='helicopter'?icon(heliIcons[code],16)+`<span>${label}</span>`:label;b.setAttribute('aria-label',label);}
       });
-      $('explore-help').textContent = riding?'Drag the circle: forward accelerates, back brakes/reverses, sideways steers · Space brake · WASD also works · Scroll zooms camera · Exit to walk':mode === 'race' ? 'W / ↑ accelerate · S / ↓ brake/reverse · A/D steer · Space handbrake · Scroll zooms camera · Drive through gates in order · Esc exit' : mode === 'drive' ? 'W accelerate · S brake/reverse · A/D steer · Space handbrake · G engine · C cockpit/chase camera · V switch seat · F get out · R repair (stopped) · T errand · I inventory/save · Drag to look around the interior' : mode === 'walk' ? 'Drag the circle to walk · Release to stop · Drag the scene to look · Scroll/pinch zooms (pace slows up close) · WASD also works · Shift run · C switch view · F get in a parked/stopped vehicle · E greet/interact · R repair · T errand · I inventory/save' : mode === 'jet' ? 'W/S set throttle · A/D bank · ↑/↓ nose up/down · Q/E rudder · Space airbrake · Shift afterburner · Hold R to level · Scroll zooms camera · Esc exit' : 'C camera (cockpit/passenger/outside) · Drag to look around · G engine start/stop · Lift first · W accelerate / S brake and reverse · A/D strafe · Q/E turn · ↑/↓ collective · Release to coast and descend gently · Shift boost · Land on open ground, F get out · Esc exit';
+      $('explore-help').textContent = riding?'Drag the circle: forward accelerates, back brakes/reverses, sideways steers · Space brake · WASD also works · Scroll zooms camera · Exit to walk':mode === 'race' ? 'W / ↑ accelerate · S / ↓ brake/reverse · A/D steer · Space handbrake · Scroll zooms camera · Drive through gates in order · Esc exit' : mode === 'drive' ? 'W accelerate · S brake/reverse · A/D steer · Space handbrake · G engine · C cockpit/chase camera · V switch seat · F get out · R repair (stopped) · T errand · I inventory/save · Drag to look around the interior' : mode === 'walk' ? 'Drag the circle to walk · Release to stop · Drag the scene to look · Scroll/pinch zooms (pace slows up close) · WASD also works · Shift run · C switch view · F get in a parked/stopped vehicle · E greet/interact · R repair · T errand · I inventory/save' : mode === 'jet' ? 'G engine · W/S throttle · Q/E steer/rudder · A/D bank · ↑/↓ nose up/down · L gear · Space brake/airbrake · Shift full throttle · Hold R to level · C cockpit/chase/outside · F get out when stopped · Esc exit' : 'C camera (cockpit/passenger/outside) · Drag to look around · G engine start/stop · Lift first · W accelerate / S brake and reverse · A/D strafe · Q/E turn · ↑/↓ collective · Release to coast and descend gently · Shift boost · Land on open ground, F get out · Esc exit';
     }
     document.querySelectorAll<HTMLButtonElement>('[data-explore]').forEach(b => {
       const on = b.dataset.explore === city?.exploration.mode;
@@ -1356,7 +1356,12 @@ async function startAirportHelicopter(){
   const airport={name:MAHENDRANAGAR_AIRPORT.name,lon:MAHENDRANAGAR_AIRPORT.lon,lat:MAHENDRANAGAR_AIRPORT.lat};
   pinDestination(airport);await travelDestination(false,airport,true);
 }
-$('helicopter-retry').addEventListener('click',()=>void startAirportHelicopter());
+async function startAirportAircraft(){
+  helicopterCrash.close();shownHelicopterCrash=false;
+  const airport={name:MAHENDRANAGAR_AIRPORT.name,lon:MAHENDRANAGAR_AIRPORT.lon,lat:MAHENDRANAGAR_AIRPORT.lat};
+  pinDestination(airport);await travelDestination(false,airport,false,true);
+}
+$('helicopter-retry').addEventListener('click',()=>void (city?.exploration.mode==='jet'?startAirportAircraft():startAirportHelicopter()));
 $('helicopter-leave').addEventListener('click',()=>{helicopterCrash.close();city?.exploration.exit();});
 helicopterCrash.addEventListener('cancel',()=>city?.exploration.exit());
 // ---------- 3D toolbar ----------
@@ -1366,8 +1371,10 @@ document.querySelectorAll<HTMLButtonElement>('[data-explore]').forEach(button =>
     if (!city?.data) return;
     const mode = button.dataset.explore as 'walk' | 'helicopter' | 'jet' | 'race' | 'tuktuk' | 'bike';
     if (mode==='helicopter'&&city.exploration.mode==='helicopter')city.exploration.toggleHelicopterView();
+    else if (mode==='jet'&&city.exploration.mode==='jet')city.exploration.toggleAircraftView();
     else if (city.exploration.mode === mode) city.exploration.exit();
     else if(mode==='helicopter')void startAirportHelicopter();
+    else if(mode==='jet')void startAirportAircraft();
     else { city.exploration.start(mode, city.worldData ?? city.data, city.worldRoadPaths); $('building-info').hidden = true; }
   });
 });
@@ -1413,6 +1420,7 @@ $('settings-reset').addEventListener('click', () => {
 });
 $('explore-restart').addEventListener('click', () => {
   if(city?.exploration.mode==='helicopter'){void startAirportHelicopter();return;}
+  if(city?.exploration.mode==='jet'){void startAirportAircraft();return;}
   if (city?.data && city.exploration.mode !== 'map') city.exploration.start(city.exploration.mode, city.worldData ?? city.data, city.worldRoadPaths);
 });
 document.querySelectorAll<HTMLButtonElement>('[data-hold]').forEach(button => {

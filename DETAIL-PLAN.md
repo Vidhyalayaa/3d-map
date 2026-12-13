@@ -2669,3 +2669,34 @@ errors color/mono/real, snapshot 167c4fb, pins unmoved.
 QC: hidden_files/MASTER-R76-SWIM-CLIMB-QC.md.
 Agent clone only, NOT pushed — queued after rounds 61-75;
 snapshot tar hidden_files/round76-swim-climb-sync.tar.
+
+## Round 77 — Jet/aircraft system (2026-12-12, Master Directive)
+Audit gap §6: only airstrip geometry existed (AREA-011, OSM
+runway 27281293, 17/35, 884x30 m ground) plus an arcade
+airborne jet spawn. Now operational fixed-wing aircraft as an
+experience feature like the helicopter: two neutral-livery
+aircraft parked beside the real strip (light prop trainer +
+small jet, class chosen by walking to it; no airline, terminal,
+hangars, taxiways or airport buildings invented), enterable
+with F, G engine, cameras cockpit/chase/outside. Pure flight
+model src/scene/aircraftPhysics.ts: throttle lever + engine
+spool lag (jet slower), lift/drag vs airspeed, stall break +
+warning, pitch/roll/yaw with surface authority scaling by
+airspeed, coordinated turn, ground roll/steering/brakes on
+dirt, rotation at Vr, flare, touchdown gentle/firm/hard/crash,
+retractable gear with drag + gear-up damage, wind + weather
+turbulence, IAS/altitude/VSI. Detailed merged-static exterior
+(aircraftModel.ts: moving ailerons/elevator/rudder, spinning
+prop + blur / jet intake + exhaust glow, nav/strobe/beacon,
+gear legs/wheels), live cockpit (aircraftCockpit.ts: IAS, alt,
+VSI, attitude, heading, throttle, gear lamps, stall lamp,
+canvas flight data), synth prop/jet engine cue (worldAudio,
+conservative, not listen-checked), damage mirrored into the
+Phase 6 damage system, swept wingtip/nose/tail collision,
+runway alignment guidance in the status line. Jet button now
+travels to the airstrip and starts parked (never airborne).
+1178/1178 tests (+18), bench 37/287,090 (budget 40/300k),
+GLSL 0 shader errors color/mono/real, snapshot 167c4fb, pins
+unmoved. QC: hidden_files/MASTER-R77-AIRCRAFT-QC.md.
+Agent clone only, NOT pushed — queued after rounds 61-76;
+snapshot tar hidden_files/round77-aircraft-sync.tar.

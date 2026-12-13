@@ -55,7 +55,11 @@ export interface A11Item { x: number; z: number; yaw: number }
 export interface A11Segment extends A11Item { len: number }
 export interface A11Plant { x: number; z: number; s: number; tone: number }
 export interface A11Stone { x: number; z: number; s: number; yaw: number }
-export interface A11Runway { id: string; lengthM: number; widthM: number; mid: XZ }
+export interface A11Runway {
+  id: string; lengthM: number; widthM: number; mid: XZ;
+  /** Scene yaw of the centreline direction (forward -Z convention). */
+  yaw: number;
+}
 
 export interface AirstripLayout {
   runways: A11Runway[];
@@ -126,7 +130,7 @@ export function airstripLayout(data: CityData, proj: LocalProjection, seed = 0xa
   for (const { id, c } of lines) {
     const half = c.width / 2;
     const mid = at(c, c.length / 2);
-    out.runways.push({ id, lengthM: c.length, widthM: c.width, mid: [mid.x, mid.z] });
+    out.runways.push({ id, lengthM: c.length, widthM: c.width, mid: [mid.x, mid.z], yaw: Math.atan2(-mid.dir[0], -mid.dir[1]) });
 
     // Plain edge markers just outside both edges, ~60 m apart.
     const markerStep = Math.max(40, c.length / 24);

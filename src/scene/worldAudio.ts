@@ -52,6 +52,10 @@ export interface WorldAudioState {
   wind: number;
   /** Helicopter rotor spool 0..1 (0 = absent/stopped). */
   rotor: number;
+  /** Round 77: fixed-wing engine spool 0..1 (0 = absent/stopped). */
+  aircraft?: number;
+  /** True for the small jet (turbine whine), false for the prop. */
+  aircraftJet?: boolean;
   interior: boolean;
   dayFactor: number;
 }
@@ -70,6 +74,19 @@ export function worldGains(s: WorldAudioState) {
     wind: clamp01(s.wind) * 0.07,
     rotor: clamp01(s.rotor) * 0.13,
   };
+}
+
+/** Round 77 aircraft engine cue: conservative gain (below the
+ *  rotor layer), prop = low pulse fundamental, jet = turbine
+ *  whine rising with spool. Not listen-checked (laptop pending,
+ *  ambient levels untouched). */
+export function aircraftAudioGain(spool: number): number {
+  const v = clamp01(spool);
+  return v <= 0.01 ? 0 : 0.02 + v * 0.075;
+}
+export function aircraftHz(spool: number, jet: boolean): number {
+  const v = clamp01(spool);
+  return jet ? 320 + v * 980 : 42 + v * 95;
 }
 
 export type OneShotKind =
@@ -122,6 +139,9 @@ interface Nodes {
   windGain: GainNode;
   rotorGain: GainNode;
   rotorLfo: OscillatorNode;
+  aircraftOsc: OscillatorNode;
+  aircraftGain: GainNode;
+  aircraftNoiseGain: GainNode;
   sources: AudioBufferSourceNode[];
   noise: AudioBuffer;
 }
@@ -183,13 +203,26 @@ export class WorldAudio {
       const lfoDepth = ctx.createGain(); lfoDepth.gain.value = 0.5;
       rotorLfo.connect(lfoDepth); lfoDepth.connect(rotorGain.gain); rotorLfo.start();
 
+      // Round 77 aircraft layer: oscillator (prop pulse / jet
+      // whine) + band-passed noise (prop wash / jet rush).
+      const aircraftNoiseGain = noiseLayer('bandpass', 700, 0.7);
+      const aircraftOsc = ctx.createOscillator();
+      aircraftOsc.type = 'sawtooth';
+      aircraftOsc.frequency.value = aircraftHz(0, false);
+      const aircraftFilter = ctx.createBiquadFilter();
+      aircraftFilter.type = 'lowpass'; aircraftFilter.frequency.value = 1600;
+      const aircraftGain = ctx.createGain(); aircraftGain.gain.value = 0;
+      aircraftOsc.connect(aircraftFilter); aircraftFilter.connect(aircraftGain);
+      aircraftGain.connect(muffle);
+      aircraftOsc.start();
+
       const engineOsc = ctx.createOscillator(); engineOsc.type = 'sawtooth'; engineOsc.frequency.value = engineHz(0);
       const engineFilter = ctx.createBiquadFilter(); engineFilter.type = 'lowpass'; engineFilter.frequency.value = 900;
       const engineGain = ctx.createGain(); engineGain.gain.value = 0;
       engineOsc.connect(engineFilter); engineFilter.connect(engineGain); engineGain.connect(muffle);
       engineOsc.start();
 
-      this.nodes = { master, muffle, engineOsc, engineGain, tyreGain, rainGain, windGain, rotorGain, rotorLfo, sources, noise };
+      this.nodes = { master, muffle, engineOsc, engineGain, tyreGain, rainGain, windGain, rotorGain, rotorLfo, aircraftOsc, aircraftGain, aircraftNoiseGain, sources, noise };
       this.apply(true);
       return true;
     } catch {
@@ -204,6 +237,7 @@ export class WorldAudio {
     if (!n) return;
     for (const s of n.sources) { try { s.stop(); } catch { /* done */ } }
     try { n.engineOsc.stop(); } catch { /* done */ }
+    try { n.aircraftOsc.stop(); } catch { /* done */ }
     try { n.rotorLfo.stop(); } catch { /* done */ }
     try { n.master.disconnect(); } catch { /* done */ }
     try { void this.ctx?.suspend().catch(() => undefined); } catch { /* gone */ }
@@ -238,6 +272,11 @@ export class WorldAudio {
     this.nodes.windGain.gain.setTargetAtTime(g.wind, t, 1.2);
     // Base gain carries half; the LFO adds the chop on top.
     this.nodes.rotorGain.gain.setTargetAtTime(g.rotor * 0.6, t, tc);
+    const aircraftGain = aircraftAudioGain(this.state.aircraft ?? 0);
+    this.nodes.aircraftGain.gain.setTargetAtTime(aircraftGain * 0.65, t, tc);
+    this.nodes.aircraftNoiseGain.gain.setTargetAtTime(aircraftGain * 0.5, t, tc);
+    this.nodes.aircraftOsc.frequency.setTargetAtTime(
+      aircraftHz(this.state.aircraft ?? 0, !!this.state.aircraftJet), t, 0.12);
     this.nodes.muffle.frequency.setTargetAtTime(muffleHz(this.state.interior), t, 0.15);
   }
 
