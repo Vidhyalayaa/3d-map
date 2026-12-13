@@ -12,6 +12,7 @@ import { airportRoadLayout, type AirportRoadZone } from './airportRoad';
 import { hospitalRoadLayout, type HospitalRoadZone } from './hospitalRoad';
 import { universityRoadLayout, type UniversityRoadZone } from './universityRoad';
 import { residentialBlockLayout, type ResidentialBlockZone } from './residentialBlocks';
+import { residentialSouthTestAnchor } from './residentialSouthTest';
 import { westernFrontageLayout, type WesternFrontageZone } from './westernFrontage';
 import { madanChowkLayout, type MadanZone } from './madanChowk';
 import { mahakaliRiverfrontLayout, type RiverfrontZone } from './mahakaliRiverfront';
@@ -916,6 +917,36 @@ function plotGateGeometry(): THREE.BufferGeometry {
  * roofs): a black cylinder tank on a low plinth with a
  * lid. Placed at the data building height (heuristic).
  */
+/**
+ * AREA-009 Stage 3 close-up courtyard (see
+ * AREA-009-GEOGRAPHIC-REFERENCE.md): clay pot at a
+ * courtyard wall base — terracotta, everyday plot
+ * furniture, parametric (exact pots per plot
+ * UNVERIFIED).
+ */
+function courtyardPotGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.CylinderGeometry(0.22, 0.16, 0.4, 8).translate(0, 0.2, 0), '#a35a32'),
+    tintGeo(new THREE.CylinderGeometry(0.24, 0.22, 0.06, 8).translate(0, 0.42, 0), '#8a4a28'),
+  ])!;
+}
+
+/** AREA-009 courtyard bucket at the hand-pump side. */
+function courtyardBucketGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.CylinderGeometry(0.16, 0.12, 0.28, 8).translate(0, 0.14, 0), '#3d5a73'),
+    tintGeo(new THREE.BoxGeometry(0.3, 0.03, 0.03).translate(0, 0.3, 0), '#2e2e30'),
+  ])!;
+}
+
+/** AREA-009 gate hinge: small dark metal plate + pin. */
+function gateHingeGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(0.06, 0.18, 0.12).translate(0, 0, 0), '#2e2e30'),
+    tintGeo(new THREE.CylinderGeometry(0.03, 0.03, 0.2, 6).translate(0, 0, 0.06), '#5a5e63'),
+  ])!;
+}
+
 function waterTankGeometry(): THREE.BufferGeometry {
   return mergeGeometries([
     tintGeo(new THREE.BoxGeometry(1.4, 0.25, 1.4).translate(0, 0.12, 0), '#b9b4aa'),
@@ -2663,6 +2694,26 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
     for (const s of lay.cornerShops) rbGeos.push(xform(cornerShopGeometry(), s.x, s.z, s.yaw));
     if (lay.unfinishedFrame) rbGeos.push(xform(unfinishedFrameGeometry(lay.unfinishedFrame.w, lay.unfinishedFrame.d), lay.unfinishedFrame.x, lay.unfinishedFrame.z, lay.unfinishedFrame.yaw));
     for (const v of lay.vacantPlots) rbGeos.push(xform(vacantPlotGeometry(v.w, v.d), v.x, v.z, v.yaw));
+    // AREA-009 Stage 3 close-up courtyard
+    // (residentialSouthTest.ts): ONE south-block plot
+    // only — courtyard small stones, clay pots, a
+    // bucket at the hand-pump side, gate hinges, and
+    // one individual mango tree. Merged into this same
+    // mesh: no new draw call. MAH-013's walls/gates/
+    // tanks are never rebuilt; the resident and parked
+    // bike are the existing MAH-013 systems.
+    const testAnchor = residentialSouthTestAnchor(residentialZone);
+    if (testAnchor) {
+      for (const s of testAnchor.stones) {
+        rbGeos.push(xform(madanBankStoneGeometry().scale(s.s * 2, s.s, s.s * 2), s.x, s.z, s.yaw));
+      }
+      for (const p of testAnchor.pots) rbGeos.push(xform(courtyardPotGeometry(), p.x, p.z, p.yaw));
+      rbGeos.push(xform(courtyardBucketGeometry(), testAnchor.bucket[0], testAnchor.bucket[1], 0));
+      for (const h of testAnchor.hinges) {
+        rbGeos.push(xform(gateHingeGeometry().translate(0, h.y, 0), h.x, h.z, testAnchor.gate.yaw));
+      }
+      rbGeos.push(xform(madanTreeGeometry(testAnchor.mango.s, 0.35), testAnchor.mango.x, testAnchor.mango.z, 0));
+    }
   }
 
   // MAH-014 western-frontage structures

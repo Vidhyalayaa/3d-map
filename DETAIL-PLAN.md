@@ -2261,3 +2261,30 @@ bench held ≤40 calls / ≤300k tris throughout. Honest ceiling stands:
 stylized Three.js — no photoreal faces/facades, no GTA claim; the
 world is the maximum data-driven, individually-varied detail the
 engine allows, geography invented nowhere.
+
+### AREA-009 Residential South — Stage 3 AAA test area (2026-12-12)
+
+MAH-013 already covered the roadmap's Stage 3 test items at area
+scale (house, resident, bike, mango tree, late-afternoon sun), so
+this round adds only the genuinely missing slice: a close-up
+courtyard on ONE south-block plot (nearest the south-block lane
+centroid, data-derived from the MAH-013 zone, no hardcoded
+coordinates) — 24 small stones (0.08–0.22 m), 3 clay pots at the
+gate-side wall base, a bucket at the hand-pump side (0.88 toward
+the gate, the groundDetails pump point), 2 gate hinge positions
+(y 0.5 / 1.5 m), one individual mango tree in the plot corner
+farthest from the gate. Resident and parked bike are the existing
+MAH-013 systems asserted near the plot (idler within 150 m at a
+lane corner; bike rows in the built demo); no new person or
+vehicle, no MAH-013 rebuild. Courtyard geometries merge into the
+existing detail-residential-blocks mesh (`src/scene/poiDetails.ts`),
+no new draw call; anchor/layout in `src/scene/residentialSouthTest.ts`.
+Geographic reference AREA-009-GEOGRAPHIC-REFERENCE.md (asset IDs
+A09-*; no live Google Earth access used, recorded; south-block
+local name UNVERIFIED). 1040/1040 tests (+7 residentialSouthTest),
+bench 39/251,442 (budget 40/300k), GLSL 0 errors color/mono/real,
+snapshot hash 167c4fb intact. Courtyard is data-gated: it derives
+in the snapshot (27 south plots) / streamed world / larger demo
+bbox, not in the small pinned demo bbox (0 south plots). QC in
+hidden_files/AREA-009-STAGE3-QC.md. Agent clone only, queued for
+push after overhaul rounds 61–64.
