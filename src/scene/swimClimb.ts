@@ -23,7 +23,8 @@
 
 export type XZ = readonly [number, number];
 
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+// R88 QA: NaN used to flow through clamp into pace/pose outputs.
+const clamp = (v: number, lo: number, hi: number) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : lo);
 const smooth = (t: number) => { const c = clamp(t, 0, 1); return c * c * (3 - 2 * c); };
 const finite = (...vs: number[]) => vs.every(Number.isFinite);
 
@@ -222,12 +223,16 @@ export function waterPace(mode: WaterMode, depth: number, sprint: boolean): numb
 export function currentPush(sample: WaterSample | null, mode: WaterMode): { x: number; z: number } {
   if (!sample || mode === 'dry') return { x: 0, z: 0 };
   const f = CURRENT_PUSH * (mode === 'swim' ? 1 : 0.5);
-  return { x: sample.flowX * f, z: sample.flowZ * f };
+  const fx = Number.isFinite(sample.flowX) ? sample.flowX : 0;
+  const fz = Number.isFinite(sample.flowZ) ? sample.flowZ : 0;
+  return { x: fx * f, z: fz * f };
 }
 
 /** Swimming eye height: head above the surface with a gentle bob. */
 export function swimEyeY(surfaceY: number, bobPhase: number): number {
-  return surfaceY + 0.34 + Math.sin(bobPhase) * 0.045;
+  const y = Number.isFinite(surfaceY) ? surfaceY : 0;
+  const bob = Number.isFinite(bobPhase) ? bobPhase : 0;
+  return y + 0.34 + Math.sin(bob) * 0.045;
 }
 
 export interface SwimBodyPose {
@@ -242,7 +247,9 @@ export interface SwimBodyPose {
   backShift: number;
 }
 
-export function swimBodyPose(mode: WaterMode, depth: number, bobPhase: number, speed: number): SwimBodyPose {
+export function swimBodyPose(mode: WaterMode, depthIn: number, bobIn: number, speed: number): SwimBodyPose {
+  const depth = Number.isFinite(depthIn) ? Math.max(0, depthIn) : 0;
+  const bobPhase = Number.isFinite(bobIn) ? bobIn : 0;
   if (mode === 'swim') {
     const moving = clamp(speed / 1.55, 0, 1);
     return {
@@ -282,10 +289,12 @@ export class SwimState {
   update(sample: WaterSample | null, dt: number, speed: number): WaterTransition {
     const prev = this.mode;
     this.sample = sample;
-    this.depth = sample ? sample.depth : 0;
-    if (!sample || sample.depth < WADE_DEPTH) this.mode = 'dry';
-    else if (sample.depth >= SWIM_DEPTH) this.mode = 'swim';
-    else if (prev === 'swim' && sample.depth >= SWIM_EXIT_DEPTH) this.mode = 'swim';
+    // R88 QA: a NaN depth fell through every comparison into wade.
+    const depth = sample && Number.isFinite(sample.depth) ? Math.max(0, sample.depth) : 0;
+    this.depth = depth;
+    if (!sample || depth < WADE_DEPTH) this.mode = 'dry';
+    else if (depth >= SWIM_DEPTH) this.mode = 'swim';
+    else if (prev === 'swim' && depth >= SWIM_EXIT_DEPTH) this.mode = 'swim';
     else this.mode = 'wade';
 
     const step = finite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0;

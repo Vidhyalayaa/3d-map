@@ -3176,3 +3176,39 @@ pre-existing PCFSoftShadowMap warning), snapshot hash 167c4fb
 intact. QC: hidden_files/REALISM-R87-ENVIRONMENT-QC.md —
 QUALITY INSPECTION complete. FULLY COMPLETED not claimed.
 Agent clone, NOT pushed — queued after rounds 61–86.
+
+## Round 88 — Final QA / optimization over realism rounds 85–87 + core (2026-12-12)
+
+Full-experience QA probes (tests/realismR88FinalQa.test.ts +11):
+vehicles every drive kind + ride tuktuk/bike grounded/finite and
+R85 audit/variation bounded; characters all 12 archetypes finite
+variation, neighbours differ; environment seeded profiles finite
+at extremes; drive/ride/fly (prop+jet rotation speed, touchdown
+classes)/swim/climb-state, menus/save round-trip + corrupt-save
+tolerance, every weather state bounded, NPC day plans all
+archetypes/hours. Higgsfield NOT available — never claimed;
+in-engine procedural detail only, no external asset.
+6 defect classes fixed with regression tests: (1) skyWarmth NaN/
+out-of-range cloud poisoned sky colour (outputs now clamped
+0..1); (2) lighting() NaN cloud/night/altitude NaN colours +
+intensities (sanitized); (3) patchEnvDetail invalid/fractional/
+NaN variant baked invalid GLSL (`vEnvKind = NaN.0`) and second
+variant double-patch duplicated varying declarations (unknown
+variant = no patch, first patch wins); (4) castVariation unknown/
+null archetype crashed, non-finite seed hashed Infinity
+(hoodieYouth fallback, seed normalized); (5) swim NaN depth fell
+through to wade, NaN pace/pose/eye/current (finite-safe clamp +
+sanitized depth/flow/phase); (6) weather rand NaN/>1 poisoned
+timers + lightning flashPeak, and NaN aircraft/helicopter
+touchdown classified gentle (rand draws clamped 0..1, NaN
+touchdown = crash, rotor clearance finite). No geometry/draw
+calls added — bench reclaim is hour-dependent density only.
+Verify: typecheck clean, 1365/1365 tests (123 files, +11), build
+clean (dist 37,133,548 B), bench color 37 calls / 262,020 tris
+(gate ≤40/300k; mono 37/261,450, real 37/648,033 — GLSL 0
+shader/page errors color/mono/real, only pre-existing
+PCFSoftShadowMap warning; buildMs/mainThreadMaxMs over timing
+budgets = pre-existing SwiftShader/VM artefact), snapshot hash
+167c4fb intact. QC: hidden_files/REALISM-R88-FINAL-QA-QC.md —
+QUALITY INSPECTION complete. FULLY COMPLETED not claimed.
+Agent clone, NOT pushed — queued after rounds 61–87.

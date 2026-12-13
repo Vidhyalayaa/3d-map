@@ -113,16 +113,21 @@ const DAY_SUN = new THREE.Color('#ffedd0');
 const LOW_SUN = new THREE.Color('#ff9d5c');
 
 /** Sky / fog colour, sun light colour and intensities for a sun state and cloud cover (0..1). */
-export function lighting(s: SunState, cloud = 0) {
-  const elev = Math.sin((s.altitudeDeg * Math.PI) / 180);
+export function lighting(s: SunState, cloudIn = 0) {
+  // R88 QA: NaN/out-of-range cloud or night poisoned sky colours
+  // and intensities with NaN; clamp to the documented 0..1 ranges.
+  const cloud = Number.isFinite(cloudIn) ? Math.min(1, Math.max(0, cloudIn)) : 0;
+  const night = Number.isFinite(s.night) ? Math.min(1, Math.max(0, s.night)) : 0;
+  const altDeg = Number.isFinite(s.altitudeDeg) ? s.altitudeDeg : 45;
+  const elev = Math.sin((altDeg * Math.PI) / 180);
   const dusk = Math.exp(-((elev - 0.02) ** 2) / 0.009);
   // ROUND 87: horizon warmth rides the shared skyWarmth curve
   // (cloud-damped dusk glow, deeper zenith at high sun) instead of
   // a flat dusk blend.
-  const warm = skyWarmth(s.altitudeDeg, cloud);
-  const sky = NIGHT_SKY.clone().lerp(DAY_SKY, 1 - s.night).lerp(DUSK_SKY, warm.horizonWarm * 0.72);
-  sky.lerp(new THREE.Color('#7fb6e8'), warm.zenithDeep * 0.18 * (1 - s.night));
-  sky.lerp(new THREE.Color('#9aa3ad'), cloud * 0.45 * (1 - s.night));
+  const warm = skyWarmth(altDeg, cloud);
+  const sky = NIGHT_SKY.clone().lerp(DAY_SKY, 1 - night).lerp(DUSK_SKY, warm.horizonWarm * 0.72);
+  sky.lerp(new THREE.Color('#7fb6e8'), warm.zenithDeep * 0.18 * (1 - night));
+  sky.lerp(new THREE.Color('#9aa3ad'), cloud * 0.45 * (1 - night));
   const sunColor = LOW_SUN.clone().lerp(DAY_SUN, smooth(0.05, 0.45, elev));
   return {
     sky,
@@ -132,8 +137,8 @@ export function lighting(s: SunState, cloud = 0) {
     // crisper in daylight (the sunny-street reference feel) without
     // lifting the night or overcast balance.
     sunIntensity: Math.max(0, smooth(-0.02, 0.2, elev)) * 2.95 * (1 - cloud * 0.6),
-    hemiIntensity: 1.15 + (1 - s.night) * 0.42,
-    hemiSky: new THREE.Color('#bcd8ff').lerp(new THREE.Color('#4b5bb0'), s.night).lerp(new THREE.Color('#f2c9a0'), dusk * 0.3 * (1 - s.night)),
-    hemiGround: new THREE.Color('#dcc7a0').lerp(new THREE.Color('#2b2540'), s.night).lerp(new THREE.Color('#e8a06a'), warm.horizonWarm * 0.35),
+    hemiIntensity: 1.15 + (1 - night) * 0.42,
+    hemiSky: new THREE.Color('#bcd8ff').lerp(new THREE.Color('#4b5bb0'), night).lerp(new THREE.Color('#f2c9a0'), dusk * 0.3 * (1 - night)),
+    hemiGround: new THREE.Color('#dcc7a0').lerp(new THREE.Color('#2b2540'), night).lerp(new THREE.Color('#e8a06a'), warm.horizonWarm * 0.35),
   };
 }

@@ -106,12 +106,16 @@ export function kerbWear(distM: number): { grime: number; chip: number } {
 
 /** Sky/lighting polish stops: horizon warmth by sun elevation (pure, tested). */
 export function skyWarmth(altitudeDeg: number, cloud: number): { dusk: number; horizonWarm: number; zenithDeep: number } {
-  const elev = Math.sin((altitudeDeg * Math.PI) / 180);
+  // R88 QA: non-finite altitude/cloud used to poison the whole sky
+  // colour with NaN; out-of-range cloud pushed outputs outside 0..1.
+  const alt = Number.isFinite(altitudeDeg) ? Math.min(90, Math.max(-90, altitudeDeg)) : 45;
+  const cl = Number.isFinite(cloud) ? Math.min(1, Math.max(0, cloud)) : 0;
+  const elev = Math.sin((alt * Math.PI) / 180);
   const dusk = Math.exp(-((elev - 0.02) ** 2) / 0.009);
   return {
     dusk,
-    horizonWarm: dusk * (1 - cloud * 0.55),
-    zenithDeep: Math.min(1, Math.max(0, elev)) * (1 - cloud * 0.4),
+    horizonWarm: Math.min(1, Math.max(0, dusk * (1 - cl * 0.55))),
+    zenithDeep: Math.min(1, Math.max(0, Math.min(1, Math.max(0, elev)) * (1 - cl * 0.4))),
   };
 }
 
@@ -133,8 +137,16 @@ float envCellAA(vec2 c) { return clamp(1.0 - max(fwidth(c.x), fwidth(c.y)) * 1.4
  * (real-mode surface shader, mono blend) and extends the cache key.
  * Sets numeric userData.envDetail so serialize.ts re-applies it.
  */
+const ENV_PATCH_VARIANTS: ReadonlySet<number> = new Set(Object.values(ENV_PATCH));
+
 export function patchEnvDetail(mat: THREE.Material, variant: number) {
-  if (mat.userData.envDetailPatched === variant) return;
+  // R88 QA: an unknown/fractional/NaN variant (corrupt worker
+  // userData) baked invalid GLSL (`vEnvKind = NaN.0`), and patching
+  // an already-patched material with a second variant duplicated
+  // the varying declarations. Unknown variant = no patch; first
+  // patch wins.
+  if (!ENV_PATCH_VARIANTS.has(variant)) return;
+  if (mat.userData.envDetailPatched !== undefined) return;
   mat.userData.envDetailPatched = variant;
   mat.userData.envDetail = variant;
   const prev = mat.onBeforeCompile.bind(mat);

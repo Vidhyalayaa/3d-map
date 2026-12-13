@@ -19,6 +19,10 @@ export type TouchdownKind = 'gentle' | 'firm' | 'hard' | 'crash';
  *  arrivals crash. The player always wakes unhurt (Phase 6 rule). */
 export function assessTouchdown(verticalSpeed: number, horizontalSpeed: number, tilt: number):
   { kind: TouchdownKind; damage: number } {
+  // R88 QA: NaN inputs fell through every comparison to 'gentle'.
+  if (![verticalSpeed, horizontalSpeed, tilt].every(Number.isFinite)) {
+    return { kind: 'crash', damage: 1 };
+  }
   const sink = Math.abs(Math.min(0, verticalSpeed));
   if (sink > 7 || horizontalSpeed > 17 || tilt > .5) return { kind: 'crash', damage: 1 };
   if (sink > 4 || horizontalSpeed > 9 || tilt > .32) return { kind: 'hard', damage: .3 };
@@ -60,8 +64,11 @@ export function assessRotorStrike(airspeed: number, rotorSpeed: number):
  * tip drops by sin(tilt) * radius. Negative = tip in ground.
  */
 export function rotorTipClearance(agl: number, groundHeight: number, tilt: number): number {
-  return agl + groundHeight + ROTOR_PLANE_OFFSET_M
-    - Math.sin(Math.min(Math.abs(tilt), 1.2)) * ROTOR_RADIUS_M;
+  const a = Number.isFinite(agl) ? agl : 0;
+  const g = Number.isFinite(groundHeight) ? groundHeight : 0;
+  const t = Number.isFinite(tilt) ? tilt : 0;
+  return a + g + ROTOR_PLANE_OFFSET_M
+    - Math.sin(Math.min(Math.abs(t), 1.2)) * ROTOR_RADIUS_M;
 }
 
 const STEP = 1 / 120;

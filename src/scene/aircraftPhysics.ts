@@ -98,6 +98,10 @@ export function assessAircraftTouchdown(
   sinkMs: number, rollRad: number, pitchRad: number,
   lateralMs: number, gearDown: boolean,
 ): { kind: AircraftTouchdownKind; damage: number } {
+  // R88 QA: NaN inputs fell through every comparison to 'gentle'.
+  if (![sinkMs, rollRad, pitchRad, lateralMs].every(Number.isFinite)) {
+    return { kind: 'crash', damage: 1 };
+  }
   const sink = Math.abs(Math.min(0, sinkMs));
   const bank = Math.abs(rollRad), drift = Math.abs(lateralMs);
   if (sink > 6 || bank > 0.55 || pitchRad < -0.22 || drift > 9) {

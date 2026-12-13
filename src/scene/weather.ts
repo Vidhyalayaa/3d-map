@@ -138,7 +138,11 @@ export class WeatherSystem {
   private sinceStrike = Infinity;
   private readonly rand: () => number;
 
-  constructor(rand: () => number = Math.random) { this.rand = rand; }
+  constructor(rand: () => number = Math.random) {
+    // R88 QA: a rand returning NaN/>1 poisoned timers and made
+    // lightning flashPeak NaN; clamp every draw to 0..1.
+    this.rand = () => { const v = rand(); return Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0; };
+  }
 
   set(state: WeatherState, auto = false): void {
     // Stage 8: an unknown state (tampered storage/UI cast) crashed

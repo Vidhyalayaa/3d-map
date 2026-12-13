@@ -183,13 +183,18 @@ export interface CastVariation {
  * lists them.
  */
 export function castVariation(a: NepaliArchetype, seed: number): CastVariation {
-  const s = Math.floor(Math.abs(seed)) * 12 + (ARCHETYPE_INDEX.get(a.id) ?? 0) * 7919;
+  // R88 QA: unknown/null archetype (corrupt save cast) crashed on
+  // profile.variants; fall back to the hoodieYouth profile, and
+  // normalize a non-finite seed instead of hashing Infinity.
+  const arch = a && CAST_PROFILES[a.id] ? a : null;
+  const safeSeed = Number.isFinite(seed) ? seed : 0;
+  const s = Math.floor(Math.abs(safeSeed)) * 12 + (arch ? (ARCHETYPE_INDEX.get(arch.id) ?? 0) : 0) * 7919;
   const h = (salt: number) => hash01(s * 17 + salt * 1013);
-  const profile = CAST_PROFILES[a.id];
+  const profile = arch ? CAST_PROFILES[arch.id] : CAST_PROFILES.hoodieYouth;
   const has = (token: string) => profile.variants.some((v) => v.includes(token));
   const skin = SKIN_RAMP[Math.min(SKIN_RAMP.length - 1, Math.floor(h(1) * SKIN_RAMP.length))];
-  const hairPool = a.age === 'older' ? HAIR_GREY : HAIR_YOUNG;
-  const child = a.age === 'child';
+  const hairPool = arch?.age === 'older' ? HAIR_GREY : HAIR_YOUNG;
+  const child = arch?.age === 'child';
   return {
     skinHex: skin.hex,
     skinMul: skin.mul,
