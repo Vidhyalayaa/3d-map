@@ -353,6 +353,8 @@ export interface GreetingContext {
   rain?: number;
   fog?: number;
   wind?: number;
+  /** Round 81 thunderstorm intensity 0..1. */
+  storm?: number;
   /** Where they are standing (spawn context), when known. */
   context?: CastContext;
   activity?: NpcActivity;
@@ -389,6 +391,10 @@ const WEATHER_CLAUSES = {
   wind: [
     'Hawa chaliraheko chha aja. (Quite windy today.)',
     'Hold on to your topi in this wind!',
+  ],
+  storm: [
+    'Chataang pariraheko chha — bhitra basnus hai. (Thunderstorm — stay inside, please.)',
+    'Such thunder! Let us wait under a roof until it passes.',
   ],
 } as const;
 
@@ -450,7 +456,8 @@ export function contextualGreeting(ctx: GreetingContext): string {
 
   const rain = ctx.rain ?? 0, fog = ctx.fog ?? 0, wind = ctx.wind ?? 0;
   let clause: string | null = null;
-  if (rain > 0.65) clause = pick(WEATHER_CLAUSES.heavyRain, ctx.seed * 7 + 1);
+  if ((ctx.storm ?? 0) > 0.35) clause = pick(WEATHER_CLAUSES.storm, ctx.seed * 7 + 6);
+  else if (rain > 0.65) clause = pick(WEATHER_CLAUSES.heavyRain, ctx.seed * 7 + 1);
   else if (rain > 0.25) clause = pick(WEATHER_CLAUSES.rain, ctx.seed * 7 + 2);
   else if (fog > 0.45) clause = pick(WEATHER_CLAUSES.fog, ctx.seed * 7 + 3);
   else if (wind > 0.65) clause = pick(WEATHER_CLAUSES.wind, ctx.seed * 7 + 4);

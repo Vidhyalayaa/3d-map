@@ -30,7 +30,7 @@ import { createLampPools, litShare } from './nightLights';
 import { buildGroundAOField, groundAOTexture, type GroundAOUniforms, buildWaterDampField, waterDampTexture, type WaterDampUniforms, GROUND_AO_SUN, sunShadeOffset } from './groundAO';
 import type { AmbientAudio } from './ambientAudio';
 import type { WorldAudio } from './worldAudio';
-import { WeatherSystem, type WeatherState } from './weather';
+import { WeatherSystem, cloudDrift, lampFlickerFactor, type WeatherState } from './weather';
 import { presetFor, type QualityPreset } from './qualityPresets';
 import { lighting, sunState, type SunState } from './sun';
 import { Traffic } from './traffic';
@@ -300,6 +300,13 @@ export class CityScene {
   /** OVERHAUL PHASE 8 (§20): dynamic weather (parametric dressing). */
   readonly weather = new WeatherSystem();
   private weatherLightAt = 0;
+  /** Round 81 pooled cloud layer + ground cloud-shadows + gust
+   *  dust: created lazily, hidden on a clear day so the bench
+   *  scene is untouched (one instanced draw each when shown). */
+  private cloudLayer: THREE.InstancedMesh | null = null;
+  private cloudShadow: THREE.InstancedMesh | null = null;
+  private cloudPuffs: { x: number; y: number; z: number; scale: number; rot: number }[] = [];
+  private dust: THREE.Points | null = null;
   private lastWorldAudioAt = 0;
   private stepAcc = 0;
   private lastStepPos: { x: number; z: number } | null = null;
@@ -536,6 +543,8 @@ export class CityScene {
     // Round 78 vehicle cues (indicator click / shift / alarm /
     // lock chirp), same sound gate as above.
     this.exploration.onVehicleCue = (kind) => this.worldAudio?.oneShot(kind, 1.5);
+    // Round 81 aircraft servo / stall-warning cues, same gate.
+    this.exploration.onAircraftCue = (kind) => this.worldAudio?.oneShot(kind, 1.5);
     // OVERHAUL PHASE 2: vehicles always solid; NPC bodies solid on
     // foot only (a rider/driver must not be trapped by a pedestrian).
     this.exploration.setDynamicCollision((x,z,radius)=>{
@@ -654,9 +663,11 @@ export class CityScene {
         uMoonDir: { value: new THREE.Vector3(0, -1, 0) },
         uMoonAmt: { value: 0 },
         uTime: { value: 0 },
+        // Round 81 lightning flash (capped, photosensitivity-safe).
+        uFlash: { value: 0 },
       },
       vertexShader: 'varying vec3 vDir; void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: `uniform vec3 uZenith, uHorizon, uGround, uSunDir, uSunTint, uMoonDir; uniform float uSunAmt; uniform float uNight; uniform float uMoonAmt; uniform float uTime; varying vec3 vDir;
+      fragmentShader: `uniform vec3 uZenith, uHorizon, uGround, uSunDir, uSunTint, uMoonDir; uniform float uSunAmt; uniform float uNight; uniform float uMoonAmt; uniform float uTime; uniform float uFlash; varying vec3 vDir;
         float starHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
         void main() {
           vec3 d = normalize(vDir);
@@ -683,6 +694,9 @@ export class CityScene {
           // removes the visible contour steps.
           float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
           c += (ign - 0.5) / 255.0;
+          // Round 81: lightning lifts the whole sky briefly; the
+          // peak is capped in weather.ts, never a strobe.
+          c += vec3(0.82, 0.88, 1.0) * uFlash * (0.35 + 0.65 * smoothstep(-0.05, 0.6, d.y));
           gl_FragColor = vec4(c, 1.0);
         }`,
     });
@@ -1453,6 +1467,75 @@ export class CityScene {
     this.scene.add(this.rain);
   }
 
+  /** Round 81 pooled cloud layer: 48 soft instanced puffs (one
+   *  draw) + matching ground cloud-shadow instances (one draw),
+   *  drifting with the wind. Shader-free, no volumetric claim;
+   *  created lazily and hidden under a clear sky (bench-safe). */
+  private ensureClouds() {
+    if (this.cloudLayer) return;
+    const size = 128;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const g = canvas.getContext('2d')!;
+    const grad = g.createRadialGradient(size / 2, size / 2, 4, size / 2, size / 2, size / 2);
+    grad.addColorStop(0, 'rgba(255,255,255,0.85)');
+    grad.addColorStop(0.55, 'rgba(255,255,255,0.38)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, size, size);
+    const tex = new THREE.CanvasTexture(canvas);
+    const geo = new THREE.PlaneGeometry(1, 1);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({
+      map: tex, transparent: true, opacity: 0, depthWrite: false, fog: false,
+    });
+    const n = 48;
+    this.cloudLayer = new THREE.InstancedMesh(geo, mat, n);
+    this.cloudLayer.name = 'cloud-layer';
+    this.cloudLayer.frustumCulled = false;
+    this.cloudLayer.renderOrder = 4;
+    const shadowMat = new THREE.MeshBasicMaterial({
+      map: tex, transparent: true, opacity: 0, depthWrite: false,
+      color: '#1c2733', polygonOffset: true, polygonOffsetFactor: -2,
+    });
+    this.cloudShadow = new THREE.InstancedMesh(geo, shadowMat, n);
+    this.cloudShadow.name = 'cloud-shadow';
+    this.cloudShadow.frustumCulled = false;
+    this.cloudShadow.renderOrder = 1;
+    // Deterministic scatter (seeded LCG — no spawn RNG touched).
+    let seed = 81;
+    const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+    this.cloudPuffs = Array.from({ length: n }, () => ({
+      x: (rnd() - 0.5) * 2600, y: 250 + rnd() * 110,
+      z: (rnd() - 0.5) * 2600, scale: 260 + rnd() * 380, rot: rnd() * Math.PI,
+    }));
+    this.cloudLayer.visible = false;
+    this.cloudShadow.visible = false;
+    this.scene.add(this.cloudLayer, this.cloudShadow);
+  }
+
+  /** Round 81 gust dust/leaves: one pooled Points draw near the
+   *  camera, only in strong dry wind (hidden otherwise). */
+  private ensureDust() {
+    if (this.dust) return;
+    const n = 500;
+    const pos = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) {
+      pos[i * 3] = (Math.random() - 0.5) * 120;
+      pos[i * 3 + 1] = Math.random() * 14;
+      pos[i * 3 + 2] = (Math.random() - 0.5) * 120;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    this.dust = new THREE.Points(g, new THREE.PointsMaterial({
+      color: '#c9b896', size: 0.5, transparent: true, opacity: 0, depthWrite: false,
+    }));
+    this.dust.name = 'gust-dust';
+    this.dust.frustumCulled = false;
+    this.dust.visible = false;
+    this.scene.add(this.dust);
+  }
+
   /**
    * Live speeds from Google Routes (#11): one route along each of the longest main roads (up to
    * `maxRoutes`), matched onto every road of the model. Returns how many roads got a reading.
@@ -1776,11 +1859,38 @@ export class CityScene {
     // OVERHAUL PHASE 8 (§20): weather channels ease; cloud feeds
     // lighting (throttled re-apply), wet feeds road sheen/grip,
     // wind feeds crown sway + helicopter, rain/fog feed lamps.
-    this.weather.update(dt);
+    const strikes = this.weather.update(dt);
     this.cloud = this.weather.cloud;
     this.wet = this.weather.wet;
-    visualUniforms.uWind.value = this.weather.wind;
-    this.exploration.setWeather(this.weather.wet, this.weather.heliWind());
+    // Round 81: gust-scaled sway (trees/grass/signboard planting
+    // share the uWind patch; R83 deepens vegetation wind).
+    visualUniforms.uWind.value = Math.min(1.15, this.weather.wind * this.weather.gust);
+    this.exploration.setWeather(this.weather.wet, this.weather.heliWind(),
+      this.weather.stormFactor(), this.weather.turbulenceFactor(),
+      this.weather.swimCurrentFactor());
+    // Round 81 lightning: capped sky/ambient flash (real mode
+    // gets the hemisphere lift; the dome uniform covers
+    // colour/mono) + distance-delayed thunder, panned by bearing.
+    this.skyDomeMat.uniforms.uFlash.value = this.weather.flash;
+    this.hemi.intensity = (this.colorMode === 'real' ? this.hemiBase * 0.15 : this.hemiBase)
+      + this.weather.flash * 0.9;
+    for (const strike of strikes) {
+      const dir = new THREE.Vector3();
+      this.camera.getWorldDirection(dir);
+      const heading = Math.atan2(-dir.x, -dir.z);
+      const pan = Math.sin(strike.bearingRad - heading);
+      this.worldAudio?.thunder(strike.distanceM, strike.thunderDelayS, pan);
+    }
+    // Round 81 lamp power dip after a near strike (single smooth
+    // dip, never a strobe): scale the ground pools back up as the
+    // dip timer decays; setTime re-bases the value on time change.
+    if (this.lampPools?.visible) {
+      const flicker = lampFlickerFactor(this.weather.powerDip);
+      (this.lampPools.userData.material as THREE.ShaderMaterial).uniforms.uIntensity.value =
+        THREE.MathUtils.smoothstep(
+          Math.min(1, this.night + this.weather.lampBoost() * (1 - this.night) * 0.55), 0.3, 0.8)
+        * (this.colorMode === 'real' ? 0.75 : 0.45) * (1 + this.weather.wet * 0.7) * flicker;
+    }
     // SMOOTHNESS ROUND: in map mode there is no player focus, so traffic
     // used to integrate every vehicle/walker every frame. Tier by
     // distance from the view centre instead, with radii scaled to the
@@ -1846,12 +1956,17 @@ export class CityScene {
     if (this.worldAudio?.running && now - this.lastWorldAudioAt > 120) {
       this.lastWorldAudioAt = now;
       const a = this.exploration.audioState();
-      this.worldAudio.setState({ ...a, wet: this.weather.wet, rain: this.weather.rain, wind: this.weather.wind, dayFactor: 1 - this.night });
+      this.worldAudio.setState({ ...a, wet: this.weather.wet, rain: this.weather.rain, wind: this.weather.wind, gust: this.weather.gust, storm: this.weather.stormFactor(), dayFactor: 1 - this.night });
       // Footsteps by distance walked (surface from road proximity).
       if (this.exploration.mode === 'walk' && player) {
         if (this.lastStepPos) {
           this.stepAcc += Math.hypot(player.x - this.lastStepPos.x, player.z - this.lastStepPos.z);
-          if (this.stepAcc > 0.78) { this.stepAcc = 0; this.worldAudio.oneShot('step-asphalt', 1); }
+          if (this.stepAcc > 0.78) {
+            this.stepAcc = 0;
+            // Round 81: wet ground / wading steps splash.
+            const puddle = this.weather.wet > 0.45 || this.exploration.waterMode !== 'dry';
+            this.worldAudio.oneShot(puddle ? 'step-puddle' : 'step-asphalt', 1);
+          }
         }
         this.lastStepPos = { x: player.x, z: player.z };
       } else this.lastStepPos = null;
@@ -1933,7 +2048,7 @@ export class CityScene {
       rain.geometry.setDrawRange(0, Math.max(0, draw));
       const p = rain.geometry.attributes.position as THREE.BufferAttribute;
       const fall = dt * (38 + this.weather.rain * 30);
-      const slant = dt * this.weather.wind * 9;
+      const slant = dt * this.weather.wind * this.weather.gust * 9;
       for (let i = 0; i < draw; i++) {
         let y = p.getY(i) - fall;
         if (y < 0) y += 90;
@@ -1949,9 +2064,69 @@ export class CityScene {
       this.weatherLightAt = now;
       this.setTime(this.lastTimeDate, this.localHour);
     }
-    this.traffic?.setWeather(this.weather.rain, this.weather.fog, this.weather.wind);
+    this.traffic?.setWeather(this.weather.rain, this.weather.fog, this.weather.wind,
+      this.weather.stormFactor());
     // Stage 7 (A6): rigged-cast dialogue weather context.
-    this.people?.setDialogueWeather(this.weather.rain, this.weather.fog, this.weather.wind);
+    this.people?.setDialogueWeather(this.weather.rain, this.weather.fog, this.weather.wind,
+      this.weather.stormFactor());
+    // Round 81 moving cloud layer + drifting cloud shadows: one
+    // instanced draw each, only when there is real cover (clear
+    // bench untouched). Puffs drift with wind direction/speed and
+    // wrap around the focus; shadows track them on the ground.
+    if (this.weather.cloud > 0.22) {
+      this.ensureClouds();
+      const layer = this.cloudLayer!, shadow = this.cloudShadow!;
+      layer.visible = true;
+      const focus = this.exploration.position ?? this.controls.target;
+      const drift = cloudDrift(this.weather.wind * this.weather.gust, this.weather.windDirection);
+      const m = new THREE.Matrix4(), q = new THREE.Quaternion(),
+        e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3();
+      const cover = Math.min(1, (this.weather.cloud - 0.22) / 0.6);
+      (layer.material as THREE.MeshBasicMaterial).opacity = 0.16 + cover * 0.5;
+      (layer.material as THREE.MeshBasicMaterial).color.setScalar(
+        1 - this.weather.cloud * 0.45 - this.night * 0.55);
+      shadow.visible = this.night < 0.7;
+      (shadow.material as THREE.MeshBasicMaterial).opacity =
+        cover * 0.13 * (1 - this.night) * (1 - this.weather.rain * 0.5);
+      this.cloudPuffs.forEach((puff, i) => {
+        puff.x += drift.x * dt; puff.z += drift.z * dt;
+        if (puff.x - focus.x > 1400) puff.x -= 2800;
+        if (puff.x - focus.x < -1400) puff.x += 2800;
+        if (puff.z - focus.z > 1400) puff.z -= 2800;
+        if (puff.z - focus.z < -1400) puff.z += 2800;
+        e.set(0, puff.rot, 0); q.setFromEuler(e);
+        v.set(puff.x, puff.y, puff.z); sc.set(puff.scale, 1, puff.scale * 0.72);
+        m.compose(v, q, sc); layer.setMatrixAt(i, m);
+        v.y = 0.45; m.compose(v, q, sc); shadow.setMatrixAt(i, m);
+      });
+      layer.instanceMatrix.needsUpdate = true;
+      shadow.instanceMatrix.needsUpdate = true;
+    } else {
+      if (this.cloudLayer) this.cloudLayer.visible = false;
+      if (this.cloudShadow) this.cloudShadow.visible = false;
+    }
+    // Round 81 gust dust/leaves in strong dry wind.
+    if (this.weather.wind > 0.55 && this.weather.rain < 0.4) {
+      this.ensureDust();
+      const dust = this.dust!;
+      dust.visible = true;
+      const focus = this.exploration.position ?? this.controls.target;
+      dust.position.set(focus.x, 0, focus.z);
+      (dust.material as THREE.PointsMaterial).opacity =
+        0.1 + (this.weather.wind - 0.55) * 0.5 * Math.min(1.3, this.weather.gust);
+      const drift = cloudDrift(this.weather.wind * this.weather.gust, this.weather.windDirection);
+      const p = dust.geometry.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < p.count; i++) {
+        let x = p.getX(i) + drift.x * dt * 1.6;
+        let z = p.getZ(i) + drift.z * dt * 1.6;
+        let y = p.getY(i) + Math.sin(this.weather.time * 2 + i) * dt * 1.5;
+        if (x > 60) x -= 120; if (x < -60) x += 120;
+        if (z > 60) z -= 120; if (z < -60) z += 120;
+        if (y < 0.2) y = 0.2; if (y > 16) y = 16;
+        p.setXYZ(i, x, y, z);
+      }
+      p.needsUpdate = true;
+    } else if (this.dust) this.dust.visible = false;
     if (this.paused) return;
     this.composer.render();
     this.adaptPixelRatio();

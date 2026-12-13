@@ -2834,3 +2834,44 @@ pins unmoved.
 QC: hidden_files/MASTER-R80-GAME-SYSTEMS-QC.md.
 Agent clone only, NOT pushed — queued after rounds 61-79;
 snapshot tar hidden_files/round80-game-systems-sync.tar.
+
+## Round 81 — Weather/audio completion: thunderstorm, wind/cloud movement, dynamic synth audio (2026-12-12, Master Directive)
+Audit first: weather.ts (clear/cloudy/rain/heavy/fog/wind,
+eased transitions, wetness/puddles, NPC/traffic/heli effects),
+worldAudio.ts + ambientAudio.ts (spatial synth, R80 settings
+volumes), sun/nightLights, R77 aircraft + R78 vehicle audio
+cues all existed and were reused. Gaps: no thunderstorm/
+lightning/thunder, cloud movement minimal, no gust model, no
+reverb/cabin/roof-rain/spray/squeal/servo/stall cues, no flaps.
+Built: storm state (heavy rain + gusting wind; manual cycle
+extended, auto-cycle rare escalation from heavy only, decays
+through heavy/rain; NO snow — Terai), photosensitivity-safe
+lightning (single capped pulse FLASH_PEAK_CAP 0.35, strikes
+>=3.5 s apart, sky-dome uFlash + hemisphere lift), thunder
+events delayed by distance/343 with bearing pan, lamp power
+dip after near strikes, NPC shelter pace + storm greeting,
+extra traffic caution, stronger swim current, heli/aircraft
+turbulence + STORM TURBULENCE status warning. Deterministic
+gust model + veering wind direction drive heli wind, rain
+slant, uWind sway amplitude (trees/grass/signboard planting;
+R83 deepens vegetation), pooled instanced cloud layer (48
+soft puffs, one draw) + drifting ground cloud-shadows (one
+draw), gust dust/leaves Points in strong dry wind — all lazy
+and hidden on a clear day so the bench is untouched; no
+volumetric claim. Dynamic synth audio (conservative, ambient
+defaults untouched, R80 master/effects/ambient + mute
+respected, NOT listen-checked): distance-delayed thunder
+rumble + near crack, gusting wind with interior/exterior
+exposure, rain-on-roof patter indoors vs open rain, cabin
+muffling + rumble, gear/flap servo cue (flaps added: B cycles
+0/50/100%, transit, lift/drag/stall-speed effect), stall-
+warning tone, tyre squeal (dry slip) + wet spray, puddle/
+wading footsteps, generated-impulse convolver reverb (wet by
+interior/cabin state, built once). No fake speech: NPC
+greetings stay non-verbal blips.
+1257/1257 tests (+19 weatherAudio), bench 37/276,970 (budget
+40/300k), GLSL 0 errors color/mono/real, snapshot 167c4fb,
+pins unmoved.
+QC: hidden_files/MASTER-R81-WEATHER-AUDIO-QC.md.
+Agent clone only, NOT pushed — queued after rounds 61-80;
+snapshot tar hidden_files/round81-weather-audio-sync.tar.

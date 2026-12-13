@@ -400,11 +400,12 @@ export class PeopleManager {
    *  channels for context-aware greetings. Cheap assignment,
    *  called from CityScene's loop; no per-frame allocation. */
   private dialogueHour = 12;
-  private dialogueWeather = { rain: 0, fog: 0, wind: 0 };
-  setDialogueWeather(rain: number, fog: number, wind: number): void {
+  private dialogueWeather = { rain: 0, fog: 0, wind: 0, storm: 0 };
+  setDialogueWeather(rain: number, fog: number, wind: number, storm = 0): void {
     this.dialogueWeather.rain = rain;
     this.dialogueWeather.fog = fog;
     this.dialogueWeather.wind = wind;
+    this.dialogueWeather.storm = Math.min(1, Math.max(0, storm));
   }
   /** OVERHAUL PHASE 5 (§2): horn reaction — look and step aside. */
   reactToHorn(x: number, z: number): number {
@@ -1281,6 +1282,7 @@ export class PeopleManager {
       rain: this.dialogueWeather.rain,
       fog: this.dialogueWeather.fog,
       wind: this.dialogueWeather.wind,
+      storm: this.dialogueWeather.storm,
       context: best.context,
       activity: best.activity,
       destinationName: null,
@@ -1441,7 +1443,10 @@ export class PeopleManager {
     while (dy0 > Math.PI) dy0 -= Math.PI * 2;
     while (dy0 < -Math.PI) dy0 += Math.PI * 2;
     const turnFactor = Math.max(0.25, 1 - (Math.abs(dy0) / Math.PI) * 1.1);
-    let target = person.speed * turnFactor;
+    // Round 81: storm shelter hurry for the rigged cast (traffic
+    // walkers already pace up in rain; the cast only hurries when
+    // a thunderstorm is actually overhead).
+    let target = person.speed * turnFactor * (1 + this.dialogueWeather.storm * 0.25);
     // Animation Round 3: step around other people instead of through
     // them — slow down behind someone close ahead and sidestep (to the
     // right when head-on, so both parties pass cleanly).

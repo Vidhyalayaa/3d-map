@@ -3371,9 +3371,12 @@ export class Traffic {
   private weatherSlow = 1;
   /** Stage 7 (A6): weather channels for context-aware greetings. */
   private dialogueWeather = { rain: 0, fog: 0, wind: 0 };
-  setWeather(rain: number, fog = 0, wind = 0) {
-    this.weatherPace = 1 + Math.min(1, Math.max(0, rain)) * 0.35;
-    this.weatherSlow = 1 - Math.min(1, Math.max(0, rain)) * 0.18;
+  setWeather(rain: number, fog = 0, wind = 0, storm = 0) {
+    // Round 81: storm adds shelter pace for walkers and extra
+    // caution for vehicles on top of the rain terms.
+    const st = Math.min(1, Math.max(0, storm));
+    this.weatherPace = 1 + Math.min(1, Math.max(0, rain)) * 0.35 + st * 0.2;
+    this.weatherSlow = 1 - Math.min(1, Math.max(0, rain)) * 0.18 - st * 0.14;
     this.dialogueWeather.rain = rain;
     this.dialogueWeather.fog = fog;
     this.dialogueWeather.wind = wind;

@@ -118,6 +118,10 @@ export class HelicopterPhysics {
   /** Ambient wind, m/s in world XZ. Drag acts on airspeed
    *  (velocity minus wind), so the helicopter drifts with it. */
   readonly wind = new Vector3();
+  /** Round 81 turbulence intensity 0..1 (storm gusts buffet the
+   *  disc deterministically; 0 = pre-R81 behaviour exactly). */
+  turbulence = 0;
+  private turbTime = 0;
   /** Last touchdown classification, for status/QC. */
   lastTouchdown: TouchdownKind | null = null;
   /** Stage 5: rotor strikes recorded (ground tip contact in
@@ -293,11 +297,18 @@ export class HelicopterPhysics {
       }
     }
 
+    // Round 81 storm buffet: layered-sine accelerations scaled by
+    // turbulence and rotor authority, capped gentle — the pilot
+    // feels the storm and is warned (Explore status), never thrown.
+    this.turbTime += STEP;
+    const turb = MathUtils.clamp(this.turbulence, 0, 1) * rotorAuthority;
+    const turbX = turb * 1.15 * Math.sin(this.turbTime * 1.7);
+    const turbZ = turb * 0.95 * Math.sin(this.turbTime * 2.3 + 1.3);
     const forwardAcceleration = -Math.tan(this.pitch) * GRAVITY;
     const rightAcceleration = -Math.tan(this.roll) * GRAVITY;
     const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
-    this.velocity.x += (-sin * forwardAcceleration + cos * rightAcceleration) * STEP;
-    this.velocity.z += (-cos * forwardAcceleration - sin * rightAcceleration) * STEP;
+    this.velocity.x += (-sin * forwardAcceleration + cos * rightAcceleration + turbX) * STEP;
+    this.velocity.z += (-cos * forwardAcceleration - sin * rightAcceleration + turbZ) * STEP;
     // Releasing the stick levels the rotor but does not engage an invisible
     // brake. Retained velocity decays with air resistance; opposite cyclic is
     // needed to slow quickly, and reverses travel only after braking through zero.
@@ -315,7 +326,8 @@ export class HelicopterPhysics {
       this.velocity.x = this.wind.x + (this.velocity.x - this.wind.x) * hold;
       this.velocity.z = this.wind.z + (this.velocity.z - this.wind.z) * hold;
     }
-    this.velocity.y += verticalAcceleration * STEP;
+    this.velocity.y += (verticalAcceleration
+      + turb * 0.8 * Math.sin(this.turbTime * 2.9 + 0.6)) * STEP;
     this.position.addScaledVector(this.velocity, STEP);
 
     if (this.position.y <= this.groundHeight) {

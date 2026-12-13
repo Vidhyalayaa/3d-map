@@ -10,6 +10,16 @@
  * and interior muffling are pure helpers. Off by default; the same
  * master toggle/volume as the ambient sound drives it, and nothing
  * starts without a user gesture (main.ts).
+ *
+ * ROUND 81 (Master Directive §12): dynamic-audio completion, synth
+ * only, conservative levels, ambient defaults untouched, NOT
+ * listen-checked (laptop pending): distance-delayed thunder with a
+ * near-strike crack, gusting wind with interior/exterior exposure,
+ * rain-on-roof patter indoors vs open rain outdoors, aircraft cabin
+ * muffling, gear/flap servo + stall-warning cues, tyre squeal and
+ * wet spray, puddle/wading footsteps, and an indoor/outdoor reverb
+ * approximation (generated-impulse convolver, wet level by interior
+ * state). No fake speech: NPC greetings stay non-verbal blips.
  */
 
 import { clampVolume, volumeToGain } from './ambientAudio';
@@ -61,6 +71,15 @@ export interface WorldAudioState {
   /** Round 78: per-kind engine fundamental (diesel growl vs
    *  petrol vs moto) from the gearbox RPM model; 0 = legacy. */
   engineHz?: number;
+  /** Round 81: wind gust factor (~0.35–1.6, 1 = mean wind). */
+  gust?: number;
+  /** Round 81: storm intensity 0..1 (wind/rain layers deepen). */
+  storm?: number;
+  /** Round 81: inside an aircraft/helicopter cabin (stronger
+   *  muffling than a car/building interior). */
+  cabin?: boolean;
+  /** Round 81: tyre slip 0..1 for squeal (dry) — wet roads spray. */
+  slip?: number;
 }
 
 export const SILENT_STATE: WorldAudioState = {
@@ -70,13 +89,53 @@ export const SILENT_STATE: WorldAudioState = {
 /** Per-layer target gains (pure; all modest, master volume on top). */
 export function worldGains(s: WorldAudioState) {
   const rpm = s.engineRpm < 0 ? 0 : clamp01(s.engineRpm);
+  // Round 81 exposure: outdoors the layers keep their exact
+  // pre-R81 levels; indoors wind drops behind walls and open-rain
+  // hiss gives way to the roof-patter layer (dynamicGains).
+  const gust = Number.isFinite(s.gust) ? Math.min(1.6, Math.max(0.35, s.gust as number)) : 1;
+  const storm = clamp01(s.storm ?? 0);
   return {
     engine: s.engineRpm < 0 ? 0 : 0.05 + rpm * 0.09 + clamp01(s.engineLoad) * 0.05,
     tyre: clamp01(Math.abs(s.speed) / 28) * (0.05 + clamp01(s.wet) * 0.05),
-    rain: clamp01(s.rain) * 0.11,
-    wind: clamp01(s.wind) * 0.07,
+    rain: clamp01(s.rain) * 0.11 * (s.interior ? 0.35 : 1) * (1 + storm * 0.25),
+    wind: clamp01(s.wind) * 0.07 * gust * (s.interior ? 0.4 : 1) * (1 + storm * 0.3),
     rotor: clamp01(s.rotor) * 0.13,
   };
+}
+
+/** Round 81 extra dynamic layers (pure; all conservative, master
+ *  volume on top, silent at rest so defaults are unchanged):
+ *  wet-road spray, dry tyre squeal at the slip limit, rain patter
+ *  on a roof/interior shell, and cabin rumble in flight. */
+export function dynamicGains(s: WorldAudioState) {
+  const speed01 = clamp01(Math.abs(s.speed) / 28);
+  const wet = clamp01(s.wet);
+  const slip = clamp01(s.slip ?? 0);
+  return {
+    spray: speed01 * wet * 0.055,
+    squeal: slip > 0.45 && Math.abs(s.speed) > 6
+      ? clamp01((slip - 0.45) / 0.55) * (1 - wet * 0.75) * 0.045 : 0,
+    roofRain: s.interior ? clamp01(s.rain) * 0.075 : 0,
+    cabin: s.cabin ? 0.03 + clamp01(s.aircraft ?? s.rotor) * 0.05 : 0,
+  };
+}
+
+/** Round 81 reverb approximation params (pure): a generated-
+ *  impulse convolver whose wet level rises indoors (small room)
+ *  and all but vanishes outdoors. Impulse is built once at start
+ *  (1.4 s stereo decay); per-frame cost is one wet-gain write. */
+export function reverbParams(interior: boolean, cabin = false) {
+  return {
+    wet: cabin ? 0.1 : interior ? 0.16 : 0.03,
+    decayS: interior ? 1.4 : 0.7,
+    dampingHz: interior ? 3200 : 6000,
+  };
+}
+
+/** Round 81 cabin muffling: aircraft/helicopter cabins cut more
+ *  top end than a car/building interior. */
+export function cabinMuffleHz(cabin: boolean, interior: boolean): number {
+  return cabin ? 480 : muffleHz(interior);
 }
 
 /** Round 77 aircraft engine cue: conservative gain (below the
@@ -95,7 +154,9 @@ export function aircraftHz(spool: number, jet: boolean): number {
 export type OneShotKind =
   | 'horn' | 'door' | 'step-asphalt' | 'step-dirt' | 'collision' | 'bird' | 'dog'
   | 'greet' | 'errand-pickup' | 'errand-done' | 'errand-fail' | 'splash'
-  | 'indicator-click' | 'gear-shift' | 'alarm' | 'lock';
+  | 'indicator-click' | 'gear-shift' | 'alarm' | 'lock'
+  // Round 81: puddle/wading step, gear/flap servo, stall warning.
+  | 'step-puddle' | 'servo' | 'stall-warning';
 
 /**
  * Stage 7 (A5, round 69): conservative one-shot peak factors.
@@ -114,6 +175,8 @@ export const ONE_SHOT_PEAK: Record<OneShotKind, number> = {
   splash: 0.12,
   // Round 78 vehicle cues, all below the one-shot level.
   'indicator-click': 0.05, 'gear-shift': 0.07, alarm: 0.16, lock: 0.08,
+  // Round 81 cues, all below the one-shot level.
+  'step-puddle': 0.1, servo: 0.06, 'stall-warning': 0.09,
 };
 
 /** Two-note synthesized cue shapes (Hz, seconds) — soft sine
@@ -129,6 +192,9 @@ export const CUE_NOTES: Partial<Record<OneShotKind, readonly (readonly [number, 
   'gear-shift': [[320, 0.06], [240, 0.07]],
   alarm: [[880, 0.16], [660, 0.16], [880, 0.16], [660, 0.16]],
   lock: [[1200, 0.05], [1600, 0.06]],
+  // Round 81: servo whir (two short steps), stall warning tone.
+  servo: [[520, 0.14], [610, 0.18]],
+  'stall-warning': [[980, 0.16], [980, 0.16]],
 };
 
 export interface WorldAudioOptions {
@@ -153,6 +219,13 @@ interface Nodes {
   aircraftOsc: OscillatorNode;
   aircraftGain: GainNode;
   aircraftNoiseGain: GainNode;
+  // Round 81 dynamic layers + reverb send.
+  sprayGain: GainNode;
+  squealOsc: OscillatorNode;
+  squealGain: GainNode;
+  roofRainGain: GainNode;
+  cabinGain: GainNode;
+  reverbWet: GainNode | null;
   sources: AudioBufferSourceNode[];
   noise: AudioBuffer;
 }
@@ -193,6 +266,34 @@ export class WorldAudio {
       muffle.frequency.value = muffleHz(false);
       muffle.connect(master);
       master.connect(ctx.destination);
+      // Round 81 indoor/outdoor reverb: generated decaying-noise
+      // impulse (built once, 1.4 s stereo) on a parallel send;
+      // only the wet gain moves with interior state. Guarded so
+      // contexts without a convolver simply run dry.
+      let reverbWet: GainNode | null = null;
+      if (typeof ctx.createConvolver === 'function') {
+        try {
+          const conv = ctx.createConvolver();
+          const irLen = Math.max(1, Math.floor(ctx.sampleRate * reverbParams(true).decayS));
+          const ir = ctx.createBuffer(2, irLen, ctx.sampleRate);
+          for (let ch = 0; ch < 2; ch++) {
+            const d = ir.getChannelData(ch);
+            let lp = 0;
+            for (let i = 0; i < irLen; i++) {
+              const decay = Math.pow(1 - i / irLen, 2.6);
+              lp += 0.22 * ((Math.random() * 2 - 1) - lp); // damped tail
+              d[i] = lp * decay;
+            }
+          }
+          conv.buffer = ir;
+          const damp = ctx.createBiquadFilter();
+          damp.type = 'lowpass'; damp.frequency.value = reverbParams(false).dampingHz;
+          reverbWet = ctx.createGain();
+          reverbWet.gain.value = reverbParams(false).wet;
+          muffle.connect(conv); conv.connect(damp); damp.connect(reverbWet);
+          reverbWet.connect(master);
+        } catch { reverbWet = null; }
+      }
 
       const sources: AudioBufferSourceNode[] = [];
       const noiseLayer = (type: BiquadFilterType, freq: number, q = 0.6) => {
@@ -227,13 +328,24 @@ export class WorldAudio {
       aircraftGain.connect(muffle);
       aircraftOsc.start();
 
+      // Round 81 layers: wet spray (bright hiss), roof-rain patter
+      // (dull drumming), cabin rumble (low wash), tyre squeal osc.
+      const sprayGain = noiseLayer('bandpass', 2600, 0.5);
+      const roofRainGain = noiseLayer('lowpass', 850, 0.4);
+      const cabinGain = noiseLayer('lowpass', 240, 0.5);
+      const squealOsc = ctx.createOscillator();
+      squealOsc.type = 'sine'; squealOsc.frequency.value = 1050;
+      const squealGain = ctx.createGain(); squealGain.gain.value = 0;
+      squealOsc.connect(squealGain); squealGain.connect(muffle);
+      squealOsc.start();
+
       const engineOsc = ctx.createOscillator(); engineOsc.type = 'sawtooth'; engineOsc.frequency.value = engineHz(0);
       const engineFilter = ctx.createBiquadFilter(); engineFilter.type = 'lowpass'; engineFilter.frequency.value = 900;
       const engineGain = ctx.createGain(); engineGain.gain.value = 0;
       engineOsc.connect(engineFilter); engineFilter.connect(engineGain); engineGain.connect(muffle);
       engineOsc.start();
 
-      this.nodes = { master, muffle, engineOsc, engineGain, tyreGain, rainGain, windGain, rotorGain, rotorLfo, aircraftOsc, aircraftGain, aircraftNoiseGain, sources, noise };
+      this.nodes = { master, muffle, engineOsc, engineGain, tyreGain, rainGain, windGain, rotorGain, rotorLfo, aircraftOsc, aircraftGain, aircraftNoiseGain, sprayGain, squealOsc, squealGain, roofRainGain, cabinGain, reverbWet, sources, noise };
       this.apply(true);
       return true;
     } catch {
@@ -249,6 +361,7 @@ export class WorldAudio {
     for (const s of n.sources) { try { s.stop(); } catch { /* done */ } }
     try { n.engineOsc.stop(); } catch { /* done */ }
     try { n.aircraftOsc.stop(); } catch { /* done */ }
+    try { n.squealOsc.stop(); } catch { /* done */ }
     try { n.rotorLfo.stop(); } catch { /* done */ }
     try { n.master.disconnect(); } catch { /* done */ }
     try { void this.ctx?.suspend().catch(() => undefined); } catch { /* gone */ }
@@ -290,7 +403,79 @@ export class WorldAudio {
     this.nodes.aircraftNoiseGain.gain.setTargetAtTime(aircraftGain * 0.5, t, tc);
     this.nodes.aircraftOsc.frequency.setTargetAtTime(
       aircraftHz(this.state.aircraft ?? 0, !!this.state.aircraftJet), t, 0.12);
-    this.nodes.muffle.frequency.setTargetAtTime(muffleHz(this.state.interior), t, 0.15);
+    this.nodes.muffle.frequency.setTargetAtTime(
+      cabinMuffleHz(!!this.state.cabin, this.state.interior), t, 0.15);
+    // Round 81 dynamic layers + reverb wet by interior state.
+    const dyn = dynamicGains(this.state);
+    this.nodes.sprayGain.gain.setTargetAtTime(dyn.spray, t, tc);
+    this.nodes.squealGain.gain.setTargetAtTime(dyn.squeal, t, 0.06);
+    this.nodes.squealOsc.frequency.setTargetAtTime(
+      900 + clamp01(Math.abs(this.state.speed) / 28) * 500, t, 0.1);
+    this.nodes.roofRainGain.gain.setTargetAtTime(dyn.roofRain, t, 0.8);
+    this.nodes.cabinGain.gain.setTargetAtTime(dyn.cabin, t, tc);
+    if (this.nodes.reverbWet) {
+      this.nodes.reverbWet.gain.setTargetAtTime(
+        reverbParams(this.state.interior, !!this.state.cabin).wet, t, 0.4);
+    }
+  }
+
+  /** Round 81 thunder: lowpassed noise rumble scheduled
+   *  `delayS` after the flash (distance / speed of sound, from
+   *  weather.ts), with a short bright crack first when the strike
+   *  is near. Conservative peak, master/effects volume on top,
+   *  no-op until start() like every other sound here. */
+  thunder(distanceM: number, delayS: number, pan = 0): void {
+    if (!this.ctx || !this.nodes || this.oneShots >= 8) return;
+    const d = Number.isFinite(distanceM) ? Math.max(0, distanceM) : 3000;
+    const delay = Number.isFinite(delayS) ? Math.min(30, Math.max(0, delayS)) : 0;
+    const loud = Math.min(1, Math.max(0, 1.15 - d / 8000));
+    if (loud <= 0.02) return;
+    try {
+      const ctx = this.ctx;
+      const t = ctx.currentTime + delay;
+      const out = ctx.createGain(); out.gain.value = 0;
+      const bus = ctx.createGain(); bus.gain.value = 1;
+      out.connect(bus);
+      let dest: AudioNode = bus;
+      if (typeof ctx.createStereoPanner === 'function') {
+        const p = ctx.createStereoPanner();
+        p.pan.value = Math.max(-1, Math.min(1, pan));
+        bus.connect(p); dest = p;
+      }
+      dest.connect(this.nodes.muffle);
+      this.oneShots++;
+      const dur = 1.6 + loud * 2.2;
+      const src = ctx.createBufferSource();
+      src.buffer = this.nodes.noise; src.loop = true;
+      src.playbackRate.value = 0.32; // slowed noise = deep rumble
+      const f = ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.setValueAtTime(d < 900 ? 900 : 320, t);
+      f.frequency.exponentialRampToValueAtTime(70, t + dur);
+      const peak = 0.16 * loud;
+      out.gain.setValueAtTime(0, t);
+      out.gain.linearRampToValueAtTime(peak, t + (d < 900 ? 0.03 : 0.35));
+      out.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      src.connect(f); f.connect(out);
+      src.start(t, Math.random()); src.stop(t + dur + 0.1);
+      src.onended = () => {
+        this.oneShots = Math.max(0, this.oneShots - 1);
+        try { out.disconnect(); bus.disconnect(); } catch { /* done */ }
+      };
+      // Near strike: a brief crack ahead of the rumble.
+      if (d < 1400) {
+        const crack = ctx.createBufferSource();
+        crack.buffer = this.nodes.noise;
+        const cf = ctx.createBiquadFilter();
+        cf.type = 'highpass'; cf.frequency.value = 1600;
+        const cg = ctx.createGain();
+        cg.gain.setValueAtTime(0, t);
+        cg.gain.linearRampToValueAtTime(0.07 * loud, t + 0.012);
+        cg.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+        crack.connect(cf); cf.connect(cg); cg.connect(bus);
+        crack.start(t, Math.random()); crack.stop(t + 0.3);
+      }
+    } catch { this.oneShots = Math.max(0, this.oneShots - 1); }
   }
 
   /** Pooled one-shot: horn / door / footstep / collision / bird /
@@ -353,8 +538,8 @@ export class WorldAudio {
         const src = ctx.createBufferSource(); src.buffer = this.nodes.noise;
         const f = ctx.createBiquadFilter();
         f.type = kind === 'collision' ? 'lowpass' : 'bandpass';
-        f.frequency.value = kind === 'collision' ? 160 : kind === 'door' ? 500 : kind === 'splash' ? 850 : kind === 'step-dirt' ? 700 : 1400;
-        const dur = kind === 'collision' ? 0.35 : kind === 'splash' ? 0.28 : kind === 'door' ? 0.16 : 0.09;
+        f.frequency.value = kind === 'collision' ? 160 : kind === 'door' ? 500 : kind === 'splash' ? 850 : kind === 'step-puddle' ? 950 : kind === 'step-dirt' ? 700 : 1400;
+        const dur = kind === 'collision' ? 0.35 : kind === 'splash' ? 0.28 : kind === 'step-puddle' ? 0.16 : kind === 'door' ? 0.16 : 0.09;
         env(1, dur);
         src.connect(f); f.connect(out);
         src.start(t, Math.random()); src.stop(t + dur + 0.05);

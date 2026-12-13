@@ -110,18 +110,35 @@ export class Explore {
    * for driving, wind vector for the helicopter. */
   private weatherWet = 0;
   private weatherWind = { x: 2.2, z: 0.8 };
-  setWeather(wet: number, wind: { x: number; z: number }) {
+  /** Round 81 storm feed: intensity, turbulence, swim-current
+   *  multiplier (all eased channels from WeatherSystem). */
+  private weatherStorm = 0;
+  private weatherTurbulence = 0;
+  private swimCurrentMul = 1;
+  setWeather(wet: number, wind: { x: number; z: number },
+    storm = 0, turbulence = 0, swimCurrentMul = 1) {
     this.weatherWet = Math.min(1, Math.max(0, wet));
     this.weatherWind = wind;
-    if (this.helicopter) this.helicopter.wind.set(wind.x, 0, wind.z);
+    this.weatherStorm = Math.min(1, Math.max(0, storm));
+    this.weatherTurbulence = Math.min(1, Math.max(0, turbulence));
+    this.swimCurrentMul = Number.isFinite(swimCurrentMul)
+      ? Math.min(2.2, Math.max(0.5, swimCurrentMul)) : 1;
+    if (this.helicopter) {
+      this.helicopter.wind.set(wind.x, 0, wind.z);
+      this.helicopter.turbulence = this.weatherTurbulence;
+    }
     if (this.aircraft) {
       this.aircraft.wind.set(wind.x, 0, wind.z);
       // Turbulence from the same weather state: wind strength
-      // plus wet (rain) air, capped conservative.
-      this.aircraft.turbulence = Math.min(1,
-        Math.hypot(wind.x, wind.z) / 9 + this.weatherWet * 0.35);
+      // plus wet (rain) air plus storm, capped conservative.
+      this.aircraft.turbulence = Math.min(1, Math.max(this.weatherTurbulence,
+        Math.hypot(wind.x, wind.z) / 9 + this.weatherWet * 0.35
+        + this.weatherStorm * 0.45));
     }
   }
+  /** Round 81 aircraft cue hook (servo / stall warning). */
+  onAircraftCue?: (kind: 'servo' | 'stall-warning') => void;
+  private stallCueT = 0;
   /** Stage 8: remove + GPU-dispose a procedural object subtree
    *  (vehicle/occupant/cockpit). Repeated enter/exit/load cycles used
    *  to drop references without disposing, leaking geometries,
@@ -168,6 +185,8 @@ export class Explore {
       parked: Object.keys(this.parkedAircraft),
       meshes: [...this.aircraftMeshes.keys()],
       grounded: a?.grounded ?? null, airspeed: a?.airspeed ?? null,
+      flap: a?.flap ?? null, turbulence: a?.turbulence ?? null,
+      storm: this.weatherStorm,
       agl: a?.agl ?? null, gearDown: a?.gearDown ?? null,
       damage: a?.damage ?? null, crashed: a?.crashed ?? null,
       lastTouchdown: a?.lastTouchdown ?? null,
@@ -396,7 +415,7 @@ export class Explore {
   private latestPaths: RoadPath[] = [];
 
   /** OVERHAUL PHASE 8 (§14): audio state for the layered world sound. */
-  audioState(): { engineRpm: number; engineLoad: number; speed: number; rotor: number; interior: boolean; aircraft: number; aircraftJet: boolean; engineHz: number } {
+  audioState(): { engineRpm: number; engineLoad: number; speed: number; rotor: number; interior: boolean; aircraft: number; aircraftJet: boolean; engineHz: number; cabin: boolean; slip: number } {
     const driving = ['drive', 'race', 'bike', 'tuktuk'].includes(this.mode);
     const speed = this.car ? Math.abs(this.car.speed) : this.ride ? Math.abs(this.ride.speed) : 0;
     // Round 78: drive-mode pitch follows the real gearbox RPM
@@ -415,6 +434,11 @@ export class Explore {
       // Round 77: aircraft engine spool for the synth cue.
       aircraft: this.mode === 'jet' && this.aircraft ? this.aircraft.spool : 0,
       aircraftJet: this.aircraft?.kind === 'jet',
+      // Round 81: cabin muffling in flight cockpits; tyre slip
+      // for squeal/spray layers.
+      cabin: (this.mode === 'helicopter' && this.helicopterView === 'cockpit')
+        || (this.mode === 'jet' && this.aircraftView === 'cockpit'),
+      slip: this.car ? Math.min(1, Math.abs(this.car.slip) / 0.35) : 0,
     };
   }
 
@@ -686,7 +710,8 @@ export class Explore {
       if(e.code==='KeyF'&&this.mode==='helicopter'){e.preventDefault();if(!e.repeat)this.tryExitHelicopter();return;}
       if(e.code==='KeyF'&&this.mode==='jet'){e.preventDefault();if(!e.repeat)this.tryExitAircraft();return;}
       if(e.code==='KeyG'&&this.mode==='jet'){e.preventDefault();if(!e.repeat&&this.aircraft){this.aircraft.setEngine(!this.aircraft.engineOn);this.status=this.aircraft.engineFailed?'Engine failed — glide to a landing, flare before touchdown':this.aircraft.engineOn?'Engine started — W throttle, taxi to the runway centreline':'Engine off';}return;}
-      if(e.code==='KeyL'&&this.mode==='jet'){e.preventDefault();if(!e.repeat&&this.aircraft){const down=!this.aircraft.gearDown;this.status=this.aircraft.setGear(down)?(down?'Gear down':'Gear up'):'Gear stays down on the ground';}return;}
+      if(e.code==='KeyL'&&this.mode==='jet'){e.preventDefault();if(!e.repeat&&this.aircraft){const down=!this.aircraft.gearDown;const ok=this.aircraft.setGear(down);this.status=ok?(down?'Gear down':'Gear up'):'Gear stays down on the ground';if(ok)this.onAircraftCue?.('servo');}return;}
+      if(e.code==='KeyB'&&this.mode==='jet'){e.preventDefault();if(!e.repeat&&this.aircraft){const f=this.aircraft.cycleFlaps();this.status=`Flaps ${Math.round(f*100)}%`;this.onAircraftCue?.('servo');}return;}
       if(e.code==='KeyG'&&this.mode==='helicopter'){e.preventDefault();if(!e.repeat&&this.helicopter){this.helicopter.setEngine(!this.helicopter.engineOn);this.status=this.helicopter.engineFailed?'Engine failed — autorotate down, flare with collective near the ground':this.helicopter.engineOn?'Engine started — rotor spooling up':'Engine off — rotor spooling down';}return;}
       if(e.code==='KeyG'&&this.mode==='drive'){e.preventDefault();if(!e.repeat&&this.entry?.toggleEngine())this.status=this.entry.engineOn?'Engine started':'Engine off';return;}
       if(e.code==='KeyV'&&this.mode==='drive'){e.preventDefault();if(!e.repeat)this.entry?.switchSeat();return;}
@@ -966,7 +991,7 @@ export class Explore {
       this.helicopter=new HelicopterPhysics(clearance);
       // Phase 7: a light steady breeze (parametric dressing, not
       // a weather claim) so drift/weathervaning are felt.
-      this.helicopter.wind.set(this.weatherWind.x,0,this.weatherWind.z);
+      this.helicopter.wind.set(this.weatherWind.x,0,this.weatherWind.z);this.helicopter.turbulence=this.weatherTurbulence;
       this.helicopter.position.copy(this.airport?.position??entry).setY(clearance);
       this.helicopter.yaw=this.airport?.yaw??0;
       this.ensureRunwayStrip();
@@ -1157,7 +1182,7 @@ export class Explore {
     this.status=h.crashed?`Helicopter crashed · ${h.crashReason} · You wake up unhurt`
       :h.engineFailed?`ENGINE FAILED · Autorotate · ${Math.round(h.agl)} m · flare with collective near the ground`
       :h.vortexRing?`VORTEX RING · Push cyclic forward to fly out of it`
-      :`Helicopter · ${h.grounded?(h.engineOn?'Ready for takeoff · G engine off · F get out':'Engine off · G start engine · F get out'):`${Math.round(h.agl)} m`} · ${Math.round(h.speed*3.6)} km/h · ${h.verticalSpeed>=0?'+':''}${h.verticalSpeed.toFixed(1)} m/s · HDG ${String(Math.round(h.heading)).padStart(3,'0')}${h.damage>0?` · Damage ${Math.round(h.damage*100)}%`:''}${landingHint}${this.waitingForWorld?' · Loading nearby world…':''}${boundary?' · District boundary: turn back':''}`;
+      :`Helicopter · ${h.grounded?(h.engineOn?'Ready for takeoff · G engine off · F get out':'Engine off · G start engine · F get out'):`${Math.round(h.agl)} m`} · ${Math.round(h.speed*3.6)} km/h · ${h.verticalSpeed>=0?'+':''}${h.verticalSpeed.toFixed(1)} m/s · HDG ${String(Math.round(h.heading)).padStart(3,'0')}${h.damage>0?` · Damage ${Math.round(h.damage*100)}%`:''}${landingHint}${!h.grounded&&this.weatherStorm>0.35?' · STORM TURBULENCE — land when safe':''}${this.waitingForWorld?' · Loading nearby world…':''}${boundary?' · District boundary: turn back':''}`;
   }
 
   /** Phase 7: rotor-wash dust ring near the ground + people
@@ -1249,7 +1274,7 @@ export class Explore {
     this.helicopter.position.set(p.x,clearance,p.z);
     this.helicopter.yaw=p.yaw;
     this.helicopter.damage=p.damage;
-    this.helicopter.wind.set(this.weatherWind.x,0,this.weatherWind.z);
+    this.helicopter.wind.set(this.weatherWind.x,0,this.weatherWind.z);this.helicopter.turbulence=this.weatherTurbulence;
     if(p.damage>=1)this.helicopter.applyDamage(0),this.helicopter.engineFailed=true,this.helicopter.engineOn=false;
     this.parkedHeli=null;
     this.mode='helicopter';
@@ -1356,8 +1381,9 @@ export class Explore {
     a.damage = parked.damage;
     if (parked.damage >= 1) { a.engineFailed = true; }
     a.wind.set(this.weatherWind.x, 0, this.weatherWind.z);
-    a.turbulence = Math.min(1, Math.hypot(this.weatherWind.x, this.weatherWind.z) / 9
-      + this.weatherWet * 0.35);
+    a.turbulence = Math.min(1, Math.max(this.weatherTurbulence,
+      Math.hypot(this.weatherWind.x, this.weatherWind.z) / 9
+      + this.weatherWet * 0.35 + this.weatherStorm * 0.45));
     this.aircraft = a;
     delete this.parkedAircraft[kind];
     this.mode = 'jet';
@@ -1441,6 +1467,13 @@ export class Explore {
 
   private updateAircraft(dt: number, snap = false) {
     const a = this.aircraft!, vehicle = this.vehicle!;
+    // Round 81 stall-warning tone: repeats gently while the
+    // warning is active (synth cue, sound-gated in CityScene).
+    this.stallCueT = Math.max(0, this.stallCueT - dt);
+    if (a.stallWarning && this.stallCueT <= 0) {
+      this.onAircraftCue?.('stall-warning');
+      this.stallCueT = 1.8;
+    }
     const k = (...codes: string[]) => codes.some((c) => this.keys.has(c)) ? 1 : 0;
     this.aircraftTime += dt;
     const previous = a.position.clone();
@@ -1598,7 +1631,9 @@ export class Explore {
           + ` · HDG ${String(Math.round(a.heading)).padStart(3, '0')}`
           + ` · Thr ${Math.round(a.throttle * 100)}%`
           + ` · Gear ${a.gearTransit > 0.92 ? 'down' : a.gearTransit < 0.08 ? 'up' : 'moving'}`
+          + ` · Flaps ${Math.round(a.flap * 100)}%`
           + `${a.stallWarning ? ' · STALL WARNING' : ''}`
+          + `${!a.grounded && this.weatherStorm > 0.35 ? ' · STORM TURBULENCE — land when safe' : ''}`
           + `${a.damage > 0 ? ` · Damage ${Math.round(a.damage * 100)}%` : ''}`
           + `${guidance}${this.waitingForWorld ? ' · Loading nearby world…' : ''}`
           + `${boundary ? ' · District boundary: turn back' : ''}`;
@@ -1750,7 +1785,10 @@ export class Explore {
     this.walkMove.z=THREE.MathUtils.damp(this.walkMove.z,move.z*pace,10,seconds);
     // Gentle river current push (through the same collision sweep,
     // so banks/buildings still stop the player; always escapable).
-    const push=currentPush(this.swim.sample,this.swim.mode);
+    const rawPush=currentPush(this.swim.sample,this.swim.mode);
+    // Round 81: storm runoff strengthens the current (still
+    // escapable — banks shallow everywhere, no drowning).
+    const push={x:rawPush.x*this.swimCurrentMul,z:rawPush.z*this.swimCurrentMul};
     const result=this.seatedAt?{x:previous.x,z:previous.z,blocked:false}
     :moveWalking({x:previous.x,z:previous.z},
       {x:(this.walkMove.x+slide.x+push.x)*seconds,z:(this.walkMove.z+slide.z+push.z)*seconds},(x,z,radius)=>{

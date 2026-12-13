@@ -181,6 +181,10 @@ export class AircraftPhysics {
   gearDown = true;
   /** Gear position 0 (up) .. 1 (down/locked); drag scales with it. */
   gearTransit = 1;
+  /** Round 81 flaps: lever target 0 / 0.5 / 1, actual position
+   *  transits over ~3 s; lift up, drag up, stall speed down. */
+  flapTarget = 0;
+  flap = 0;
   grounded = true;
   crashed = false;
   crashReason = '';
@@ -215,7 +219,15 @@ export class AircraftPhysics {
 
   get agl() { return Math.max(0, this.position.y - this.spec.groundHeightM); }
   get heading() { return ((-this.yaw * 180) / Math.PI % 360 + 360) % 360; }
-  get stallSpeedMs() { return stallSpeed(this.spec) / Math.sqrt(Math.max(0.4, Math.cos(this.roll))); }
+  get stallSpeedMs() {
+    return stallSpeed(this.spec) * (1 - 0.12 * this.flap)
+      / Math.sqrt(Math.max(0.4, Math.cos(this.roll)));
+  }
+  /** Cycle flap lever 0 → ½ → full → 0; returns the new target. */
+  cycleFlaps(): number {
+    this.flapTarget = this.flapTarget < 0.25 ? 0.5 : this.flapTarget < 0.75 ? 1 : 0;
+    return this.flapTarget;
+  }
   get rotationSpeedMs() { return rotationSpeed(this.spec); }
   get gearMoving() { return Math.abs(this.gearTransit - (this.gearDown ? 1 : 0)) > 0.01; }
 
@@ -280,6 +292,9 @@ export class AircraftPhysics {
     // Gear transit ~4 s end to end.
     this.gearTransit = MathUtils.clamp(
       this.gearTransit + (this.gearDown ? 1 : -1) * STEP / 4, 0, 1);
+    // Round 81 flap transit ~3 s end to end.
+    this.flap = MathUtils.clamp(
+      this.flap + MathUtils.clamp(this.flapTarget - this.flap, -STEP / 3, STEP / 3), 0, 1);
     if (this.crashed) return;
 
     // Smoothed surface deflections.
@@ -309,14 +324,14 @@ export class AircraftPhysics {
     this.stalled = !this.grounded && this.alpha > ALPHA_CRIT && this.airspeed > 4;
 
     // Aerodynamic coefficients.
-    let cl = 0.3 + 4.2 * this.alpha;
+    let cl = 0.3 + 4.2 * this.alpha + this.flap * 0.35;
     if (this.alpha > ALPHA_CRIT) {
       // Stall break: lift falls off past the critical alpha.
       cl = Math.max(0.25, spec.clMax - (this.alpha - ALPHA_CRIT) * 3.2);
     }
     cl = MathUtils.clamp(cl, -0.5, spec.clMax);
     const cd = spec.cd0 + 0.055 * cl * cl
-      + 0.028 * this.gearTransit
+      + 0.028 * this.gearTransit + 0.03 * this.flap
       + (input.brake && !this.grounded ? 0.07 : 0)
       + (this.stalled ? 0.09 : 0);
     const q = 0.5 * RHO * this.airspeed * this.airspeed;
