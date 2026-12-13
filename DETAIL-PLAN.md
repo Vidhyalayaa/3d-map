@@ -2188,3 +2188,42 @@ changes. Limits: one police car, no rigid-body debris
 physics, traffic damage is tint+slow only, dropped
 items/props session-only, GTA not claimed.
 QC: hidden_files/OVERHAUL-P6-QC.md.
+
+## Overhaul Phase 7 — Helicopter flight, cockpit, camera, physics (§13/§26)
+
+Built on the existing player helicopter (lofted cabin, glazing,
+skids, rotor blur discs, assisted tilt/momentum physics,
+instrument cockpit). Flight model: engine start/stop (G) with
+rotor spool up/down, ground effect within one rotor diameter,
+translational lift, altitude power loss, wind drift (drag on
+airspeed) with weathervaning, vortex-ring state with forward-
+cyclic recovery, hover position-hold assist, skid gear
+compression and run-on slide landings, touchdown classification
+(gentle/firm/hard/crash) feeding accumulated airframe damage
+that degrades lift/rotor target; full damage or in-flight
+shutdown = autorotation with collective flare. Building impact:
+slow scrape damages and bounces clear, fast impact crashes;
+player wakes unhurt. Cockpit: added live VSI, rotor-RPM and
+compass gauges + warning lamp (damage/vortex/engine-fail) to the
+existing airspeed/altitude/attitude/telemetry panel; cabin
+interior (4 seats, panel, cyclics, collectives) visible through
+glazing. Cameras (C): cockpit -> passenger -> outside, drag
+look-around with damped applied angles, subtle rotor/damage
+vibration. Enter/exit: land and F steps out, helicopter stays
+parked in the world with damage retained, F re-enters (also
+restored on walk start). Rotor wash: dust ring near ground
+(one Points cloud, flying only) and people step back from the
+downwash via traffic hook; landing guidance in status (clear /
+obstructed below). Wind is parametric dressing (light steady
+breeze), not a weather claim; helicopter remains the approved
+experience feature, neutral unmarked livery. One pin
+re-baseline: explore.test.ts camera cycle now includes the
+passenger seat. Hand pumps/signboards/planting/MAH-001..016/
+Phase 1-6/snapshot untouched. Verification: typecheck/build
+clean (dist rebuilt); 1020/1020 tests (+12 overhaulPhase7
+guards); bench same-session 39/251,442 -> 39/251,442 (cockpit/
+wash/interior exist only while flying); no shader changes.
+Limits: flat-ground skid plane (no slope landings), no rigid
+rotor-blade strike model, ambient circuit helicopter unchanged,
+GTA/flight-sim fidelity not claimed.
+QC: hidden_files/OVERHAUL-P7-QC.md.

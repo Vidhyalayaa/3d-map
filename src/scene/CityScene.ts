@@ -515,6 +515,7 @@ export class CityScene {
     // and press F to get in (Shift+F passenger seat).
     this.exploration.findVehicle = (x, z) => this.traffic?.nearestEnterable(x, z) ?? null;
     this.exploration.claimVehicle = (id) => this.traffic?.claimVehicle(id) ?? false;
+    this.exploration.onRotorWash = (x, z, radius, strength) => this.traffic?.setRotorWash(x, z, radius, strength);
     // OVERHAUL PHASE 6 (§12/§25/§27): real-place hooks only —
     // hospital respawn, workshop repair, errand endpoints from
     // named POIs; danger makes NPCs flee; collisions scuff the

@@ -137,6 +137,9 @@ describe('player exploration integration', () => {
       expect(explore.helicopterView).toBe('cockpit');expect(vehicle.visible).toBe(false);
       explore.hold('ArrowUp',true);run(3);explore.hold('ArrowUp',false);
       const before=explore.position!.clone();
+      // Phase 7 pin re-baseline: camera cycle is now
+      // cockpit -> passenger -> outside -> cockpit.
+      explore.toggleHelicopterView();expect(explore.helicopterView).toBe('passenger');expect(vehicle.visible).toBe(false);
       explore.toggleHelicopterView();expect(explore.helicopterView).toBe('outside');expect(vehicle.visible).toBe(true);
       expect(explore.position!.equals(before)).toBe(true);expect(explore.mode).toBe('helicopter');
       explore.toggleHelicopterView();expect(explore.helicopterView).toBe('cockpit');expect(vehicle.visible).toBe(false);

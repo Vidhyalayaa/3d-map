@@ -63,7 +63,15 @@ export class Explore {
   private vehicle: THREE.Group | null = null;
   private flight: FlightMotion | null = null;
   private helicopter: HelicopterPhysics | null = null;
-  helicopterView: 'cockpit' | 'outside' = 'cockpit';
+  helicopterView: 'cockpit' | 'passenger' | 'outside' = 'cockpit';
+  /** OVERHAUL PHASE 7 (§13): the helicopter left parked after
+   *  landing and stepping out — re-enterable, damage retained. */
+  private parkedHeli: { x: number; z: number; yaw: number; damage: number } | null = null;
+  private heliLookYaw = 0; private heliLookPitch = 0;
+  private heliLookYawApplied = 0; private heliLookPitchApplied = 0;
+  private rotorWash: { points: THREE.Points; vel: Float32Array } | null = null;
+  /** Rotor-wash reaction hook (people look up / step back). */
+  onRotorWash?: (x: number, z: number, radius: number, strength: number) => void;
   private cockpit: THREE.Group | null = null;
   private cyclic = { forward: 0, lateral: 0 };
   private walkAxes = {forward:0,lateral:0};
@@ -300,6 +308,8 @@ export class Explore {
       if(e.code==='KeyC'&&(this.mode==='drive'||this.mode==='race')){e.preventDefault();if(!e.repeat)this.driveView=this.driveView==='cockpit'?'chase':'cockpit';return;}
       if(e.code==='KeyF'&&this.mode==='walk'){e.preventDefault();if(!e.repeat)this.tryEnterVehicle(e.shiftKey?'passenger':'driver');return;}
       if(e.code==='KeyF'&&this.mode==='drive'){e.preventDefault();if(!e.repeat)this.tryExitVehicle();return;}
+      if(e.code==='KeyF'&&this.mode==='helicopter'){e.preventDefault();if(!e.repeat)this.tryExitHelicopter();return;}
+      if(e.code==='KeyG'&&this.mode==='helicopter'){e.preventDefault();if(!e.repeat&&this.helicopter){this.helicopter.setEngine(!this.helicopter.engineOn);this.status=this.helicopter.engineFailed?'Engine failed — autorotate down, flare with collective near the ground':this.helicopter.engineOn?'Engine started — rotor spooling up':'Engine off — rotor spooling down';}return;}
       if(e.code==='KeyG'&&this.mode==='drive'){e.preventDefault();if(!e.repeat&&this.entry?.toggleEngine())this.status=this.entry.engineOn?'Engine started':'Engine off';return;}
       if(e.code==='KeyV'&&this.mode==='drive'){e.preventDefault();if(!e.repeat)this.entry?.switchSeat();return;}
       if(e.code==='KeyE'&&this.mode==='walk'){e.preventDefault();if(!e.repeat){const line=this.tryInteriorInteract()??this.onInteract?.();if(line){this.talkMessage=line;this.talkMessageT=4.5;}}return;}
@@ -321,7 +331,7 @@ export class Explore {
     let downTravel = 0;
     let pinch = 0;
     canvas.addEventListener('pointerdown', e => {
-      if (this.mode !== 'walk' && this.mode !== 'drive' && this.mode !== 'race') return;
+      if (this.mode !== 'walk' && this.mode !== 'drive' && this.mode !== 'race' && this.mode !== 'helicopter') return;
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       canvas.setPointerCapture(e.pointerId);
       if (pointers.size === 1) { downAt = { x: e.clientX, y: e.clientY }; downTravel = 0; }
@@ -335,7 +345,7 @@ export class Explore {
         return;
       }
       const prev = pointers.get(e.pointerId);
-      if (!prev || (this.mode !== 'walk' && this.mode !== 'drive' && this.mode !== 'race')) return;
+      if (!prev || (this.mode !== 'walk' && this.mode !== 'drive' && this.mode !== 'race' && this.mode !== 'helicopter')) return;
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pointers.size === 2) {
         // Two fingers: pinch dollies the camera; look is suspended
@@ -348,8 +358,15 @@ export class Explore {
       }
       if (!(e.buttons & 1)) return;
       const d = lookDelta(e.clientX - prev.x, e.clientY - prev.y, this.lookScale());
-      this.lookYaw += d.dyaw;
-      this.lookPitch = clampPitch(this.lookPitch + d.dpitch);
+      if (this.mode === 'helicopter') {
+        // Phase 7: drag to look around the cockpit (clamped to
+        // what a seated pilot can see); applied angles damp.
+        this.heliLookYaw = THREE.MathUtils.clamp(this.heliLookYaw + d.dyaw, -2.2, 2.2);
+        this.heliLookPitch = THREE.MathUtils.clamp(this.heliLookPitch + d.dpitch, -.7, .55);
+      } else {
+        this.lookYaw += d.dyaw;
+        this.lookPitch = clampPitch(this.lookPitch + d.dpitch);
+      }
       if (downAt) downTravel = Math.max(downTravel, Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y));
     }, options);
     const releasePointer = (e: PointerEvent) => {
@@ -447,6 +464,13 @@ export class Explore {
       else this.walker=createWalker();
       this.objects.add(this.walker);
       this.walkView='first'; this.walkSnap=true; this.walkerBlend=0;
+      if (this.parkedHeli && !this.vehicle) {
+        this.vehicle = createPlayerVehicle('helicopter');
+        const clearance = -new THREE.Box3().setFromObject(this.vehicle).min.y + .05;
+        this.vehicle.position.set(this.parkedHeli.x, clearance, this.parkedHeli.z);
+        this.vehicle.rotation.set(0, this.parkedHeli.yaw, 0);
+        this.objects.add(this.vehicle);
+      }
       if (this.parkedDrive && !this.vehicle) {
         this.vehicle = createDriveVehicle(this.parkedDrive.kind);
         this.vehicle.position.set(this.parkedDrive.x,
@@ -508,6 +532,9 @@ export class Explore {
       this.helicopterView='cockpit';this.cockpit=createHelicopterCockpit();this.objects.add(this.cockpit);
       const clearance=-new THREE.Box3().setFromObject(this.vehicle).min.y+.05;
       this.helicopter=new HelicopterPhysics(clearance);
+      // Phase 7: a light steady breeze (parametric dressing, not
+      // a weather claim) so drift/weathervaning are felt.
+      this.helicopter.wind.set(2.2,0,.8);
       this.helicopter.position.copy(this.airport?.position??entry).setY(clearance);
       this.helicopter.yaw=this.airport?.yaw??0;
       if(this.airport?.runwayLength){
@@ -586,6 +613,7 @@ export class Explore {
     const h=this.helicopter!,vehicle=this.vehicle!;
     const k=(...codes:string[])=>codes.some(c=>this.keys.has(c))?1:0;
     const previous=h.position.clone();
+    const preVelocity=h.velocity.clone();
     let boundary=false;
     h.update(dt,{forward:THREE.MathUtils.clamp(this.cyclic.forward+k('KeyW')-k('KeyS'),-1,1),lateral:THREE.MathUtils.clamp(this.cyclic.lateral+k('KeyD')-k('KeyA'),-1,1),yaw:k('KeyQ','ArrowLeft')-k('KeyE','ArrowRight'),lift:k('ArrowUp','Space')-k('ArrowDown'),boost:!!k('ShiftLeft','ShiftRight')});
     if(!h.crashed) {
@@ -594,37 +622,160 @@ export class Explore {
       for(let i=1;i<=samples;i++){
         const p=previous.clone().lerp(h.position,i/samples);
         // Rotor/body clearance, with several samples along the swept movement.
-        if([[0,0],[2,0],[-2,0],[0,2],[0,-2]].some(([x,z])=>this.blocked(p.x+x,p.z+z,p.y))){h.position.copy(previous);h.crash('Building impact');break;}
+        if([[0,0],[2,0],[-2,0],[0,2],[0,-2]].some(([x,z])=>this.blocked(p.x+x,p.z+z,p.y))){
+          // Phase 7 (§12/§13): a slow scrape damages the airframe
+          // and bounces clear; a fast impact crashes. Damage can
+          // kill the engine, forcing an autorotation landing.
+          const impactSpeed=preVelocity.length();
+          h.position.copy(previous);
+          if(impactSpeed>11){h.crash('Building impact');}
+          else{
+            const broke=h.applyDamage(.06+impactSpeed*.035);
+            h.velocity.copy(preVelocity).multiplyScalar(-.25);
+            this.showNotice(broke?'Engine failed — autorotate down, flare near the ground':`Airframe damage ${Math.round(h.damage*100)}% — fly gently`,4);
+          }
+          break;
+        }
       }
       if(this.worldInside&&!this.worldInside(h.position.x,h.position.z)){h.position.copy(previous);h.velocity.set(0,0,0);boundary=true;}
       if(h.position.y>900){h.position.y=900;h.velocity.y=Math.min(0,h.velocity.y);}
     }
-    vehicle.position.copy(h.position);vehicle.rotation.set(h.pitch,h.yaw,h.roll,'YXZ');
+    vehicle.position.copy(h.position);
+    vehicle.position.y-=h.gearCompression*.09;
+    vehicle.rotation.set(h.pitch,h.yaw,h.roll,'YXZ');
     const rotor=vehicle.getObjectByName('main-rotor'),tail=vehicle.getObjectByName('tail-rotor');
     if(rotor)rotor.rotation.y+=dt*45*h.rotorSpeed;if(tail)tail.rotation.x+=dt*65*h.rotorSpeed;
     vehicle.traverse(o=>{if(o.name==='rotor-blur'){o.visible=h.rotorSpeed>.5;const mat=(o as THREE.Mesh).material as THREE.MeshBasicMaterial;mat.opacity=Math.max(0,h.rotorSpeed-.5)*.22;}});
-    const inside=this.helicopterView==='cockpit';
+    this.updateRotorWash(dt);
+    const inside=this.helicopterView!=='outside';
     vehicle.visible=!inside;
     if(this.cockpit)this.cockpit.visible=inside;
     const fov=inside?75:65;
     if(this.camera.fov!==fov){this.camera.fov=fov;this.camera.updateProjectionMatrix();}
     if(inside){
-      this.camera.position.copy(h.position).add(new THREE.Vector3(.3,.42,-1.05).applyQuaternion(vehicle.quaternion));
-      this.camera.quaternion.copy(vehicle.quaternion);this.camera.rotateX(-.045);
+      // Phase 7 (§26): pilot + passenger seats, drag look-around
+      // with damped applied angles, subtle airframe vibration
+      // scaled by rotor speed and damage (never sickness shake).
+      this.heliLookYawApplied=THREE.MathUtils.damp(this.heliLookYawApplied,this.heliLookYaw,7,Math.max(dt,.001));
+      this.heliLookPitchApplied=THREE.MathUtils.damp(this.heliLookPitchApplied,this.heliLookPitch,7,Math.max(dt,.001));
+      const seatX=this.helicopterView==='passenger'?-.62:.3;
+      this.camera.position.copy(h.position).add(new THREE.Vector3(seatX,.42,-1.05).applyQuaternion(vehicle.quaternion));
+      this.camera.quaternion.copy(vehicle.quaternion);
+      this.camera.rotateY(this.heliLookYawApplied);
+      this.camera.rotateX(-.045+this.heliLookPitchApplied);
+      const vib=h.rotorSpeed*(0.0016+h.damage*.004);
+      this.camera.position.y+=Math.sin(performance.now()*.09)*vib;
       this.controls.target.copy(this.camera.position).add(new THREE.Vector3(0,0,-20).applyQuaternion(this.camera.quaternion));
       this.camera.updateMatrixWorld();
       if(this.cockpit){
         this.cockpit.position.copy(this.camera.position);this.cockpit.quaternion.copy(this.camera.quaternion);
-        updateHelicopterCockpit(this.cockpit,{speed:h.speed,altitude:Math.max(0,h.position.y-h.groundHeight),verticalSpeed:h.verticalSpeed,rotorSpeed:h.rotorSpeed,pitch:h.pitch,roll:h.roll,yaw:h.yaw,forward:this.cyclic.forward+k('KeyW')-k('KeyS'),lateral:this.cyclic.lateral+k('KeyD')-k('KeyA'),lift:k('ArrowUp','Space')-k('ArrowDown')});
+        updateHelicopterCockpit(this.cockpit,{speed:h.speed,altitude:h.agl,verticalSpeed:h.verticalSpeed,rotorSpeed:h.rotorSpeed,pitch:h.pitch,roll:h.roll,yaw:h.yaw,forward:this.cyclic.forward+k('KeyW')-k('KeyS'),lateral:this.cyclic.lateral+k('KeyD')-k('KeyA'),lift:h.collective,heading:h.heading,warning:h.engineFailed||h.vortexRing||h.damage>.55,damage:h.damage});
       }
     }else this.chase(h.position,h.yaw,19,14,dt,snap);
-    this.status=h.crashed?`Helicopter crashed · ${h.crashReason}`:`Helicopter · ${h.grounded?'Ready for takeoff':`${Math.round(h.position.y)} m`} · ${Math.round(h.speed*3.6)} km/h · ${h.verticalSpeed>=0?'+':''}${h.verticalSpeed.toFixed(1)} m/s${this.waitingForWorld?' · Loading nearby world…':''}${boundary?' · District boundary: turn back':''}`;
+    // Landing guidance: clear ground below at low altitude.
+    let landingHint='';
+    if(!h.grounded&&!h.crashed&&h.agl<35){
+      const clear=![[0,0],[4,0],[-4,0],[0,4],[0,-4]].some(([x,z])=>this.blocked(h.position.x+x,h.position.z+z,2.5));
+      landingHint=clear?' · Clear to land below':' · Obstructed below — find open ground';
+    }
+    this.status=h.crashed?`Helicopter crashed · ${h.crashReason} · You wake up unhurt`
+      :h.engineFailed?`ENGINE FAILED · Autorotate · ${Math.round(h.agl)} m · flare with collective near the ground`
+      :h.vortexRing?`VORTEX RING · Push cyclic forward to fly out of it`
+      :`Helicopter · ${h.grounded?(h.engineOn?'Ready for takeoff · G engine off · F get out':'Engine off · G start engine · F get out'):`${Math.round(h.agl)} m`} · ${Math.round(h.speed*3.6)} km/h · ${h.verticalSpeed>=0?'+':''}${h.verticalSpeed.toFixed(1)} m/s · HDG ${String(Math.round(h.heading)).padStart(3,'0')}${h.damage>0?` · Damage ${Math.round(h.damage*100)}%`:''}${landingHint}${this.waitingForWorld?' · Loading nearby world…':''}${boundary?' · District boundary: turn back':''}`;
+  }
+
+  /** Phase 7: rotor-wash dust ring near the ground + people
+   *  reaction hook. One Points cloud, only while flying low. */
+  private updateRotorWash(dt:number) {
+    const h=this.helicopter!;
+    const strength=h.crashed?0:THREE.MathUtils.clamp(h.rotorSpeed-.45,0,1)*THREE.MathUtils.clamp(1-h.agl/16,0,1);
+    this.onRotorWash?.(h.position.x,h.position.z,13,strength);
+    if(strength<=0.01){if(this.rotorWash)this.rotorWash.points.visible=false;return;}
+    if(!this.rotorWash){
+      const count=320,positions=new Float32Array(count*3),vel=new Float32Array(count*3);
+      const geo=new THREE.BufferGeometry();
+      geo.setAttribute('position',new THREE.BufferAttribute(positions,3));
+      const points=new THREE.Points(geo,new THREE.PointsMaterial({color:'#c9b896',size:.55,transparent:true,opacity:.4,depthWrite:false}));
+      points.name='rotor-wash-dust';points.frustumCulled=false;
+      this.objects.add(points);
+      this.rotorWash={points,vel};
+      for(let i=0;i<count;i++)positions[i*3+1]=-50;
+    }
+    const {points,vel}=this.rotorWash;
+    points.visible=true;
+    (points.material as THREE.PointsMaterial).opacity=.42*strength;
+    const pos=(points.geometry.getAttribute('position') as THREE.BufferAttribute).array as Float32Array;
+    const count=pos.length/3;
+    for(let i=0;i<count;i++){
+      const j=i*3;
+      if(pos[j+1]<-10||Math.random()<dt*1.4){
+        const a=Math.random()*Math.PI*2,r=1.5+Math.random()*3;
+        pos[j]=h.position.x+Math.cos(a)*r;pos[j+1]=.25+Math.random()*.5;pos[j+2]=h.position.z+Math.sin(a)*r;
+        const out=(5+Math.random()*7)*strength;
+        vel[j]=Math.cos(a)*out;vel[j+1]=.6+Math.random()*1.4*strength;vel[j+2]=Math.sin(a)*out;
+      }else{
+        pos[j]+=vel[j]*dt;pos[j+1]+=vel[j+1]*dt;pos[j+2]+=vel[j+2]*dt;
+        vel[j]*=1-dt*.7;vel[j+2]*=1-dt*.7;vel[j+1]-=dt*1.1;
+        if(pos[j+1]<.12)pos[j+1]=.12;
+      }
+    }
+    points.geometry.getAttribute('position').needsUpdate=true;
   }
 
   toggleHelicopterView() {
     if(!this.helicopter)return;
-    this.helicopterView=this.helicopterView==='cockpit'?'outside':'cockpit';
+    this.helicopterView=this.helicopterView==='cockpit'?'passenger':this.helicopterView==='passenger'?'outside':'cockpit';
+    this.heliLookYaw=0;this.heliLookPitch=0;
     this.updateHelicopter(0,true);
+  }
+
+  /** Phase 7 (§4/§13): land, shut down, step out. The helicopter
+   *  stays parked in the world, re-enterable with F. */
+  tryExitHelicopter(): boolean {
+    const h=this.helicopter;
+    if(this.mode!=='helicopter'||!h||!this.vehicle)return false;
+    if(!h.grounded&&!h.crashed){this.status='Land before getting out';return false;}
+    this.parkedHeli={x:h.position.x,z:h.position.z,yaw:h.yaw,damage:h.crashed?1:h.damage};
+    this.vehicle.visible=true;
+    this.vehicle.position.copy(h.position);this.vehicle.rotation.set(0,h.yaw,0);
+    if(this.cockpit)this.cockpit.visible=false;
+    if(this.rotorWash)this.rotorWash.points.visible=false;
+    this.onRotorWash?.(h.position.x,h.position.z,13,0);
+    this.helicopter=null;this.cockpit=null;
+    this.mode='walk';
+    const door=new THREE.Vector3(2.6,0,-.4).applyAxisAngle(new THREE.Vector3(0,1,0),h.yaw);
+    this.walkEye=new THREE.Vector3(h.position.x+door.x,1.7,h.position.z+door.z);
+    this.camera.position.copy(this.walkEye);
+    this.yaw=Math.atan2(-(h.position.x-this.walkEye.x),-(h.position.z-this.walkEye.z));
+    this.lookYaw=this.yaw;this.lookPitch=-.06;this.pitch=-.06;
+    this.walkView='first';this.walkSnap=true;
+    if(!this.walker){this.walker=charactersReady()?this.makePlayerBody().root:createWalker();this.objects.add(this.walker);}
+    this.walker.visible=false;
+    this.status='On foot · F to get back in the helicopter';
+    return true;
+  }
+
+  /** Phase 7: walk up and get back in the parked helicopter. */
+  private tryEnterParkedHelicopter(): boolean {
+    if(this.mode!=='walk'||!this.parkedHeli||!this.walkEye)return false;
+    const p=this.parkedHeli;
+    if(Math.hypot(p.x-this.walkEye.x,p.z-this.walkEye.z)>7)return false;
+    if(!this.vehicle){this.vehicle=createPlayerVehicle('helicopter');this.objects.add(this.vehicle);}
+    const clearance=-new THREE.Box3().setFromObject(this.vehicle).min.y+.05;
+    this.helicopter=new HelicopterPhysics(clearance);
+    this.helicopter.position.set(p.x,clearance,p.z);
+    this.helicopter.yaw=p.yaw;
+    this.helicopter.damage=p.damage;
+    this.helicopter.wind.set(2.2,0,.8);
+    if(p.damage>=1)this.helicopter.applyDamage(0),this.helicopter.engineFailed=true,this.helicopter.engineOn=false;
+    this.parkedHeli=null;
+    this.mode='helicopter';
+    this.helicopterView='cockpit';
+    this.cockpit=createHelicopterCockpit();this.objects.add(this.cockpit);
+    if(this.walker)this.walker.visible=false;
+    this.status=this.helicopter.engineFailed?'Helicopter is wrecked — engine will not start':'Helicopter · G start engine · C camera · F get out';
+    this.updateHelicopter(0,true);
+    return true;
   }
 
   private updateAircraft(dt:number, throttle:number, turn:number, pitch:number, lift:number, boost:boolean, snap=false) {
@@ -1045,7 +1196,9 @@ export class Explore {
   }
 
   private refreshVehiclePrompt() {
-    this.vehiclePromptText = this.mode === 'walk' && !this.entry ? entryPrompt(this.nearestVehicle()) : '';
+    this.vehiclePromptText = this.mode === 'walk' && !this.entry
+      ? (this.parkedHeli && this.walkEye && Math.hypot(this.parkedHeli.x-this.walkEye.x,this.parkedHeli.z-this.walkEye.z)<=7
+        ? 'F — get in the helicopter' : entryPrompt(this.nearestVehicle())) : '';
   }
 
   private insideParkedDrive(x: number, z: number, radius: number): boolean {
@@ -1060,6 +1213,7 @@ export class Explore {
   /** F in walk mode: enter the nearest stopped/parked vehicle. */
   tryEnterVehicle(seat: SeatId = 'driver'): boolean {
     if (this.mode !== 'walk' || this.entry || !this.walkEye) return false;
+    if (this.tryEnterParkedHelicopter()) return true;
     const found = this.nearestVehicle();
     if (!found) { this.status = 'No vehicle nearby — walk up to a parked or stopped vehicle'; return false; }
     const entry = new VehicleEntry(found);
@@ -1873,7 +2027,7 @@ export class Explore {
     if(this.activeInterior){this.activeInterior.view.dispose();this.activeInterior=null;}
     if(this.doorView){this.doorView.view.dispose();this.doorView=null;}
     this.interiorPromptText='';this.insideInterior=false;this.interiorGround=0;this.seatedAt=null;
-    this.vehicle=null;this.cockpit=null;this.helicopter=null;this.flight=null;this.car=null;this.ride=null;this.walker=null;this.walkEye=null;this.route=[];this.distances=[];this.roadSegments=[];this.footprintCells.clear();this.entry=null;this.occupantFigure=null;this.vehiclePromptText='';
+    this.vehicle=null;this.cockpit=null;this.helicopter=null;this.rotorWash=null;this.flight=null;this.car=null;this.ride=null;this.walker=null;this.walkEye=null;this.route=[];this.distances=[];this.roadSegments=[];this.footprintCells.clear();this.entry=null;this.occupantFigure=null;this.vehiclePromptText='';
     // Phase 6: parked vehicle + damage/wanted/inventory/errand
     // persist across modes (the model is rebuilt on walk start).
     this.removePolice();

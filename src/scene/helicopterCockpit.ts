@@ -5,6 +5,8 @@ export interface HelicopterCockpitState {
   speed: number; altitude: number; verticalSpeed: number; rotorSpeed: number;
   pitch: number; roll: number; yaw: number;
   forward: number; lateral: number; lift: number;
+  /** OVERHAUL PHASE 7 (§13): compass heading + warning state. */
+  heading?: number; warning?: boolean; damage?: number;
 }
 
 /** Camera-local cockpit. The clear windscreen faces -Z; instruments face the pilot (+Z). */
@@ -75,30 +77,41 @@ export function createHelicopterCockpit(): THREE.Group {
   tube(new THREE.Vector3(.36,-.27,-1.23),new THREE.Vector3(.73,-.25,-1.23),.007,rubber);
 
   const instrumentsStart=root.children.length;
-  function gauge(name:string,label:string,x:number,y:number,min:number,max:number){
+  function gauge(name:string,label:string,x:number,y:number,min:number,max:number,r=.118){
     const group=new THREE.Group();group.name=name;group.position.set(x,y,-.96);root.add(group);
-    mesh(new THREE.CircleGeometry(.118,48),rubber,0,0,0,group);
-    const ring=mesh(new THREE.RingGeometry(.111,.121,48),steel,0,0,.002,group);ring.name='gauge-bezel';
-    mesh(new THREE.CircleGeometry(.105,48),mat('#111e25'),0,0,.003,group);
+    mesh(new THREE.CircleGeometry(r,48),rubber,0,0,0,group);
+    const ring=mesh(new THREE.RingGeometry(r-.007,r+.003,48),steel,0,0,.002,group);ring.name='gauge-bezel';
+    mesh(new THREE.CircleGeometry(r-.013,48),mat('#111e25'),0,0,.003,group);
     const reflection=new THREE.MeshBasicMaterial({color:'#d8f2ff',transparent:true,opacity:.13,depthWrite:false,fog:false,toneMapped:false});
-    mesh(new THREE.RingGeometry(.094,.098,24,.45,1.1),reflection,0,0,.034,group);
+    mesh(new THREE.RingGeometry(r-.024,r-.02,24,.45,1.1),reflection,0,0,.034,group);
     for(const sx of [-1,1])for(const sy of [-1,1]){
-      mesh(new THREE.CircleGeometry(.004,8),steel,sx*.083,sy*.083,.006,group);
-      box(.005,.001,.001,rubber,sx*.083,sy*.083,.007,group);
+      mesh(new THREE.CircleGeometry(.004,8),steel,sx*(r-.035),sy*(r-.035),.006,group);
+      box(.005,.001,.001,rubber,sx*(r-.035),sy*(r-.035),.007,group);
     }
     for(let i=0;i<=10;i++){
       const angle=(-130+i*26)*Math.PI/180;
-      const tick=box(i%5===0?.006:.003,i%5===0?.022:.012,.002,white,-Math.sin(angle)*.089,Math.cos(angle)*.089,.006,group);tick.rotation.z=angle;
+      const tick=box(i%5===0?.006:.003,i%5===0?.022:.012,.002,white,-Math.sin(angle)*(r-.029),Math.cos(angle)*(r-.029),.006,group);tick.rotation.z=angle;
     }
     const needle=new THREE.Group();needle.name=`${name}-needle`;needle.userData.range=[min,max];group.add(needle);
-    box(.006,.077,.003,white,0,.033,.012,needle);
+    box(.006,r-.041,.003,white,0,(r-.041)/2-.006,.012,needle);
     mesh(new THREE.CircleGeometry(.012,12),amber,0,0,.017,group);
-    text(label,.14,.023,0,-.052,.02,'#a8b9bc',group);
-    for(let i=0;i<4;i++){const a=(130-i*260/3)*Math.PI/180;const value=Math.round(min+(max-min)*i/3);text(String(value),.045,.02,-Math.sin(a)*.066,Math.cos(a)*.066,.021,'#b5c2c3',group);}
+    text(label,.14,.023,0,-r*.44,.02,'#a8b9bc',group);
+    for(let i=0;i<4;i++){const a=(130-i*260/3)*Math.PI/180;const value=Math.round(min+(max-min)*i/3);text(String(value),.045,.02,-Math.sin(a)*(r-.052),Math.cos(a)*(r-.052),.021,'#b5c2c3',group);}
     return group;
   }
   gauge('airspeed','KM/H',-.66,-.615,0,180);
   gauge('altitude','METRES',-.36,-.615,0,900);
+  // Phase 7: vertical speed + rotor RPM small gauges at the panel
+  // edge, compass card above the copilot display, warning lamp
+  // above the airspeed gauge (damage / vortex-ring / engine fail).
+  gauge('vertical-speed','M/S',-.93,-.615,-10,10,.085);
+  gauge('rotor-rpm','ROTOR %',-.93,-.85,0,110,.085);
+  const compass=gauge('compass','HDG',.51,-.355,0,360,.085);
+  compass.name='compass';
+  const warnLamp=mesh(new THREE.CircleGeometry(.032,20),mat('#5a2d28'),-.66,-.355,-.955);
+  warnLamp.name='cockpit-warning';
+  mesh(new THREE.RingGeometry(.032,.038,20),steel,-.66,-.355,-.954);
+  text('WARN',.12,.022,-.66,-.405,-.95,'#a8b9bc');
   // Compact copilot display shows exact simulated flight and pilot-input values.
   roundedPanel(.77,.28,.03,rubber,.51,-.615,-.95);
   for(const x of [.145,.875])for(const y of [-.735,-.495])mesh(new THREE.CircleGeometry(.004,8),steel,x,y,-.929);
@@ -166,6 +179,10 @@ export function updateHelicopterCockpit(root:THREE.Group,state:HelicopterCockpit
     const [min,max]=needle.userData.range as [number,number];
     needle.rotation.z=(130-THREE.MathUtils.clamp((value-min)/(max-min),0,1)*260)*Math.PI/180;
   }
+  const compassNeedle=root.getObjectByName('compass-needle');
+  if(compassNeedle)compassNeedle.rotation.z=-((state.heading??0)*Math.PI/180);
+  const warn=root.getObjectByName('cockpit-warning') as THREE.Mesh|undefined;
+  if(warn){const m=warn.material as THREE.MeshBasicMaterial;m.color.set(state.warning?'#ff5347':'#5a2d28');}
   const horizon=root.getObjectByName('attitude-horizon');if(horizon)horizon.rotation.z=-state.roll;
   const pitch=root.getObjectByName('attitude-pitch');if(pitch)pitch.position.y=THREE.MathUtils.clamp(-state.pitch*.1,-.065,.065);
   const cyclic=root.getObjectByName('cockpit-cyclic');if(cyclic){cyclic.rotation.x=state.forward*.16;cyclic.rotation.z=-state.lateral*.16;}

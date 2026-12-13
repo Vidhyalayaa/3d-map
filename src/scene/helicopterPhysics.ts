@@ -11,6 +11,21 @@ export interface HelicopterInput {
   boost?: boolean;
 }
 
+export type TouchdownKind = 'gentle' | 'firm' | 'hard' | 'crash';
+
+/** OVERHAUL PHASE 7 (§13): classify a touchdown from descent rate,
+ *  horizontal speed and tilt. Firm/hard arrivals damage the airframe
+ *  instead of the old binary gentle-or-crash; only truly violent
+ *  arrivals crash. The player always wakes unhurt (Phase 6 rule). */
+export function assessTouchdown(verticalSpeed: number, horizontalSpeed: number, tilt: number):
+  { kind: TouchdownKind; damage: number } {
+  const sink = Math.abs(Math.min(0, verticalSpeed));
+  if (sink > 7 || horizontalSpeed > 17 || tilt > .5) return { kind: 'crash', damage: 1 };
+  if (sink > 4 || horizontalSpeed > 9 || tilt > .32) return { kind: 'hard', damage: .3 };
+  if (sink > 2.2 || horizontalSpeed > 2.5 || tilt > .18) return { kind: 'firm', damage: .08 };
+  return { kind: 'gentle', damage: 0 };
+}
+
 const STEP = 1 / 120;
 const GRAVITY = 9.81;
 const NEUTRAL_SINK_SPEED = 1.4;
@@ -19,10 +34,20 @@ const VERTICAL_DAMPING = .8;
 // build airspeed over time, while bounding cruise speed without a hard clamp.
 const PLANAR_LINEAR_DRAG = .045;
 const PLANAR_QUADRATIC_DRAG = .0024;
+/** Rotor diameter of the light turbine model, metres — sets the
+ *  height band where ground effect is felt. */
+export const ROTOR_DIAMETER_M = 9.2;
 const control = (value: number) => Number.isFinite(value) ? MathUtils.clamp(value, -1, 1) : 0;
 
 /** Assisted helicopter dynamics: cyclic tilt, momentum, pedals and collective.
  * Ground height is the model origin's height when its skids touch flat terrain.
+ *
+ * Phase 7 adds the believable layer around that core: engine
+ * start/stop with rotor spool, ground effect, translational lift,
+ * wind drift with weathervaning, altitude power loss, vortex-ring
+ * state, autorotation after engine failure, hover position-hold
+ * assist, skid gear compression, and accumulated airframe damage
+ * that degrades lift and can force an emergency landing.
  */
 export class HelicopterPhysics {
   readonly position = new Vector3();
@@ -37,11 +62,53 @@ export class HelicopterPhysics {
   crashReason = '';
   /** Normalized rotor RPM, including spool-up and crash spool-down. */
   rotorSpeed = 0;
+  /** Engine running (default on, as before Phase 7). G toggles it
+   *  in Explore; shutdown in flight means autorotation. */
+  engineOn = true;
+  /** Accumulated airframe damage 0..1. Degrades lift and rotor
+   *  target; at 1 the engine fails and the helicopter must
+   *  autorotate down. */
+  damage = 0;
+  engineFailed = false;
+  /** In vortex-ring state: fast descent at low airspeed, lift
+   *  partially lost until forward cyclic flies out of it. */
+  vortexRing = false;
+  /** Smoothed collective actually applied, -1..1 (cockpit lever). */
+  collective = 0;
+  /** Skid compression 0..1 from touchdown load, springs back. */
+  gearCompression = 0;
+  /** Ambient wind, m/s in world XZ. Drag acts on airspeed
+   *  (velocity minus wind), so the helicopter drifts with it. */
+  readonly wind = new Vector3();
+  /** Last touchdown classification, for status/QC. */
+  lastTouchdown: TouchdownKind | null = null;
   private yawRate = 0;
   private accumulator = 0;
 
   constructor(readonly groundHeight = 1.6) {
     this.position.y = groundHeight;
+  }
+
+  /** Height above the skid-touch plane, metres. */
+  get agl() { return Math.max(0, this.position.y - this.groundHeight); }
+  /** Compass heading, degrees 0..360 (0 = north / -Z). */
+  get heading() { return ((-this.yaw * 180 / Math.PI) % 360 + 360) % 360; }
+
+  setEngine(on: boolean) {
+    if (this.crashed || this.engineFailed) { this.engineOn = false; return; }
+    this.engineOn = on;
+  }
+
+  /** Add airframe damage; returns true if this broke the engine. */
+  applyDamage(amount: number): boolean {
+    if (!Number.isFinite(amount) || amount <= 0 || this.crashed) return false;
+    this.damage = MathUtils.clamp(this.damage + amount, 0, 1);
+    if (this.damage >= 1 && !this.engineFailed) {
+      this.engineFailed = true;
+      this.engineOn = false;
+      return true;
+    }
+    return false;
   }
 
   crash(reason: string) {
@@ -66,9 +133,27 @@ export class HelicopterPhysics {
   }
 
   private step(input: HelicopterInput) {
-    this.rotorSpeed = MathUtils.damp(this.rotorSpeed, this.crashed ? 0 : 1, this.crashed ? 1.4 : 2.2, STEP);
+    // Rotor spool: fast enough to be ready in ~2 s from a start
+    // (pre-Phase-7 behaviour), slower to wind down on shutdown,
+    // and in autorotation the descent itself keeps the rotor
+    // turning at a reduced, usable speed.
+    const airborne = this.position.y > this.groundHeight + .015;
+    let rotorTarget = 0, spoolRate = .55;
+    if (this.crashed) { rotorTarget = 0; spoolRate = 1.4; }
+    else if (this.engineOn) { rotorTarget = 1 - this.damage * .18; spoolRate = 2.2; }
+    else if (airborne) {
+      // Autorotation: airflow through the disc sustains RPM in
+      // proportion to descent; a flare (collective near the
+      // ground) spends that stored energy.
+      const flare = this.agl < 12 ? Math.max(0, input.lift) : 0;
+      rotorTarget = MathUtils.clamp(.55 + Math.abs(Math.min(0, this.velocity.y)) * .05 - flare * .35, .3, .92);
+      spoolRate = 1.1;
+    }
+    this.rotorSpeed = MathUtils.damp(this.rotorSpeed, rotorTarget, spoolRate, STEP);
+    this.gearCompression = MathUtils.damp(this.gearCompression, this.grounded ? .12 : 0, 6, STEP);
     if (this.crashed) return;
-    if (this.position.y > this.groundHeight + .015) this.grounded = false;
+    if (airborne) this.grounded = false;
+    this.collective = MathUtils.damp(this.collective, input.lift, 8, STEP);
 
     // A real cyclic tilts the rotor plane. Normalizing its disc prevents diagonal boosts.
     const magnitude = Math.max(1, Math.hypot(input.forward, input.lateral));
@@ -76,7 +161,20 @@ export class HelicopterPhysics {
     const authority = this.grounded ? 0 : this.rotorSpeed;
     this.pitch = MathUtils.damp(this.pitch, -input.forward / magnitude * tilt * authority, 3.2, STEP);
     this.roll = MathUtils.damp(this.roll, -input.lateral / magnitude * tilt * authority, 3.2, STEP);
-    this.yawRate = MathUtils.damp(this.yawRate, input.yaw * 1.05 * this.rotorSpeed, 3, STEP);
+    // Pedal authority grows with collective (more torque to
+    // counter) and fades as the rotor slows.
+    this.yawRate = MathUtils.damp(this.yawRate,
+      input.yaw * 1.05 * this.rotorSpeed * (0.75 + .25 * Math.max(0, input.lift)), 3, STEP);
+    // Weathervaning: at airspeed the fuselage aligns itself with
+    // the airflow unless the pilot holds pedal against it.
+    const airVx = this.velocity.x - this.wind.x, airVz = this.velocity.z - this.wind.z;
+    const airspeed = Math.hypot(airVx, airVz);
+    if (airspeed > 10 && Math.abs(input.yaw) < .05 && !this.grounded) {
+      const flowYaw = Math.atan2(-airVx, -airVz);
+      let diff = flowYaw - this.yaw;
+      diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+      this.yawRate += diff * Math.min(.25, (airspeed - 10) * .004) * STEP * 10;
+    }
     this.yaw = Math.atan2(Math.sin(this.yaw + this.yawRate * STEP), Math.cos(this.yaw + this.yawRate * STEP));
 
     // Releasing collective leaves lift slightly below weight: the helicopter
@@ -84,13 +182,52 @@ export class HelicopterPhysics {
     // Raising collective restores lift immediately, while velocity changes with
     // acceleration rather than snapping. Rotor spool-up still limits authority.
     const rotorAuthority = MathUtils.clamp((this.rotorSpeed - .6) / .35, 0, 1);
-    const releasedLiftDeficit = NEUTRAL_SINK_SPEED * VERTICAL_DAMPING * (1 - Math.max(0, input.lift));
-    const verticalAcceleration = (input.lift * (input.boost ? 7 : 5) - releasedLiftDeficit) * rotorAuthority
-      - this.velocity.y * VERTICAL_DAMPING - GRAVITY * (1 - rotorAuthority);
+    // Ground effect: the rotor cushion within one rotor diameter
+    // of the surface softens arrivals and eases liftoff.
+    const groundEffect = MathUtils.clamp(1 - this.agl / ROTOR_DIAMETER_M, 0, 1) ** 1.5;
+    // Translational lift: clean air through the disc at speed
+    // makes the same collective bite harder.
+    const etl = MathUtils.smoothstep(airspeed, 4, 14);
+    // Thin air up high: climb power fades with altitude.
+    const powerFactor = MathUtils.clamp(1 - Math.max(0, this.position.y - 500) / 2500, .65, 1);
+    // Vortex-ring state: descending fast into your own downwash
+    // at low airspeed robs lift until you fly forward out of it.
+    if (!this.grounded && this.velocity.y < -3.5 && airspeed < 4 && rotorAuthority > .5) this.vortexRing = true;
+    if (airspeed > 6 || this.velocity.y > -2 || this.grounded) this.vortexRing = false;
+
+    let verticalAcceleration: number;
+    if (!this.engineOn && !this.grounded) {
+      // Autorotation: settle toward a steady descent the rotor
+      // can sustain; collective flare near the ground trades
+      // rotor energy for a soft arrival.
+      const flare = this.agl < 12 ? Math.max(0, input.lift) : 0;
+      const targetSink = -(6.2 - flare * 4.6) * (1.15 - this.rotorSpeed * .3);
+      verticalAcceleration = (targetSink - this.velocity.y) * .9
+        + groundEffect * .8 * this.rotorSpeed;
+    } else {
+      const releasedLiftDeficit = NEUTRAL_SINK_SPEED * VERTICAL_DAMPING * (1 - Math.max(0, input.lift));
+      const liftAccel = input.lift * (input.boost ? 7 : 5) * powerFactor * (1 - this.damage * .45);
+      const bonus = (groundEffect * .7 + etl * .45) * rotorAuthority;
+      verticalAcceleration = (liftAccel - releasedLiftDeficit) * rotorAuthority
+        + bonus * (this.vortexRing ? .2 : 1)
+        - this.velocity.y * VERTICAL_DAMPING
+        - GRAVITY * (1 - rotorAuthority)
+        - (this.vortexRing ? 1.6 : 0);
+    }
     if (this.grounded && verticalAcceleration <= 0) {
       this.position.y = this.groundHeight;
-      this.velocity.set(0, 0, 0);
-      this.speed = this.verticalSpeed = 0;
+      // Run-on landing: skids slide with friction instead of
+      // stopping dead (autorotation arrivals carry airspeed).
+      const slide = Math.hypot(this.velocity.x, this.velocity.z);
+      if (slide > 0) {
+        const next = Math.max(0, slide - 4.2 * STEP);
+        this.velocity.x *= next / slide; this.velocity.z *= next / slide;
+        this.position.x += this.velocity.x * STEP;
+        this.position.z += this.velocity.z * STEP;
+      }
+      this.velocity.y = 0;
+      this.speed = Math.hypot(this.velocity.x, this.velocity.z);
+      this.verticalSpeed = 0;
       return;
     }
     this.grounded = false;
@@ -103,23 +240,38 @@ export class HelicopterPhysics {
     // Releasing the stick levels the rotor but does not engage an invisible
     // brake. Retained velocity decays with air resistance; opposite cyclic is
     // needed to slow quickly, and reverses travel only after braking through zero.
-    const planarSpeed = Math.hypot(this.velocity.x, this.velocity.z);
-    const drag = PLANAR_LINEAR_DRAG + PLANAR_QUADRATIC_DRAG * planarSpeed;
+    // Drag acts on airspeed, so a steady wind carries the
+    // helicopter with it instead of anchoring it to the ground.
+    const drag = PLANAR_LINEAR_DRAG + PLANAR_QUADRATIC_DRAG * airspeed;
     const attenuation = Math.exp(-drag * STEP);
-    this.velocity.x *= attenuation;
-    this.velocity.z *= attenuation;
+    this.velocity.x = this.wind.x + (this.velocity.x - this.wind.x) * attenuation;
+    this.velocity.z = this.wind.z + (this.velocity.z - this.wind.z) * attenuation;
+    // Hover position-hold assist: centred cyclic at low speed
+    // gently damps drift so the helicopter sits still over a
+    // landing spot instead of wandering.
+    if (Math.hypot(input.forward, input.lateral) < .08 && airspeed < 3.5 && this.agl < 60) {
+      const hold = Math.exp(-.35 * STEP);
+      this.velocity.x = this.wind.x + (this.velocity.x - this.wind.x) * hold;
+      this.velocity.z = this.wind.z + (this.velocity.z - this.wind.z) * hold;
+    }
     this.velocity.y += verticalAcceleration * STEP;
     this.position.addScaledVector(this.velocity, STEP);
 
     if (this.position.y <= this.groundHeight) {
       this.position.y = this.groundHeight;
       const horizontalSpeed = Math.hypot(this.velocity.x, this.velocity.z);
-      if (this.velocity.y < -4 || horizontalSpeed > 5 || Math.hypot(this.pitch, this.roll) > .32) {
-        this.crash(this.velocity.y < -4 ? 'Hard landing: descent too fast' : 'Hard landing: slow down and level the helicopter');
+      const touchdown = assessTouchdown(this.velocity.y, horizontalSpeed, Math.hypot(this.pitch, this.roll));
+      this.lastTouchdown = touchdown.kind;
+      this.gearCompression = MathUtils.clamp(Math.abs(Math.min(0, this.velocity.y)) / 6 + .15, .15, 1);
+      if (touchdown.kind === 'crash') {
+        this.damage = 1;
+        this.crash(this.velocity.y < -7 ? 'Hard landing: descent too fast' : 'Hard landing: slow down and level the helicopter');
       } else {
+        if (touchdown.damage > 0) this.applyDamage(touchdown.damage);
         this.grounded = true;
-        this.velocity.set(0, 0, 0);
+        this.velocity.y = 0;
         this.pitch = this.roll = 0;
+        this.vortexRing = false;
       }
     }
     this.speed = Math.hypot(this.velocity.x, this.velocity.z);

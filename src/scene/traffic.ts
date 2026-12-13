@@ -2543,6 +2543,13 @@ export class Traffic {
     return reacted;
   }
 
+  /** OVERHAUL PHASE 7 (§13): rotor wash — people under a low
+   *  helicopter step back from the downwash and look up. */
+  private rotorWash: { x: number; z: number; radius: number; strength: number } | null = null;
+  setRotorWash(x: number, z: number, radius: number, strength: number) {
+    this.rotorWash = strength > 0.01 ? { x, z, radius, strength } : null;
+  }
+
   /** OVERHAUL PHASE 6 (§27): greeting-memory persistence. */
   greetingsSnapshot(): number[] {
     return this.people.map((w) => w.greetCount);
@@ -4348,6 +4355,16 @@ export class Traffic {
       const sway = Math.sin(swayPh) * 0.02 * idleAmt;
       t.position.x += Math.cos(w.yaw) * sway;
       t.position.z -= Math.sin(w.yaw) * sway;
+      // Phase 7 rotor wash: step back out of the downwash.
+      if (this.rotorWash) {
+        const dx = this.pos.x - this.rotorWash.x, dz = this.pos.z - this.rotorWash.z;
+        const d = Math.hypot(dx, dz);
+        if (d > 0.01 && d < this.rotorWash.radius) {
+          const push = (1 - d / this.rotorWash.radius) * this.rotorWash.strength * 1.6;
+          t.position.x += dx / d * push;
+          t.position.z += dz / d * push;
+        }
+      }
       const fallAmt = w.fallT > 0
         ? (w.fallT > 1.4 ? (1.8 - w.fallT) / 0.4 : w.fallT < 0.5 ? w.fallT / 0.5 : 1)
         : 0;

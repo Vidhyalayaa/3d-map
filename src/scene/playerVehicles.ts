@@ -128,6 +128,22 @@ export function createPlayerVehicle(kind: PlayerVehicleKind): THREE.Group {
     tailBlur.name='rotor-blur';tailBlur.rotation.y=Math.PI/2;tailBlur.castShadow=false;tailBlur.receiveShadow=false;tailBlur.visible=false;
     const tailHub=mesh(new THREE.CylinderGeometry(.1,.1,.18,12),trim,0,0,0,tail);tailHub.rotation.z=Math.PI/2;
     mesh(new THREE.SphereGeometry(.07,10,8),red,0,1.75,5.62);
+    // Phase 7 (§13): cabin interior visible through the glazing —
+    // four seats, instrument panel, cyclic sticks, collective.
+    const seatMat=new THREE.MeshStandardMaterial({color:'#4a4238',roughness:.9});
+    const panelMat=new THREE.MeshStandardMaterial({color:'#222c34',roughness:.6});
+    for(const sx of [-.45,.45])for(const sz of [-.95,.35]){
+      box(.52,.12,.5,seatMat,sx,-.32,sz);
+      const back=box(.52,.78,.12,seatMat,sx,.05,sz+.28);back.rotation.x=.12;
+      box(.3,.18,.08,seatMat,sx,.52,sz+.34);
+    }
+    box(1.5,.55,.18,panelMat,0,.05,-1.62);
+    box(1.5,.1,.3,panelMat,0,.38,-1.55);
+    for(const sx of [-.45,.45]){
+      strut(new THREE.Vector3(sx,-.55,-1.25),new THREE.Vector3(sx,-.05,-1.38),.025,graphite);
+      strut(new THREE.Vector3(sx-.38,-.5,-.8),new THREE.Vector3(sx-.38,-.18,-1.1),.03,graphite);
+    }
+    box(.34,1.1,.9,panelMat,0,-.1,-.1);
     // Cabin aerial and underside landing lamp.
     strut(new THREE.Vector3(0,.83,-.42),new THREE.Vector3(0,1.21,-.66),.014,graphite);
     mesh(new THREE.SphereGeometry(.09,10,8),white,0,-.42,-1.91);
