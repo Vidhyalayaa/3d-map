@@ -44,9 +44,9 @@ import {
 import {
   Inventory, addOffense, applyImpact, clearWanted, damageLabel, errandHudLine,
   errandObjective, errandProgress, freshDamage, freshWanted, generateErrand,
-  performanceFactors, propBreaks, tickErrand,
+  performanceFactors, tickErrand,
   repairCost, repairDamage, tickDamage, tickWanted, wantedFine, wantedLevel,
-  type Errand, type ErrandPlace, type InventoryItem, type PropKind,
+  type Errand, type ErrandPlace, type InventoryItem,
   type SaveGame, type VehicleDamage, type WantedState,
 } from './damage';
 import { DamageFx, applyDamageVisual } from './damageFx';
@@ -66,6 +66,12 @@ import {
   waterPace, currentPush, swimEyeY, swimBodyPose,
   type LadderVolume, type MantlePlan, type WaterMode,
 } from './swimClimb';
+import {
+  DestructibleState, EnvFx, EnvParticlePool, FootprintPool, FootstepTracker,
+  MudCoat, RipplePool, TireMarkPool, classifyGround, dustRate, footDustRate,
+  leafFallRate, mudSprayRate, puddleSprayRate, slipIntensity, washDustStrength,
+  type DestructibleKind, type GroundKind,
+} from './envInteractions';
 
 export type ExploreMode = 'map' | 'walk' | 'fly' | 'helicopter' | 'jet' | 'race' | 'tuktuk' | 'bike' | 'drive';
 
@@ -113,10 +119,19 @@ export class Explore {
   /** Round 81 storm feed: intensity, turbulence, swim-current
    *  multiplier (all eased channels from WeatherSystem). */
   private weatherStorm = 0;
+  /** Round 83 env feed: rain level + wind/gust for ripples,
+   *  leaf fall and print wash-off. */
+  private weatherRain = 0;
+  private weatherWind01 = 0.15;
+  private weatherGust = 1;
   private weatherTurbulence = 0;
   private swimCurrentMul = 1;
   setWeather(wet: number, wind: { x: number; z: number },
-    storm = 0, turbulence = 0, swimCurrentMul = 1) {
+    storm = 0, turbulence = 0, swimCurrentMul = 1,
+    rain = 0, wind01 = 0.15, gust = 1) {
+    this.weatherRain = Math.min(1, Math.max(0, rain));
+    this.weatherWind01 = Math.min(1, Math.max(0, wind01));
+    this.weatherGust = Number.isFinite(gust) ? Math.max(0, gust) : 1;
     this.weatherWet = Math.min(1, Math.max(0, wet));
     this.weatherWind = wind;
     this.weatherStorm = Math.min(1, Math.max(0, storm));
@@ -357,8 +372,25 @@ export class Explore {
   private carriedMesh: THREE.Mesh | null = null;
   private worldItems: { item: InventoryItem; x: number; z: number; taken: boolean }[] = [];
   private worldItemMesh: THREE.InstancedMesh | null = null;
-  private props: { kind: PropKind; slot: number; x: number; z: number; yaw: number; broken: number }[] = [];
-  private propMeshes: Partial<Record<PropKind, THREE.InstancedMesh>> = {};
+  private props: { kind: DestructibleKind; slot: number; x: number; z: number; yaw: number; broken: number; env: DestructibleState }[] = [];
+  private propMeshes: Partial<Record<DestructibleKind, THREE.InstancedMesh>> = {};
+  /** Round 83: witness count hook (CityScene -> traffic); property
+   *  heat only lands when somebody saw the damage. */
+  countWitnesses?: (x: number, z: number, radius: number) => number;
+  /** Round 83 pooled environment interactions (decals, ripples,
+   *  particles) — hidden while empty, explore mode only. */
+  private envFx = new EnvFx();
+  private envPrints = new FootprintPool();
+  private envTires = new TireMarkPool();
+  private envRipples = new RipplePool();
+  private envParticles = new EnvParticlePool();
+  private envMud = new MudCoat();
+  private playerSteps = new FootstepTracker();
+  private npcSteps = new Map<number, FootstepTracker>();
+  private envEmitAcc = { dust: 0, mud: 0, spray: 0, leaf: 0, foot: 0 };
+  private envTime = 0;
+  private mudTintBase = new WeakMap<THREE.Material, THREE.Color>();
+  private mudTintApplied = -1;
   private propGroup = new THREE.Group();
   /** CityScene hooks: real named places (hospital respawn,
    *  workshop repair, errand endpoints, prop spots), danger
@@ -851,6 +883,7 @@ export class Explore {
     }
     this.scene.add(this.errandPin.group);
     this.scene.add(this.fx.group);
+    this.scene.add(this.envFx.group);
     this.propGroup.name = 'phase6-destructible-props';
     this.scene.add(this.propGroup);
   }
@@ -1208,6 +1241,13 @@ export class Explore {
     }
     const {points,vel}=this.rotorWash;
     points.visible=true;
+    // Round 83: wash also lifts leaves/dust through the env pool.
+    if(Math.random()<dt*22*strength){
+      const a=Math.random()*Math.PI*2;
+      this.envParticles.spawn(Math.random()<0.4?'leaf':'dust',
+        h.position.x+Math.cos(a)*4,0.35,h.position.z+Math.sin(a)*4,
+        Math.cos(a)*6*strength,0.8,Math.sin(a)*6*strength,1.2);
+    }
     (points.material as THREE.PointsMaterial).opacity=.42*strength;
     const pos=(points.geometry.getAttribute('position') as THREE.BufferAttribute).array as Float32Array;
     const count=pos.length/3;
@@ -1550,6 +1590,19 @@ export class Explore {
       groundSpeed: a.groundSpeed, engineOn: a.engineOn,
       time: this.aircraftTime, dt,
     });
+    // Round 83 prop/jet wash dust near the ground (helicopter
+    // rotor wash already existed; fixed-wing joins it).
+    {
+      const wash = washDustStrength(a.kind === 'jet' ? 'jet' : 'prop',
+        a.agl, a.spool);
+      if (wash > 0.04 && Math.random() < dt * 30 * wash) {
+        const back = a.kind === 'jet' ? 7 : 2.5;
+        this.envParticles.spawn('dust',
+          a.position.x + Math.sin(a.yaw) * back, 0.3,
+          a.position.z + Math.cos(a.yaw) * back,
+          Math.sin(a.yaw) * 7 * wash, 0.5, Math.cos(a.yaw) * 7 * wash, 1.3);
+      }
+    }
     // The other parked aircraft's lights idle with the clock.
     for (const [kind, mesh] of this.aircraftMeshes) {
       if (kind !== a.kind && mesh.visible) {
@@ -1687,6 +1740,7 @@ export class Explore {
     this.vehicle.position.copy(car.position);
     this.vehicle.rotation.set(car.pitch,car.yaw,car.roll,'YXZ');
     updateDriveVehicle(this.vehicle,{steering:car.steering,speed:car.speed,brake:car.accel<-2,reverse:car.speed<-.1,indicator:Math.abs(car.steering)>.12?(car.steering>0?1:-1):0,engineOn:true,doorOpen:0,time:this.elapsed},dt);
+    this.noteVehicleEnv('car',car.position.x,car.position.z,car.yaw,car.speed,car.steering,car.accel<-2,handbrake,car.accel,dt);
     this.objects.children.forEach(o=>{if(o.userData.checkpoint!=null)o.visible=o.userData.checkpoint>this.progress;});
     if(this.driveView==='cockpit')this.cockpitCamera(car.position,car.yaw,DRIVE_PROFILES.car.seats.driver,dt);
     else this.chase(car.position,car.yaw,8+Math.min(4,Math.abs(car.speed)*.1),3.5,dt,snap);
@@ -1719,6 +1773,7 @@ export class Explore {
     vehicle.position.copy(ride.position);vehicle.rotation.set(0,ride.yaw,ride.lean,'YXZ');
     const steering=vehicle.getObjectByName('steering');if(steering)steering.rotation.y=-ride.steering;
     vehicle.traverse(o=>{if(o.type==='Group'&&o.name.startsWith('wheel-'))o.rotation.x-=ride.speed*dt/(Number(vehicle.userData.wheelRadius)||(kind==='bike'?.32:.29));});
+    this.noteVehicleEnv(kind==='bike'?'moto':'tempu',ride.position.x,ride.position.z,ride.yaw,ride.speed,ride.steering,!!k('Space'),false,0,dt);
     this.chase(ride.position,ride.yaw,kind==='bike'?5.5:7,kind==='bike'?2.7:3.7,dt,snap);
     this.status=`${kind==='bike'?'Motorbike':'Tuk-tuk'} · ${Math.round(Math.abs(ride.speed)*3.6)} km/h${ride.speed<-.1?' · Reverse':''}${surface.onRoad?'':' · Off-road'}${ride.collided?' · Barrier: brake or reverse':''}${this.errandStatus()}${this.waitingForWorld?' · Loading nearby streets…':''}`;
   }
@@ -1871,6 +1926,15 @@ export class Explore {
     const speedNow=Math.hypot(this.walkVelocity.x,this.walkVelocity.z);
     const moving=speedNow>.05;
     if(moving) this.walkPhase+=dt*(running?13:9)*Math.min(1,speedNow/Math.max(pace,.1));
+    // Round 83 footprints: gait-tied left/right stamps on soft or
+    // wet ground (never dry concrete), wading splash per stride,
+    // dust when running on dry soil. Interiors/seated/jumping skip.
+    if(moving&&!this.insideInterior&&!this.seatedAt&&this.jumpY===0){
+      const side=this.playerSteps.advance(speedNow*seconds,speedNow,seconds);
+      if(side!==0)this.stampFoot(this.playerSteps,eye.x,eye.z,this.yaw,side,speedNow,true);
+    } else {
+      this.playerSteps.advance(0,0,seconds);
+    }
     this.walkerBlend=THREE.MathUtils.damp(this.walkerBlend,moving?1:0,10,dt);
     if(this.walker){
       this.walker.position.set(eye.x,this.walkGround.y+this.jumpY,eye.z);
@@ -2674,6 +2738,9 @@ export class Explore {
         car.velocity.z + cos * emission.exitSpeed,
         emission.rate, emission.darkness, emission.opacity, dt);
     }
+    // Round 83 tire marks / dust / mud / puddle spray / body mud.
+    this.noteVehicleEnv(entry.vehicle.kind, car.position.x, car.position.z, car.yaw,
+      car.speed, car.steering, throttle < 0 && car.speed > .1, !!k('Space'), car.accel, dt);
     const P = DRIVE_PROFILES[entry.vehicle.kind];
     if (this.driveView === 'cockpit') {
       this.cockpitCamera(car.position, car.yaw, P.seats[entry.seat], dt);
@@ -2878,8 +2945,185 @@ export class Explore {
     }
   }
 
+
+  // ---------- ROUND 83: environment interactions ----------
+
+  /** Ground kind under a point (data surface + wetness + water). */
+  private groundKindAt(x: number, z: number): { kind: GroundKind; height: number } {
+    const surf = this.roadSurface(new THREE.Vector3(x, 0, z));
+    const inWater = !!this.waterIndex?.sample(x, z) && surf.height <= 0.3;
+    return { kind: classifyGround(surf.surface, this.weatherWet, inWater), height: surf.height };
+  }
+
+  /** Soft-ground check for footstep audio (dirt/mud vs asphalt). */
+  onSoftGround(): boolean {
+    const pos = this.position;
+    if (!pos) return false;
+    const { kind } = this.groundKindAt(pos.x, pos.z);
+    return kind !== 'asphalt' && kind !== 'concrete' && kind !== 'paving';
+  }
+
+  /** Stamp one landed foot (player or NPC) + foot dust / wade splash. */
+  private stampFoot(tracker: FootstepTracker, x: number, z: number, yaw: number,
+    side: number, speed: number, isPlayer: boolean) {
+    const { kind, height } = this.groundKindAt(x, z);
+    const stamp = tracker.stampFor(kind, this.weatherWet);
+    this.envPrints.stamp(x, height, z, yaw, side, stamp);
+    if (kind === 'water' && speed > 0.4) {
+      // Wading splash per stride (extends the R76 entry splash).
+      this.splashPool.spawn(x, 0, z, Math.min(0.85, 0.3 + speed * 0.16), this.envTime * 7 + side);
+      if (isPlayer) this.onSplash?.(0.45);
+    }
+    const dust = footDustRate(kind, this.weatherWet, speed);
+    if (dust > 0) {
+      this.envParticles.burst('dust', x, height + 0.08, z, 2,
+        -Math.sin(yaw) * -0.6, 0.2, -Math.cos(yaw) * -0.6, 0.7);
+    }
+  }
+
+  /** Nearby NPC footsteps fed by CityScene from traffic walkers
+   *  (capped there); prints only land on soft/wet ground. */
+  noteNpcSteps(walkers: { id: number; x: number; z: number; yaw: number; speed: number }[], dt: number) {
+    if (this.mode === 'map') return;
+    const seen = new Set<number>();
+    for (const w of walkers) {
+      seen.add(w.id);
+      let tracker = this.npcSteps.get(w.id);
+      if (!tracker) { tracker = new FootstepTracker(); this.npcSteps.set(w.id, tracker); }
+      const side = tracker.advance(w.speed * dt, w.speed, dt);
+      if (side !== 0) this.stampFoot(tracker, w.x, w.z, w.yaw, side, w.speed, false);
+    }
+    if (this.npcSteps.size > 64) {
+      for (const id of [...this.npcSteps.keys()]) if (!seen.has(id)) this.npcSteps.delete(id);
+    }
+  }
+
+  /** Per-wheel tire marks + dust/mud/puddle spray + body mud for
+   *  the player vehicle (car/bike/bus/truck/tempu/moto kinds). */
+  private noteVehicleEnv(kind: DriveKind, x: number, z: number, yaw: number,
+    speed: number, steer: number, brake: boolean, handbrake: boolean,
+    accel: number, dt: number) {
+    const P = DRIVE_PROFILES[kind];
+    const { kind: ground, height } = this.groundKindAt(x, z);
+    const slip = slipIntensity({ speed, steer, brake, handbrake, accel, wet: this.weatherWet });
+    const cos = Math.cos(yaw), sin = Math.sin(yaw);
+    const halfTrack = kind === 'moto' ? 0 : P.width * 0.42;
+    const wheelWidth = kind === 'bus' || kind === 'truck' ? 0.34 : kind === 'moto' ? 0.13 : 0.24;
+    const wheels: [number, number][] = halfTrack === 0
+      ? [[0, -P.wheelbase / 2], [0, P.wheelbase / 2]]
+      : [[-halfTrack, -P.wheelbase / 2], [halfTrack, -P.wheelbase / 2],
+         [-halfTrack, P.wheelbase / 2], [halfTrack, P.wheelbase / 2]];
+    wheels.forEach(([lx, lz], i) => {
+      this.envTires.feedWheel(`player-${i}`,
+        x + lx * cos + lz * sin, height, z - lx * sin + lz * cos,
+        { slip, ground, wet: this.weatherWet, width: wheelWidth });
+    });
+    // Emission accumulators (rate -> whole particles).
+    const emit = (key: 'dust' | 'mud' | 'spray', rate: number,
+      particle: 'dust' | 'mud' | 'spray', strength: number) => {
+      this.envEmitAcc[key] += rate * dt;
+      while (this.envEmitAcc[key] >= 1) {
+        this.envEmitAcc[key] -= 1;
+        const side = (this.envParticles.alive % 2 === 0 ? 1 : -1) * halfTrack;
+        const lx = side, lz = P.wheelbase / 2;
+        this.envParticles.spawn(particle,
+          x + lx * cos + lz * sin, height + 0.16, z - lx * sin + lz * cos,
+          sin * speed * 0.35, 0.3, cos * speed * 0.35, strength);
+      }
+    };
+    emit('dust', dustRate(ground, this.weatherWet, speed), 'dust', Math.min(1.6, Math.abs(speed) / 9));
+    emit('mud', mudSprayRate(ground, this.weatherWet, speed), 'mud', Math.min(1.5, Math.abs(speed) / 8));
+    emit('spray', puddleSprayRate(ground, this.weatherWet, speed), 'spray', Math.min(1.7, Math.abs(speed) / 8));
+    // Body mud builds on wet soft ground, rain washes it off.
+    const before = this.envMud.amount;
+    this.envMud.update(dt, ground, this.weatherWet, speed, this.weatherRain);
+    if (Math.abs(this.envMud.amount - before) > 0.004 || this.mudTintApplied < 0) {
+      this.applyMudTint();
+    }
+  }
+
+  /** Brown tint over the current vehicle body materials (base
+   *  colours remembered per material; damage visuals still win
+   *  on the panels they darken). */
+  private applyMudTint() {
+    if (!this.vehicle) return;
+    const mix = this.envMud.tintMix();
+    this.mudTintApplied = mix;
+    const mud = new THREE.Color('#5a4630');
+    this.vehicle.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const mat of mats) {
+        const std = mat as THREE.MeshStandardMaterial;
+        if (!std.color) continue;
+        if (!this.mudTintBase.has(mat)) this.mudTintBase.set(mat, std.color.clone());
+        std.color.copy(this.mudTintBase.get(mat)!).lerp(mud, mix);
+      }
+    });
+  }
+
+  /** Rain ripples, gust leaves, pool ageing and renderer sync. */
+  private updateEnv(dt: number) {
+    this.envTime += dt;
+    const pos = this.position;
+    if (pos && this.weatherRain > 0.08 && this.weatherWet > 0.3) {
+      const { height } = this.groundKindAt(pos.x, pos.z);
+      this.envRipples.feed(dt, this.weatherRain, pos.x, Math.max(0.02, height), pos.z, 13);
+    }
+    if (pos) {
+      const leaves = leafFallRate(this.weatherWind01, this.weatherGust);
+      this.envEmitAcc.leaf += leaves * dt;
+      while (this.envEmitAcc.leaf >= 1) {
+        this.envEmitAcc.leaf -= 1;
+        const a = this.envTime * 2.39996 + this.envParticles.alive;
+        this.envParticles.spawn('leaf',
+          pos.x + Math.cos(a) * 9, 3.2 + (this.envParticles.alive % 5) * 0.7,
+          pos.z + Math.sin(a) * 9,
+          this.weatherWind.x * 0.5, -0.2, this.weatherWind.z * 0.5, 0.9);
+      }
+    }
+    this.envPrints.update(dt, this.weatherRain);
+    this.envTires.update(dt, this.weatherRain);
+    this.envRipples.update(dt);
+    this.envParticles.update(dt, this.weatherWind.x, this.weatherWind.z);
+    this.envFx.sync({
+      footprints: this.envPrints, tires: this.envTires,
+      ripples: this.envRipples, particles: this.envParticles,
+    });
+  }
+
+  /** Clear decals/particles and set every prop right (save load,
+   *  new game, stop). */
+  private resetEnv() {
+    this.envPrints.clear(); this.envTires.clear();
+    this.envRipples.clear(); this.envParticles.clear();
+    this.envMud.clear(); this.mudTintApplied = -1;
+    this.npcSteps.clear();
+    for (const prop of this.props) {
+      prop.env.reset(); prop.broken = 0; this.setPropMatrix(prop);
+    }
+    this.envFx.sync({
+      footprints: this.envPrints, tires: this.envTires,
+      ripples: this.envRipples, particles: this.envParticles,
+    });
+  }
+
+  /** Round 83 test/QC view. */
+  debugEnv() {
+    return {
+      footprints: this.envPrints.alive, printsStamped: this.envPrints.stamped,
+      tireSegments: this.envTires.alive, tireEmitted: this.envTires.emitted,
+      ripples: this.envRipples.alive, particles: this.envParticles.alive,
+      mud: Math.round(this.envMud.amount * 100) / 100,
+      props: this.props.map((p) => `${p.kind}:${p.env.state}`),
+      rain: this.weatherRain, wind: this.weatherWind01,
+    };
+  }
+
   private updatePhase6(dt: number) {
     this.fx.update(dt);
+    this.updateEnv(dt);
     this.noticeT = Math.max(0, this.noticeT - dt);
     this.offenseCooldown = Math.max(0, this.offenseCooldown - dt);
     const player = this.position;
@@ -2921,27 +3165,59 @@ export class Explore {
         applyDamageVisual(this.vehicle, burning.d);
       }
     }
-    // Destructible props: topple/break under the player vehicle.
-    if ((this.mode === 'drive' || this.mode === 'race') && this.car) {
-      for (const prop of this.props) {
-        if (prop.broken > 0) continue;
-        const d = Math.hypot(prop.x - this.car.position.x, prop.z - this.car.position.z);
-        if (d < 1.6 && propBreaks(prop.kind, Math.abs(this.car.speed))) {
-          prop.broken = 120;
-          this.setPropMatrix(prop, true);
-          this.fx.burst(prop.x, 0.5, prop.z, 0.5);
-          if (this.offenseCooldown <= 0) {
+    // Round 83 destructible props: impulse/tumble state machine
+    // (crates, clay pots, cones, bollards, plain sign poles,
+    // barriers, stall awnings, fences, haystacks; bushes shake
+    // and shed leaves). Buildings/temples/heritage/hand pumps
+    // are never props and never break. Heat only if witnessed.
+    {
+      const driving = (this.mode === 'drive' || this.mode === 'race') && this.car;
+      const riding = !!this.ride;
+      const walking = this.mode === 'walk' && !!this.walkEye;
+      const px = driving ? this.car!.position.x : riding ? this.ride!.position.x : walking ? this.walkEye!.x : null;
+      const pz = driving ? this.car!.position.z : riding ? this.ride!.position.z : walking ? this.walkEye!.z : null;
+      const hitSpeed = driving ? Math.abs(this.car!.speed)
+        : riding ? Math.abs(this.ride!.speed)
+        : walking ? Math.hypot(this.walkVelocity.x, this.walkVelocity.z) : 0;
+      const hitRadius = driving ? 1.7 : riding ? 0.9 : 0.62;
+      if (px != null && pz != null && hitSpeed > 0.55) {
+        const vx = driving ? this.car!.velocity.x : riding ? this.ride!.velocity.x : this.walkVelocity.x;
+        const vz = driving ? this.car!.velocity.z : riding ? this.ride!.velocity.z : this.walkVelocity.z;
+        for (const prop of this.props) {
+          if (prop.env.down) continue;
+          const d = Math.hypot(prop.x + prop.env.dx - px, prop.z + prop.env.dz - pz);
+          if (d >= hitRadius) continue;
+          const witnessed = this.countWitnesses
+            ? this.countWitnesses(prop.x, prop.z, 42) > 0 : true;
+          const outcome = prop.env.hit(hitSpeed, vx, vz, witnessed);
+          if (!outcome.changed) continue;
+          prop.broken = prop.env.respawnIn;
+          this.setPropMatrix(prop);
+          if (outcome.debris > 0) {
+            this.envParticles.burst('debris', prop.x, 0.45, prop.z, outcome.debris, vx * 0.25, 0.6, vz * 0.25, 1);
+            this.fx.burst(prop.x, 0.5, prop.z, 0.45);
+          }
+          if (outcome.leaves > 0) {
+            this.envParticles.burst('leaf', prop.x, 1.1, prop.z, outcome.leaves, vx * 0.2, 0.8, vz * 0.2, 1.1);
+          }
+          if (outcome.heat > 0 && this.offenseCooldown <= 0) {
             addOffense(this.wanted, 'property');
             this.offenseCooldown = 8;
           }
-          this.showNotice(`You knocked over a ${prop.kind === 'signPole' ? 'sign pole' : prop.kind}.`);
+          if (outcome.notice) {
+            this.showNotice(outcome.heat > 0
+              ? `${outcome.notice} Someone saw that.`
+              : outcome.notice);
+            this.onDanger?.(prop.x, prop.z);
+          }
         }
       }
-    }
-    for (const prop of this.props) {
-      if (prop.broken > 0) {
-        prop.broken -= dt;
-        if (prop.broken <= 0) this.setPropMatrix(prop, false);
+      for (const prop of this.props) {
+        if (prop.env.state === 'intact' && prop.env.shake === 0) continue;
+        const restored = prop.env.update(dt);
+        prop.broken = prop.env.respawnIn;
+        this.setPropMatrix(prop);
+        void restored;
       }
     }
     // Round 78: rental expiry — the yard takes the vehicle back
@@ -3724,8 +4000,16 @@ export class Explore {
     }
     this.propMeshes = {};
     this.props = [];
-    const placed = spots.slice(0, 28).map((spot, i) => ({
-      kind: (i % 3 === 2 ? 'barrier' : 'crate') as PropKind,
+    // Round 83: the full destructible set beside the same real
+    // market/shop places (parametric kerbside offsets, QC-flagged;
+    // sign boards plain — no invented lettering). One instanced
+    // mesh per kind, explore mode only (bench pays nothing).
+    const PROP_CYCLE: DestructibleKind[] = [
+      'crate', 'pot', 'cone', 'crate', 'barrier', 'bollard',
+      'signPole', 'awning', 'bush', 'fence', 'haystack', 'pot',
+    ];
+    const placed = spots.slice(0, 36).map((spot, i) => ({
+      kind: PROP_CYCLE[i % PROP_CYCLE.length],
       x: spot.x + ((i * 37) % 13) - 6,
       z: spot.z + ((i * 53) % 13) - 6,
       yaw: (i * 0.7) % Math.PI,
@@ -3739,10 +4023,57 @@ export class Explore {
       new THREE.BoxGeometry(0.08, 0.72, 0.08).translate(-0.72, 0.36, 0),
       new THREE.BoxGeometry(0.08, 0.72, 0.08).translate(0.72, 0.36, 0),
     ])!;
-    const geos: Partial<Record<PropKind, THREE.BufferGeometry>> = { crate: crateGeo, barrier: barrierGeo };
-    const mats: Partial<Record<PropKind, THREE.Material>> = {
-      crate: new THREE.MeshStandardMaterial({ color: '#9a743f', roughness: 0.92 }),
-      barrier: new THREE.MeshStandardMaterial({ color: '#c8cdd2', roughness: 0.7 }),
+    const potGeo = mergeGeometries([
+      new THREE.CylinderGeometry(0.17, 0.24, 0.42, 9).translate(0, 0.21, 0),
+      new THREE.CylinderGeometry(0.2, 0.17, 0.1, 9).translate(0, 0.47, 0),
+      new THREE.CylinderGeometry(0.14, 0.19, 0.34, 9).translate(0.34, 0.17, 0.12),
+    ])!;
+    const coneGeo = mergeGeometries([
+      new THREE.ConeGeometry(0.19, 0.55, 10).translate(0, 0.3, 0),
+      new THREE.BoxGeometry(0.36, 0.05, 0.36).translate(0, 0.025, 0),
+    ])!;
+    const bollardGeo = mergeGeometries([
+      new THREE.CylinderGeometry(0.09, 0.1, 0.78, 9).translate(0, 0.39, 0),
+      new THREE.CylinderGeometry(0.095, 0.095, 0.12, 9).translate(0, 0.62, 0),
+    ])!;
+    const signPoleGeo = mergeGeometries([
+      new THREE.CylinderGeometry(0.045, 0.045, 2.5, 7).translate(0, 1.25, 0),
+      new THREE.BoxGeometry(0.85, 0.55, 0.05).translate(0, 2.15, 0),
+    ])!;
+    const awningGeo = mergeGeometries([
+      new THREE.BoxGeometry(2.3, 0.06, 1.5).rotateX(0.32).translate(0, 2.25, 0),
+      new THREE.BoxGeometry(0.07, 2.1, 0.07).translate(-1.05, 1.05, 0.6),
+      new THREE.BoxGeometry(0.07, 2.1, 0.07).translate(1.05, 1.05, 0.6),
+      new THREE.BoxGeometry(2.1, 0.75, 0.9).translate(0, 0.38, 0),
+    ])!;
+    const fenceGeo = mergeGeometries([
+      new THREE.BoxGeometry(2.2, 0.09, 0.05).translate(0, 0.85, 0),
+      new THREE.BoxGeometry(2.2, 0.09, 0.05).translate(0, 0.45, 0),
+      new THREE.BoxGeometry(0.09, 1.0, 0.09).translate(-1.0, 0.5, 0),
+      new THREE.BoxGeometry(0.09, 1.0, 0.09).translate(0, 0.5, 0),
+      new THREE.BoxGeometry(0.09, 1.0, 0.09).translate(1.0, 0.5, 0),
+    ])!;
+    const haystackGeo = mergeGeometries([
+      new THREE.ConeGeometry(0.95, 1.7, 10).translate(0, 0.85, 0),
+      new THREE.CylinderGeometry(0.95, 1.02, 0.35, 10).translate(0, 0.17, 0),
+    ])!;
+    const bushGeo = mergeGeometries([
+      new THREE.OctahedronGeometry(0.62, 0).scale(1, 0.82, 1).translate(0, 0.52, 0),
+      new THREE.OctahedronGeometry(0.42, 0).translate(0.42, 0.4, 0.2),
+    ])!;
+    const geos: Partial<Record<DestructibleKind, THREE.BufferGeometry>> = {
+      crate: crateGeo, barrier: barrierGeo, pot: potGeo, cone: coneGeo,
+      bollard: bollardGeo, signPole: signPoleGeo, awning: awningGeo,
+      fence: fenceGeo, haystack: haystackGeo, bush: bushGeo,
+    };
+    const std = (color: string, roughness = 0.9) =>
+      new THREE.MeshStandardMaterial({ color, roughness });
+    const mats: Partial<Record<DestructibleKind, THREE.Material>> = {
+      crate: std('#9a743f', 0.92), barrier: std('#c8cdd2', 0.7),
+      pot: std('#a85f3d', 0.95), cone: std('#d96a28', 0.8),
+      bollard: std('#5d646b', 0.6), signPole: std('#7d8894', 0.65),
+      awning: std('#b8563f', 0.95), fence: std('#8a6f4d', 0.95),
+      haystack: std('#c2a355', 1), bush: std('#4d7a35', 1),
     };
     // Round 79: pick-up world items beside the same real market/
     // shop places (parametric kerbside offsets like the props,
@@ -3779,7 +4110,7 @@ export class Explore {
       this.propGroup.add(this.worldItemMesh);
       this.syncWorldItemMesh();
     }
-    for (const kind of ['crate', 'barrier'] as PropKind[]) {
+    for (const kind of Object.keys(geos) as DestructibleKind[]) {
       const mine = placed.filter((p) => p.kind === kind);
       if (!mine.length) { geos[kind]?.dispose(); mats[kind]?.dispose(); continue; }
       const mesh = new THREE.InstancedMesh(geos[kind]!, mats[kind]!, mine.length);
@@ -3788,21 +4119,28 @@ export class Explore {
       this.propGroup.add(mesh);
       this.propMeshes[kind] = mesh;
       mine.forEach((p, slot) => {
-        const prop = { kind, slot, x: p.x, z: p.z, yaw: p.yaw, broken: 0 };
+        const prop = { kind, slot, x: p.x, z: p.z, yaw: p.yaw, broken: 0, env: new DestructibleState(kind) };
         this.props.push(prop);
-        this.setPropMatrix(prop, false);
+        this.setPropMatrix(prop);
       });
     }
   }
 
-  /** One instanced matrix per prop — toppled props lie on their
-   *  side until they are set right again (respawn timer). */
-  private setPropMatrix(prop: { kind: PropKind; slot: number; x: number; z: number; yaw: number }, toppled: boolean) {
+  /** One instanced matrix per prop from its Round 83 tumble
+   *  state: slide offset, tip toward the fall direction, shake
+   *  wobble for bushes; set right again on respawn. */
+  private setPropMatrix(prop: { kind: DestructibleKind; slot: number; x: number; z: number; yaw: number; env: DestructibleState }) {
     const mesh = this.propMeshes[prop.kind];
     if (!mesh) return;
+    const env = prop.env;
+    const shakeWobble = env.shake > 0
+      ? Math.sin(this.envTime * 26 + prop.x) * 0.09 * env.shake : 0;
     const m = new THREE.Matrix4()
-      .makeRotationFromEuler(new THREE.Euler(0, prop.yaw, toppled ? 1.5 : 0))
-      .setPosition(prop.x, toppled ? 0.12 : 0, prop.z);
+      .makeRotationFromEuler(new THREE.Euler(
+        Math.cos(env.fallYaw) * env.tilt + shakeWobble,
+        prop.yaw,
+        -Math.sin(env.fallYaw) * env.tilt + shakeWobble * 0.6, 'YXZ'))
+      .setPosition(prop.x + env.dx, env.dy + (env.down ? 0.1 : 0), prop.z + env.dz);
     mesh.setMatrixAt(prop.slot, m);
     mesh.instanceMatrix.needsUpdate = true;
   }
@@ -3957,6 +4295,7 @@ export class Explore {
    *  the player on foot at the saved spot (beside the vehicle
    *  when they saved while driving — never mid-transition). */
   applySave(save: SaveGame): void {
+    this.resetEnv(); // props set right, decals cleared on load
     this.interiorStore.restore(save.interiors);
     this.interiorStore.wallet = save.wallet;
     this.inventory.items = Inventory.restore(save.inventory).items;
@@ -4027,6 +4366,7 @@ export class Explore {
 
   /** New game: reset every Phase 6 + Phase 4 persistent state. */
   newGame(): void {
+    this.resetEnv();
     this.interiorStore.reset();
     this.loot.reset();
     this.search = null;
@@ -4088,6 +4428,7 @@ export class Explore {
     if(this.worldItemMesh)this.worldItemMesh.visible=false;
     this.talkPromptText='';this.talkMessage='';this.talkMessageT=0;this.jumpY=0;this.jumpVy=0;this.crouched=false;
     this.resetSwimClimb();
+    this.resetEnv();
     if(this.activeInterior){this.activeInterior.view.dispose();this.activeInterior=null;}
     if(this.doorView){this.doorView.view.dispose();this.doorView=null;}
     this.interiorPromptText='';this.insideInterior=false;this.interiorGround=0;this.seatedAt=null;
@@ -4103,6 +4444,7 @@ export class Explore {
     this.scene.remove(this.objects);this.scene.remove(this.errandPin.group);
     if(this.splashPoints){this.scene.remove(this.splashPoints);this.splashPoints.geometry.dispose();(this.splashPoints.material as THREE.Material).dispose();this.splashPoints=null;}
     this.scene.remove(this.fx.group);this.scene.remove(this.propGroup);
+    this.scene.remove(this.envFx.group);this.envFx.dispose();
     this.fx.dispose();
     // Stage 8: pin + prop instanced meshes own GPU resources too.
     this.errandPin.group.traverse((o)=>{const m=o as THREE.Mesh;if(m.geometry)m.geometry.dispose();if(m.material)(Array.isArray(m.material)?m.material:[m.material]).forEach((x)=>x.dispose());});

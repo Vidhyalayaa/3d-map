@@ -2923,3 +2923,50 @@ pins unmoved.
 QC: hidden_files/MASTER-R82-NPC-QC.md.
 Agent clone only, NOT pushed — queued after rounds 61-81;
 snapshot tar hidden_files/round82-npc-sync.tar.
+
+## Round 83 — Environment interactions: footprints, tire marks, mud/dust, splashes, destructibles, vegetation wind (2026-12-12, Master Directive)
+
+Audit: groundDetails stones/litter/tufts + plot pots, wet/puddle
+sheen (uWet), vehicle damage + window crack whitening (damageFx),
+R76 swim splash pool, R78 exhaust points, R81 uWind crown/merged
+sway, instanced vegetation, prop colliders, Phase-6 crate/barrier
+toppling and rotor-wash dust existed and were reused. Gaps: no
+footprints/tire marks, no dust/mud/puddle spray, no rain ripples,
+destructibles were two kinds with instant topple and unconditional
+heat, vegetation sway had no travelling gust/crop wave, tufts did
+not sway, fixed-wing had no wash dust.
+Built: pure src/scene/envInteractions.ts (ground classification
+from data surface + wetness; gait tracker with left/right
+alternation, wet-sole prints after water/mud, depth by ground;
+LRU footprint pool cap 600 fading, rain washes faster; slip model
+brake/handbrake/cornering/wheelspin + per-wheel tire segment pool
+cap 1400, skid on hard ground darker when wet, continuous tracks
+on dirt/soil/sand/grass, field mud carried onto road, minutes-long
+persistence; dust/mud-spray/puddle-spray/foot-dust rates; mud coat
+builds on wet soft ground, rain washes off, body tint; rain ripple
+pool; one pooled particle cloud dust/mud/spray/leaf/debris;
+destructible state machine crate/pot/cone/bollard/signPole/barrier/
+awning/fence/haystack/bush/tree with bend/shatter/topple/collapse/
+shake, impulse tumble + bounce + settle, respawn, witness-only
+heat, buildings/temples/heritage/hand pumps protected; gust wave /
+sway amplitude / leaf-fall pure mirror) + EnvFx renderer (2 instanced
+decal draws + instanced rings + 1 Points, all hidden while empty,
+explore mode only). Explore wiring: player prints gait-tied,
+wading splash per stride, NPC prints from capped nearby traffic
+walkers, per-wheel marks + spray + mud tint for drive/race/ride
+kinds (car/bike/bus/truck/tempu/moto), prop set extended beside the
+same real market/shop places (plain sign boards, no invented text),
+walk/ride/drive hits, helicopter wash lifts leaves/dust, prop/jet
+wash dust added, rain ripples + gust leaves around player, reset
+on save load/new game/stop. CityScene: rain/wind/gust feed, witness
+hook, NPC step feed, dirt footstep audio on soft ground. Shaders:
+travelling gust wave + storm lean/flutter in patchCrownSway,
+crop-wave band in patchCloseUpSurface, micro-tufts now sway —
+uniform-only, zero new draws in map mode.
+1303/1303 tests (+23 envInteractions), bench 38/262,932 (budget
+40/300k; +1 call vs R82 within hour-dependent demo variance,
+triangles down), GLSL 0 errors color/mono/real, snapshot 167c4fb,
+pins unmoved.
+QC: hidden_files/MASTER-R83-ENV-INTERACTIONS-QC.md.
+Agent clone only, NOT pushed — queued after rounds 61-82;
+snapshot tar hidden_files/round83-env-interactions-sync.tar.

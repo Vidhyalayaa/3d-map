@@ -769,17 +769,27 @@ export function patchCrownSway(mat: THREE.Material, base = 2.2, span = 3.5, amp 
           float swayW = clamp((transformed.y - ${base.toFixed(2)}) / ${span.toFixed(2)}, 0.0, 1.0);
           swayW *= swayW;
           float swayPhase = 0.0;
+          vec2 swayPos = transformed.xz;
           #ifdef USE_INSTANCING
             swayPhase = dot(instanceMatrix[3].xz, vec2(0.37, 0.53));
+            swayPos = instanceMatrix[3].xz;
           #endif
           // Animation Round 1: a slow gust envelope (wind rises and falls
           // over ~30-60 s, phased per instance so gusts travel) plus a small
           // high-frequency flutter near the crown top. Peak lean unchanged.
           float gust = 0.72 + 0.28 * sin(uTime * 0.11 + swayPhase * 0.35) * sin(uTime * 0.047 + swayPhase);
-          float flutter = 0.16 * sin(uTime * 5.1 + swayPhase * 3.1 + transformed.y * 1.7) * swayW;
+          // Round 83: a travelling gust wave sweeps across canopies,
+          // shrubs and grass tufts (phase from world position, speed
+          // grows with wind); storm wind adds a steady downwind lean
+          // and harder flutter. Clear-day uWind keeps this subtle.
+          float wavePhase = dot(swayPos, vec2(0.055, 0.038)) - uTime * (0.55 + 1.5 * uWind);
+          float wave = 0.62 + 0.38 * sin(wavePhase) * sin(wavePhase * 0.37 + 1.3);
+          gust *= mix(1.0, wave, clamp(uWind * 1.6, 0.0, 1.0));
+          float flutter = 0.16 * sin(uTime * 5.1 + swayPhase * 3.1 + transformed.y * 1.7) * swayW * (0.6 + 1.3 * uWind);
           float sway = (sin(uTime * 1.25 + swayPhase) + 0.5 * sin(uTime * 2.3 + swayPhase * 1.7) + flutter) * gust * (0.7 + 2.0 * uWind);
-          transformed.x += sway * ${amp.toFixed(3)} * swayW;
-          transformed.z += sway * ${(amp * 0.6).toFixed(3)} * swayW;
+          float lean = uWind * uWind * 2.4;
+          transformed.x += (sway + lean) * ${amp.toFixed(3)} * swayW;
+          transformed.z += (sway + lean * 0.7) * ${(amp * 0.6).toFixed(3)} * swayW;
         }`,
       );
   };
@@ -1036,9 +1046,19 @@ export function patchCloseUpSurface(mat: THREE.Material) {
           float cuW = cuGreen * (0.25 + 0.75 * cuH * cuH) * smoothstep(0.05, 0.4, transformed.y);
           float cuPhase = dot(transformed.xz, vec2(0.37, 0.53));
           float cuGust = 0.72 + 0.28 * sin(uTime * 0.11 + cuPhase * 0.35) * sin(uTime * 0.047 + cuPhase);
+          // Round 83: travelling gust wave over merged planting;
+          // low green vertices (crops/grass in the fields) get an
+          // extra crop-wave term so gust fronts visibly roll
+          // across a field, stronger as wind rises.
+          float cuWavePhase = dot(transformed.xz, vec2(0.055, 0.038)) - uTime * (0.55 + 1.5 * uWind);
+          float cuWave = 0.62 + 0.38 * sin(cuWavePhase) * sin(cuWavePhase * 0.37 + 1.3);
+          cuGust *= mix(1.0, cuWave, clamp(uWind * 1.6, 0.0, 1.0));
           float cuSway = (sin(uTime * 1.25 + cuPhase) + 0.5 * sin(uTime * 2.3 + cuPhase * 1.7)) * cuGust * (0.7 + 2.0 * uWind);
-          transformed.x += cuSway * 0.035 * cuW;
-          transformed.z += cuSway * 0.021 * cuW;
+          float cuCropBand = cuGreen * smoothstep(0.05, 0.35, transformed.y) * (1.0 - smoothstep(1.1, 2.2, transformed.y));
+          float cuCrop = sin(cuWavePhase * 2.1) * cuCropBand * (0.015 + 0.075 * uWind);
+          float cuLean = uWind * uWind * 0.05 * cuW;
+          transformed.x += cuSway * 0.035 * cuW + cuCrop + cuLean;
+          transformed.z += cuSway * 0.021 * cuW + cuCrop * 0.6 + cuLean * 0.7;
         }`,
       )
       .replace(

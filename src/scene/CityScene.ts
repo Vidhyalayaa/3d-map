@@ -311,6 +311,7 @@ export class CityScene {
   private dust: THREE.Points | null = null;
   private lastWorldAudioAt = 0;
   private stepAcc = 0;
+  private npcStepAcc = 0;
   private lastStepPos: { x: number; z: number } | null = null;
   private lastTimeDate: Date | null = null;
   private appliedCloud = -1;
@@ -562,6 +563,7 @@ export class CityScene {
     this.exploration.findVehicle = (x, z) => this.traffic?.nearestEnterable(x, z) ?? null;
     this.exploration.claimVehicle = (id) => this.traffic?.claimVehicle(id) ?? false;
     this.exploration.onRotorWash = (x, z, radius, strength) => this.traffic?.setRotorWash(x, z, radius, strength);
+    this.exploration.countWitnesses = (x, z, radius) => this.traffic?.witnessCount(x, z, radius) ?? 0;
     // OVERHAUL PHASE 6 (§12/§25/§27): real-place hooks only —
     // hospital respawn, workshop repair, errand endpoints from
     // named POIs; danger makes NPCs flee; collisions scuff the
@@ -1873,7 +1875,18 @@ export class CityScene {
     visualUniforms.uWind.value = Math.min(1.15, this.weather.wind * this.weather.gust);
     this.exploration.setWeather(this.weather.wet, this.weather.heliWind(),
       this.weather.stormFactor(), this.weather.turbulenceFactor(),
-      this.weather.swimCurrentFactor());
+      this.weather.swimCurrentFactor(),
+      this.weather.rain, this.weather.wind, this.weather.gust);
+    // Round 83: NPC footprints near the player (throttled feed;
+    // prints land only on soft/wet ground inside explore).
+    if (player && this.traffic && mode !== 'map') {
+      this.npcStepAcc += dt;
+      if (this.npcStepAcc >= 0.12) {
+        this.exploration.noteNpcSteps(
+          this.traffic.nearbyWalkers(player.x, player.z, 42, 22), this.npcStepAcc);
+        this.npcStepAcc = 0;
+      }
+    }
     // Round 81 lightning: capped sky/ambient flash (real mode
     // gets the hemisphere lift; the dome uniform covers
     // colour/mono) + distance-delayed thunder, panned by bearing.
@@ -1971,7 +1984,8 @@ export class CityScene {
             this.stepAcc = 0;
             // Round 81: wet ground / wading steps splash.
             const puddle = this.weather.wet > 0.45 || this.exploration.waterMode !== 'dry';
-            this.worldAudio.oneShot(puddle ? 'step-puddle' : 'step-asphalt', 1);
+            this.worldAudio.oneShot(puddle ? 'step-puddle'
+              : this.exploration.onSoftGround() ? 'step-dirt' : 'step-asphalt', 1);
           }
         }
         this.lastStepPos = { x: player.x, z: player.z };

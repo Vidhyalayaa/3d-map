@@ -2908,6 +2908,40 @@ export class Traffic {
     };
   }
 
+  /** Round 83: capped nearby on-foot walkers for NPC footprints
+   *  (world pos from the last pack, heading, current speed).
+   *  Aboard/inside/sheltered walkers leave no prints. */
+  nearbyWalkers(x: number, z: number, radius: number, cap: number):
+    { id: number; x: number; z: number; yaw: number; speed: number }[] {
+    const out: { id: number; x: number; z: number; yaw: number; speed: number }[] = [];
+    const r2 = radius * radius;
+    for (let i = 0; i < this.people.length && out.length < cap; i++) {
+      const w = this.people[i];
+      if (w.aboard >= 0 || w.insideT > 0 || w.sheltered) continue;
+      if (!Number.isFinite(w.wx) || !Number.isFinite(w.wz)) continue;
+      const dx = w.wx - x, dz = w.wz - z;
+      if (dx * dx + dz * dz > r2) continue;
+      const speed = Math.max(0, w.curSpeed);
+      if (speed < 0.3 || !Number.isFinite(w.yaw)) continue;
+      out.push({ id: i, x: w.wx, z: w.wz, yaw: w.yaw, speed });
+    }
+    return out;
+  }
+
+  /** Round 83: how many on-foot NPCs could see a spot (property
+   *  damage heat only when witnessed). */
+  witnessCount(x: number, z: number, radius: number): number {
+    let n = 0;
+    const r2 = radius * radius;
+    for (const w of this.people) {
+      if (w.aboard >= 0 || w.insideT > 0) continue;
+      if (!Number.isFinite(w.wx) || !Number.isFinite(w.wz)) continue;
+      const dx = w.wx - x, dz = w.wz - z;
+      if (dx * dx + dz * dz <= r2) n++;
+    }
+    return n;
+  }
+
   /** OVERHAUL PHASE 5 (§18): alight passengers at a stop — they
    *  emerge on the footpath beside the vehicle and resume their
    *  schedule. `all` releases everyone (claim/end of service). */

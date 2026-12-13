@@ -968,7 +968,10 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
   // all in the small-detail LOD tier (CityScene SMALL_DETAILS).
   add('detail-micro-stones', rock, new THREE.MeshLambertMaterial({ flatShading: true }), microStones, microStoneColors);
   add('detail-micro-litter', new THREE.CircleGeometry(1, 10).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ depthWrite: false }), microLitter, microLitterColors, -8);
-  add('detail-micro-tufts', new THREE.ConeGeometry(0.22, 0.42, 5, 1, true).translate(0, 0.21, 0), new THREE.MeshLambertMaterial({ flatShading: true, side: THREE.DoubleSide }), microTufts, microTuftColors);
+  // Round 83: grass tufts sway with the shared gust model.
+  const microTuftMat = new THREE.MeshLambertMaterial({ flatShading: true, side: THREE.DoubleSide });
+  patchCrownSway(microTuftMat, -0.05, 0.45, 0.05);
+  add('detail-micro-tufts', new THREE.ConeGeometry(0.22, 0.42, 5, 1, true).translate(0, 0.21, 0), microTuftMat, microTufts, microTuftColors);
 
   return group;
 }
