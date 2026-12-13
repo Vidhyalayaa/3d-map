@@ -19,6 +19,10 @@ export const visualUniforms = {
    * CityScene per frame and read by patchWaterGlint. */
   uGlitterDir: { value: new THREE.Vector3(0, 1, 0) },
   uGlitterAmt: { value: 0 },
+  /** OVERHAUL PHASE 8 (§20): weather wind 0..1; crown sway scale
+   * 0.7+2*uWind, so the clear-day default 0.15 reproduces the
+   * pre-Phase-8 sway exactly and storms lean trees harder. */
+  uWind: { value: 0.15 },
 };
 
 const LUMA = new THREE.Vector3(0.299, 0.587, 0.114);

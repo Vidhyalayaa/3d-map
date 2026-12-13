@@ -64,6 +64,20 @@ export class Explore {
   private flight: FlightMotion | null = null;
   private helicopter: HelicopterPhysics | null = null;
   helicopterView: 'cockpit' | 'passenger' | 'outside' = 'cockpit';
+  /** OVERHAUL PHASE 8 (§20): weather feed from CityScene — wet grip
+   * for driving, wind vector for the helicopter. */
+  private weatherWet = 0;
+  private weatherWind = { x: 2.2, z: 0.8 };
+  setWeather(wet: number, wind: { x: number; z: number }) {
+    this.weatherWet = Math.min(1, Math.max(0, wet));
+    this.weatherWind = wind;
+    if (this.helicopter) this.helicopter.wind.set(wind.x, 0, wind.z);
+  }
+  /** Audio hooks (Phase 8 §14): set by CityScene/main when sound on. */
+  onHorn?: () => void;
+  onCollisionSound?: (strength: number) => void;
+  onDoorSound?: () => void;
+  onFootstep?: (surface: string) => void;
   /** OVERHAUL PHASE 7 (§13): the helicopter left parked after
    *  landing and stepping out — re-enterable, damage retained. */
   private parkedHeli: { x: number; z: number; yaw: number; damage: number } | null = null;
@@ -191,6 +205,19 @@ export class Explore {
   private waitingForWorld = false;
   private latestWorld: CityData | null = null;
   private latestPaths: RoadPath[] = [];
+
+  /** OVERHAUL PHASE 8 (§14): audio state for the layered world sound. */
+  audioState(): { engineRpm: number; engineLoad: number; speed: number; rotor: number; interior: boolean } {
+    const driving = ['drive', 'race', 'bike', 'tuktuk'].includes(this.mode);
+    const speed = this.car ? Math.abs(this.car.speed) : this.ride ? Math.abs(this.ride.speed) : 0;
+    return {
+      engineRpm: driving ? Math.min(1, 0.18 + speed / 32) : -1,
+      engineLoad: driving ? Math.min(1, Math.abs(this.car?.accel ?? 0) / 6) : 0,
+      speed,
+      rotor: this.mode === 'helicopter' && this.helicopter ? this.helicopter.rotorSpeed : 0,
+      interior: this.insideInterior || ((this.mode === 'drive' || this.mode === 'race') && this.driveView === 'cockpit') || (this.mode === 'helicopter' && this.helicopterView === 'cockpit'),
+    };
+  }
 
   get position(): THREE.Vector3 | null {
     return this.mode==='map'?null:this.ride?.position??this.car?.position??this.helicopter?.position??this.flight?.position??(this.mode==='walk'?this.walkEye:null)??this.camera.position;
@@ -534,7 +561,7 @@ export class Explore {
       this.helicopter=new HelicopterPhysics(clearance);
       // Phase 7: a light steady breeze (parametric dressing, not
       // a weather claim) so drift/weathervaning are felt.
-      this.helicopter.wind.set(2.2,0,.8);
+      this.helicopter.wind.set(this.weatherWind.x,0,this.weatherWind.z);
       this.helicopter.position.copy(this.airport?.position??entry).setY(clearance);
       this.helicopter.yaw=this.airport?.yaw??0;
       if(this.airport?.runwayLength){
@@ -766,7 +793,7 @@ export class Explore {
     this.helicopter.position.set(p.x,clearance,p.z);
     this.helicopter.yaw=p.yaw;
     this.helicopter.damage=p.damage;
-    this.helicopter.wind.set(2.2,0,.8);
+    this.helicopter.wind.set(this.weatherWind.x,0,this.weatherWind.z);
     if(p.damage>=1)this.helicopter.applyDamage(0),this.helicopter.engineFailed=true,this.helicopter.engineOn=false;
     this.parkedHeli=null;
     this.mode='helicopter';
@@ -839,7 +866,7 @@ export class Explore {
         if(this.worldReady && !this.worldReady(x,z)){this.waitingForWorld=true;return true;}
         const y=car.position.y+1;
         return this.blocked(x,z,y,1) || this.blocked(x+1,z,y) || this.blocked(x-1,z,y) || this.blocked(x,z+1,y) || this.blocked(x,z-1,y);
-      });
+      }, this.weatherWet);
       car.position.y=THREE.MathUtils.damp(car.position.y,this.roadSurface(car.position).height+.25,12,dt);
       this.handleCollisionEdge(car,preVel,preSpeed,'car');
       const nextCheckpoint=Math.min((this.checkpointIndex+1)*80,this.routeLength);
@@ -881,7 +908,7 @@ export class Explore {
         if(this.blocked(x+Math.cos(ride.yaw)*shift,z-Math.sin(ride.yaw)*shift,1.7,.3))return true;
       }
       return false;
-    });
+    },this.weatherWet);
     ride.position.y=THREE.MathUtils.damp(ride.position.y,this.roadSurface(ride.position).height+.03,12,dt);
     vehicle.position.copy(ride.position);vehicle.rotation.set(0,ride.yaw,ride.lean,'YXZ');
     const steering=vehicle.getObjectByName('steering');if(steering)steering.rotation.y=-ride.steering;
@@ -1391,7 +1418,7 @@ export class Explore {
       const y = car.position.y + 1;
       const r = Math.min(1.6, DRIVE_PROFILES[entry.vehicle.kind].width * 0.55);
       return this.blocked(x, z, y, r) || this.blocked(x + r, z, y) || this.blocked(x - r, z, y) || this.blocked(x, z + r, y) || this.blocked(x, z - r, y);
-    });
+    }, this.weatherWet);
     car.position.y = THREE.MathUtils.damp(car.position.y, this.roadSurface(car.position).height + .02, 12, dt);
     this.handleCollisionEdge(car, preVel, preSpeed, entry.vehicle.kind);
     this.syncEntryVehicle();
@@ -1534,6 +1561,7 @@ export class Explore {
       localX: lx, localZ: lz,
     });
     void ownMass; void preSpeed;
+    this.onCollisionSound?.(Math.min(1, closing / 12));
     if (result.severity === 'none') return;
     const fwd = { x: -Math.sin(car.yaw), z: -Math.cos(car.yaw) };
     const px = car.position.x + fwd.x * (result.zone === 'rear' ? -2 : 2);

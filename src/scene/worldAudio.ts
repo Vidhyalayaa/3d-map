@@ -1,0 +1,259 @@
+/**
+ * OVERHAUL PHASE 8 (§14 audio) — spatial layered synthesized audio.
+ *
+ * Companion to ambientAudio.ts (the relaxing soundscape, levels
+ * untouched): engine pitch follows RPM/load, tyre roar follows speed
+ * and surface wetness, rain/wind layers follow the weather, rotor
+ * chop follows helicopter spool, and pooled one-shots cover horns,
+ * doors, footsteps (by surface), collisions, birds and dogs. All
+ * synthesized — no files, no voices. Distance/direction attenuation
+ * and interior muffling are pure helpers. Off by default; the same
+ * master toggle/volume as the ambient sound drives it, and nothing
+ * starts without a user gesture (main.ts).
+ */
+
+import { clampVolume, volumeToGain } from './ambientAudio';
+
+const clamp01 = (v: number) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
+
+/** Inverse-distance gain: full within `ref` m, fading to silence at `max` m. */
+export function spatialGain(distance: number, ref = 4, max = 120): number {
+  if (!Number.isFinite(distance) || distance >= max) return 0;
+  if (distance <= ref) return 1;
+  return Math.max(0, (ref / distance) * (1 - (distance - ref) / (max - ref)));
+}
+
+/** Stereo pan from a world offset relative to listener heading (radians, 0 = facing -Z). */
+export function spatialPan(dx: number, dz: number, heading: number): number {
+  const dist = Math.hypot(dx, dz);
+  if (dist < 0.001) return 0;
+  const right = Math.cos(heading) * dx - Math.sin(heading) * dz;
+  return Math.max(-1, Math.min(1, right / dist));
+}
+
+/** Engine fundamental (Hz) from normalized RPM 0..1 (idle ~55 Hz, redline ~220). */
+export function engineHz(rpm01: number): number {
+  return 55 + clamp01(rpm01) * 165;
+}
+
+/** Interior muffling: lowpass cutoff inside a vehicle/building vs outside. */
+export function muffleHz(interior: boolean): number {
+  return interior ? 700 : 14000;
+}
+
+export interface WorldAudioState {
+  /** Player vehicle engine: rpm 0..1, load 0..1; rpm<0 = engine off/absent. */
+  engineRpm: number;
+  engineLoad: number;
+  /** Ground speed m/s for tyre roar; wet 0..1 brightens spray. */
+  speed: number;
+  wet: number;
+  rain: number;
+  wind: number;
+  /** Helicopter rotor spool 0..1 (0 = absent/stopped). */
+  rotor: number;
+  interior: boolean;
+  dayFactor: number;
+}
+
+export const SILENT_STATE: WorldAudioState = {
+  engineRpm: -1, engineLoad: 0, speed: 0, wet: 0, rain: 0, wind: 0, rotor: 0, interior: false, dayFactor: 1,
+};
+
+/** Per-layer target gains (pure; all modest, master volume on top). */
+export function worldGains(s: WorldAudioState) {
+  const rpm = s.engineRpm < 0 ? 0 : clamp01(s.engineRpm);
+  return {
+    engine: s.engineRpm < 0 ? 0 : 0.05 + rpm * 0.09 + clamp01(s.engineLoad) * 0.05,
+    tyre: clamp01(Math.abs(s.speed) / 28) * (0.05 + clamp01(s.wet) * 0.05),
+    rain: clamp01(s.rain) * 0.11,
+    wind: clamp01(s.wind) * 0.07,
+    rotor: clamp01(s.rotor) * 0.13,
+  };
+}
+
+export interface WorldAudioOptions {
+  createContext?: () => AudioContext | null;
+  volume?: number;
+}
+
+const defaultFactory = (): AudioContext | null => {
+  try { return typeof AudioContext !== 'undefined' ? new AudioContext() : null; } catch { return null; }
+};
+
+interface Nodes {
+  master: GainNode;
+  muffle: BiquadFilterNode;
+  engineOsc: OscillatorNode;
+  engineGain: GainNode;
+  tyreGain: GainNode;
+  rainGain: GainNode;
+  windGain: GainNode;
+  rotorGain: GainNode;
+  rotorLfo: OscillatorNode;
+  sources: AudioBufferSourceNode[];
+  noise: AudioBuffer;
+}
+
+export class WorldAudio {
+  private readonly createContext: () => AudioContext | null;
+  private ctx: AudioContext | null = null;
+  private nodes: Nodes | null = null;
+  private volumeValue: number;
+  private state: WorldAudioState = { ...SILENT_STATE };
+  private lastAt = -Infinity;
+  private oneShots = 0;
+
+  constructor(options: WorldAudioOptions = {}) {
+    this.createContext = options.createContext ?? defaultFactory;
+    this.volumeValue = clampVolume(options.volume ?? 0.5);
+  }
+
+  get running(): boolean { return this.nodes !== null; }
+  get volume(): number { return this.volumeValue; }
+
+  start(): boolean {
+    if (this.nodes) return true;
+    try {
+      if (!this.ctx) this.ctx = this.createContext();
+      const ctx = this.ctx;
+      if (!ctx) return false;
+      if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
+      const len = Math.max(1, Math.floor(ctx.sampleRate * 2));
+      const noise = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = noise.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+
+      const master = ctx.createGain();
+      master.gain.value = volumeToGain(this.volumeValue) * 0.9;
+      const muffle = ctx.createBiquadFilter();
+      muffle.type = 'lowpass';
+      muffle.frequency.value = muffleHz(false);
+      muffle.connect(master);
+      master.connect(ctx.destination);
+
+      const sources: AudioBufferSourceNode[] = [];
+      const noiseLayer = (type: BiquadFilterType, freq: number, q = 0.6) => {
+        const src = ctx.createBufferSource();
+        src.buffer = noise; src.loop = true;
+        src.playbackRate.value = 0.9 + Math.random() * 0.2; // decorrelate layers
+        const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
+        const g = ctx.createGain(); g.gain.value = 0;
+        src.connect(f); f.connect(g); g.connect(muffle);
+        src.start(); sources.push(src);
+        return g;
+      };
+      const tyreGain = noiseLayer('bandpass', 900, 0.4);
+      const rainGain = noiseLayer('highpass', 1800, 0.3);
+      const windGain = noiseLayer('lowpass', 500, 0.4);
+      const rotorGain = noiseLayer('bandpass', 220, 1.2);
+      // Rotor chop: ~13 Hz amplitude modulation.
+      const rotorLfo = ctx.createOscillator(); rotorLfo.type = 'square'; rotorLfo.frequency.value = 13;
+      const lfoDepth = ctx.createGain(); lfoDepth.gain.value = 0.5;
+      rotorLfo.connect(lfoDepth); lfoDepth.connect(rotorGain.gain); rotorLfo.start();
+
+      const engineOsc = ctx.createOscillator(); engineOsc.type = 'sawtooth'; engineOsc.frequency.value = engineHz(0);
+      const engineFilter = ctx.createBiquadFilter(); engineFilter.type = 'lowpass'; engineFilter.frequency.value = 900;
+      const engineGain = ctx.createGain(); engineGain.gain.value = 0;
+      engineOsc.connect(engineFilter); engineFilter.connect(engineGain); engineGain.connect(muffle);
+      engineOsc.start();
+
+      this.nodes = { master, muffle, engineOsc, engineGain, tyreGain, rainGain, windGain, rotorGain, rotorLfo, sources, noise };
+      this.apply(true);
+      return true;
+    } catch {
+      this.nodes = null;
+      return false;
+    }
+  }
+
+  stop(): void {
+    const n = this.nodes;
+    this.nodes = null;
+    if (!n) return;
+    for (const s of n.sources) { try { s.stop(); } catch { /* done */ } }
+    try { n.engineOsc.stop(); } catch { /* done */ }
+    try { n.rotorLfo.stop(); } catch { /* done */ }
+    try { n.master.disconnect(); } catch { /* done */ }
+    try { void this.ctx?.suspend().catch(() => undefined); } catch { /* gone */ }
+  }
+
+  setVolume(v: number): void {
+    this.volumeValue = clampVolume(v);
+    if (this.ctx && this.nodes) {
+      this.nodes.master.gain.setTargetAtTime(volumeToGain(this.volumeValue) * 0.9, this.ctx.currentTime, 0.2);
+    }
+  }
+
+  /** Feed world state (~10 Hz is plenty; internally throttled). */
+  setState(s: Partial<WorldAudioState>): void {
+    Object.assign(this.state, s);
+    const now = Date.now();
+    if (now - this.lastAt < 100) return;
+    this.lastAt = now;
+    this.apply(false);
+  }
+
+  private apply(force: boolean): void {
+    if (!this.ctx || !this.nodes) return;
+    if (force) this.lastAt = Date.now();
+    const g = worldGains(this.state);
+    const t = this.ctx.currentTime;
+    const tc = 0.25;
+    this.nodes.engineGain.gain.setTargetAtTime(g.engine, t, tc);
+    this.nodes.engineOsc.frequency.setTargetAtTime(engineHz(Math.max(0, this.state.engineRpm)), t, 0.08);
+    this.nodes.tyreGain.gain.setTargetAtTime(g.tyre, t, tc);
+    this.nodes.rainGain.gain.setTargetAtTime(g.rain, t, 1.2);
+    this.nodes.windGain.gain.setTargetAtTime(g.wind, t, 1.2);
+    // Base gain carries half; the LFO adds the chop on top.
+    this.nodes.rotorGain.gain.setTargetAtTime(g.rotor * 0.6, t, tc);
+    this.nodes.muffle.frequency.setTargetAtTime(muffleHz(this.state.interior), t, 0.15);
+  }
+
+  /** Pooled one-shot: horn / door / footstep / collision / bird / dog. */
+  oneShot(kind: 'horn' | 'door' | 'step-asphalt' | 'step-dirt' | 'collision' | 'bird' | 'dog', distance = 0, pan = 0): void {
+    if (!this.ctx || !this.nodes || this.oneShots >= 8) return;
+    const gain = spatialGain(distance) * (kind === 'collision' ? 0.5 : 0.22);
+    if (gain <= 0.001) return;
+    try {
+      const ctx = this.ctx;
+      const t = ctx.currentTime;
+      const out = ctx.createGain(); out.gain.value = 0;
+      let dest: AudioNode = out;
+      if (typeof ctx.createStereoPanner === 'function') {
+        const p = ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan));
+        out.connect(p); dest = p;
+      }
+      dest.connect(this.nodes.muffle);
+      this.oneShots++;
+      const done = () => { this.oneShots--; try { out.disconnect(); } catch { /* done */ } };
+      const env = (peak: number, dur: number) => {
+        out.gain.setValueAtTime(0, t);
+        out.gain.linearRampToValueAtTime(peak * gain, t + 0.015);
+        out.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      };
+      if (kind === 'horn' || kind === 'bird' || kind === 'dog') {
+        const osc = ctx.createOscillator();
+        osc.type = kind === 'horn' ? 'square' : 'sine';
+        const base = kind === 'horn' ? 370 : kind === 'bird' ? 2400 + Math.random() * 900 : 480;
+        osc.frequency.setValueAtTime(base, t);
+        if (kind === 'bird') osc.frequency.exponentialRampToValueAtTime(base * 1.4, t + 0.09);
+        if (kind === 'dog') osc.frequency.exponentialRampToValueAtTime(300, t + 0.14);
+        const dur = kind === 'horn' ? 0.45 : 0.18;
+        env(1, dur);
+        osc.connect(out); osc.start(t); osc.stop(t + dur + 0.05);
+        osc.onended = done;
+      } else {
+        const src = ctx.createBufferSource(); src.buffer = this.nodes.noise;
+        const f = ctx.createBiquadFilter();
+        f.type = kind === 'collision' ? 'lowpass' : 'bandpass';
+        f.frequency.value = kind === 'collision' ? 160 : kind === 'door' ? 500 : kind === 'step-dirt' ? 700 : 1400;
+        const dur = kind === 'collision' ? 0.35 : kind === 'door' ? 0.16 : 0.09;
+        env(1, dur);
+        src.connect(f); f.connect(out);
+        src.start(t, Math.random()); src.stop(t + dur + 0.05);
+        src.onended = done;
+      }
+    } catch { this.oneShots = Math.max(0, this.oneShots - 1); }
+  }
+}

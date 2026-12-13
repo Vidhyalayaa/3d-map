@@ -759,8 +759,9 @@ export function patchCrownSway(mat: THREE.Material, base = 2.2, span = 3.5, amp 
   mat.onBeforeCompile = (shader, renderer) => {
     prev(shader, renderer);
     shader.uniforms.uTime = visualUniforms.uTime;
+    shader.uniforms.uWind = visualUniforms.uWind;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uTime;')
+      .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uWind;')
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
@@ -776,7 +777,7 @@ export function patchCrownSway(mat: THREE.Material, base = 2.2, span = 3.5, amp 
           // high-frequency flutter near the crown top. Peak lean unchanged.
           float gust = 0.72 + 0.28 * sin(uTime * 0.11 + swayPhase * 0.35) * sin(uTime * 0.047 + swayPhase);
           float flutter = 0.16 * sin(uTime * 5.1 + swayPhase * 3.1 + transformed.y * 1.7) * swayW;
-          float sway = (sin(uTime * 1.25 + swayPhase) + 0.5 * sin(uTime * 2.3 + swayPhase * 1.7) + flutter) * gust;
+          float sway = (sin(uTime * 1.25 + swayPhase) + 0.5 * sin(uTime * 2.3 + swayPhase * 1.7) + flutter) * gust * (0.7 + 2.0 * uWind);
           transformed.x += sway * ${amp.toFixed(3)} * swayW;
           transformed.z += sway * ${(amp * 0.6).toFixed(3)} * swayW;
         }`,

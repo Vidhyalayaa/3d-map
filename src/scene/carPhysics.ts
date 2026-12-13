@@ -1,6 +1,7 @@
 import { MathUtils, Vector3 } from 'three';
 import { doesNotDeepen } from './ridePhysics';
 import { accelAtSpeed, DRIVE_PROFILES, SURFACE_GRIP, type DriveKind, type DriveProfile, type DriveSurface } from './vehicleDrive';
+import { wetGripFactor } from './weather';
 
 export interface CarInput {
   /** -1 brakes, then reverses; +1 accelerates forwards. */
@@ -51,7 +52,7 @@ export class CarPhysics {
     return this.velocity.x * -Math.sin(this.yaw) + this.velocity.z * -Math.cos(this.yaw);
   }
 
-  update(dt: number, input: CarInput, surface: CarSurface = 'road', collision?: (x: number, z: number) => boolean): void {
+  update(dt: number, input: CarInput, surface: CarSurface = 'road', collision?: (x: number, z: number) => boolean, wet = 0): void {
     this.collided = false;
     if (!Number.isFinite(dt) || dt <= 0) return;
     // Drop excess elapsed time after a long stall instead of teleporting across the model.
@@ -60,14 +61,17 @@ export class CarPhysics {
     const steer = Number.isFinite(input.steer) ? MathUtils.clamp(input.steer, -1, 1) : 0;
     const surf: DriveSurface = surface === 'road' ? 'asphalt' : surface;
     while (this.accumulator + 1e-10 >= STEP) {
-      this.step({ throttle, steer, handbrake: input.handbrake }, surf, collision);
+      this.step({ throttle, steer, handbrake: input.handbrake }, surf, collision, wet);
       this.accumulator = Math.max(0, this.accumulator - STEP);
     }
   }
 
-  private step(input: CarInput, surface: DriveSurface, collision?: (x: number, z: number) => boolean): void {
+  private step(input: CarInput, surface: DriveSurface, collision: ((x: number, z: number) => boolean) | undefined, wet: number): void {
     const P = this.profile;
-    const gripMul = SURFACE_GRIP[surface];
+    // OVERHAUL PHASE 8 (§20): wet ground cuts grip/braking (dry = exact legacy).
+    const wf = wetGripFactor(wet);
+    const base = SURFACE_GRIP[surface];
+    const gripMul = wf === 1 ? base : { grip: base.grip * wf, accel: base.accel * (0.85 + 0.15 * wf), brake: base.brake * wf };
     const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
     const rx = Math.cos(this.yaw), rz = -Math.sin(this.yaw);
     let longitudinal = this.velocity.x * fx + this.velocity.z * fz;

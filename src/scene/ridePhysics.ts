@@ -1,5 +1,6 @@
 import { MathUtils, Vector3 } from 'three';
 import { SURFACE_GRIP, type DriveSurface } from './vehicleDrive';
+import { wetGripFactor } from './weather';
 
 export type RideKind = 'tuktuk' | 'bike';
 export interface RideInput {
@@ -60,20 +61,21 @@ export class RidePhysics {
     return -this.velocity.x*Math.sin(this.yaw)-this.velocity.z*Math.cos(this.yaw);
   }
 
-  update(dt:number,raw:RideInput,surface:RideSurface='road',collision?:(x:number,z:number)=>boolean):void {
+  update(dt:number,raw:RideInput,surface:RideSurface='road',collision?:(x:number,z:number)=>boolean,wet=0):void {
     const surf:DriveSurface=surface==='road'?'asphalt':surface;
     this.collided=false;
     if(!Number.isFinite(dt)||dt<=0)return;
     const input={throttle:clampInput(raw.throttle),steer:clampInput(raw.steer),brake:!!raw.brake};
     this.accumulator+=Math.min(dt,.25);
     while(this.accumulator+1e-10>=STEP){
-      this.step(input,surf,collision);
+      this.step(input,surf,collision,wet);
       this.accumulator=Math.max(0,this.accumulator-STEP);
     }
   }
 
-  private step(input:RideInput,surface:DriveSurface,collision?: (x:number,z:number)=>boolean):void {
-    const config=SETTINGS[this.kind],road=surface!=='offroad',mul=SURFACE_GRIP[surface];
+  private step(input:RideInput,surface:DriveSurface,collision:((x:number,z:number)=>boolean)|undefined,wet:number):void {
+    const config=SETTINGS[this.kind],road=surface!=='offroad',base=SURFACE_GRIP[surface],wf=wetGripFactor(wet);
+    const mul=wf===1?base:{grip:base.grip*wf,accel:base.accel*(0.85+0.15*wf),brake:base.brake*wf};
     const fx=-Math.sin(this.yaw),fz=-Math.cos(this.yaw),rx=Math.cos(this.yaw),rz=-Math.sin(this.yaw);
     let longitudinal=this.velocity.x*fx+this.velocity.z*fz;
     let lateral=this.velocity.x*rx+this.velocity.z*rz;

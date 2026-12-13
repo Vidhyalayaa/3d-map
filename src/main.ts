@@ -25,6 +25,8 @@ import { WorldStreamer } from './world/WorldStreamer';
 import { computeStats } from './data/enrich';
 import { icon, type IconName } from './ui/icons';
 import { AmbientAudio, clampVolume } from './scene/ambientAudio';
+import { WorldAudio } from './scene/worldAudio';
+import { WEATHER_LABEL, WEATHER_STATES, type WeatherState } from './scene/weather';
 import { SAVE_SLOTS, browserSaveStorage, deleteSave, readSave, slotSummary, writeSave } from './scene/damage';
 import { searchWorldPlaces } from './world/placeSearch';
 import { WORLD_NAME, WORLD_SPAWN, WORLD_TILE_METRES, WORLD_BBOX, START_BBOX, districtContains, filterDistrictData, type DistrictFeature } from './world/kanchanpur';
@@ -606,6 +608,7 @@ async function build(source: 'osm' | 'demo' | 'snapshot', snapshot?: SnapshotEnt
       // read render state, like __bench does for the benchmark.
       (window as unknown as { __city: unknown }).__city = city;
       city.ambientAudio = ambientAudio;
+      city.worldAudio = worldAudio;
       applyPlayerPrefs();
     }
     setLayout(layout);
@@ -1114,7 +1117,6 @@ document.addEventListener('keydown', (e) => e.key === 'Escape' && closeBuildingI
 
 // ---------- Weather ----------
 
-let weatherRain = false;
 async function loadWeather(b: BBox) {
   try {
     const w = await fetchWeather((b.south + b.north) / 2, (b.west + b.east) / 2);
@@ -1123,7 +1125,6 @@ async function loadWeather(b: BBox) {
     document.querySelector('.w-icon')!.innerHTML = icon(w.rain?'rain':/snow/i.test(w.label)?'snow':/clear/i.test(w.label)?'sun':'cloud');
   $('w-time').textContent = `${new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })} · Open-Meteo`;
     city?.setCloud(w.cloudCover * 0.7);
-    weatherRain = w.rain;
     setRain(w.rain);
     applyTime();
   } catch {
@@ -1135,9 +1136,24 @@ function setRain(on: boolean) {
   city?.setRain(on);
   $('btn-rain').classList.toggle('on', on);
 }
+// OVERHAUL PHASE 8 (§20): the rain button cycles weather states
+// (clear → cloudy → rain → heavy → fog → wind → auto), smoothly.
+let weatherPick = -1; // -1 = real-weather feed, 0..5 states, 6 = auto
 $('btn-rain').addEventListener('click', () => {
-  weatherRain = !weatherRain;
-  setRain(weatherRain);
+  weatherPick = (weatherPick + 1) % (WEATHER_STATES.length + 1);
+  const btn = $('btn-rain');
+  if (weatherPick === WEATHER_STATES.length) {
+    city?.setWeather('cloudy', true);
+    btn.classList.add('on');
+    btn.title = 'Weather: Auto';
+    $('w-label').textContent = 'Weather: Auto';
+  } else {
+    const state = WEATHER_STATES[weatherPick] as WeatherState;
+    city?.setWeather(state);
+    btn.classList.toggle('on', state !== 'clear');
+    btn.title = `Weather: ${WEATHER_LABEL[state]}`;
+    $('w-label').textContent = WEATHER_LABEL[state];
+  }
 });
 
 // ---------- Time of day ----------
@@ -1484,10 +1500,10 @@ applyColorMode();
 // only adapts down to 1.5× when struggling; Ultra never scales down; Auto is
 // the old free-scaling behaviour. Remembered per browser, ?quality= overrides.
 const QUALITY_KEY = 'tinymap:quality';
-const QUALITIES: QualityMode[] = ['high', 'ultra', 'auto'];
-const QUALITY_LABEL: Record<QualityMode, string> = { high: 'High', ultra: 'Ultra', auto: 'Auto' };
+const QUALITIES: QualityMode[] = ['high', 'ultra', 'medium', 'low', 'auto'];
+const QUALITY_LABEL: Record<QualityMode, string> = { low: 'Low', medium: 'Medium', high: 'High', ultra: 'Ultra', auto: 'Auto' };
 function initialQuality(): QualityMode {
-  const q = /[?&]quality=(auto|high|ultra)\b/.exec(location.search)?.[1];
+  const q = /[?&]quality=(auto|high|ultra|medium|low)\b/.exec(location.search)?.[1];
   if (q) return q as QualityMode;
   try {
     const v = localStorage.getItem(QUALITY_KEY) as QualityMode | null;
@@ -1533,6 +1549,7 @@ function initialSoundPref(): { on: boolean; volume: number } {
 }
 const soundPref = initialSoundPref();
 const ambientAudio = new AmbientAudio({ volume: soundPref.volume });
+const worldAudio = new WorldAudio({ volume: soundPref.volume });
 let soundOn = false;
 function saveSoundPref() {
   try {
@@ -1550,7 +1567,8 @@ function setSound(on: boolean) {
   // start() creates the AudioContext — only ever called from the
   // click handler or the armed first-interaction listener below.
   soundOn = on ? ambientAudio.start() : (ambientAudio.stop(), false);
-  if (city) city.ambientAudio = ambientAudio;
+  if (on && soundOn) worldAudio.start(); else worldAudio.stop();
+  if (city) { city.ambientAudio = ambientAudio; city.worldAudio = worldAudio; }
   saveSoundPref();
   applySoundButton();
 }
@@ -1559,6 +1577,7 @@ const soundVolume = $<HTMLInputElement>('settings-sound-volume');
 soundVolume.value = String(Math.round(ambientAudio.volume * 100));
 soundVolume.addEventListener('input', () => {
   ambientAudio.setVolume(Number(soundVolume.value) / 100);
+  worldAudio.setVolume(Number(soundVolume.value) / 100);
   saveSoundPref();
 });
 applySoundButton();

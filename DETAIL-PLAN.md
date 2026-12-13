@@ -2227,3 +2227,37 @@ Limits: flat-ground skid plane (no slope landings), no rigid
 rotor-blade strike model, ambient circuit helicopter unchanged,
 GTA/flight-sim fidelity not claimed.
 QC: hidden_files/OVERHAUL-P7-QC.md.
+
+## Overhaul Phase 8 — Weather, time, audio, optimization, comprehensive QA (§20/§14/§28/§30) — FINAL PHASE
+
+Dynamic weather (`src/scene/weather.ts`): clear/cloudy/rain/heavy/fog/wind
+states with smooth channel transitions, user cycle + auto evolution,
+wet-ground accumulation/drying driving road sheen/puddle growth (real
+mode uWet), lamp-pool wet boost, earlier lamps under dark weather, fog
+distance scaling, wind-scaled crown sway (uWind; clear-day sway exact),
+pooled camera-local rain (one Points draw, hidden when dry), NPC rain
+pace + vehicle caution (traffic), wet driving grip/braking (car + ride
+physics, dry numbers exact), helicopter wind from weather. Weather is
+parametric experience dressing, flagged; real-weather feed still sets
+cloud/rain. Layered synthesized audio (`src/scene/worldAudio.ts`):
+engine RPM/load pitch, tyre roar + wet spray, rain/wind, rotor chop,
+pooled spatial one-shots (horn/door/footsteps/collision/bird/dog),
+interior muffling; same master toggle/volume as the ambient sound,
+off by default, ambient levels untouched. Quality presets
+low/medium/high/ultra/auto (`src/scene/qualityPresets.ts`) scale pixel
+cap/floor, shadow resolution, scatter and traffic density.
+Comprehensive QA + 20-criteria acceptance scorecard in
+hidden_files/OVERHAUL-P8-QC.md. 1033/1033 tests (13 new guards).
+
+### Kanchanpur World overhaul — completion summary
+
+All 8 phases built in order, one round at a time: P1 rendering/
+materials/lighting/roads/environment, P2 humans/animation/interaction,
+P3 vehicles/interiors/entry/physics, P4 enterable buildings/doors/
+furniture, P5 NPC schedules/traffic/city life, P6 damage/wanted/
+inventory/errands/save-load, P7 helicopter flight/cockpit/physics,
+P8 weather/audio/presets/QA. Tests 915 → 1033 across the overhaul;
+bench held ≤40 calls / ≤300k tris throughout. Honest ceiling stands:
+stylized Three.js — no photoreal faces/facades, no GTA claim; the
+world is the maximum data-driven, individually-varied detail the
+engine allows, geography invented nowhere.

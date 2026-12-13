@@ -3358,6 +3358,14 @@ export class Traffic {
     this.setHour(this.lastHour);
   }
 
+  /** OVERHAUL PHASE 8 (§20): rain pace for walkers, caution for vehicles. */
+  private weatherPace = 1;
+  private weatherSlow = 1;
+  setWeather(rain: number) {
+    this.weatherPace = 1 + Math.min(1, Math.max(0, rain)) * 0.35;
+    this.weatherSlow = 1 - Math.min(1, Math.max(0, rain)) * 0.18;
+  }
+
   setHour(hour: number) {
     const prev = this.lastHour;
     this.lastHour = hour;
@@ -3595,7 +3603,7 @@ export class Traffic {
       // already flowing when the scene loads).
       const effDt = slow ? dt : v.accDt;
       if (!slow) v.accDt = 0;
-      const cruise = speedOf(v.kind, p.road.cls) * v.pace * this.speedRatio[v.path];
+      const cruise = speedOf(v.kind, p.road.cls) * v.pace * this.speedRatio[v.path] * this.weatherSlow;
       if (v.speed < 0) v.speed = cruise;
       const step = slow ? 0 : v.speed * effDt;
       let yieldToPlayer=false;
@@ -4106,7 +4114,7 @@ export class Traffic {
       // brief idle pauses. All choices are spawn-index hashes (no RNG
       // draws), so the simulation stays deterministic.
       if (integrate) {
-      let target = w.speed;
+      let target = w.speed * this.weatherPace;
       // OVERHAUL PHASE 5 (§17): schedule life — dwell at the
       // destination, step inside buildings (hidden, then exit and
       // head to the next activity), wait at bus stops, and react to

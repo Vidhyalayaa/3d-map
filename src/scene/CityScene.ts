@@ -28,6 +28,9 @@ import { deserializeObjectsSliced } from './serialize';
 import { createLampPools, litShare } from './nightLights';
 import { buildGroundAOField, groundAOTexture, type GroundAOUniforms, buildWaterDampField, waterDampTexture, type WaterDampUniforms, GROUND_AO_SUN, sunShadeOffset } from './groundAO';
 import type { AmbientAudio } from './ambientAudio';
+import type { WorldAudio } from './worldAudio';
+import { WeatherSystem, type WeatherState } from './weather';
+import { presetFor, type QualityPreset } from './qualityPresets';
 import { lighting, sunState, type SunState } from './sun';
 import { Traffic } from './traffic';
 import { classifyLifePlace, type LifePlace } from './cityLife';
@@ -69,13 +72,12 @@ export const MOBILE = typeof matchMedia !== 'undefined' && matchMedia('(pointer:
  * - high:  dynamic scaling stops at 1.5, recovers sooner (default).
  * - ultra: pinned at full device resolution (capped at 2×), never scales down.
  */
-export type QualityMode = 'auto' | 'high' | 'ultra';
+export type QualityMode = QualityPreset;
 
 /** Lowest pixel ratio dynamic scaling may reach for a quality mode. */
 export function qualityFloor(quality: QualityMode, maxPixelRatio: number): number {
   if (quality === 'ultra') return maxPixelRatio;
-  if (quality === 'high') return Math.min(1.5, maxPixelRatio);
-  return 1;
+  return Math.min(presetFor(quality).pixelFloor, maxPixelRatio);
 }
 
 /**
@@ -287,6 +289,17 @@ export class CityScene {
    * the cost when off is a single boolean check. Never started here.
    */
   ambientAudio: AmbientAudio | null = null;
+  /** OVERHAUL PHASE 8 (§14): layered world audio, set from main.ts
+   * alongside the ambient sound; same toggle/volume, off default. */
+  worldAudio: WorldAudio | null = null;
+  /** OVERHAUL PHASE 8 (§20): dynamic weather (parametric dressing). */
+  readonly weather = new WeatherSystem();
+  private weatherLightAt = 0;
+  private lastWorldAudioAt = 0;
+  private stepAcc = 0;
+  private lastStepPos: { x: number; z: number } | null = null;
+  private lastTimeDate: Date | null = null;
+  private appliedCloud = -1;
   /** World-space waterway segments [x1,z1,x2,z2] for the audio water-proximity feed (capped). */
   private waterSegments: [number, number, number, number][] = [];
   private lastAudioEnvAt = 0;
@@ -493,7 +506,7 @@ export class CityScene {
       // OVERHAUL PHASE 5: H = horn while driving/riding.
       if (e.code === 'KeyH' && ['bike', 'tuktuk', 'race', 'drive'].includes(this.exploration.mode)) {
         const p = this.exploration.position;
-        if (p) { this.traffic?.honk(p.x, p.z); this.people?.reactToHorn(p.x, p.z); }
+        if (p) { this.traffic?.honk(p.x, p.z); this.people?.reactToHorn(p.x, p.z); this.worldAudio?.oneShot('horn', 2); }
         return;
       }
       if (!this.flight) return;
@@ -501,6 +514,7 @@ export class CityScene {
       this.flight = null;
     });
     this.exploration = new Explore(this.camera, this.controls, this.scene, this.renderer.domElement);
+    this.exploration.onCollisionSound = (strength) => this.worldAudio?.oneShot('collision', 2 + (1 - strength) * 6);
     // OVERHAUL PHASE 2: vehicles always solid; NPC bodies solid on
     // foot only (a rider/driver must not be trapped by a pedestrian).
     this.exploration.setDynamicCollision((x,z,radius)=>{
@@ -1178,6 +1192,8 @@ export class CityScene {
   /** Apply time of day. `localHour` is the clock hour at the area (drives traffic density). */
   setTime(date: Date, localHour: number) {
     this.localHour = localHour;
+    this.lastTimeDate = date;
+    this.appliedCloud = this.cloud;
     if (!this.proj) return;
     const s = (this.sunInfo = sunState(date, this.proj.lat0, this.proj.lon0));
     const L = (this.light = lighting(s, this.cloud));
@@ -1217,16 +1233,19 @@ export class CityScene {
     this.bloom.threshold = s.night > 0.5 ? 0.8 : 0.95;
     this.applyStreetGlow();
     if (this.buildingUniforms) this.buildingUniforms.uNight.value = s.night;
+    // OVERHAUL PHASE 8 (§20): lamps come on earlier under dark weather.
+    const lampNight = Math.min(1, s.night + this.weather.lampBoost() * (1 - s.night) * 0.55);
     if (this.lampBulbs) {
-      this.lampBulbs.visible = s.night > 0.35;
+      this.lampBulbs.visible = lampNight > 0.35;
       // Detail Round 5: bulbs warm up with dusk instead of snapping to
       // full brightness (the ground pools already ramp the same way).
-      const warm = THREE.MathUtils.smoothstep(s.night, 0.35, 0.8);
+      const warm = THREE.MathUtils.smoothstep(lampNight, 0.35, 0.8);
       (this.lampBulbs.material as THREE.MeshBasicMaterial).color.setRGB(0.3 + 3.7 * warm, 0.22 + 2.58 * warm, 0.12 + 1.28 * warm);
     }
     if (this.lampPools) {
-      this.lampPools.visible = s.night > 0.3;
-      (this.lampPools.userData.material as THREE.ShaderMaterial).uniforms.uIntensity.value = THREE.MathUtils.smoothstep(s.night, 0.3, 0.8) * (this.colorMode === 'real' ? 0.75 : 0.45);
+      this.lampPools.visible = lampNight > 0.3;
+      // Wet streets throw lamp light back (rainy-street reference).
+      (this.lampPools.userData.material as THREE.ShaderMaterial).uniforms.uIntensity.value = THREE.MathUtils.smoothstep(lampNight, 0.3, 0.8) * (this.colorMode === 'real' ? 0.75 : 0.45) * (1 + this.weather.wet * 0.7);
     }
     this.parkLampPools = this.parkLampPools.filter((p) => this.inScene(p));
     for (const p of this.parkLampPools) {
@@ -1345,33 +1364,40 @@ export class CityScene {
   }
 
   setCloud(c: number) {
-    this.cloud = Math.min(1, Math.max(0, c));
+    // Real-weather feed: adopt the reported cover as the weather
+    // system's cloud channel (state follows, transitions ease).
+    const cover = Math.min(1, Math.max(0, c));
+    this.weather.set(cover > 0.45 ? 'cloudy' : 'clear');
+    this.weather.cloud = cover;
+    this.cloud = cover;
+  }
+
+  /** OVERHAUL PHASE 8 (§20): user weather control + auto cycle. */
+  setWeather(state: WeatherState, auto = false) {
+    this.weather.set(state, auto);
   }
 
   setRain(on: boolean) {
-    this.wet = on ? 1 : 0;
-    if (!on) {
-      if (this.rain) {
-        this.scene.remove(this.rain);
-        this.rain.geometry.dispose();
-        (this.rain.material as THREE.Material).dispose();
-        this.rain = null;
-      }
-      return;
-    }
+    this.weather.set(on ? 'rain' : 'clear');
+  }
+
+  /** Pooled camera-local rain: one Points draw, created once,
+   * hidden when dry so the clear-day bench is untouched. */
+  private ensureRain() {
     if (this.rain) return;
     const n = 6000;
     const pos = new Float32Array(n * 3);
-    const { width, depth } = this.size;
     for (let i = 0; i < n; i++) {
-      pos[i * 3] = (Math.random() - 0.5) * width;
-      pos[i * 3 + 1] = Math.random() * 220;
-      pos[i * 3 + 2] = (Math.random() - 0.5) * depth;
+      pos[i * 3] = (Math.random() - 0.5) * 160;
+      pos[i * 3 + 1] = Math.random() * 90;
+      pos[i * 3 + 2] = (Math.random() - 0.5) * 160;
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    this.rain = new THREE.Points(g, new THREE.PointsMaterial({ color: '#cfe3ff', size: 1.2, transparent: true, opacity: 0.6 }));
+    this.rain = new THREE.Points(g, new THREE.PointsMaterial({ color: '#cfe3ff', size: 1.1, transparent: true, opacity: 0 }));
     this.rain.name = 'rain';
+    this.rain.frustumCulled = false;
+    this.rain.visible = false;
     this.scene.add(this.rain);
   }
 
@@ -1419,9 +1445,22 @@ export class CityScene {
   /** Render-quality setting (Quality Round 2): pixel-ratio policy, see QualityMode. */
   setQuality(quality: QualityMode) {
     this.quality = quality;
-    // Jump straight to the mode's resting ratio: ultra/high start at full
-    // resolution and only adapt down if the device struggles.
-    this.pixelRatio = this.maxPixelRatio;
+    // OVERHAUL PHASE 8 (§28): presets scale pixel cap, shadow
+    // resolution, scatter and traffic density. Jump straight to the
+    // preset's resting ratio; dynamic scaling adapts from there.
+    const preset = presetFor(quality);
+    this.pixelRatio = Math.min(this.maxPixelRatio, preset.pixelCap);
+    const shadowSize = Math.min(preset.shadowSize, MOBILE ? 1024 : 4096);
+    if (this.sun.shadow.mapSize.x !== shadowSize) {
+      this.sun.shadow.mapSize.set(shadowSize, shadowSize);
+      this.sun.shadow.map?.dispose();
+      this.sun.shadow.map = null;
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    this.trafficScale = preset.trafficScale;
+    this.traffic?.setDensityScale(this.trafficScale);
+    if (!preset.ao) this.gtao.enabled = false;
+    else if (this.colorMode === 'real') this.gtao.enabled = true;
     this.resize();
   }
 
@@ -1650,6 +1689,14 @@ export class CityScene {
     }
     this.prevPlayerPos=player?{x:player.x,z:player.z}:null;
     const groundPlayer=player&&['walk','bike','tuktuk','race','drive'].includes(mode)?{x:player.x,z:player.z,y:player.y,radius:mode==='tuktuk'?.9:mode==='bike'?.45:(mode==='race'||mode==='drive')?1:.35,speed:playerSpeed}:undefined;
+    // OVERHAUL PHASE 8 (§20): weather channels ease; cloud feeds
+    // lighting (throttled re-apply), wet feeds road sheen/grip,
+    // wind feeds crown sway + helicopter, rain/fog feed lamps.
+    this.weather.update(dt);
+    this.cloud = this.weather.cloud;
+    this.wet = this.weather.wet;
+    visualUniforms.uWind.value = this.weather.wind;
+    this.exploration.setWeather(this.weather.wet, this.weather.heliWind());
     // SMOOTHNESS ROUND: in map mode there is no player focus, so traffic
     // used to integrate every vehicle/walker every frame. Tier by
     // distance from the view centre instead, with radii scaled to the
@@ -1709,6 +1756,19 @@ export class CityScene {
       const speed = Math.max(0, Math.min(1, camSpeed / 25));
       this.ambientAudio.setEnvironment({ waterProximity, dayFactor: 1 - this.night, altitude, speed });
     }
+    if (this.worldAudio?.running && now - this.lastWorldAudioAt > 120) {
+      this.lastWorldAudioAt = now;
+      const a = this.exploration.audioState();
+      this.worldAudio.setState({ ...a, wet: this.weather.wet, rain: this.weather.rain, wind: this.weather.wind, dayFactor: 1 - this.night });
+      // Footsteps by distance walked (surface from road proximity).
+      if (this.exploration.mode === 'walk' && player) {
+        if (this.lastStepPos) {
+          this.stepAcc += Math.hypot(player.x - this.lastStepPos.x, player.z - this.lastStepPos.z);
+          if (this.stepAcc > 0.78) { this.stepAcc = 0; this.worldAudio.oneShot('step-asphalt', 1); }
+        }
+        this.lastStepPos = { x: player.x, z: player.z };
+      } else this.lastStepPos = null;
+    }
     if (this.realism.sky.visible) this.realism.sky.position.copy(this.camera.position);
     if (this.skyDome.visible) this.skyDome.position.copy(this.camera.position);
     // Two detail tiers: everything within 850 m (or any non-map mode), and the smallest
@@ -1760,8 +1820,9 @@ export class CityScene {
         // QUALITY ROUND 2: map-mode fog pushed out (was extent×1.6 → ×5) so
         // aerial views stay crisp instead of washing into haze; it still
         // hides the far world edge.
-        this.scene.fog.near = nearMode ? Math.max(flying?550:320, this.camera.position.y * 1.1) : extent * 2.5;
-        this.scene.fog.far = nearMode ? Math.max(flying?1100:750, this.camera.position.y * 1.5) : extent * 8;
+        const fogK = this.weather.fogScale();
+        this.scene.fog.near = (nearMode ? Math.max(flying?550:320, this.camera.position.y * 1.1) : extent * 2.5) * fogK;
+        this.scene.fog.far = (nearMode ? Math.max(flying?1100:750, this.camera.position.y * 1.5) : extent * 8) * fogK;
       }
       if (previous !== this.graphicsStats.visible) this.shadowPending = true;
     }
@@ -1771,16 +1832,37 @@ export class CityScene {
       this.renderer.shadowMap.needsUpdate = true;
     }
     this.recenterWorldLighting();
-    if (this.rain) {
-      if (this.worldChunks.size) { const p = this.exploration.position ?? this.controls.target; this.rain.position.set(p.x, 0, p.z); }
-      const p = this.rain.geometry.attributes.position as THREE.BufferAttribute;
-      for (let i = 0; i < p.count; i++) {
-        let y = p.getY(i) - dt * 60;
-        if (y < 0) y += 220;
+    // OVERHAUL PHASE 8 (§20): pooled camera-local rain — count and
+    // opacity follow rain intensity × preset scatter; wind slants it.
+    if (this.weather.rain > 0.02) {
+      this.ensureRain();
+      const rain = this.rain!;
+      rain.visible = true;
+      const focus = this.exploration.position ?? this.controls.target;
+      rain.position.set(focus.x, Math.max(0, this.camera.position.y - 30), focus.z);
+      const mat = rain.material as THREE.PointsMaterial;
+      mat.opacity = 0.15 + this.weather.rain * 0.5;
+      const draw = Math.floor(6000 * this.weather.rain * presetFor(this.quality).scatterScale);
+      rain.geometry.setDrawRange(0, Math.max(0, draw));
+      const p = rain.geometry.attributes.position as THREE.BufferAttribute;
+      const fall = dt * (38 + this.weather.rain * 30);
+      const slant = dt * this.weather.wind * 9;
+      for (let i = 0; i < draw; i++) {
+        let y = p.getY(i) - fall;
+        if (y < 0) y += 90;
         p.setY(i, y);
+        let x = p.getX(i) + slant;
+        if (x > 80) x -= 160;
+        p.setX(i, x);
       }
       p.needsUpdate = true;
+    } else if (this.rain) this.rain.visible = false;
+    // Weather lighting: re-apply sun/sky when cloud has moved enough.
+    if (this.lastTimeDate && Math.abs(this.cloud - this.appliedCloud) > 0.04 && now - this.weatherLightAt > 2000) {
+      this.weatherLightAt = now;
+      this.setTime(this.lastTimeDate, this.localHour);
     }
+    this.traffic?.setWeather(this.weather.rain);
     if (this.paused) return;
     this.composer.render();
     this.adaptPixelRatio();
@@ -1842,8 +1924,8 @@ export class CityScene {
       } else if (this.fps < 40 && this.trafficScale > 0.35) {
         this.trafficScale = Math.max(0.35, this.trafficScale - 0.1);
         this.traffic.setDensityScale(this.trafficScale);
-      } else if (this.fps > 58 && this.trafficScale < 1) {
-        this.trafficScale = Math.min(1, this.trafficScale + 0.1);
+      } else if (this.fps > 58 && this.trafficScale < presetFor(this.quality).trafficScale) {
+        this.trafficScale = Math.min(presetFor(this.quality).trafficScale, this.trafficScale + 0.1);
         this.traffic.setDensityScale(this.trafficScale);
       }
     }
@@ -1852,7 +1934,7 @@ export class CityScene {
     // the quality setting (auto/high/ultra) is unit-testable. The old inline
     // version sank to 1.0 and only recovered above 58 fps, leaving HiDPI
     // screens permanently soft.
-    const next = adaptPixelRatio(this.pixelRatio, this.fps, this.quality, this.maxPixelRatio);
+    const next = adaptPixelRatio(this.pixelRatio, this.fps, this.quality, Math.min(this.maxPixelRatio, presetFor(this.quality).pixelCap));
     if (next !== this.pixelRatio) {
       this.pixelRatio = next;
       this.resize();
