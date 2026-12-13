@@ -605,15 +605,18 @@ export class InteriorStore {
   }
 
   restore(data: unknown): void {
-    if (!data || typeof data !== 'object') return;
+    // Stage 8: a legacy/corrupt save with no interior snapshot must
+    // RESET doors/keys/wallet, not silently keep the previous game.
+    if (!data || typeof data !== 'object') { this.reset(); return; }
     const r = data as {
       wallet?: unknown; buyCount?: unknown; keys?: unknown;
       buildings?: { id?: unknown; door?: unknown; visited?: unknown; objects?: unknown }[];
     };
-    if (typeof r.wallet === 'number' && Number.isFinite(r.wallet)) {
-      this.wallet = Math.min(1e9, Math.max(0, r.wallet));
-    }
-    if (typeof r.buyCount === 'number') this.buyCount = Math.max(0, Math.floor(r.buyCount));
+    this.wallet = typeof r.wallet === 'number' && Number.isFinite(r.wallet)
+      ? Math.min(1e9, Math.max(0, r.wallet)) : 500;
+    // Stage 8: NaN buyCount made SHOP_GOODS[NaN] undefined and buy() threw.
+    this.buyCount = typeof r.buyCount === 'number' && Number.isFinite(r.buyCount)
+      ? Math.min(1e6, Math.max(0, Math.floor(r.buyCount))) : 0;
     this.keys.clear();
     if (Array.isArray(r.keys)) {
       for (const k of r.keys.slice(0, 500)) if (typeof k === 'string') this.keys.add(k.slice(0, 120));
@@ -621,7 +624,7 @@ export class InteriorStore {
     this.states.clear();
     if (Array.isArray(r.buildings)) {
       for (const b of r.buildings.slice(0, 2000)) {
-        if (typeof b.id !== 'string') continue;
+        if (!b || typeof b !== 'object' || typeof b.id !== 'string') continue;
         const objects = new Map<string, boolean>();
         if (Array.isArray(b.objects)) {
           for (const pair of b.objects.slice(0, 200)) {
@@ -677,8 +680,16 @@ export function interiorGroundY(eb: EnterableBuilding, lx: number, lz: number, c
   const floor = Math.max(0, Math.min(eb.floors - 1, Math.round(currentY / FLOOR_H)));
   if (onStair) {
     const t = THREE.MathUtils.clamp((s.z0 - lz) / Math.max(0.1, s.z0 - s.z1), 0, 1);
-    // Stair connects the floor below/above the nearest band.
-    const base = currentY > FLOOR_H * 0.55 ? Math.max(0, floor - 1) : floor;
+    // Stage 8 bug: the old nearest-band base flipped a whole floor
+    // mid-stair (ground target oscillated +3.05 m every other frame
+    // around half height). Pick the flight whose height at this
+    // point on the run is closest to the player's current height —
+    // continuous climbing, descending and across landings.
+    let base = 0, best = Infinity;
+    for (let f = 0; f < eb.floors - 1; f++) {
+      const d = Math.abs((f + t) * FLOOR_H - currentY);
+      if (d < best) { best = d; base = f; }
+    }
     return (base + t) * FLOOR_H;
   }
   return floor * FLOOR_H;

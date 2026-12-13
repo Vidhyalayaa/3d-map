@@ -2469,3 +2469,42 @@ not routing, timer not route-aware ETA, audio balance
 unverified by ear. QC: hidden_files/AAA-STAGE7-NPC-QC.md.
 Agent clone only, NOT pushed — queued after rounds 61-68;
 snapshot tar hidden_files/round69-stage7-npc-sync.tar.
+
+### AAA Stage 8 — optimize + test the complete experience (round 70, 2026-12-12)
+
+Full probes pinned in tests/aaaStage8Optimize.test.ts (+17):
+save/load 3 slots + corrupt + legacy migration, camera
+transitions (walk/drive cockpit-chase/heli cockpit-passenger-
+outside/interior), vehicle entry/exit for every kind
+(car/moto/tempu/bus/truck), interior doors/stairs/seats,
+weather + quality-preset switching, errand/greet flows,
+memory/dispose leak cycles (object counts), loading
+time-slice yields. Bugs found and fixed: helicopter cockpit
+leak (+231 objects/cycle) + dropped walker-body handle;
+load/new-game from heli/drive left transport alive (walk mode
+still flying); stale vehicle mesh on no-vehicle load and
+undisposed repeated loads; parked car vanished when entering
+another vehicle + undisposed replaced vehicle/occupant
+subtrees; stair ground target oscillated +3.05 m mid-stair;
+InteriorStore restore(null) kept previous game, NaN buyCount
+crashed buy(), null building entries threw; inventory NaN
+weight; invalid save slots minted orphan keys; legacy
+pre-version saves rejected; 1e9 m player/vehicle/errand
+coords; invalid weather state crashed update(), invalid
+quality stuck; NaN time-slice budget never yielded; prop/
+police material leaks, unbounded dropped items, pin/prop
+GPU resources on dispose. Bench reclaim: pillars + pillar
+caps merged into one unit-box InstancedMesh (per-instance
+matrix+colour, identical boxes/tones/12 tris per instance,
+colliders and real-mode concrete unchanged) — bench
+38→37 draw calls. 1111/1111 tests (+17), bench 37/251,596
+(2nd run 37/252,284; budget 40/300k; triangle delta is
+hour-dependent demo traffic, pillar tris identical;
+buildMs/mainThreadMaxMs SwiftShader artefacts as before),
+GLSL 0 shader errors color/mono/real, snapshot hash
+167c4fb intact, build clean. Limits: headless probes only,
+no laptop visual/audio check (Stage 7 listen-check still
+pending); parked-vehicle retention bounded at two detailed
+meshes. QC: hidden_files/AAA-STAGE8-OPTIMIZE-QC.md.
+Agent clone only, NOT pushed — queued after rounds 61-69;
+snapshot tar hidden_files/round70-stage8-optimize-sync.tar.

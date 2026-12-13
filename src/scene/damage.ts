@@ -407,7 +407,8 @@ export class Inventory {
               ? i.kind : 'tool') as ItemKind,
             label: i.label.slice(0, 80),
             qty: Math.min(99, Math.floor(i.qty)),
-            weight: typeof i.weight === 'number' ? Math.min(20, Math.max(0, i.weight)) : 0.5,
+            // Stage 8: NaN weight slipped past typeof and poisoned weightKg/UI.
+            weight: typeof i.weight === 'number' && Number.isFinite(i.weight) ? Math.min(20, Math.max(0, i.weight)) : 0.5,
           });
         }
       }
@@ -591,6 +592,9 @@ export function restoreErrand(raw: unknown): Errand | null {
   if (r.state !== 'pickup' && r.state !== 'dropoff') return null;
   if (typeof r.fromName !== 'string' || r.fromName.trim().length < 2) return null;
   if (typeof r.toName !== 'string' || r.toName.trim().length < 2) return null;
+  // Stage 8: generateErrand never emits same-place errands; a corrupt
+  // save claiming one would complete instantly at the pickup point.
+  if (r.fromName.trim() === r.toName.trim()) return null;
   for (const v of [r.fromX, r.fromZ, r.toX, r.toZ]) {
     if (typeof v !== 'number' || !Number.isFinite(v)) return null;
   }
@@ -605,7 +609,10 @@ export function restoreErrand(raw: unknown): Errand | null {
     kind: r.kind,
     fromName: r.fromName.trim().slice(0, 80),
     toName: r.toName.trim().slice(0, 80),
-    fromX: r.fromX!, fromZ: r.fromZ!, toX: r.toX!, toZ: r.toZ!,
+    // Stage 8: clamp to district scale (local coords); 1e9 m objectives
+    // left the marker/HUD pointing outside the world forever.
+    fromX: Math.min(30000, Math.max(-30000, r.fromX!)), fromZ: Math.min(30000, Math.max(-30000, r.fromZ!)),
+    toX: Math.min(30000, Math.max(-30000, r.toX!)), toZ: Math.min(30000, Math.max(-30000, r.toZ!)),
     reward,
     state: r.state,
     ...(timeLeft !== undefined ? { timeLeft } : {}),
@@ -688,7 +695,10 @@ export function parseSave(text: string | null | undefined): SaveGame | null {
   if (!text) return null;
   let raw: Partial<SaveGame>;
   try { raw = JSON.parse(text) as Partial<SaveGame>; } catch { return null; }
-  if (!raw || typeof raw !== 'object' || raw.version !== SAVE_VERSION) return null;
+  if (!raw || typeof raw !== 'object') return null;
+  // Stage 8 legacy: pre-version saves (missing/0) share this shape and
+  // migrate with defaults below; only a FUTURE version is rejected.
+  if (raw.version !== undefined && raw.version !== 0 && raw.version !== SAVE_VERSION) return null;
   const p = raw.player;
   if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.z)) return null;
   let vehicle: SavedVehicle | null = null;
@@ -696,7 +706,7 @@ export function parseSave(text: string | null | undefined): SaveGame | null {
     && Number.isFinite(raw.vehicle.x) && Number.isFinite(raw.vehicle.z)) {
     vehicle = {
       kind: raw.vehicle.kind,
-      x: raw.vehicle.x, z: raw.vehicle.z,
+      x: num(raw.vehicle.x, 0, -30000, 30000), z: num(raw.vehicle.z, 0, -30000, 30000),
       yaw: num(raw.vehicle.yaw, 0, -Math.PI * 4, Math.PI * 4),
       damage: restoreDamage(raw.vehicle.damage),
       owned: raw.vehicle.owned === true,
@@ -706,7 +716,8 @@ export function parseSave(text: string | null | undefined): SaveGame | null {
     version: SAVE_VERSION,
     savedAt: num(raw.savedAt, 0, 0, 1e15),
     player: {
-      x: p.x, z: p.z,
+      // Stage 8: clamp teleport targets to district scale.
+      x: num(p.x, 0, -30000, 30000), z: num(p.z, 0, -30000, 30000),
       yaw: num(p.yaw, 0, -Math.PI * 4, Math.PI * 4),
       mode: typeof p.mode === 'string' ? p.mode.slice(0, 20) : 'walk',
     },
@@ -737,15 +748,22 @@ export interface SaveStorage {
 export const SAVE_SLOTS = [1, 2, 3] as const;
 const slotKey = (slot: number) => `kanchanpur-save-${slot}`;
 
+// Stage 8: only the three real slots may touch storage — a stray
+// slot number used to mint orphan localStorage keys (0, 99, -1…).
+const validSlot = (slot: number) => (SAVE_SLOTS as readonly number[]).includes(slot);
+
 export function writeSave(storage: SaveStorage, slot: number, save: SaveGame): boolean {
+  if (!validSlot(slot)) return false;
   try { storage.set(slotKey(slot), serializeSave(save)); return true; } catch { return false; }
 }
 
 export function readSave(storage: SaveStorage, slot: number): SaveGame | null {
+  if (!validSlot(slot)) return null;
   try { return parseSave(storage.get(slotKey(slot))); } catch { return null; }
 }
 
 export function deleteSave(storage: SaveStorage, slot: number): void {
+  if (!validSlot(slot)) return;
   try { storage.remove(slotKey(slot)); } catch { /* storage unavailable */ }
 }
 

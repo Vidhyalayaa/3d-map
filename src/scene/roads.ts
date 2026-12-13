@@ -1376,23 +1376,30 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection, 
     m.name = 'tunnelCover';
     group.add(m);
   }
-  if (caps.length) {
-    const geo = new THREE.BoxGeometry(1, 1, 1.6).translate(0, -0.5, 0);
-    const inst = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: '#9b958b' }), caps.length);
+  if (caps.length || pillars.length) {
+    // Stage 8 bench reclaim: pillars + caps were two InstancedMeshes
+    // (2 draw calls) of plain boxes. One unit-box InstancedMesh with
+    // per-instance matrix + colour renders the identical boxes (same
+    // triangles, same two tones) in a single draw call. Instance
+    // colour survives the worker serialize boundary (serialize.ts)
+    // and the real-mode concrete replacement (name stays 'pillars').
+    const geo = new THREE.BoxGeometry(1, 1, 1);
+    const inst = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: '#ffffff' }), pillars.length + caps.length);
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const up = new THREE.Vector3(0, 1, 0);
-    caps.forEach(([x, z, y, len, a], i) => inst.setMatrixAt(i, m.compose(new THREE.Vector3(x, y, z), q.setFromAxisAngle(up, a + Math.PI / 2), new THREE.Vector3(len, 1, 1))));
-    inst.castShadow = true;
-    inst.receiveShadow = true;
-    inst.name = 'pillarCaps';
-    group.add(inst);
-  }
-  if (pillars.length) {
-    const geo = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
-    const inst = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: '#a39d93' }), pillars.length);
-    const m = new THREE.Matrix4();
-    pillars.forEach(([x, z, h, w], i) => inst.setMatrixAt(i, m.makeScale(w, h, w).setPosition(x, 0, z)));
+    const pillarTone = new THREE.Color('#a39d93');
+    const capTone = new THREE.Color('#9b958b');
+    pillars.forEach(([x, z, h, w], i) => {
+      inst.setMatrixAt(i, m.makeScale(w, h, w).setPosition(x, h / 2, z));
+      inst.setColorAt(i, pillarTone);
+    });
+    caps.forEach(([x, z, y, len, a], j) => {
+      const i = pillars.length + j;
+      inst.setMatrixAt(i, m.compose(new THREE.Vector3(x, y - 0.5, z), q.setFromAxisAngle(up, a + Math.PI / 2), new THREE.Vector3(len, 1, 1.6)));
+      inst.setColorAt(i, capTone);
+    });
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
     inst.castShadow = true;
     inst.receiveShadow = true;
     inst.name = 'pillars';

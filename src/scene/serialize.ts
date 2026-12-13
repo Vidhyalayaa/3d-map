@@ -260,6 +260,9 @@ export async function deserializeObjectsSliced(
 ): Promise<{ group: THREE.Group; maxSliceMs: number }> {
   const group = new THREE.Group();
   const shared: { buildings?: BuildingUniforms } = {};
+  // Stage 8: a NaN budget never yields (one long main-thread slice).
+  if (!Number.isFinite(budgetMs)) budgetMs = 12;
+  budgetMs = Math.max(0, budgetMs);
   let maxSliceMs = 0;
   let sliceStart = performance.now();
   for (let i = 0; i < objects.length; i++) {

@@ -76,6 +76,24 @@ export class Explore {
     this.weatherWind = wind;
     if (this.helicopter) this.helicopter.wind.set(wind.x, 0, wind.z);
   }
+  /** Stage 8: remove + GPU-dispose a procedural object subtree
+   *  (vehicle/occupant/cockpit). Repeated enter/exit/load cycles used
+   *  to drop references without disposing, leaking geometries,
+   *  materials and (for the cockpit) whole object subtrees. */
+  private disposeObject(root: THREE.Object3D | null) {
+    if (!root) return;
+    this.objects.remove(root);
+    root.userData.dispose?.();
+    const geometries = new Set<THREE.BufferGeometry>(), materials = new Set<THREE.Material>();
+    root.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (mesh.geometry) geometries.add(mesh.geometry);
+      if (mesh.material) (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((m) => materials.add(m));
+    });
+    geometries.forEach((g) => g.dispose());
+    materials.forEach((m) => m.dispose());
+  }
+
   /** Audio hooks (Phase 8 §14): set by CityScene/main when sound on. */
   onHorn?: () => void;
   onCollisionSound?: (strength: number) => void;
@@ -166,6 +184,11 @@ export class Explore {
   /** The detailed vehicle left parked in the world after exit —
    *  re-enterable; never teleports or vanishes. */
   private parkedDrive: { kind: DriveKind; x: number; z: number; yaw: number; damage: VehicleDamage; owned: boolean } | null = null;
+  /** Stage 8: visual of the parked vehicle while the player drives a
+   *  different one — it stays in the world instead of vanishing, and
+   *  is retired (disposed) when a new vehicle is parked, so at most
+   *  two detailed vehicle meshes ever exist. */
+  private parkedMesh: THREE.Group | null = null;
   /** OVERHAUL PHASE 6 (§12/§19/§25/§27): damage, wanted state,
    *  inventory, errands and persistence. These survive stop()/
    *  start() and camera/area changes; save/load serializes them. */
@@ -849,7 +872,9 @@ export class Explore {
     this.parkedHeli={x:h.position.x,z:h.position.z,yaw:h.yaw,damage:h.crashed?1:h.damage};
     this.vehicle.visible=true;
     this.vehicle.position.copy(h.position);this.vehicle.rotation.set(0,h.yaw,0);
-    if(this.cockpit)this.cockpit.visible=false;
+    // Stage 8 leak: the cockpit subtree (+231 objects) was hidden and
+    // orphaned on every exit; re-entry built another. Dispose it.
+    this.disposeObject(this.cockpit);
     if(this.rotorWash)this.rotorWash.points.visible=false;
     this.onRotorWash?.(h.position.x,h.position.z,13,0);
     this.helicopter=null;this.cockpit=null;
@@ -860,7 +885,12 @@ export class Explore {
     this.yaw=Math.atan2(-(h.position.x-this.walkEye.x),-(h.position.z-this.walkEye.z));
     this.lookYaw=this.yaw;this.lookPitch=-.06;this.pitch=-.06;
     this.walkView='first';this.walkSnap=true;
-    if(!this.walker){this.walker=charactersReady()?this.makePlayerBody().root:createWalker();this.objects.add(this.walker);}
+    if(!this.walker){
+      // Stage 8: keep the CharacterBody handle so it animates/disposes.
+      if(charactersReady()){this.walkerBody=this.makePlayerBody();this.walker=this.walkerBody.root;}
+      else this.walker=createWalker();
+      this.objects.add(this.walker);
+    }
     this.walker.visible=false;
     this.status='On foot · F to get back in the helicopter';
     return true;
@@ -1406,9 +1436,18 @@ export class Explore {
       }
     }
     if (this.parkedDrive && found.id === -1) this.parkedDrive = null;
-    else if (this.vehicle) { /* previous detailed vehicle stays parked in the world */ }
+    if (found.id === -1 && this.parkedMesh && !this.vehicle) {
+      this.vehicle = this.parkedMesh; this.parkedMesh = null;
+    }
     if (!this.vehicle || found.id >= 0) {
-      if (this.vehicle) this.objects.remove(this.vehicle);
+      if (this.vehicle && found.id >= 0 && this.parkedDrive) {
+        // Stage 8: the parked car stays visible in the world while
+        // driving another vehicle (it used to vanish on entry).
+        this.disposeObject(this.parkedMesh);
+        this.parkedMesh = this.vehicle;
+      } else if (this.vehicle) {
+        this.disposeObject(this.vehicle);
+      }
       this.vehicle = createDriveVehicle(found.kind);
       this.objects.add(this.vehicle);
     }
@@ -1418,7 +1457,9 @@ export class Explore {
     this.entry = entry;
     this.vehiclePromptText = '';
     if (entry.occupantOut && entry.occupantAt) {
-      // The yielding driver remains present at the kerb.
+      // The yielding driver remains present at the kerb. Stage 8:
+      // dispose the previous figure — takeovers accumulated walkers.
+      this.disposeObject(this.occupantFigure);
       this.occupantFigure = createWalker();
       this.occupantFigure.position.set(entry.occupantAt.x, this.roadSurface(new THREE.Vector3(entry.occupantAt.x,0,entry.occupantAt.z)).height, entry.occupantAt.z);
       this.occupantFigure.rotation.y = found.yaw + Math.PI / 2;
@@ -1528,6 +1569,9 @@ export class Explore {
       this.camera.lookAt(car.position.x, 1, car.position.z);
       if (done && entry.phase === 'onFoot') {
         this.parkedDrive = { kind: entry.vehicle.kind, x: car.position.x, z: car.position.z, yaw: car.yaw, damage: this.damageState, owned: this.vehicleOwned };
+        // Stage 8: the previously parked mesh is retired now that a
+        // new vehicle is parked (bounded at two vehicle meshes).
+        this.disposeObject(this.parkedMesh); this.parkedMesh = null;
         this.mode = 'walk';
         this.walkEye = new THREE.Vector3(entry.playerAt.x, EYE_HEIGHT, entry.playerAt.z);
         this.yaw = Math.atan2(-(car.position.x - entry.playerAt.x), -(car.position.z - entry.playerAt.z));
@@ -1960,6 +2004,13 @@ export class Explore {
       mesh.castShadow = true;
       this.fx.group.add(mesh);
       this.dropped.push({ item: result.item, mesh, x, z });
+      // Stage 8: bound dropped-item meshes (oldest despawns).
+      while (this.dropped.length > 24) {
+        const old = this.dropped.shift()!;
+        this.fx.group.remove(old.mesh);
+        old.mesh.geometry.dispose();
+        (old.mesh.material as THREE.Material).dispose();
+      }
     }
     this.showNotice(result.line);
     return result.line;
@@ -1984,7 +2035,12 @@ export class Explore {
    *  kerbside placement, flagged in QC). Buildings never break. */
   setPropSpots(spots: { x: number; z: number }[]) {
     for (const mesh of Object.values(this.propMeshes)) {
-      if (mesh) { this.propGroup.remove(mesh); mesh.geometry.dispose(); }
+      if (mesh) {
+        this.propGroup.remove(mesh); mesh.geometry.dispose();
+        // Stage 8: materials leaked on every prop-spot refresh.
+        (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((m) => m.dispose());
+        mesh.dispose();
+      }
     }
     this.propMeshes = {};
     this.props = [];
@@ -2010,7 +2066,7 @@ export class Explore {
     };
     for (const kind of ['crate', 'barrier'] as PropKind[]) {
       const mine = placed.filter((p) => p.kind === kind);
-      if (!mine.length) continue;
+      if (!mine.length) { geos[kind]?.dispose(); mats[kind]?.dispose(); continue; }
       const mesh = new THREE.InstancedMesh(geos[kind]!, mats[kind]!, mine.length);
       mesh.castShadow = true;
       mesh.name = `phase6-props-${kind}`;
@@ -2042,6 +2098,8 @@ export class Explore {
     this.police.group.traverse((o) => {
       const mesh = o as THREE.Mesh;
       if (mesh.geometry) mesh.geometry.dispose();
+      // Stage 8: police vehicle materials leaked per pursuit.
+      if (mesh.material) (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((m) => m.dispose());
     });
     this.police = null;
   }
@@ -2134,6 +2192,31 @@ export class Explore {
     };
   }
 
+  /** Stage 8: load/new-game from ANY mode (the I overlay opens in
+   *  helicopter/ride/drive too). Previously applySave flipped mode to
+   *  'walk' but left helicopter/flight/ride alive, so update() kept
+   *  flying the helicopter while supposedly on foot. Clears every
+   *  transport, cockpit, interior seat and stale vehicle mesh. */
+  private clearTransportForLoad() {
+    this.helicopter = null; this.flight = null; this.ride = null;
+    this.entry = null; this.car = null; this.parkedHeli = null;
+    this.disposeObject(this.cockpit); this.cockpit = null;
+    if (this.rotorWash) this.rotorWash.points.visible = false;
+    this.onRotorWash?.(0, 0, 13, 0);
+    if (this.activeInterior) { this.activeInterior.view.dispose(); this.objects.remove(this.activeInterior.view.group); this.activeInterior = null; }
+    if (this.doorView) { this.doorView.view.dispose(); this.objects.remove(this.doorView.view.group); this.doorView = null; }
+    this.insideInterior = false; this.interiorGround = 0; this.seatedAt = null;
+    this.disposeObject(this.vehicle); this.vehicle = null;
+    this.disposeObject(this.parkedMesh); this.parkedMesh = null;
+    this.disposeObject(this.occupantFigure); this.occupantFigure = null;
+    this.keys.clear();
+    if (!this.walker) {
+      if (charactersReady()) { this.walkerBody = this.makePlayerBody(); this.walker = this.walkerBody.root; }
+      else this.walker = createWalker();
+      this.objects.add(this.walker);
+    }
+  }
+
   /** Restore a save consistently: doors/keys/wallet, inventory,
    *  wanted heat, errand, parked vehicle with its damage, and
    *  the player on foot at the saved spot (beside the vehicle
@@ -2149,11 +2232,11 @@ export class Explore {
     this.stats.repairs = save.stats.repairs;
     this.stats.explosions = save.stats.explosions;
     this.removePolice();
+    this.clearTransportForLoad();
     if (save.vehicle) {
       this.parkedDrive = { ...save.vehicle };
       this.damageState = save.vehicle.damage;
       this.vehicleOwned = save.vehicle.owned;
-      if (this.vehicle) { this.objects.remove(this.vehicle); this.vehicle = null; }
       this.vehicle = createDriveVehicle(save.vehicle.kind);
       this.vehicle.position.set(save.vehicle.x,
         this.roadSurface(new THREE.Vector3(save.vehicle.x, 0, save.vehicle.z)).height,
@@ -2162,10 +2245,10 @@ export class Explore {
       applyDamageVisual(this.vehicle, save.vehicle.damage);
       this.objects.add(this.vehicle);
     } else {
+      // Stage 8: no-vehicle save removes the old vehicle mesh too
+      // (clearTransportForLoad disposed it; it used to linger stale).
       this.parkedDrive = null;
     }
-    this.entry = null;
-    this.car = null;
     this.mode = 'walk';
     const px = save.vehicle && save.player.mode === 'drive'
       ? save.vehicle.x + 2.4 : save.player.x;
@@ -2197,9 +2280,15 @@ export class Explore {
     this.stats.explosions = 0;
     this.removePolice();
     this.fx.clearScorch();
-    if (this.vehicle && this.mode === 'walk') {
-      this.objects.remove(this.vehicle);
-      this.vehicle = null;
+    // Stage 8: reset from any mode, not just walk — driving/flying
+    // state must not survive a new game with reset damage/errand.
+    if (this.mode !== 'map') {
+      const at = this.position?.clone();
+      this.clearTransportForLoad();
+      this.mode = 'walk';
+      if (at) { this.walkEye = new THREE.Vector3(at.x, EYE_HEIGHT, at.z); this.camera.position.copy(this.walkEye); }
+      this.walkView = 'first'; this.walkSnap = true;
+      if (this.walker) this.walker.visible = false;
     }
     this.showNotice('New game started. Wallet Rs 500 — good luck in Mahendranagar.', 6);
   }
@@ -2232,12 +2321,21 @@ export class Explore {
     if(this.activeInterior){this.activeInterior.view.dispose();this.activeInterior=null;}
     if(this.doorView){this.doorView.view.dispose();this.doorView=null;}
     this.interiorPromptText='';this.insideInterior=false;this.interiorGround=0;this.seatedAt=null;
-    this.vehicle=null;this.cockpit=null;this.helicopter=null;this.rotorWash=null;this.flight=null;this.car=null;this.ride=null;this.walker=null;this.walkEye=null;this.route=[];this.distances=[];this.roadSegments=[];this.footprintCells.clear();this.entry=null;this.occupantFigure=null;this.vehiclePromptText='';
+    this.vehicle=null;this.parkedMesh=null;this.cockpit=null;this.helicopter=null;this.rotorWash=null;this.flight=null;this.car=null;this.ride=null;this.walker=null;this.walkEye=null;this.route=[];this.distances=[];this.roadSegments=[];this.footprintCells.clear();this.entry=null;this.occupantFigure=null;this.vehiclePromptText='';
     // Phase 6: parked vehicle + damage/wanted/inventory/errand
     // persist across modes (the model is rebuilt on walk start).
     this.removePolice();
     if(this.saved){this.camera.position.copy(this.saved.position);this.controls.target.copy(this.saved.target);this.camera.near=this.saved.near;this.camera.fov=this.saved.fov;this.camera.updateProjectionMatrix();this.saved=null;}
     this.controls.enabled=true;this.controls.update();
   }
-  dispose(){this.stop();this.abort.abort();this.scene.remove(this.objects);this.scene.remove(this.errandPin.group);this.scene.remove(this.fx.group);this.scene.remove(this.propGroup);this.fx.dispose();}
+  dispose(){
+    this.stop();this.abort.abort();
+    this.scene.remove(this.objects);this.scene.remove(this.errandPin.group);
+    this.scene.remove(this.fx.group);this.scene.remove(this.propGroup);
+    this.fx.dispose();
+    // Stage 8: pin + prop instanced meshes own GPU resources too.
+    this.errandPin.group.traverse((o)=>{const m=o as THREE.Mesh;if(m.geometry)m.geometry.dispose();if(m.material)(Array.isArray(m.material)?m.material:[m.material]).forEach((x)=>x.dispose());});
+    for(const mesh of Object.values(this.propMeshes)){if(mesh){mesh.geometry.dispose();(Array.isArray(mesh.material)?mesh.material:[mesh.material]).forEach((x)=>x.dispose());mesh.dispose();}}
+    this.propMeshes={};this.props=[];this.dropped=[];
+  }
 }

@@ -256,7 +256,9 @@ function fitsSingleCell(source: RenderMesh): boolean {
  * still lets the browser repaint the progress bar between slices. */
 export class TimeSlicer {
   private deadline = 0;
-  constructor(private yieldFn: () => Promise<void>, private budgetMs = 40) {}
+  constructor(private yieldFn: () => Promise<void>, private budgetMs = 40) {
+    if (!Number.isFinite(budgetMs) || budgetMs < 0) this.budgetMs = 40;
+  }
   async maybeYield(): Promise<void> {
     const now = performance.now();
     if (now < this.deadline) return;

@@ -1477,6 +1477,8 @@ export class CityScene {
 
   /** Render-quality setting (Quality Round 2): pixel-ratio policy, see QualityMode. */
   setQuality(quality: QualityMode) {
+    // Stage 8: unknown preset names fall back instead of sticking.
+    if (!['low', 'medium', 'high', 'ultra', 'auto'].includes(quality)) quality = 'high';
     this.quality = quality;
     // OVERHAUL PHASE 8 (§28): presets scale pixel cap, shadow
     // resolution, scatter and traffic density. Jump straight to the

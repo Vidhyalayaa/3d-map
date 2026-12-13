@@ -54,7 +54,9 @@ export class WeatherSystem {
   constructor(rand: () => number = Math.random) { this.rand = rand; }
 
   set(state: WeatherState, auto = false): void {
-    this.state = state;
+    // Stage 8: an unknown state (tampered storage/UI cast) crashed
+    // update() on WEATHER_TARGETS[state].cloud; fall back to clear.
+    this.state = WEATHER_STATES.includes(state) ? state : 'clear';
     this.auto = auto;
     this.untilChange = 180 + this.rand() * 300;
   }
