@@ -124,8 +124,11 @@ describe('REALISM R90 vehicle geometry', () => {
     // pooled far mesh) for bench headroom; bus/bicycle stay detailed.
     expect(vehicleLodFar('car', 500)).toBe(true);
     expect(vehicleLodFar('car', 59)).toBe(false);
-    expect(vehicleLodFar('bus', 500)).toBe(false);
-    expect(vehicleLodFar('bicycle', 500)).toBe(false);
+    // R100 re-pin: bus/bicycle (and truck) joined the LOD split in
+    // the final performance reclaim — detailed at every range was
+    // the last unreclaimed bench cost at peak density.
+    expect(vehicleLodFar('bus', 500)).toBe(true);
+    expect(vehicleLodFar('bicycle', 500)).toBe(true);
     // Far models are the pre-R90 pooled geometry, same envelope.
     // R94 re-pin: far wheel caps 6->4 segments (shader circle-clip)
     // and tempu passenger trousers as fins: moto 108->100,

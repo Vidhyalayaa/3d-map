@@ -93,7 +93,12 @@ function singleBlink(dt: number): number {
 /** Blink amount 0 (open) .. 1 (closed) at time t for this person. */
 export function blinkAmount(time: number, life: LifeVariation): number {
   if (!Number.isFinite(time)) return 0;
-  const local = ((time + life.blinkPhase) % life.blinkPeriod + life.blinkPeriod) % life.blinkPeriod;
+  // ROUND 100 final QA: hostile life (NaN/Inf/zero period) stuck
+  // the blink at 1 (eyes shut forever). Sane life unchanged.
+  const period = Number.isFinite(life.blinkPeriod) && life.blinkPeriod > 0.5
+    ? Math.min(30, life.blinkPeriod) : 3.5;
+  const phase = Number.isFinite(life.blinkPhase) ? life.blinkPhase : 0;
+  const local = ((time + phase) % period + period) % period;
   let b = singleBlink(local);
   if (life.doubleBlink) b = Math.max(b, singleBlink(local - 0.42));
   return b;
@@ -286,11 +291,20 @@ export function closeUpPose(
   const breath = Math.sin(time * Math.PI * 2 * breathRate);
   const breathAmp = 0.02 * idle + 0.008 * moving;
 
+  // ROUND 100 final QA: hostile life fields must never poison the
+  // pose with NaN/Infinity (R96 input lesson applied to life).
+  // Sane lifeVariation values pass through byte-identical.
+  const fin = (v: number | undefined, lo: number, hi: number, fallback: number) =>
+    v !== undefined && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
+  const shiftPeriod = fin(life?.shiftPeriod, 3, 30, 10);
+  const stoopJitter = fin(life?.stoopJitter, -0.06, 0.06, 0);
+  const shoulderDrop = fin(life?.shoulderDrop, -0.1, 0.1, 0);
+  const headTilt = fin(life?.headTilt, -0.1, 0.1, 0);
   // Idle weight shift + wandering gaze (degree-scale, slow).
   // ROUND 93: with a life variation the shift period is the
   // person's own and gaze steps between held targets (gazeAt);
   // without one the round-66 sine behaviour is byte-identical.
-  const shift = Math.sin(time * (life ? (Math.PI * 2) / life.shiftPeriod : 0.45)) * idle;
+  const shift = Math.sin(time * (life ? (Math.PI * 2) / shiftPeriod : 0.45)) * idle;
   const gazeStep = life ? gazeAt(time, life) : null;
   const gaze = gazeStep ? gazeStep.yaw * idle + gazeStep.yaw * 0.25 * moving
     : Math.sin(time * 0.23) * 0.05 * idle;
@@ -298,9 +312,9 @@ export function closeUpPose(
   // ROUND 93 gait asymmetry: favoured side swings/lifts a
   // little more (seeded, ±7% max) — mirror-perfect gait was
   // the robotic tell. No life variation = perfectly symmetric.
-  const asym = life ? life.asym : 0;
+  const asym = fin(life?.asym, -1, 1, 0);
   // ROUND 99: personal posture/age/slope. No life = R93 pose.
-  const bounce = profile.bounce * (life ? life.bounceScale : 1);
+  const bounce = profile.bounce * fin(life?.bounceScale, 0.5, 1.5, 1);
   const slope = Number.isFinite(input.slope) ? Math.max(-0.4, Math.min(0.4, input.slope!)) : 0;
   const fidget = life ? fidgetAt(time, life) : { headTilt: 0, armLift: 0 };
   const asymL = 1 + asym * 0.07, asymR = 1 - asym * 0.07;
@@ -319,9 +333,9 @@ export function closeUpPose(
     // R86: profile stoop (elders lean, police upright) rides the
     // breathing pitch; chest roll carries the profile bounce.
     chestPitch: breath * breathAmp + runFactor * 0.09 + moving * 0.02 + profile.stoop
-      + (life ? life.stoopJitter : 0) + slope * 0.30 * moving,
+      + stoopJitter + slope * 0.30 * moving,
     chestRoll: shift * 0.02 + Math.sin(gait) * 0.025 * moving * bounce
-      + (life ? life.shoulderDrop * 0.55 : 0),
+      + shoulderDrop * 0.55,
     // ROUND 91: shoulders counter-rotate against the pelvis each
     // stride (the clip alone reads stiff/robotic from the front),
     // head bobs twice per cycle and counter-yaws a hint so gaze
@@ -331,7 +345,7 @@ export function closeUpPose(
     headPitch: -breath * breathAmp * 0.4 - runFactor * 0.04 + gazePitch
       + Math.sin(gait * 2 + 0.6) * 0.014 * moving * bounce - slope * 0.18 * moving,
     headYaw: gaze - Math.sin(gait) * 0.02 * moving,
-    headRoll: (life ? life.headTilt - life.shoulderDrop * 0.35 : 0) + fidget.headTilt * idle,
+    headRoll: (headTilt - shoulderDrop * 0.35) + fidget.headTilt * idle,
     shoulderL: -swingL * swingAmp * asymL,
     shoulderR: -swingR * swingAmp * asymR,
     armRollL: 0.05 + 0.02 * moving,

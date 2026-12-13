@@ -3712,3 +3712,50 @@ MAH files untouched, hand pumps untouched.
 QC: hidden_files/REALISM-R99-PEOPLE-QC.md — QUALITY
 INSPECTION complete. FULLY COMPLETED not claimed.
 Agent clone, NOT pushed — queued after rounds 61-98.
+
+## Round 100 — Performance/quality reclaim + final QA (2026-12-13)
+
+FINAL round of the master-prompt pass (performance aspect, #4
+weakest-first after R97 interiors, R98 sound, R99 people).
+Audit-first tri composition (node sim, demo city + Traffic map
+mode): midday traffic 186,276 tris, evening peak 456,676,
+morning 373,884; truck 60x554 + bicycle 119x272 + bus 17x528 at
+peak drew detailed models at EVERY range (last kinds without
+far LOD); LOD distance was ground distance to the view centre
+in map mode, so near models drew at 880 m bench height;
+walkers 372x~115 at peak with no far LOD; real-mode crowns
+111 vs 19 tris x 1,982 trees = ~182k of the real bench excess.
+Built reclaim, no visible quality loss, nothing removed:
+bus/truck far LOD beyond 70 m (220/200 tris), bicycle beyond
+50 m (114 tris, pedal limbs kept), true camera-distance LOD
+for vehicles + walkers, walker far geometry 66/70 tris beyond
+60 m (limb tags + big-silhouette cast fins kept), real-mode
+crown distance LOD (111-tri crown within 150 m, 19-tri
+same-material beyond, hysteresis, restore teardown). Sim
+traffic: midday 186,276 -> 146,482, peak 456,676 -> 354,888,
+morning 373,884 -> 296,168.
+Final QA hostile-input sweeps (NaN/Infinity/negative/extreme)
+over R97 interior, R98 audio, R99 people helpers + weather/
+swim/NPC/save spot systems: 3 defect classes found + fixed
+with regressions — unbounded engine-putter/rotor-chop
+modulation depths, blink stuck shut on hostile life,
+NaN/Infinity pose from hostile life fields. All-10-aspect
+verdict table in QC.
+Tools: procedural TS only; Higgsfield/Anthropic keys invalid,
+ElevenLabs not connected (user: connect account via connector
+link), Mixamo no connector (user: Adobe sign-in at mixamo.com,
+download FBX animations, hand files over for retargeting),
+Blender not integrated (glTF attr limits) — none claimed, no
+spending.
+Verify: typecheck clean, 1510/1510 tests (135 files, +10
+realismR100PerformanceQa; re-pins realismR90Vehicles,
+realismR94BuildingsStreets, detailRound4, animationRound1 —
+all LOD-split consequences, explained), build clean, bench
+color 38/251,774 @15:00 slider -> 32/222,734 @15:12 (mono
+32/222,734 @15:13, real 38/478,582 -> 32/222,644 @15:14;
+real mode now inside 40/300k gate), GLSL 0 errors
+color/mono/real, dist 38,463,957 -> 38,470,967 B, snapshot
+167c4fb intact, hand pumps untouched, MAH files untouched.
+QC: hidden_files/REALISM-R100-PERFORMANCE-QA-QC.md — QUALITY
+INSPECTION complete. FULLY COMPLETED not claimed.
+Agent clone, NOT pushed — queued after rounds 61-99.

@@ -191,7 +191,9 @@ export function rotorChopHz(spool01: number): number {
  *  helicopter present. Depth now scales with the layer itself:
  *  silent spool = silent chop. */
 export function rotorChopDepth(rotorGain: number): number {
-  return (Number.isFinite(rotorGain) ? Math.max(0, rotorGain) : 0) * 0.35;
+  // ROUND 100 final QA: clamp the layer gain (hostile 1e9 gain
+  // produced a 3.5e8 AudioParam depth). Sane gains unchanged.
+  return (Number.isFinite(rotorGain) ? Math.min(1, Math.max(0, rotorGain)) : 0) * 0.35;
 }
 export function rainFilterHz(rain01: number, storm01: number): number {
   return 1400 + clamp01(rain01) * 700 + clamp01(storm01) * 500; // 1400..2600
@@ -286,7 +288,8 @@ export function enginePutterHz(engHz: number): number {
   return Math.min(42, Math.max(10, v));
 }
 export function enginePutterDepth(engineGain: number, rpm01: number): number {
-  const g = Number.isFinite(engineGain) ? Math.max(0, engineGain) : 0;
+  // ROUND 100 final QA: clamp the layer gain like rotorChopDepth.
+  const g = Number.isFinite(engineGain) ? Math.min(1, Math.max(0, engineGain)) : 0;
   return g * 0.22 * (1 - clamp01(rpm01) * 0.7);
 }
 

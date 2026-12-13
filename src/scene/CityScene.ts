@@ -1990,11 +1990,15 @@ export class CityScene {
     // distance from the view centre instead, with radii scaled to the
     // camera distance (zoomed out, far traffic is sub-pixel anyway;
     // zoomed in, the radii shrink to street scale). Drawing unchanged.
-    if (player) this.traffic?.update(dt,player,groundPlayer);
+    // ROUND 100: true camera position drives vehicle/walker LOD
+    // (map mode previously used ground distance to the view centre,
+    // so near models drew at bench height for sub-pixel silhouettes).
+    if (player) this.traffic?.update(dt,player,groundPlayer,undefined,160,340,this.camera.position);
     else {
       const camDist = this.camera.position.distanceTo(this.controls.target);
-      this.traffic?.update(dt,undefined,undefined,this.controls.target,Math.max(160,camDist*0.35),Math.max(340,camDist*0.75));
+      this.traffic?.update(dt,undefined,undefined,this.controls.target,Math.max(160,camDist*0.35),Math.max(340,camDist*0.75),this.camera.position);
     }
+    if (this.colorMode === 'real') this.realism.updateCrownLod(this.camera.position);
     this.helicopter?.update(dt);
     this.birds?.update(dt, this.night);
     this.pin.update(dt, this.camera);

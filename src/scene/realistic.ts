@@ -1466,6 +1466,22 @@ export function applyNightSkyPatch(sky: Sky) {
 #include <tonemapping_fragment>`);
 }
 
+/**
+ * ROUND 100 real-mode crown distance LOD (performance reclaim):
+ * the real crown is 111 tris vs the stylised 19, x ~1,982 demo
+ * trees = ~182k of real mode's ~227k bench excess, paid for every
+ * tree however far the camera is. Beyond CROWN_NEAR_R the same
+ * instances draw the 19-tri crown geometry under the same real
+ * foliage material (silhouette/shader identical at that range);
+ * near trees keep the full real crown. Hysteresis band prevents
+ * boundary flicker. Pure helper for tests.
+ */
+export const CROWN_NEAR_R = 150;
+export function crownLodFar(dist: number, wasFar: boolean, radius = CROWN_NEAR_R): boolean {
+  if (!Number.isFinite(dist)) return wasFar;
+  return wasFar ? dist > radius * 0.85 : dist > radius;
+}
+
 export class Realism {
   readonly sky = new Sky();
   private envScene = new THREE.Scene();
@@ -1475,6 +1491,17 @@ export class Realism {
   private lastEnv = { dir: new THREE.Vector3(), cloud: -1, night: -1 };
   private saved: Saved[] = [];
   private crown: THREE.BufferGeometry | null = null;
+  /** ROUND 100 crown LOD state (null until a crowns mesh is swapped). */
+  private crownLod: {
+    near: THREE.InstancedMesh;
+    far: THREE.InstancedMesh;
+    matrices: Float32Array;
+    colors: Float32Array | null;
+    count: number;
+    wasFar: Uint8Array;
+    lastCam: THREE.Vector3;
+    partitioned: boolean;
+  } | null = null;
   active = false;
 
   constructor(renderer: THREE.WebGLRenderer) {
@@ -1542,10 +1569,102 @@ export class Realism {
       });
     }
     this.active = true;
+    this.setupCrownLod();
+  }
+
+  /** ROUND 100: build the far-crown sibling mesh (19-tri stylised
+   *  geometry, same real foliage material) for the swapped crowns
+   *  mesh, if one was found and LOD is not already set up. */
+  private setupCrownLod() {
+    if (this.crownLod) return;
+    const entry = this.saved.find((s) => s.mesh.name === 'crowns' && s.geometry
+      && (s.mesh as THREE.InstancedMesh).isInstancedMesh);
+    if (!entry?.geometry) return;
+    const near = entry.mesh as THREE.InstancedMesh;
+    const count = near.count;
+    if (!count || !near.parent) return;
+    const far = new THREE.InstancedMesh(entry.geometry, near.material, count);
+    far.name = 'crowns-far';
+    far.castShadow = near.castShadow;
+    far.receiveShadow = near.receiveShadow;
+    far.frustumCulled = near.frustumCulled;
+    far.count = 0;
+    far.userData.real = true; // never re-processed by apply()
+    near.parent.add(far);
+    this.crownLod = {
+      near, far,
+      matrices: new Float32Array(near.instanceMatrix.array as Float32Array),
+      colors: near.instanceColor ? new Float32Array(near.instanceColor.array as Float32Array) : null,
+      count,
+      wasFar: new Uint8Array(count),
+      lastCam: new THREE.Vector3(Infinity, Infinity, Infinity),
+      partitioned: false,
+    };
+  }
+
+  /** ROUND 100: partition crown instances near/far by camera
+   *  distance. Repacks only when the camera moved >10 m since the
+   *  last partition (instances are static). No-op when inactive. */
+  updateCrownLod(camPos: THREE.Vector3) {
+    const lod = this.crownLod;
+    if (!this.active || !lod || !camPos) return;
+    if (lod.partitioned && lod.lastCam.distanceToSquared(camPos) < 100) return;
+    lod.lastCam.copy(camPos);
+    lod.partitioned = true;
+    const { near, far, matrices, colors, count, wasFar } = lod;
+    near.updateWorldMatrix(true, false);
+    const m = new THREE.Matrix4();
+    const p = new THREE.Vector3();
+    let nNear = 0, nFar = 0;
+    const nearMat = near.instanceMatrix.array as Float32Array;
+    const farMat = far.instanceMatrix.array as Float32Array;
+    // Ensure instanceColor exists on both before writing colours.
+    if (colors && !far.instanceColor) far.setColorAt(0, new THREE.Color(1, 1, 1));
+    const nearCol = near.instanceColor?.array as Float32Array | undefined;
+    const farCol = far.instanceColor?.array as Float32Array | undefined;
+    for (let i = 0; i < count; i++) {
+      m.fromArray(matrices, i * 16);
+      p.setFromMatrixPosition(m).applyMatrix4(near.matrixWorld);
+      const isFar = crownLodFar(p.distanceTo(camPos), wasFar[i] === 1);
+      wasFar[i] = isFar ? 1 : 0;
+      const dst = isFar ? farMat : nearMat;
+      const k = isFar ? nFar++ : nNear++;
+      dst.set(matrices.subarray(i * 16, i * 16 + 16), k * 16);
+      if (colors) {
+        const cdst = isFar ? farCol : nearCol;
+        if (cdst) cdst.set(colors.subarray(i * 3, i * 3 + 3), k * 3);
+      }
+    }
+    near.count = nNear;
+    far.count = nFar;
+    near.instanceMatrix.needsUpdate = true;
+    far.instanceMatrix.needsUpdate = true;
+    if (near.instanceColor) near.instanceColor.needsUpdate = true;
+    if (far.instanceColor) far.instanceColor.needsUpdate = true;
+  }
+
+  /** ROUND 100: remove the far sibling and restore the full
+   *  instance set on the near mesh (restore/reset paths). */
+  private teardownCrownLod(disposeMeshes: boolean) {
+    const lod = this.crownLod;
+    if (!lod) return;
+    this.crownLod = null;
+    if (!disposeMeshes) return; // city disposed with the meshes
+    lod.far.removeFromParent();
+    lod.far.dispose();
+    const { near, matrices, colors, count } = lod;
+    (near.instanceMatrix.array as Float32Array).set(matrices);
+    near.instanceMatrix.needsUpdate = true;
+    if (colors && near.instanceColor) {
+      (near.instanceColor.array as Float32Array).set(colors);
+      near.instanceColor.needsUpdate = true;
+    }
+    near.count = count;
   }
 
   /** Restores the stylised materials. */
   restore() {
+    this.teardownCrownLod(true);
     for (const s of this.saved) {
       const now = s.mesh.material;
       (Array.isArray(now) ? now : [now]).forEach((m) => m.dispose());
@@ -1559,6 +1678,7 @@ export class Realism {
 
   /** Forget saved state of meshes that were disposed with the city (new build). */
   reset() {
+    this.teardownCrownLod(false);
     for (const s of this.saved) {
       const now = s.mesh.material;
       (Array.isArray(now) ? now : [now]).forEach((m) => m.dispose());

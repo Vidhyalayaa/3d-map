@@ -117,10 +117,11 @@ describe('R94 facade + streets shader', () => {
 describe('R94 headroom reclaim — car far LOD', () => {
   it('car LOD radius and kind set; bus/truck/bicycle stay detailed', () => {
     expect(CAR_NEAR_R).toBe(60);
-    expect([...LOD_SPLIT_KINDS].sort()).toEqual(['car', 'moto', 'tempu']);
+    // R100 re-pin: all six kinds split in the final reclaim.
+    expect([...LOD_SPLIT_KINDS].sort()).toEqual(['bicycle', 'bus', 'car', 'moto', 'tempu', 'truck']);
     expect(vehicleLodFar('car', CAR_NEAR_R)).toBe(false);
     expect(vehicleLodFar('car', CAR_NEAR_R + 1)).toBe(true);
-    expect(vehicleLodFar('truck', 500)).toBe(false);
+    expect(vehicleLodFar('truck', 500)).toBe(true);
     expect(vehicleLodFar('car', NaN)).toBe(false);
   });
 

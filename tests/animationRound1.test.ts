@@ -114,10 +114,13 @@ describe('Animation Round 1 — traffic integration (densities pinned)', () => {
     const phaseAttr = walkerMesh.geometry.getAttribute('aPhase') as THREE.InstancedBufferAttribute;
     expect(phaseAttr).toBeTruthy();
     const phaseBefore = [...(phaseAttr.array as Float32Array)];
-    const bikeMesh = t.bodies.get('bicycle:0') ?? t.bodies.get('bicycle:1')!;
-    const bikePhase = bikeMesh.geometry.getAttribute('aPhase') as THREE.InstancedBufferAttribute;
-    expect(bikePhase).toBeTruthy();
-    const bikeBefore = [...(bikePhase.array as Float32Array)];
+    // R100 re-pin: bicycles joined the far-LOD split, so pedal
+    // phase may live in the far meshes; sample near+far combined.
+    const bikePhases = ['bicycle:0', 'bicycle:1', 'bicycle:0:far', 'bicycle:1:far']
+      .map((k) => t.bodies.get(k)?.geometry.getAttribute('aPhase') as THREE.InstancedBufferAttribute)
+      .filter(Boolean);
+    expect(bikePhases.length).toBeGreaterThan(0);
+    const bikeBefore = bikePhases.flatMap((a) => [...(a.array as Float32Array)]);
     for (let i = 0; i < 300; i++) t.update(1 / 60, focus);
     // Densities pinned: same cast as the Detail Round 4 baseline.
     expect(t.stats.vehicles).toBe(203);
@@ -125,7 +128,7 @@ describe('Animation Round 1 — traffic integration (densities pinned)', () => {
     expect(t.stats.byKind).toEqual({ moto: 135, car: 20, bus: 3, truck: 3, bicycle: 11, tempu: 31 });
     // Walk and pedal phases advanced with distance travelled.
     const phaseAfter = [...(phaseAttr.array as Float32Array)];
-    const bikeAfter = [...(bikePhase.array as Float32Array)];
+    const bikeAfter = bikePhases.flatMap((a) => [...(a.array as Float32Array)]);
     expect(phaseAfter.some((v, i) => v !== phaseBefore[i])).toBe(true);
     expect(bikeAfter.some((v, i) => v !== bikeBefore[i])).toBe(true);
     dispose(t);

@@ -984,6 +984,43 @@ export function walkerGeometry(skin: string, bag: boolean): THREE.BufferGeometry
 }
 
 /**
+ * ROUND 100 far walker (beyond WALKER_NEAR_R camera distance):
+ * same limb tags/pivots and cloth shader, fin body instead of
+ * boxes, and only the big-silhouette cast fins (kurta flare,
+ * Dhaka topi, shawl, hood, bun) — the seven small accessory fins
+ * (cap/vest/apron/tie/bag/phone/jersey band, 28 tris, mostly
+ * shader-collapsed) are sub-pixel at that range. Head box and
+ * hair cap keep the exact near envelope so the face shader and
+ * silhouette match; nobody is removed, close-up unchanged.
+ */
+export function walkerGeometryFar(skin: string, bag: boolean): THREE.BufferGeometry {
+  const hair = hairFor(skin);
+  const parts = [
+    tagLimb(fin(0.38, 0.85, null), 3, 0.85, 0),
+    fin(0.46, 0.6, null).translate(0, 0.85, 0),
+    tagLimb(fin(0.09, 0.30, null).translate(-0.28, 1.14, 0), 1, 1.44, 0),
+    tagLimb(fin(0.09, 0.30, null).translate(0.28, 1.14, 0), 2, 1.44, 0),
+    tagLimb(fin(0.085, 0.26, skin).translate(-0.28, 0.90, 0), 10, 1.44, 0),
+    tagLimb(fin(0.085, 0.26, skin).translate(0.28, 0.90, 0), 11, 1.44, 0),
+    tagLimb(fixed(0.24, 0.26, 0.24, 1.47, 0, skin, true), 6, 0, 0),
+    tagLimb(hairCap(0.24, 0.24, 1.73, 0, hair), 6, 0, 0),
+    tagLimb(fin(0.09, 0.30, hair).rotateX(0.15).translate(0, 1.40, -0.15), 12, 0, 0),
+    contactDisc(0.34),
+    tagLimb(fin(0.54, 0.58, null).translate(0, 0.36, 0), 20, 0, 0),
+    tagLimb(fin(0.25, 0.17, '#9a3b4f').translate(0, 1.69, 0), 21, 0, 0),
+    tagLimb(fin(0.50, 0.56, '#6d213c').translate(0.03, 0.84, 0.17), 23, 0, 0),
+    tagLimb(fin(0.32, 0.30, null).translate(0, 1.34, -0.17), 27, 0, 0),
+    tagLimb(fin(0.14, 0.14, hair).translate(0, 1.60, -0.15), 30, 0, 0),
+  ];
+  // Trousers tint=2 like the near geometry (fin() defaults tint=1
+  // for null hex; the legs must take the trousers derivative).
+  const legTint = parts[0].getAttribute('tint').array as Float32Array;
+  legTint.fill(2);
+  if (bag) parts.push(tagLimb(fin(0.24, 0.42, '#3a3f47').translate(0, 0.95, -0.22), 13, 1.30, -0.22));
+  return mergeGeometries(parts)!;
+}
+
+/**
  * Per-vertex `tint`: 1 takes the instance colour (paint, clothes), 0 keeps the vertex colour,
  * so one instanced mesh per kind can mix painted and fixed-colour parts (#28).
  * Detail Round 4 adds tint=2: a dark, desaturated derivative of the instance
@@ -2957,10 +2994,37 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
  */
 export const VEHICLE_NEAR_R = 50;
 export const CAR_NEAR_R = 60;
-export const LOD_SPLIT_KINDS = new Set<VehicleKind>(['moto', 'tempu', 'car']);
+/**
+ * ROUND 100 performance reclaim (final master-prompt pass; bench
+ * audit: evening-peak sim traffic alone ~457k tris, truck 60x554 +
+ * bicycle 119x272 + bus 17x528 drew detailed models at EVERY range
+ * — the last kinds without a far LOD). Bus/truck/bicycle join the
+ * split (bus/truck are 7.5-11 m long, so their near radius is
+ * 70 m; bicycle shares the 50 m moto/tempu radius). Far geometry
+ * keeps the silhouette envelope + detail shader; wheels drop to
+ * 6-seg band / 4-seg circle-clipped caps. Empty instanced meshes
+ * cost no draw call (three returns on primcount 0), so at the
+ * bench framing the far meshes simply replace the near ones.
+ * LOD distance is now the true CAMERA distance when the caller
+ * passes it (map mode used ground distance to the view centre, so
+ * a moto at the centre of an 880 m-high bench view drew the
+ * 396-tri near model for a ~4 px silhouette).
+ */
+export const LARGE_VEHICLE_NEAR_R = 70;
+export const LOD_SPLIT_KINDS = new Set<VehicleKind>(['moto', 'tempu', 'car', 'bicycle', 'bus', 'truck']);
 export function vehicleLodFar(kind: VehicleKind, dist: number): boolean {
   if (!LOD_SPLIT_KINDS.has(kind)) return false;
-  return dist > (kind === 'car' ? CAR_NEAR_R : VEHICLE_NEAR_R);
+  const r = kind === 'car' ? CAR_NEAR_R
+    : kind === 'bus' || kind === 'truck' ? LARGE_VEHICLE_NEAR_R
+    : VEHICLE_NEAR_R;
+  return dist > r;
+}
+/** ROUND 100: walkers beyond this camera distance pack the far
+ *  geometry (same limb tags/shader, fin body, big-silhouette cast
+ *  fins kept). Pure. */
+export const WALKER_NEAR_R = 60;
+export function walkerLodFar(dist: number): boolean {
+  return Number.isFinite(dist) && dist > WALKER_NEAR_R;
 }
 /** R94: per-variant envelope scale for the pooled car far mesh,
  *  relative to the far geometry's average envelope. Pure. */
@@ -3017,6 +3081,85 @@ export function vehicleGeometryFar(kind: VehicleKind, skin: string = SKIN): THRE
       parts.push(fin(0.14, 0.13, '#26282c').translate(side * 0.9, 1.08, 1.15));
       parts.push(wheel(WHEEL_R.car, 0.2, side * 0.78, WHEEL_R.car, 1.4, 4, 6, 4));
       parts.push(wheel(WHEEL_R.car, 0.2, side * 0.78, WHEEL_R.car, -1.4, 5, 6, 4));
+    }
+    return mergeGeometries(parts)!;
+  }
+  if (kind === 'bicycle') {
+    // ROUND 100 far bicycle: fin frame triangle + rider silhouette,
+    // pedal limb tags kept so legs still turn; 6-seg band / 4-seg
+    // circle-clipped caps. Same envelope as the near model.
+    return mergeGeometries([
+      fin(0.05, 1.05, '#3a3f45').rotateX(1.25).translate(0, 0.55, 0),
+      fin(0.05, 0.62, '#3a3f45').rotateX(-0.5).translate(0, 0.72, -0.18),
+      beam(0.46, 0.04, 0.05, '#1c1e22').translate(0, 1.04, 0.4),
+      beam(0.2, 0.06, 0.3, '#26221e').translate(0, 1.02, -0.36),
+      box(0.4, 0.54, 0.3, 0.9, -0.16),
+      fixed(0.24, 0.26, 0.24, 1.47, -0.1, skin),
+      hairCap(0.24, 0.26, 1.73, -0.1, hairFor(skin)),
+      fin(0.07, 0.68, skin).rotateX(-0.91).translate(-0.2, 0.98, 0.42),
+      fin(0.07, 0.68, skin).rotateX(-0.91).translate(0.2, 0.98, 0.42),
+      tagLimb(fin(0.11, 0.52, '#2d3138').rotateX(0.55).translate(-0.1, 0.55, 0.02), 1, 0.88, -0.05),
+      tagLimb(fin(0.11, 0.52, '#2d3138').rotateX(-0.55).translate(0.1, 0.55, -0.18), 2, 0.88, -0.05),
+      wheel(WHEEL_R.bicycle, 0.045, 0, WHEEL_R.bicycle, 0.55, 4, 6, 4),
+      wheel(WHEEL_R.bicycle, 0.045, 0, WHEEL_R.bicycle, -0.55, 5, 6, 4),
+      contactQuad(0.24, 0.88),
+    ])!;
+  }
+  if (kind === 'bus') {
+    // ROUND 100 far bus: lofted envelope + glasshouse (detail
+    // shader glass/lamp bands match), pale roof, blank destination
+    // board, 6-seg band / 4-seg caps. No interior (behind glass
+    // at >=70 m the seat blocks are sub-pixel).
+    const parts: THREE.BufferGeometry[] = [
+      loftBody([
+        [-5.45, 1.18, 0.38, 1.65, 1.05], [-3.4, 1.25, 0.35, 1.65, 1.12, 1.2],
+        [0, 1.25, 0.35, 1.65, 1.12], [3.4, 1.25, 0.35, 1.65, 1.12, 1.2],
+        [5.45, 1.18, 0.38, 1.6, 1.05],
+      ], null),
+      glasshouse({
+        belt: 1.65, roofY: 2.65, hw: 1.26,
+        zRearBase: -5.1, zRoofRear: -4.9, zRoofFront: 4.7, zFrontBase: 5.3,
+      }),
+      box(2.3, 0.45, 10.6, 2.6, 0, 0.92),
+      fixed(1.2, 0.18, 3.0, 3.04, -0.5, '#d8d5cc'), // roof AC pod
+      fixed(2.0, 0.3, 9.6, 0.25, 0, TYRE, true),
+      beam(2.5, 0.28, 0.24, '#26282c').translate(0, 0.6, 5.42),
+      beam(2.5, 0.28, 0.24, '#26282c').translate(0, 0.6, -5.42),
+      plate(1.1, 0.35, 0, 0, '#e9e7e0').rotateX(-0.54).translate(0, 2.08, 5.04),
+      plate(0.52, 0.13, 0.33, 5.56, '#a52a2a'),
+      contactQuad(1.38, 5.55),
+    ];
+    for (const side of [1, -1]) {
+      parts.push(fin(0.16, 0.34, '#26282c').translate(side * 1.32, 2.32, 5.3));
+      parts.push(wheel(WHEEL_R.bus, 0.28, side * 1.05, WHEEL_R.bus, 3.4, 4, 6, 4));
+      parts.push(wheel(WHEEL_R.bus, 0.28, side * 1.05, WHEEL_R.bus, -3.4, 5, 6, 4));
+    }
+    return mergeGeometries(parts)!;
+  }
+  if (kind === 'truck') {
+    // ROUND 100 far truck: cab loft + glasshouse + cargo box
+    // envelope, 6-seg band / 4-seg caps, no interior/door plates.
+    const parts: THREE.BufferGeometry[] = [
+      loftBody([
+        [1.58, 1.12, 0.56, 1.66, 1.0], [2.7, 1.15, 0.5, 1.7, 1.04, 1.13],
+        [3.7, 1.07, 0.58, 1.6, 0.95, 0.98],
+      ], null),
+      glasshouse({
+        belt: 1.7, roofY: 2.4, hw: 1.16,
+        zRearBase: 1.75, zRoofRear: 1.9, zRoofFront: 3.3, zFrontBase: 3.65,
+      }),
+      box(2.24, 0.08, 1.6, 2.38, 2.6, 0.95),
+      box(2.4, 2.6, 5.2, 0.55, -1.2, 0.9),
+      fixed(2.0, 0.5, 6.6, 0.3, 0.4, TYRE),
+      beam(2.36, 0.32, 0.24, '#26282c').translate(0, 0.62, 3.72),
+      fixed(2.44, 0.24, 0.16, 0.4, -3.78, '#26282c'),
+      plate(0.52, 0.13, 0.33, 3.86, '#a52a2a'),
+      contactQuad(1.28, 3.8),
+    ];
+    for (const side of [1, -1]) {
+      parts.push(fin(0.16, 0.32, '#26282c').translate(side * 1.22, 2.02, 3.5));
+      parts.push(wheel(WHEEL_R.truck, 0.28, side * 1.05, WHEEL_R.truck, 2.7, 4, 6, 4));
+      parts.push(wheel(WHEEL_R.truck, 0.28, side * 1.05, WHEEL_R.truck, -1.9, 5, 6, 4));
     }
     return mergeGeometries(parts)!;
   }
@@ -3278,6 +3421,7 @@ export class Traffic {
   private dir = new THREE.Vector3();
   private localFocus = new THREE.Vector3();
   private tierLocalFocus = new THREE.Vector3();
+  private localCam = new THREE.Vector3();
   /** Frame counter for half-rate integration of far vehicles. */
   private frame = 0;
   /** Vehicle Completion: accumulated simulation time (s) — drives the
@@ -4048,7 +4192,8 @@ export class Traffic {
             : cap;
           const farGeo = cachedGeometry(`vehfar:${kind}:${tone}`, () => vehicleGeometryFar(kind, WALKER_SKINS[tone]));
           const farMat = applyTint(new THREE.MeshLambertMaterial({ vertexColors: true }));
-          applyLimbMotion(farMat, VEHICLE_LIMBS);
+          // ROUND 100: far bicycles keep pedal limb motion.
+          applyLimbMotion(farMat, kind === 'bicycle' ? BICYCLE_LIMBS : VEHICLE_LIMBS);
           applyVehicleDetail(farMat, kind, true, variant);
           const fPhase = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, farCap)), 1);
           fPhase.setUsage(THREE.DynamicDrawUsage);
@@ -4329,6 +4474,36 @@ export class Traffic {
           mesh.name = 'pedestrians';
           mesh.castShadow = false;
           mesh.frustumCulled = false;
+          mine.forEach((w, k) => mesh.setColorAt(k, w.color));
+          this.walkers.push(mesh);
+          this.group.add(mesh);
+        }
+      });
+      // ROUND 100 walker far LOD: indices 4..7 mirror 0..3 (same
+      // skin/bag split, far geometry). Empty meshes cost no draw
+      // call, so the bench framing swaps near for far 1:1.
+      WALKER_SKINS.forEach((skin, si) => {
+        for (const bag of [false, true]) {
+          const mine = this.people.filter((w) => w.skin === si && w.bag === bag);
+          if (!mine.length) { this.walkers.push(null); this.walkerPhase.push(null); this.walkerAnim.push(null); this.walkerCast.push(null); continue; }
+          const geo = cachedGeometry(`walkerfar:${skin}:${bag ? 1 : 0}`, () => walkerGeometryFar(skin, bag));
+          const phase = new THREE.InstancedBufferAttribute(new Float32Array(mine.length), 1);
+          phase.setUsage(THREE.DynamicDrawUsage);
+          geo.setAttribute('aPhase', phase);
+          this.walkerPhase.push(phase);
+          const anim = new THREE.InstancedBufferAttribute(new Float32Array(mine.length * 3), 3);
+          anim.setUsage(THREE.DynamicDrawUsage);
+          geo.setAttribute('aAnim', anim);
+          this.walkerAnim.push(anim);
+          const cast = new THREE.InstancedBufferAttribute(new Float32Array(mine.length), 1);
+          cast.setUsage(THREE.DynamicDrawUsage);
+          geo.setAttribute('aCast', cast);
+          this.walkerCast.push(cast);
+          const mesh = new THREE.InstancedMesh(geo, applyLimbMotion(applyTint(new THREE.MeshLambertMaterial({ vertexColors: true }), true), WALKER_LIMBS), mine.length);
+          mesh.name = 'pedestrians';
+          mesh.castShadow = false;
+          mesh.frustumCulled = false;
+          mesh.count = 0;
           mine.forEach((w, k) => mesh.setColorAt(k, w.color));
           this.walkers.push(mesh);
           this.group.add(mesh);
@@ -4648,7 +4823,7 @@ export class Traffic {
    * With a player `focus`, tiers derive from it (quarter rate beyond the
    * draw radius, where nothing is drawn at all).
    */
-  update(dt: number, focus?: THREE.Vector3, player?:TrafficPlayer, tierFocus?: THREE.Vector3, tierFarR = 160, tierQuarterR = 340) {
+  update(dt: number, focus?: THREE.Vector3, player?:TrafficPlayer, tierFocus?: THREE.Vector3, tierFarR = 160, tierQuarterR = 340, camPos?: THREE.Vector3) {
     this.frame++;
     // OVERHAUL PHASE 5: player position in traffic-local coords for
     // spawn keep-out and pedestrian reactions.
@@ -5120,7 +5295,12 @@ export class Traffic {
       // R90 LOD: moto/tempu beyond VEHICLE_NEAR_R pack into the
       // pooled far mesh; everything else draws the detailed model.
       // R94: cars beyond CAR_NEAR_R pool into the single car far mesh.
-      v.lodFar = vehicleLodFar(v.kind, focusDist);
+      // ROUND 100: LOD distance is the true camera distance when
+      // given (map mode focusDist is ground distance to the view
+      // centre — at bench height every vehicle is far from the
+      // camera whatever its ground offset); bus/truck/bicycle far.
+      const lodDist = camPos ? this.obstaclePosition.distanceTo(camPos) : focusDist;
+      v.lodFar = vehicleLodFar(v.kind, lodDist);
       const packKey = v.lodFar ? (v.kind === 'car' ? 'car:0:far' : `${v.bodyKey}:far`) : v.bodyKey;
       v.packKey = packKey;
       const mesh = this.bodies.get(packKey)!;
@@ -5294,11 +5474,12 @@ export class Traffic {
       tierFarR,
       tierQuarterR,
       player?.speed ?? 0,
+      camPos ? this.group.worldToLocal(this.localCam.copy(camPos)) : undefined,
     );
     this.updateTrains(dt);
   }
 
-  private updateWalkers(frameDt: number, focus?: THREE.Vector3, tierFocus?: THREE.Vector3, tierFarR = 160, tierQuarterR = 340, playerSpeed = 0) {
+  private updateWalkers(frameDt: number, focus?: THREE.Vector3, tierFocus?: THREE.Vector3, tierFarR = 160, tierQuarterR = 340, playerSpeed = 0, camLocal?: THREE.Vector3) {
     if (!this.walkers.length) return;
     const t = this.tmp;
     const active = this.walk * (1 - this.night * 0.6);
@@ -5582,7 +5763,8 @@ export class Traffic {
         || (w.ownerVehicle >= 0 && w.npcState === 'driving')) continue;
       // SMOOTHNESS ROUND: tiered map-mode frame — repack cached instance.
       if (!integrate && !focus && tierFocus && w.packedCache) {
-        const mi = w.skin * 2 + (w.bag ? 1 : 0);
+        // ROUND 100: cache[21] is the packed mesh index (near/far).
+        const mi = w.packedCache.length > 21 ? w.packedCache[21] : w.skin * 2 + (w.bag ? 1 : 0);
         const mesh = this.walkers[mi];
         if (mesh) {
           const k = counts[mi]++;
@@ -5614,7 +5796,11 @@ export class Traffic {
       } else if (tierFocus) {
         w.distSq = this.pos.distanceToSquared(tierFocus);
       } else w.distSq = undefined;
-      const mi = w.skin * 2 + (w.bag ? 1 : 0);
+      // ROUND 100 walker far LOD by true camera distance (local
+      // space, like focus); without a camera, ground focus distance.
+      const camDist = camLocal ? this.pos.distanceTo(camLocal)
+        : w.distSq !== undefined ? Math.sqrt(w.distSq) : 0;
+      const mi = w.skin * 2 + (w.bag ? 1 : 0) + (walkerLodFar(camDist) ? 4 : 0);
       const mesh = this.walkers[mi];
       if (!mesh) continue;
       const k = counts[mi]++;
@@ -5696,12 +5882,13 @@ export class Traffic {
       if (castAttr) (castAttr.array as Float32Array)[k] = w.archetype;
       if (writeInstanceColor(mesh, k, w.color)) dirty[mi] = true;
       if (!focus && tierFocus) {
-        const c = w.packedCache ??= new Float32Array(21);
+        const c = w.packedCache ??= new Float32Array(22);
         c.set((mesh.instanceMatrix.array as Float32Array).subarray(k * 16, k * 16 + 16), 0);
         c[16] = w.phase;
         const animAttr = this.walkerAnim[mi];
         if (animAttr) c.set((animAttr.array as Float32Array).subarray(k * 3, k * 3 + 3), 17);
         c[20] = w.archetype;
+        c[21] = mi; // ROUND 100 near/far mesh index
       }
     }
     this.walkers.forEach((mesh, si) => {
