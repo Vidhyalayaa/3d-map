@@ -13,19 +13,17 @@ export interface RideInput {
 /** Legacy two-value surface, still accepted ('road' = asphalt).
  *  PHASE 3: full road-surface kinds scale grip/accel/brake. */
 export type RideSurface='road'|'offroad'|DriveSurface;
+export interface CollisionHit {
+  hit: boolean;
+  /** Outward unit normal pointing from obstacle toward vehicle. */
+  nx?: number;
+  nz?: number;
+  /** Penetration depth in metres. */
+  depth?: number;
+}
+export type CollisionQuery = (x: number, z: number, yaw?: number, lean?: number) => boolean | CollisionHit;
 const STEP=1/120;
 
-/** True when moving from (x,z) to (nx,nz) does not deepen the
- * overlap with blocked geometry. Overlap is graded by sampling
- * the boolean collision query on a small ring around each
- * point: the more samples blocked, the deeper the overlap.
- * A vehicle can come to rest straddling a collider (its probe
- * span tests blocked) or grazing one with a side probe; from
- * there every ordinary candidate is blocked too, so a resolver
- * that only accepts fully-free candidates cancels separating
- * and parallel motion forever and reverse can never build
- * speed. Approaching a wall from free space always raises the
- * count, so forward blocking is unchanged. */
 const OVERLAP_RING:[number,number][]=[[0,0],[.22,0],[-.22,0],[0,.22],[0,-.22],[.16,.16],[.16,-.16],[-.16,.16],[-.16,-.16]];
 export function doesNotDeepen(collision:(x:number,z:number)=>boolean,x:number,z:number,nx:number,nz:number):boolean {
   let cur=0,nxt=0;
@@ -34,6 +32,44 @@ export function doesNotDeepen(collision:(x:number,z:number)=>boolean,x:number,z:
     if(collision(nx+ox,nz+oz))nxt++;
   }
   return nxt<=cur;
+}
+
+const PROBE_RADII = [0.06, 0.22, 0.65, 1.5];
+const PROBE_DIRS: [number, number][] = [
+  [1, 0], [0.7071, 0.7071], [0, 1], [-0.7071, 0.7071],
+  [-1, 0], [-0.7071, -0.7071], [0, -1], [0.7071, -0.7071],
+];
+
+/** Normalizes boolean or rich collision queries and estimates an outward normal when blocked. */
+export function probeCollision(collision: CollisionQuery, x: number, z: number, yaw?: number, lean?: number): { hit: boolean; nx: number; nz: number; depth: number } {
+  const raw = collision(x, z, yaw, lean);
+  if (typeof raw === 'object') {
+    if (!raw.hit) return { hit: false, nx: 0, nz: 0, depth: 0 };
+    const nx = raw.nx ?? 0, nz = raw.nz ?? 0;
+    const len = Math.hypot(nx, nz);
+    if (len > 1e-6) return { hit: true, nx: nx / len, nz: nz / len, depth: raw.depth ?? 0 };
+  } else if (!raw) {
+    return { hit: false, nx: 0, nz: 0, depth: 0 };
+  }
+  const isBlocked = (px: number, pz: number) => {
+    const res = collision(px, pz, yaw, lean);
+    return typeof res === 'object' ? res.hit : res;
+  };
+  for (const r of PROBE_RADII) {
+    let gx = 0, gz = 0, freeCount = 0;
+    for (const [dx, dz] of PROBE_DIRS) {
+      if (!isBlocked(x + dx * r, z + dz * r)) {
+        freeCount++;
+        gx += dx;
+        gz += dz;
+      }
+    }
+    if (freeCount > 0 && freeCount < 8) {
+      const len = Math.hypot(gx, gz);
+      if (len > 1e-6) return { hit: true, nx: gx / len, nz: gz / len, depth: 0 };
+    }
+  }
+  return { hit: true, nx: 0, nz: 0, depth: 0 };
 }
 const clampInput=(value:number)=>Number.isFinite(value)?MathUtils.clamp(value,-1,1):0;
 const SETTINGS={
@@ -54,6 +90,7 @@ export class RidePhysics {
   collisions=0;
   private accumulator=0;
   private drive=0;
+  private impactDamped=false;
 
   constructor(readonly kind:RideKind){}
 
@@ -67,7 +104,7 @@ export class RidePhysics {
    * downhill; the brake holds it only within the surface
    * grip limit, past which it slides. Grade 0 = legacy.
    */
-  update(dt:number,raw:RideInput,surface:RideSurface='road',collision?:(x:number,z:number)=>boolean,wet=0,grade=0):void {
+  update(dt:number,raw:RideInput,surface:RideSurface='road',collision?:CollisionQuery,wet=0,grade=0):void {
     const surf:DriveSurface=surface==='road'?'asphalt':surface;
     this.collided=false;
     if(!Number.isFinite(dt)||dt<=0)return;
@@ -79,7 +116,7 @@ export class RidePhysics {
     }
   }
 
-  private step(input:RideInput,surface:DriveSurface,collision:((x:number,z:number)=>boolean)|undefined,wet:number,grade:number):void {
+  private step(input:RideInput,surface:DriveSurface,collision:CollisionQuery|undefined,wet:number,grade:number):void {
     const config=SETTINGS[this.kind],road=surface!=='offroad',base=SURFACE_GRIP[surface],wf=wetGripFactor(wet);
     const mul=wf===1?base:{grip:base.grip*wf,accel:base.accel*(0.85+0.15*wf),brake:base.brake*wf};
     const fx=-Math.sin(this.yaw),fz=-Math.cos(this.yaw),rx=Math.cos(this.yaw),rz=-Math.sin(this.yaw);
@@ -119,36 +156,76 @@ export class RidePhysics {
     }
     lateral*=Math.exp(-config.grip*mul.grip*STEP);
     this.velocity.set(fx*longitudinal+rx*lateral,0,fz*longitudinal+rz*lateral);
+    const prevYaw=this.yaw,prevLean=this.lean;
     const yawRate=-longitudinal/config.wheelbase*Math.tan(this.steering);
-    this.yaw=Math.atan2(Math.sin(this.yaw+yawRate*STEP),Math.cos(this.yaw+yawRate*STEP));
-    const lateralAcceleration=longitudinal*longitudinal/config.wheelbase*Math.tan(this.steering);
+    const nextYaw=Math.atan2(Math.sin(this.yaw+yawRate*STEP),Math.cos(this.yaw+yawRate*STEP));
+    const lateralAcceleration=longitudinal<0?0:longitudinal*Math.abs(longitudinal)/config.wheelbase*Math.tan(this.steering);
     const maxLean=this.kind==='bike'?.5:.045;
     const targetLean=-MathUtils.clamp(Math.atan(lateralAcceleration/9.81),-maxLean,maxLean);
-    this.lean=MathUtils.damp(this.lean,targetLean,5,STEP);
+    const nextLean=MathUtils.damp(this.lean,targetLean,5,STEP);
+    this.yaw=nextYaw;
+    this.lean=nextLean;
+    if(collision){
+      const beforeRot=probeCollision(collision,this.position.x,this.position.z,prevYaw,prevLean);
+      const afterRot=probeCollision(collision,this.position.x,this.position.z,this.yaw,this.lean);
+      if(!beforeRot.hit&&afterRot.hit){
+        if(afterRot.nx!==0||afterRot.nz!==0){
+          const push=Math.min(afterRot.depth>0?afterRot.depth+.01:.05,.15);
+          const px=this.position.x+afterRot.nx*push,pz=this.position.z+afterRot.nz*push;
+          if(!probeCollision(collision,px,pz,this.yaw,this.lean).hit){this.position.x=px;this.position.z=pz;}
+          else{this.yaw=prevYaw;this.lean=prevLean;}
+        }else{
+          this.yaw=prevYaw;this.lean=prevLean;
+        }
+      }
+    }
 
     const dx=this.velocity.x*STEP,dz=this.velocity.z*STEP;
     const count=Math.max(1,Math.ceil(Math.hypot(dx,dz)/.1));
+    let stepX=dx/count,stepZ=dz/count;
     for(let i=0;i<count;i++){
-      const stepX=dx/count,stepZ=dz/count,nx=this.position.x+stepX,nz=this.position.z+stepZ;
-      if(!collision||!collision(nx,nz)){this.position.x=nx;this.position.z=nz;continue;}
+      const nx=this.position.x+stepX,nz=this.position.z+stepZ;
+      if(!collision){this.position.x=nx;this.position.z=nz;continue;}
+      const hit=probeCollision(collision,nx,nz,this.yaw,this.lean);
+      if(!hit.hit){this.position.x=nx;this.position.z=nz;continue;}
       this.collided=true;this.collisions++;
-      // Preserve a clear component to slide along a wall; never rebound through it.
-      const freeX=Math.abs(stepX)>1e-10&&!collision(nx,this.position.z);
-      const freeZ=Math.abs(stepZ)>1e-10&&!collision(this.position.x,nz);
-      if(freeX&&(!freeZ||Math.abs(stepX)>=Math.abs(stepZ))){this.position.x=nx;this.velocity.z=0;}
-      else if(freeZ){this.position.z=nz;this.velocity.x=0;}
-      // Straddled or grazing rest: allow the step when it does
-      // not deepen the overlap, and keep the velocity so
-      // reverse can build. Deepening steps stay cancelled.
-      else if(doesNotDeepen(collision,this.position.x,this.position.z,nx,nz)){this.position.x=nx;this.position.z=nz;}
-      // Boxed in (tail on a post, nose at a wall): the heading
-      // change in this step may free the span even when the
-      // full translation deepens — retry at half and quarter
-      // translation, the refinement the walker uses.
-      else if(doesNotDeepen(collision,this.position.x,this.position.z,this.position.x+stepX/2,this.position.z+stepZ/2)){this.position.x+=stepX/2;this.position.z+=stepZ/2;}
-      else if(doesNotDeepen(collision,this.position.x,this.position.z,this.position.x+stepX/4,this.position.z+stepZ/4)){this.position.x+=stepX/4;this.position.z+=stepZ/4;}
-      else this.velocity.set(0,0,0);
-      break;
+      const cur=probeCollision(collision,this.position.x,this.position.z,this.yaw,this.lean);
+      const hnx=hit.nx!==0||hit.nz!==0?hit.nx:cur.nx;
+      const hnz=hit.nx!==0||hit.nz!==0?hit.nz:cur.nz;
+      if(cur.hit&&(hnx!==0||hnz!==0)&&stepX*hnx+stepZ*hnz>0){
+        this.position.x=nx;this.position.z=nz;continue;
+      }
+      if(hnx!==0||hnz!==0){
+        const vDot=this.velocity.x*hnx+this.velocity.z*hnz;
+        if(vDot<0){
+          // A rider or vehicle contact should shed energy instead of gliding through
+          // a person-sized obstacle at nearly the same speed. Preserve some tangent
+          // motion so shallow contacts still slide along walls.
+          this.velocity.x-=vDot*hnx;this.velocity.z-=vDot*hnz;
+          if(!this.impactDamped){this.velocity.multiplyScalar(.28);this.impactDamped=true;}
+        }
+        const sDot=stepX*hnx+stepZ*hnz;
+        const tx=sDot<0?stepX-sDot*hnx:stepX,tz=sDot<0?stepZ-sDot*hnz:stepZ;
+        if(Math.hypot(tx,tz)>1e-6){
+          if(!probeCollision(collision,this.position.x+tx,this.position.z+tz,this.yaw,this.lean).hit){
+            this.position.x+=tx;this.position.z+=tz;
+            stepX=this.velocity.x*STEP/count;stepZ=this.velocity.z*STEP/count;
+            continue;
+          }
+          if(!probeCollision(collision,this.position.x+tx/2,this.position.z+tz/2,this.yaw,this.lean).hit){
+            this.position.x+=tx/2;this.position.z+=tz/2;
+            stepX=this.velocity.x*STEP/count;stepZ=this.velocity.z*STEP/count;
+            continue;
+          }
+        }
+      }
+      // Fall back to world-axis sliding only when free along that axis.
+      const freeX=Math.abs(stepX)>1e-10&&!probeCollision(collision,nx,this.position.z,this.yaw,this.lean).hit;
+      const freeZ=Math.abs(stepZ)>1e-10&&!probeCollision(collision,this.position.x,nz,this.yaw,this.lean).hit;
+      if(freeX&&(!freeZ||Math.abs(stepX)>=Math.abs(stepZ))){this.position.x=nx;this.velocity.z=0;stepZ=0;}
+      else if(freeZ){this.position.z=nz;this.velocity.x=0;stepX=0;}
+      else {this.velocity.set(0,0,0);break;}
     }
+    if(!this.collided)this.impactDamped=false;
   }
 }

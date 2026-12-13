@@ -51,4 +51,13 @@ describe('arcade jet flight',()=>{
     const m=new FlightMotion('jet');m.update(NaN,idle);expect(m.position.length()).toBe(0);
     m.update(20,idle);expect(m.position.length()).toBeLessThan(12);
   });
+  it('couples banked pitch into tighter turns and recovers airspeed during stall descent',()=>{
+    const banked=new FlightMotion('jet');banked.roll=.85;banked.speed=45;
+    const pulling=new FlightMotion('jet');pulling.roll=.85;pulling.speed=45;
+    run(banked,1,idle);run(pulling,1,{...idle,pitch:1});
+    expect(pulling.yaw).toBeGreaterThan(banked.yaw);
+    const stalled=new FlightMotion('jet');stalled.speed=5;stalled.throttle=0;stalled.verticalSpeed=-10;
+    run(stalled,1,idle);
+    expect(stalled.speed).toBeGreaterThan(5);
+  });
 });

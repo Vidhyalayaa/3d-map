@@ -229,6 +229,10 @@ export function buildBuildings(list: Building[], proj: LocalProjection, opts: Bu
       && !inHospital(ccx, ccz, opts.hospitalCentre ?? null)
       && !inMunicipal(ccx, ccz, opts.municipalZone ?? null);
     facade.set(b.color ?? '#f0e6d2');
+    // Facade deepening (realism): palest dull facades washed out to pastel;
+    // lift only those in saturation/depth, strong colours untouched.
+    { const hsl = { h: 0, s: 0, l: 0 }; facade.getHSL(hsl);
+      if (hsl.l > 0.72 && hsl.s < 0.38) facade.offsetHSL(0, 0.13, -0.07); }
     roofCol.set(b.roofColor ?? '#d2cbbb');
     if (inBz || inLanes || inMu || inDa) {
       facade.offsetHSL(((h % 21) - 10) / 500, (((h >> 5) % 21) - 10) / 250, (((h >> 10) % 21) - 10) / 200);
@@ -385,6 +389,17 @@ export function buildBuildings(list: Building[], proj: LocalProjection, opts: Bu
         details.rooftop(rect.centre, rect.corners[2], Math.atan2(-rect.axis[1], rect.axis[0]), y1, facade, h, inBz);
         details.parapet(rings[0], y1, facade);
       }
+    }
+    // Terai signature: compound wall + gate around detached generic homes
+    // (synthetic seeded yard offset; real plot lines are not in OSM).
+    if (!b.isPart && fill > 0.78 && arch === 'generic' && y1 <= 13 && area >= 35 && area < 420 && rect.short > 3 && !isLandmark(b, area)) {
+      let front = 0, best = Infinity;
+      for (let i = 0; i < 4; i++) {
+        const a = rect.corners[i], c = rect.corners[(i + 1) % 4];
+        const d = opts.roadDistance?.((a[0] + c[0]) / 2, (a[1] + c[1]) / 2) ?? i;
+        if (d < best) { best = d; front = i; }
+      }
+      details.compound(rect.corners, rect.centre, front, facade, h);
     }
   });
 

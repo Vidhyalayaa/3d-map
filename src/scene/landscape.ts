@@ -83,7 +83,7 @@ export function areaColorOf(a: AreaFeature): THREE.Color | string {
 /** Paddy bunds outline real farmland only — plantations and satellite crop cover have none. */
 export const getsBunds = (a: AreaFeature): boolean => a.kind === 'field' && !a.sub;
 /** Dry-season Terai earth: grey-brown tan (satellite), a touch darker/greyer than beach sand. */
-export const GROUND_COLOR = '#ded0ac';
+export const GROUND_COLOR = '#c9b995';
 
 /**
  * Round 3 paddy season tint: each real field polygon gets its own point
@@ -1395,12 +1395,15 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
   const p = new THREE.Vector3();
   // Terai canopy range: deep shade green through to dry-season yellow-green, so a
   // street of trees never reads as one flat colour. Mango stays darker and denser.
-  const greens = ['#4a9c38', '#57a83f', '#63b345', '#3c8531', '#6fba4f', '#7fb544', '#93b84e', '#2e7d32', '#4f8530'].map((c) => new THREE.Color(c));
+  const greens = ['#4a9c38', '#57a83f', '#63b345', '#3c8531', '#6fba4f', '#7fb544', '#93b84e', '#2e7d32', '#4f8530',
+    // Main-side Terai deep-shade range (Pradip) merged in for variation.
+    '#2e5d2a', '#386b31', '#447a38', '#527f3d', '#2a5228', '#5d8a45', '#6b8f4a', '#3d6b35'].map((c) => new THREE.Color(c));
   const mangoGreens = ['#2f7a33', '#357f3a', '#2a6e30', '#3d8a42', '#27632b'].map((c) => new THREE.Color(c));
   // Split deterministically: ~35% of non-slim trees get the mango crown. Both crown
   // shapes share one multi-lobe geometry (mango just scales wider/flatter), so plain
   // and mango crowns live in ONE InstancedMesh — one draw call for all crowns.
-  const isMango = spots.map(([, , , slim]) => !slim && r() < 0.35);
+  const isPalm = spots.map(([, , , slim]) => !slim && r() < 0.08);
+  const isMango = spots.map(([, , , slim], i) => !slim && !isPalm[i] && r() < 0.35);
   // Vertex colours carry the crown's own shading (dark underside, lit top); the
   // instance colour carries the green tone. The two multiply in the shader.
   // ROUND 91: smooth-shaded crowns (flat facets read as low-poly
@@ -1420,6 +1423,10 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
   // widen/squash horizontally, keeping the same height scale as their trunk. A slight
   // per-tree lean and non-uniform crown scale keep silhouettes from reading as balls.
   spots.forEach(([x, z, k, slim], i) => {
+    if (isPalm[i]) { // palm geometry added below; hide broadleaf trunk/crown
+      m.makeScale(0, 0, 0); trunks.setMatrixAt(i, m); crowns.setMatrixAt(i, m);
+      crowns.setColorAt(i, greens[0]); return;
+    }
     q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), r() * Math.PI * 2);
     // Lean up to ~3° around a random horizontal axis (old Terai trees rarely grow plumb).
     const leanAxis = r() * Math.PI * 2;
@@ -1507,6 +1514,23 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
     }
   });
   crowns.count = spots.length;
+  // Palms (Terai realism): tall bare trunk + frond crown for the palm subset;
+  const palmIdx = spots.map((_, i) => i).filter((i) => isPalm[i]);
+  if (palmIdx.length) {
+    const palmTrunkGeo = new THREE.CylinderGeometry(0.13, 0.22, 7.6, 6).translate(0, 3.8, 0);
+    const palmTrunks = new THREE.InstancedMesh(palmTrunkGeo, new THREE.MeshLambertMaterial({ color: '#7a6a52' }), palmIdx.length);
+    const palmCrowns = new THREE.InstancedMesh(palmCrownGeometry(), new THREE.MeshLambertMaterial({ color: '#3d6b35', flatShading: true }), palmIdx.length);
+    palmIdx.forEach((si, j) => {
+      const [x, z, k] = spots[si];
+      const mm = new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z),
+        new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), si * 2.399963),
+        new THREE.Vector3(k, k, k));
+      palmTrunks.setMatrixAt(j, mm); palmCrowns.setMatrixAt(j, mm);
+    });
+    palmTrunks.name = 'palm-trunks'; palmCrowns.name = 'palm-crowns';
+    palmTrunks.castShadow = palmCrowns.castShadow = true;
+    g.add(palmTrunks, palmCrowns);
+  }
   crowns.name = 'crowns';
   trunks.name = 'trunks';
   crowns.castShadow = trunks.castShadow = true;
@@ -1602,4 +1626,22 @@ export function crownGeometry(): THREE.BufferGeometry {
     return g;
   });
   return mergeGeometries(culled)!;
+}
+
+/** Palm frond crown: two tiers of drooping flattened cones at 7.6 m. */
+function palmCrownGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  for (let tier = 0; tier < 2; tier++) {
+    const n = tier === 0 ? 6 : 5;
+    for (let i = 0; i < n; i++) {
+      const yaw = (i / n) * Math.PI * 2 + tier * 0.55;
+      const droop = tier === 0 ? 0.62 : 0.28;
+      const frond = new THREE.ConeGeometry(0.34, 3.1, 4).translate(0, 1.55, 0).scale(1, 1, 0.28);
+      frond.applyMatrix4(new THREE.Matrix4().makeRotationY(yaw)
+        .multiply(new THREE.Matrix4().makeRotationZ(-Math.PI / 2 + droop)));
+      frond.translate(0, 7.6 - tier * 0.35, 0);
+      parts.push(frond);
+    }
+  }
+  return mergeGeometries(parts)!;
 }

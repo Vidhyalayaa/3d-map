@@ -137,9 +137,15 @@ export class HelicopterPhysics {
   private rotorStrikeCooldown = 0;
   private yawRate = 0;
   private accumulator = 0;
+  private activeGroundHeight: number;
 
-  constructor(readonly groundHeight = 1.6) {
-    this.position.y = groundHeight;
+  get groundHeight(): number {
+    return this.activeGroundHeight;
+  }
+
+  constructor(readonly baseGroundHeight = 1.6) {
+    this.activeGroundHeight = baseGroundHeight;
+    this.position.y = baseGroundHeight;
   }
 
   /** Height above the skid-touch plane, metres. */
@@ -172,8 +178,9 @@ export class HelicopterPhysics {
     this.speed = this.verticalSpeed = this.yawRate = 0;
   }
 
-  update(dt: number, raw: HelicopterInput) {
+  update(dt: number, raw: HelicopterInput, groundHeight = this.baseGroundHeight) {
     if (!Number.isFinite(dt) || dt <= 0) return;
+    if (Number.isFinite(groundHeight)) this.activeGroundHeight = groundHeight;
     const input = {
       forward: control(raw.forward), lateral: control(raw.lateral),
       yaw: control(raw.yaw), lift: control(raw.lift), boost: !!raw.boost,
@@ -217,7 +224,7 @@ export class HelicopterPhysics {
     // Pedal authority grows with collective (more torque to
     // counter) and fades as the rotor slows.
     this.yawRate = MathUtils.damp(this.yawRate,
-      input.yaw * 1.05 * this.rotorSpeed * (0.75 + .25 * Math.max(0, input.lift)), 3, STEP);
+      input.yaw * 1.05 * authority * (0.75 + .25 * Math.max(0, input.lift)), 3, STEP);
     // Weathervaning: at airspeed the fuselage aligns itself with
     // the airflow unless the pilot holds pedal against it.
     const airVx = this.velocity.x - this.wind.x, airVz = this.velocity.z - this.wind.z;
@@ -337,8 +344,8 @@ export class HelicopterPhysics {
       + turb * 0.8 * Math.sin(this.turbTime * 2.9 + 0.6)) * STEP;
     this.position.addScaledVector(this.velocity, STEP);
 
-    if (this.position.y <= this.groundHeight) {
-      this.position.y = this.groundHeight;
+    if (this.position.y <= this.activeGroundHeight) {
+      this.position.y = this.activeGroundHeight;
       const horizontalSpeed = Math.hypot(this.velocity.x, this.velocity.z);
       const touchdown = assessTouchdown(this.velocity.y, horizontalSpeed, Math.hypot(this.pitch, this.roll));
       this.lastTouchdown = touchdown.kind;

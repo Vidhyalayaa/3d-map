@@ -11,7 +11,25 @@ export const START_BBOX: BBox = {
   west:WORLD_SPAWN.lon-400/metersPerDegLon(WORLD_SPAWN.lat),
   east:WORLD_SPAWN.lon+400/metersPerDegLon(WORLD_SPAWN.lat),
 };
+export interface WorldLocation { lat: number; lon: number }
 export type DistrictFeature = GeoJSON.Feature<GeoJSON.Polygon|GeoJSON.MultiPolygon>;
+
+export function parseWorldLocationHash(hash: string): WorldLocation | null {
+  const params = new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : hash);
+  if (params.get('world') !== WORLD_ID) return null;
+  const coordinates = params.get('at')?.split(',');
+  if (!coordinates || coordinates.length !== 2 || coordinates.some((coordinate) => !coordinate.trim())) return null;
+  const [lat, lon] = coordinates.map(Number);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+  return { lat, lon };
+}
+
+export function worldLocationHash(location: WorldLocation): string {
+  if (!Number.isFinite(location.lat) || !Number.isFinite(location.lon) || Math.abs(location.lat) > 90 || Math.abs(location.lon) > 180) {
+    throw new RangeError('World location must contain valid latitude and longitude');
+  }
+  return `#world=${WORLD_ID}&at=${location.lat.toFixed(5)},${location.lon.toFixed(5)}`;
+}
 
 export function districtContains(feature: DistrictFeature, lon: number, lat: number): boolean {
   const polygons = feature.geometry.type==='Polygon'?[feature.geometry.coordinates]:feature.geometry.coordinates;

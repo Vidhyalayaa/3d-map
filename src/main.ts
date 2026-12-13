@@ -1,4 +1,5 @@
 import './style.css';
+import * as THREE from 'three';
 import { HelicopterControls } from './ui/HelicopterControls';
 import './ui/helicopterControls.css';
 import { MAHENDRANAGAR_AIRPORT } from './world/airport';
@@ -6,9 +7,9 @@ import { cacheClearUnpinned, cacheUsage } from './data/cache';
 import { type CityId, deletePackage, downloadPackage, listPackages, loadWards, packageSize, registerServiceWorker, searchWards, type Ward, wardAreaKm2 } from './data/offline';
 import { loadCity } from './data/loader';
 import type { BBox, Building, CityData, FootprintSource, HeightSource, ProgressStep } from './data/types';
-import { bboxAreaKm2, pointInRing, LocalProjection } from './geo/projection';
+import { bboxAreaKm2, bboxAround, pointInRing, LocalProjection } from './geo/projection';
 import type { CityScene } from './scene/CityScene';
-import { CHARACTER_MODELS, type CharacterModel } from './scene/characterModels';
+import { CHARACTER_MODELS, type CharacterModel, type PlayerCharacter } from './scene/characterModels';
 import type { ColorMode } from './scene/colorMode';
 import type { QualityMode } from './scene/CityScene';
 import { cardinalDirection } from './scene/navigation';
@@ -29,7 +30,8 @@ import { WorldAudio } from './scene/worldAudio';
 import { WEATHER_LABEL, WEATHER_STATES, type WeatherState } from './scene/weather';
 import { SAVE_SLOTS, browserSaveStorage, deleteSave, readSave, slotSummary, writeSave } from './scene/damage';
 import { searchWorldPlaces } from './world/placeSearch';
-import { WORLD_NAME, WORLD_SPAWN, WORLD_TILE_METRES, WORLD_BBOX, START_BBOX, districtContains, filterDistrictData, type DistrictFeature } from './world/kanchanpur';
+import { famousMatches, famousPlaceRow, famousPlacesHeader, installFamousSearchStyles, type FamousPlace } from './ui/famousPlaces';
+import { WORLD_NAME, WORLD_SPAWN, WORLD_TILE_METRES, WORLD_BBOX, START_BBOX, districtContains, filterDistrictData, parseWorldLocationHash, worldLocationHash, type DistrictFeature, type WorldLocation } from './world/kanchanpur';
 import { NEPALI_CAST, type NepaliArchetypeId } from './scene/nepaliCast';
 import { classifyLifePlace } from './scene/cityLife';
 import {
@@ -62,7 +64,6 @@ interface SnapshotEntry {
 }
 
 let mapView: MapView | null = null;
-let mapViewModule: typeof import('./ui/MapView') | null = null;
 let mapViewPromise: Promise<MapView> | null = null;
 /**
  * The 2D builder map — and with it MapLibre — loads only when a
@@ -71,7 +72,6 @@ let mapViewPromise: Promise<MapView> | null = null;
 function ensureMapView(): Promise<MapView> {
   if (mapView) return Promise.resolve(mapView);
   mapViewPromise ??= import('./ui/MapView').then((mod) => {
-    mapViewModule = mod;
     mapView = new mod.MapView($('map'), undefined, undefined, 'offline');
     mapView.onChange = onBBox;
     mapView.maxKm2 = MAX_KM2;
@@ -83,18 +83,24 @@ function ensureMapView(): Promise<MapView> {
   return mapViewPromise;
 }
 let city: CityScene | null = null;
+let performanceHudEnabled = false;
+let performanceObserver: PerformanceObserver | null = null;
+let performanceTimer = 0;
+let performanceLongTasks: { startTime: number; duration: number }[] = [];
+let longTaskObserverAvailable = false;
 
 // Player customisation (Settings panel): which cast member
 // the player is, plus clothing tints. Persisted in local
 // storage and applied to the exploration before any walk
 // starts; the panel's controls call the live setters.
-const PLAYER_PREFS_KEY = 'player-customisation-v1';
-interface PlayerPrefs { model: CharacterModel; top: string | null; trousers: string | null; }
-const DEFAULT_PLAYER_PREFS: PlayerPrefs = { model: 'casual', top: null, trousers: null };
+const PLAYER_PREFS_KEY = 'player-customisation-v2';
+interface PlayerPrefs { model: PlayerCharacter; top: string | null; trousers: string | null; }
+const DEFAULT_PLAYER_PREFS: PlayerPrefs = { model: 'pradip', top: null, trousers: null };
 function loadPlayerPrefs(): PlayerPrefs {
   try {
     const raw = JSON.parse(localStorage.getItem(PLAYER_PREFS_KEY) ?? 'null') as Partial<PlayerPrefs> | null;
-    if (raw && CHARACTER_MODELS.includes(raw.model as CharacterModel)) return { model: raw.model as CharacterModel, top: typeof raw.top === 'string' ? raw.top : null, trousers: typeof raw.trousers === 'string' ? raw.trousers : null };
+    const saved = raw?.model;
+    if (raw && (saved === 'pradip' || CHARACTER_MODELS.includes(saved as CharacterModel))) return { model: saved as PlayerCharacter, top: typeof raw.top === 'string' ? raw.top : null, trousers: typeof raw.trousers === 'string' ? raw.trousers : null };
   } catch { /* fall through to defaults */ }
   return { ...DEFAULT_PLAYER_PREFS };
 }
@@ -108,6 +114,9 @@ function applyPlayerPrefs() {
 let busy = false;
 let worldStreamer: WorldStreamer | null = null;
 let worldLastUpdate = 0;
+let worldHashTracking = false;
+let worldHashPosition = '';
+let worldHashUpdatedAt = 0;
 let worldDistrict: DistrictFeature | null = null;
 let destination: Place | null = null;
 let travelFocus: Place | null = null;
@@ -130,7 +139,7 @@ function installIcons() {
   controls.forEach(([id,name,label])=>controlIcon(id,name,label));
   const modes:Record<string,[IconName,string]>={walk:['walk','Walk'],helicopter:['helicopter','Helicopter'],jet:['jet','Jet'],race:['car','Road race'],tuktuk:['tuktuk','Tuk-tuk'],bike:['bike','Motorbike']};
   document.querySelectorAll<HTMLButtonElement>('[data-explore]').forEach(b=>{const [name,label]=modes[b.dataset.explore!];b.innerHTML=icon(name)+`<span>${label}</span>`;});
-  const cameras:Record<string,IconName>={in:'plus',out:'minus',left:'rotateLeft',right:'rotateRight',top:'topView',reset:'reset'};
+  const cameras:Record<string,IconName>={in:'plus',out:'minus',left:'rotateLeft',right:'rotateRight','drag-rotate':'rotateLeft',top:'topView',reset:'reset'};
   document.querySelectorAll<HTMLButtonElement>('[data-cam]').forEach(b=>{b.innerHTML=icon(cameras[b.dataset.cam!]);b.setAttribute('aria-label',b.title);});
   $('btn-gtraffic').textContent='Get live Google traffic';
   document.querySelector('.w-icon')!.innerHTML=icon('cloud');
@@ -149,6 +158,15 @@ function localWorldPlaces() {
     ...data.roads.filter(r=>r.name).map(r=>({id:'street/'+r.id,name:r.name!,kind:'street',pos:r.line[Math.floor(r.line.length/2)]})),
     ...data.buildings.filter(b=>b.name).map(b=>{const r=b.polygon[0];let x=0,y=0;for(const p of r){x+=p[0];y+=p[1];}return{id:'building/'+b.id,name:b.name!,kind:b.kind,pos:[x/r.length,y/r.length] as [number,number]};})];
 }
+installFamousSearchStyles();
+function showFamousPlaces() {
+  const famous=famousMatches(placeQuery.value);
+  if(!famous.length)return false;
+  placeList.replaceChildren(famousPlacesHeader(),...famous.map(p=>famousPlaceRow(p,(f:FamousPlace)=>pinDestination({name:`${f.name} gate, ${f.detail}`,lat:f.lat,lon:f.lon}))));
+  $('place-search-status').textContent='Famous places · tap to go to the gate';
+  placePanel.hidden=false;
+  return true;
+}
 function showPlaceResults(matches:Place[],message:string) {
   placeList.replaceChildren();
   $('place-search-status').textContent=message;
@@ -161,10 +179,11 @@ function showPlaceResults(matches:Place[],message:string) {
   }
   placePanel.hidden=false;
 }
+placeQuery.addEventListener('focus',()=>{if(placeQuery.value.trim().length<2)showFamousPlaces();});
 placeQuery.addEventListener('input',()=>{
   queryAbort?.abort();querySequence++;
   const q=placeQuery.value.trim().toLocaleLowerCase();
-  if(q.length<2){placePanel.hidden=true;return;}
+  if(q.length<2){showFamousPlaces();return;}
   // Ranked local autocomplete (loaded world only; the remote district
   // search stays on Enter, per Nominatim policy). Strong name matches
   // first; among equals, curated landmarks and POIs before buildings,
@@ -183,6 +202,8 @@ placeQuery.addEventListener('input',()=>{
   }
   const local=[...scored.values()].sort((a,b)=>b.score-a.score||a.name.length-b.name.length||a.name.localeCompare(b.name)).slice(0,8).map(({name,lon,lat})=>({name,lon,lat}));
   showPlaceResults(local,local.length?'Nearby matches · Enter searches the whole district':'Press Enter to search the whole Kanchanpur district.');
+  const famous=famousMatches(q);
+  if(famous.length)placeList.prepend(famousPlacesHeader(),...famous.map(p=>famousPlaceRow(p,(f:FamousPlace)=>pinDestination({name:`${f.name} gate, ${f.detail}`,lat:f.lat,lon:f.lon}))));
 });
 $('world-search').addEventListener('submit',async e=>{
   e.preventDefault();const q=placeQuery.value.trim();if(q.length<2||!worldDistrict)return;
@@ -216,7 +237,8 @@ function pinDestination(p:Place) {
   // otherwise the pin waits for the card's travel buttons, as before.
   if(destinationLoaded(p)){city.flyTo(p.lon,p.lat);$('destination-status').textContent='Flying there…';}
 }
-function destinationLoaded(p:Place) {return [...worldAreas.values()].some(b=>p.lon>=b.west&&p.lon<=b.east&&p.lat>=b.south&&p.lat<=b.north);}
+function worldLocationLoaded(location: WorldLocation) {return [...worldAreas.values()].some(b=>location.lon>=b.west&&location.lon<=b.east&&location.lat>=b.south&&location.lat<=b.north);}
+function destinationLoaded(p:Place) {return worldLocationLoaded(p);}
 async function travelDestination(walk:boolean, target=destination, helicopter=false, aircraft=false) {
   const p=target,scene=city;if(!p||!scene||!worldStreamer)return;
   const token=++travelToken;travelFocus=p;scene.exploration.stop();
@@ -290,7 +312,7 @@ $('btn-locate').addEventListener('click', async () => {
 async function goTo(lat: number, lon: number, label: string) {
   const mv = await ensureMapView();
   mv.flyTo(lon, lat, label, 15.5);
-  mv.setBBox(mapViewModule!.bboxAround(lon, lat, DEFAULT_AREA_HALF_M));
+  mv.setBBox(bboxAround(lon, lat, DEFAULT_AREA_HALF_M));
 }
 
 let locationNotice = '';
@@ -311,50 +333,71 @@ $('btn-fullscreen').addEventListener('click', () => {
   else document.documentElement.requestFullscreen().catch(() => {});
 });
 
-// Search (debounced, Nominatim).
+// Search: famous places first (click flies to that place's GATE), then
+// debounced Nominatim results below them.
 const input = $<HTMLInputElement>('search');
 const results = $<HTMLUListElement>('search-results');
 let searchTimer = 0;
 let searchAbort: AbortController | null = null;
 let places: Place[] = [];
+function chooseFamous(p: FamousPlace) {
+  results.hidden = true;
+  input.value = p.name;
+  void goTo(p.lat, p.lon, `${p.name} gate`);
+}
+function renderResults() {
+  const famous = famousMatches(input.value);
+  results.innerHTML = '';
+  if (famous.length) {
+    results.appendChild(famousPlacesHeader());
+    for (const p of famous) results.appendChild(famousPlaceRow(p, chooseFamous));
+  }
+  for (const [i, p] of places.entries()) {
+    const li = document.createElement('li');
+    li.textContent = p.name;
+    li.dataset.i = String(i);
+    results.appendChild(li);
+  }
+  results.hidden = famous.length === 0 && places.length === 0;
+}
+input.addEventListener('focus', renderResults);
 input.addEventListener('input', () => {
   clearTimeout(searchTimer);
+  places = [];
+  renderResults();
   const q = input.value.trim();
-  if (q.length < 3) {
-    results.hidden = true;
-    return;
-  }
+  if (q.length < 3) return;
   searchTimer = window.setTimeout(async () => {
     searchAbort?.abort();
     searchAbort = new AbortController();
     try {
       places = await searchPlaces(q, searchAbort.signal);
-      results.innerHTML = '';
-      for (const [i, p] of places.entries()) {
-        const li = document.createElement('li');
-        li.textContent = p.name;
-        li.dataset.i = String(i);
-        results.appendChild(li);
-      }
-      results.hidden = places.length === 0;
+      renderResults();
     } catch {
       /* aborted or offline */
     }
   }, 450);
 });
 input.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && places[0]) choosePlace(places[0]);
+  if (e.key === 'Enter') {
+    const famous = famousMatches(input.value)[0];
+    if (famous) chooseFamous(famous);
+    else if (places[0]) choosePlace(places[0]);
+  }
   if (e.key === 'Escape') results.hidden = true;
 });
 results.addEventListener('click', (e) => {
-  const li = (e.target as HTMLElement).closest('li');
-  if (li) choosePlace(places[Number(li.dataset.i)]);
+  const li = (e.target as HTMLElement).closest('li[data-i]');
+  if (li) choosePlace(places[Number((li as HTMLElement).dataset.i)]);
 });
 function choosePlace(p: Place) {
   results.hidden = true;
   input.value = p.name.split(',')[0];
-  void ensureMapView().then((mv) => mv.flyTo(p.lon, p.lat, input.value));
+  void goTo(p.lat, p.lon, input.value);
 }
+document.addEventListener('pointerdown', (e) => {
+  if (!(e.target as HTMLElement).closest('.search')) results.hidden = true;
+});
 document.addEventListener('keydown', (e) => {
   if (e.key === '/' && document.activeElement !== input && !$('map-view').hidden) {
     e.preventDefault();
@@ -566,13 +609,12 @@ async function loadData(b: BBox, signal: AbortSignal): Promise<CityData> {
 }
 
 async function build(source: 'osm' | 'demo' | 'snapshot', snapshot?: SnapshotEntry) {
-  // The demo bench (?demo&bench, CI) builds at boot, before the
-  // lazy MapView has loaded: its bbox must be awaited, or the
-  // build silently returns and the bench never starts. The
-  // pre-split code had the map synchronously; keep that
-  // guarantee for the demo path only (world boots stay lazy).
-  if (source === 'demo' && !mapView) await ensureMapView();
-  const b = snapshot?.bbox ?? mapView?.bbox ?? (source === 'demo' ? mapView?.bboxAroundCenter() ?? null : null);
+  // The demo bench uses the default map center directly so it does not
+  // initialize MapLibre just to calculate a bounding box.
+  if (source === 'demo' && !mapView && !BENCH) await ensureMapView();
+  const b = snapshot?.bbox ?? mapView?.bbox ?? (source === 'demo'
+    ? mapView?.bboxAroundCenter() ?? (BENCH ? bboxAround(DEFAULT_LOCATION.lon, DEFAULT_LOCATION.lat, 400) : null)
+    : null);
   if (!b || busy) return;
   busy = true;
   $<HTMLButtonElement>('btn-build').disabled = true;
@@ -623,12 +665,22 @@ async function build(source: 'osm' | 'demo' | 'snapshot', snapshot?: SnapshotEnt
       (window as unknown as { __city: unknown }).__city = city;
       city.ambientAudio = ambientAudio;
       city.worldAudio = worldAudio;
+      city.controls.mouseButtons.LEFT = dragRotate ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
+      city.setPerformanceMonitorEnabled(performanceHudEnabled);
       applyPlayerPrefs();
       wireGameSystemsToCity();
     }
     setLayout(layout);
     city.onFrame = updateHud;
     city.onPick = showBuildingInfo;
+    city.onPlacePick = place => {
+      const preview = $('map-preview');
+      preview.hidden = !place;
+      if (place) {
+        $('map-preview-name').textContent = place.name;
+        $('map-preview-kind').textContent = place.kind === 'road' ? 'Road · closer view' : 'Place · closer view';
+      }
+    };
     city.setColorMode(colorMode);
     city.setQuality(quality);
     const bench = BENCH ? startBench(city) : null;
@@ -784,7 +836,7 @@ $('off-pick').addEventListener('click', () => {
   const b = offWard.bbox;
   // A buildable area: the whole ward when small enough, else 800 m around its centre.
   void ensureMapView().then((mv) => {
-    const sel = bboxAreaKm2(b) <= MAX_KM2 ? b : mapViewModule!.bboxAround((b.west + b.east) / 2, (b.south + b.north) / 2, DEFAULT_AREA_HALF_M);
+    const sel = bboxAreaKm2(b) <= MAX_KM2 ? b : bboxAround((b.west + b.east) / 2, (b.south + b.north) / 2, DEFAULT_AREA_HALF_M);
     mv.setBBox(sel);
     mv.fitBBox(sel);
   });
@@ -1127,6 +1179,7 @@ function closeBuildingInfo() {
   $('building-info').hidden = true;
   city?.select(-1);
 }
+$('map-preview-close').addEventListener('click', () => { $('map-preview').hidden = true; });
 $('bi-close').addEventListener('click', closeBuildingInfo);
 document.addEventListener('keydown', (e) => e.key === 'Escape' && closeBuildingInfo());
 
@@ -1339,7 +1392,7 @@ function tick(t: number) {
         const label=(mode==='jet'?jetLabels:mode==='helicopter'?heliLabels:defaultLabels)[code];
         if(label && b.dataset.controlLabel!==`${mode}:${label}`){b.dataset.controlLabel=`${mode}:${label}`;b.innerHTML=mode==='helicopter'?icon(heliIcons[code],16)+`<span>${label}</span>`:label;b.setAttribute('aria-label',label);}
       });
-      $('explore-help').textContent = riding?'Drag the circle: forward accelerates, back brakes/reverses, sideways steers · Space brake · WASD also works · Scroll zooms camera · Exit to walk':mode === 'race' ? 'W / ↑ accelerate · S / ↓ brake/reverse · A/D steer · Space handbrake · Scroll zooms camera · Drive through gates in order · Esc exit' : mode === 'drive' ? 'W accelerate · S brake/reverse · A/D steer · Space handbrake · G engine · B gear selector P-R-N-D-M · [ ] manual shift · Q/E indicators · Y hazard · U trunk · J glovebox · K lock · L light bar (emergency) · C cockpit/chase camera · V switch seat · F get out · R repair (stopped) · T errand · I inventory/save · Drag to look around the interior' : mode === 'walk' ? 'Drag the circle to walk · Release to stop · Drag the scene to look · Scroll/pinch zooms (pace slows up close) · WASD also works · Shift run · C switch view · F get in a parked/stopped vehicle · K lock your vehicle · U trunk · O hire/buy at a workshop · E greet/interact · Hold E search · J buy/sell · P pick up/drop · Z throw · M give · R repair · T errand · I inventory/save' : mode === 'jet' ? 'G engine · W/S throttle · Q/E steer/rudder · A/D bank · ↑/↓ nose up/down · L gear · B flaps · Space brake/airbrake · Shift full throttle · Hold R to level · C cockpit/chase/outside · F get out when stopped · Esc exit' : 'C camera (cockpit/passenger/outside) · Drag to look around · G engine start/stop · Lift first · W accelerate / S brake and reverse · A/D strafe · Q/E turn · ↑/↓ collective · Release to coast and descend gently · Shift boost · Land on open ground, F get out · Esc exit';
+      $('explore-help').textContent = riding?'Drag the circle: forward accelerates, back brakes/reverses, sideways steers · Right-drag or Ctrl + left-drag to orbit the camera · Space brake · WASD also works · Scroll zooms camera · Exit to walk':mode === 'race' ? 'W / ↑ accelerate · S / ↓ brake/reverse · A/D steer · Right-drag or Ctrl + left-drag to orbit the camera · Space handbrake · Scroll zooms camera · Drive through gates in order · Esc exit' : mode === 'drive' ? 'W accelerate · S brake/reverse · A/D steer · Space handbrake · G engine · B gear selector P-R-N-D-M · [ ] manual shift · Q/E indicators · Y hazard · U trunk · J glovebox · K lock · L light bar (emergency) · C cockpit/chase camera · V switch seat · F get out · R repair (stopped) · T errand · I inventory/save · Drag to look around the interior' : mode === 'walk' ? 'Drag the circle to walk · Release to stop · Drag the scene to look · Scroll/pinch zooms (pace slows up close) · WASD also works · Shift run · C switch view · F get in a parked/stopped vehicle · K lock your vehicle · U trunk · O hire/buy at a workshop · E greet/interact · Hold E search · J buy/sell · P pick up/drop · Z throw · M give · R repair · T errand · I inventory/save' : mode === 'jet' ? 'G engine · W/S throttle · Q/E steer/rudder · A/D bank · ↑/↓ nose up/down · L gear · B flaps · Space brake/airbrake · Shift full throttle · Hold R to level · C cockpit/chase/outside · F get out when stopped · Esc exit' : 'C camera (cockpit/passenger/outside) · Drag to look around · G engine start/stop · Lift first · W accelerate / S brake and reverse · A/D strafe · Q/E turn · ↑/↓ collective · Release to coast and descend gently · Shift boost · Land on open ground, F get out · Esc exit';
     }
     document.querySelectorAll<HTMLButtonElement>('[data-explore]').forEach(b => {
       const on = b.dataset.explore === city?.exploration.mode;
@@ -1403,9 +1456,49 @@ document.querySelectorAll<HTMLButtonElement>('[data-explore]').forEach(button =>
 });
 $('explore-exit').addEventListener('click', () => city?.exploration.exit());
 
-// Round 80: the old settings dialog is superseded by the game
-// menu's Settings + Character & Wardrobe screens (below).
-$('btn-settings').addEventListener('click', () => openMenu('settings'));
+// Merge integration: the Settings button opens Pradip's character
+// picker dialog (incl. the rigged Pradip model, which the round-80
+// game menu's archetype list does not carry); the game menu's
+// Settings + Character & Wardrobe screens stay reachable via the
+// pause/main menu. Both write the same playerPrefs.
+// Settings panel: character picker + clothing colours.
+// The dialog is native and modal, so the cursor is always
+// available while it is open, Escape closes it, and the
+// explore Escape handler stays out of its way.
+const settingsDialog = $('settings-dialog') as HTMLDialogElement;
+function syncSettingsPanel() {
+  document.querySelectorAll<HTMLButtonElement>('#settings-characters [data-character]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.character === playerPrefs.model)));
+  if (playerPrefs.top) ($('settings-top') as HTMLInputElement).value = playerPrefs.top;
+  if (playerPrefs.trousers) ($('settings-trousers') as HTMLInputElement).value = playerPrefs.trousers;
+}
+$('btn-settings').addEventListener('click', () => { syncSettingsPanel(); if (!settingsDialog.open) settingsDialog.showModal(); });
+$('btn-settings-close').addEventListener('click', () => settingsDialog.close());
+document.querySelectorAll<HTMLButtonElement>('#settings-characters [data-character]').forEach(b => b.addEventListener('click', () => {
+  playerPrefs.model = b.dataset.character as PlayerCharacter;
+  savePlayerPrefs(); syncSettingsPanel();
+  city?.exploration.setPlayerCharacter(playerPrefs.model);
+}));
+const bindTint = (inputId: string, defaultId: string, part: 'top' | 'trousers') => {
+  $(inputId).addEventListener('input', (e) => {
+    playerPrefs[part] = (e.target as HTMLInputElement).value;
+    savePlayerPrefs();
+    city?.exploration.setPlayerTint(part, playerPrefs[part]);
+  });
+  $(defaultId).addEventListener('click', () => {
+    playerPrefs[part] = null;
+    savePlayerPrefs();
+    city?.exploration.setPlayerTint(part, null);
+  });
+};
+bindTint('settings-top', 'settings-top-default', 'top');
+bindTint('settings-trousers', 'settings-trousers-default', 'trousers');
+$('settings-reset').addEventListener('click', () => {
+  playerPrefs = { ...DEFAULT_PLAYER_PREFS };
+  savePlayerPrefs(); syncSettingsPanel(); applyPlayerPrefs();
+  city?.exploration.setPlayerCharacter(playerPrefs.model);
+  city?.exploration.setPlayerTint('top', null);
+  city?.exploration.setPlayerTint('trousers', null);
+});
 $('explore-restart').addEventListener('click', () => {
   if(city?.exploration.mode==='helicopter'){void startAirportHelicopter();return;}
   if(city?.exploration.mode==='jet'){void startAirportAircraft();return;}
@@ -1420,8 +1513,9 @@ function updateHud() {
   if (!city) return;
   const player = city.playerLocation;
   const location = travelFocus ?? player;
+  if (worldHashTracking && player) writeWorldLocationHash(player);
   if(destination && player){const a=worldProjection.project([player.lon,player.lat]),b=worldProjection.project([destination.lon,destination.lat]);const metres=Math.hypot(a[0]-b[0],a[1]-b[1]);$('destination-distance').textContent=metres<1000?`${Math.round(metres)} m away · pinned destination`:`${(metres/1000).toFixed(1)} km away · pinned destination`;}
-  if(worldStreamer && location && performance.now()-worldLastUpdate>500){
+  if(worldStreamer && worldHashTracking && location && performance.now()-worldLastUpdate>500){
     worldLastUpdate=performance.now();worldStreamer.update(location.lon,location.lat);
     const point=worldMapPoint(location.lon,location.lat);
     $('world-player').setAttribute('cx',String(point[0]));$('world-player').setAttribute('cy',String(point[1]));
@@ -1440,12 +1534,96 @@ function updateHud() {
   $('t-view').innerHTML = `${fmt(bearing)}° ${compassLabel(bearing, true)}<br><small>tilt ${fmt(tilt)}°</small>`;
 }
 
+let dragRotate = false;
+function writeWorldLocationHash(position: WorldLocation, force = false) {
+  const hash = worldLocationHash(position);
+  if (hash === worldHashPosition) return;
+  const now = performance.now();
+  if (!force && now - worldHashUpdatedAt < 1000) return;
+  history.replaceState(null, '', `${window.location.pathname}${window.location.search}${hash}`);
+  worldHashPosition = hash;
+  worldHashUpdatedAt = now;
+}
+
+$<HTMLButtonElement>('btn-performance').addEventListener('click', () => setPerformanceHudEnabled(!performanceHudEnabled));
+
+function setPerformanceHudEnabled(enabled: boolean) {
+  if (performanceHudEnabled === enabled) return;
+  performanceHudEnabled = enabled;
+  const button = $<HTMLButtonElement>('btn-performance');
+  button.classList.toggle('on', enabled);
+  button.setAttribute('aria-expanded', String(enabled));
+  $('performance-panel').hidden = !enabled;
+  city?.setPerformanceMonitorEnabled(enabled);
+
+  if (!enabled) {
+    window.clearInterval(performanceTimer);
+    performanceObserver?.disconnect();
+    performanceObserver = null;
+    performanceLongTasks = [];
+    longTaskObserverAvailable = false;
+    return;
+  }
+
+  performanceLongTasks = [];
+  longTaskObserverAvailable = typeof PerformanceObserver !== 'undefined'
+    && PerformanceObserver.supportedEntryTypes.includes('longtask');
+  if (longTaskObserverAvailable) {
+    try {
+      performanceObserver = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) performanceLongTasks.push({ startTime: entry.startTime, duration: entry.duration });
+      });
+      performanceObserver.observe({ type: 'longtask', buffered: false });
+    } catch (error) {
+      console.warn('Performance HUD long-task observer unavailable', error);
+      performanceObserver = null;
+      longTaskObserverAvailable = false;
+    }
+  }
+
+  renderPerformanceHud();
+  performanceTimer = window.setInterval(renderPerformanceHud, 500);
+}
+
+function renderPerformanceHud() {
+  if (!performanceHudEnabled) return;
+  const fps = city?.fps ?? 0;
+  $('perf-fps').textContent = fps > 0 ? `${fps.toFixed(1)} FPS` : 'Warming up…';
+  $('perf-frame-time').textContent = fps > 0 ? `${(1000 / fps).toFixed(1)} ms` : '—';
+
+  const cutoff = performance.now() - 10_000;
+  performanceLongTasks = performanceLongTasks.filter((task) => task.startTime >= cutoff);
+  const maxLongTask = Math.max(0, ...performanceLongTasks.map((task) => task.duration));
+  $('perf-long-tasks').textContent = longTaskObserverAvailable
+    ? `${performanceLongTasks.length} in 10 s${maxLongTask ? ` · max ${maxLongTask.toFixed(0)} ms` : ''}`
+    : 'Unavailable';
+
+  const stats = city?.performanceStats;
+  $('perf-renderer').textContent = stats
+    ? `${fmt(stats.calls)} calls · ${fmt(stats.triangles)} triangles`
+    : 'Unavailable';
+  $('perf-resources').textContent = stats
+    ? `${fmt(stats.geometries)} geometries · ${fmt(stats.textures)} textures`
+    : 'Unavailable';
+
+  const usedHeapBytes = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize;
+  $('perf-memory').textContent = typeof usedHeapBytes === 'number'
+    ? `${(usedHeapBytes / (1024 * 1024)).toFixed(1)} MB JS heap estimate`
+    : 'Unavailable in this browser';
+}
 document.querySelectorAll<HTMLButtonElement>('[data-cam]').forEach((btn) =>
   btn.addEventListener('click', () => {
     if (!city) return;
     const a = btn.dataset.cam;
     city.exploration.stop();
-    if (a === 'in') city.zoom(0.75);
+    if (a === 'drag-rotate') {
+      dragRotate = !dragRotate;
+      city.controls.mouseButtons.LEFT = dragRotate ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
+      btn.setAttribute('aria-pressed', String(dragRotate));
+      btn.title = dragRotate ? 'Drag to rotate (on)' : 'Drag to rotate';
+      btn.setAttribute('aria-label', btn.title);
+    }
+    else if (a === 'in') city.zoom(0.75);
     else if (a === 'out') city.zoom(1.33);
     else if (a === 'left') city.rotate(-45);
     else if (a === 'right') city.rotate(45);
@@ -1469,9 +1647,9 @@ function initialColorMode(): ColorMode {
   if (q) return q as ColorMode;
   try {
     const v = localStorage.getItem(COLOR_KEY) as ColorMode | null;
-    return v && MODES.includes(v) ? v : 'color';
+    return v && MODES.includes(v) ? v : 'real';
   } catch {
-    return 'color';
+    return 'real';
   }
 }
 let colorMode = initialColorMode();
@@ -1647,7 +1825,7 @@ function loadGameState(): GameSaveState {
     farmer: 'elderTopi', worker: 'worker', adventurer: 'worker',
     'woman-casual': 'kurtaWoman', 'woman-dress': 'kurtaWoman', anne: 'kurtaWoman',
   };
-  g.character.archetype = byModel[playerPrefs.model] ?? 'hoodieYouth';
+  g.character.archetype = (playerPrefs.model === 'pradip' ? undefined : byModel[playerPrefs.model]) ?? 'hoodieYouth';
   g.character.top = playerPrefs.top;
   g.character.trousers = playerPrefs.trousers;
   return g;
@@ -2705,11 +2883,14 @@ function startBench(scene: CityScene) {
     const render = scene.measureRender();
     scene.paused = false;
     await new Promise((r) => setTimeout(r, 4500));
+    const usedHeapBytes = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize;
     (window as unknown as { __bench: unknown }).__bench = {
       buildMs: Math.round(buildSeconds * 1000),
       // Longest synchronous step of our own build code on the main thread.
       mainThreadMaxMs: Math.round(Math.max(0, ...Object.values(scene.mainThreadSlices))),
       mainThreadSlices: scene.mainThreadSlices,
+      trafficInitMs: Number((scene.mainThreadSlices.traffic ?? 0).toFixed(1)),
+      jsHeapUsedMB: typeof usedHeapBytes === 'number' ? Number((usedHeapBytes / (1024 * 1024)).toFixed(1)) : null,
       // All long tasks in the window (includes MapLibre etc.); informational only.
       longTasks: longTasks.map(Math.round),
       drawCalls: render.calls,
@@ -2730,18 +2911,20 @@ function worldMapPoint(lon:number,lat:number):[number,number] {
 
 async function boot() {
   if (/[?&]demo\b/.test(location.search)) {
-    await ensureMapView();
+    if (!BENCH) await ensureMapView();
     await build('demo');
     return;
   }
   document.body.classList.add('game-world');
-  history.replaceState(null,'','#world=kanchanpur');
   showCity();showArenaLoad('Kanchanpur · entering the world');
   try {
     const response=await fetch(new URL('world/kanchanpur.geojson',APP_ROOT));
     if(!response.ok)throw new Error('District boundary could not load');
     const district=await response.json() as DistrictFeature;
     worldDistrict=district;
+    const sharedLocation=parseWorldLocationHash(location.hash);
+    const restoreLocation=sharedLocation!==null&&districtContains(district,sharedLocation.lon,sharedLocation.lat);
+    const initialLocation=restoreLocation?sharedLocation:WORLD_SPAWN;
     const polygons=district.geometry.type==='Polygon'?[district.geometry.coordinates]:district.geometry.coordinates;
     $('world-shape').setAttribute('d',polygons.flatMap(rings=>rings.map(r=>r.map((p,i)=>`${i?'L':'M'}${worldMapPoint(p[0],p[1]).join(',')}`).join(' ')+' Z')).join(' '));
     const list=await fetchSnapshotList();
@@ -2791,8 +2974,21 @@ async function boot() {
     $('i-stats').textContent='Start in Bhimdatta. Nearby district sections load as you travel.';
     // A playable daylight start; the time controls remain available from overview.
     slider.value='720';applyTime();
-    worldStreamer.update(WORLD_SPAWN.lon,WORLD_SPAWN.lat);
-    scene.exploration.start('walk',scene.worldData??seed,scene.worldRoadPaths);
+    worldStreamer.update(initialLocation.lon,initialLocation.lat);
+    if(restoreLocation&&!worldLocationLoaded(initialLocation)){
+      showArenaLoad('Loading shared location');
+      const deadline=performance.now()+45000;
+      while(!worldLocationLoaded(initialLocation)){
+        if(performance.now()>deadline)throw new Error('Shared location streets could not load. Check the connection and retry.');
+        await new Promise(resolve=>setTimeout(resolve,150));
+      }
+    }
+    const preferred=scene.worldCoordinate(initialLocation.lon,initialLocation.lat);
+    scene.exploration.start('walk',scene.worldData??seed,scene.worldRoadPaths,undefined,restoreLocation?{x:preferred.x,z:preferred.z}:undefined);
+    if(scene.exploration.mode==='walk'&&scene.playerLocation){
+      worldHashTracking=true;
+      writeWorldLocationHash(scene.playerLocation,true);
+    }
     hideArenaLoad();
     if (!BENCH) {
       hasStarted = false;

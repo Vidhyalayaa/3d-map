@@ -1,0 +1,102 @@
+/** Smooth-motion helpers (user 10 Dec 2026: movement too much/jerky).
+ * One stable frame dt feeds camera, vehicles, gates and exploration so a
+ * single long frame (GC, tile load) cannot teleport anything, and speed
+ * changes are acceleration-capped instead of instant. Feels real, not
+ * excessive: caps are ordinary city driving values. */
+
+export const MOTION = {
+  /** Longest simulated frame: ~30 fps floor, no 100 ms jumps. */
+  maxDt: 1 / 30,
+  minDt: 1 / 240,
+  /** EMA weight for the newest raw dt (jitter smoothing). */
+  dtSmoothing: 0.25,
+  /** Vehicle acceleration / braking caps, m/s² (gentle city driving). */
+  accel: 2.0,
+  brake: 3.2,
+  /** Heading turn cap, rad/s (~63°/s — no instant snap at junctions). */
+  maxTurnRate: 1.1,
+  /** Camera control speeds (MapControls defaults are 1.0 = too much). */
+  rotateSpeed: 0.55,
+  panSpeed: 0.8,
+  zoomSpeed: 0.7,
+  dampingFactor: 0.07,
+} as const;
+
+/** Clamp + smooth a raw frame delta. Pass previous smoothed dt (0 first). */
+export function stableDt(rawDt: number, prevDt = 0): number {
+  const clamped = Math.min(Math.max(rawDt || MOTION.minDt, MOTION.minDt), MOTION.maxDt);
+  if (!prevDt) return clamped;
+  const smoothed = prevDt + (clamped - prevDt) * MOTION.dtSmoothing;
+  return Math.min(Math.max(smoothed, MOTION.minDt), MOTION.maxDt);
+}
+
+/** Move `current` speed towards `target`, capped by accel/brake. */
+export function approachSpeed(current: number, target: number, dt: number): number {
+  const cap = (target > current ? MOTION.accel : MOTION.brake) * dt;
+  return current + Math.max(-cap, Math.min(cap, target - current));
+}
+
+/** Frame-rate independent exponential damping factor. */
+export function dampFactor(rate: number, dt: number): number {
+  return 1 - Math.exp(-rate * dt);
+}
+
+/** Turn heading (rad) towards target along shortest arc, rate-capped. */
+export function approachHeading(current: number, target: number, dt: number): number {
+  let diff = (target - current) % (Math.PI * 2);
+  if (diff > Math.PI) diff -= Math.PI * 2;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  const cap = MOTION.maxTurnRate * dt;
+  return current + Math.max(-cap, Math.min(cap, diff));
+}
+
+/** Smootherstep ease (zero velocity + acceleration at both ends). */
+export function smootherstep(k: number): number {
+  const t = Math.min(1, Math.max(0, k));
+  return t * t * t * (t * (t * 6 - 15) + 10);
+}
+
+/** Human walking feel (user 10 Dec 2026: human view too much movement).
+ * Ordinary walking pace, gentle start/stop instead of instant velocity,
+ * damped arrow-key turning, small head bob that fades with the stride
+ * blend instead of popping on/off. */
+export const WALK = {
+  /** Normal walking pace, m/s (~5.8 km/h, was 2.0 = brisk march). */
+  speed: 1.6,
+  /** Shift-run pace, m/s (was 5.0). */
+  runSpeed: 4.2,
+  /** Velocity approach rates /s: soft start, slightly firmer stop. */
+  accelRate: 6,
+  stopRate: 8,
+  /** Arrow-key turn cap, rad/s, reached through damping not instantly. */
+  turnRate: 1.05,
+  turnDamp: 7,
+  pitchRate: 0.65,
+  /** Head bob amplitude, m (was 0.025 popping on/off). */
+  bobAmplitude: 0.016,
+} as const;
+
+export interface WalkVelocity { x: number; z: number }
+
+/** Exponentially approach the target walk velocity; no instant start/stop. */
+export function smoothWalkVelocity(current: WalkVelocity, target: WalkVelocity, dt: number): WalkVelocity {
+  const rate = Math.hypot(target.x, target.z) > 0.01 ? WALK.accelRate : WALK.stopRate;
+  const f = dampFactor(rate, Math.min(Math.max(dt, 0), MOTION.maxDt));
+  const next = { x: current.x + (target.x - current.x) * f, z: current.z + (target.z - current.z) * f };
+  // Settle fully so a stopped walker does not creep forever.
+  if (Math.hypot(target.x, target.z) <= 0.01 && Math.hypot(next.x, next.z) < 0.02) return { x: 0, z: 0 };
+  return next;
+}
+
+/** Damped arrow-key turn rate towards the held direction (-1, 0, 1). */
+export function smoothTurnRate(current: number, direction: number, dt: number): number {
+  const target = Math.max(-1, Math.min(1, direction)) * WALK.turnRate;
+  const f = dampFactor(WALK.turnDamp, Math.min(Math.max(dt, 0), MOTION.maxDt));
+  const next = current + (target - current) * f;
+  return Math.abs(target) < 0.01 && Math.abs(next) < 0.01 ? 0 : next;
+}
+
+/** Stride phase advance from actual ground speed (steps match movement). */
+export function stridePhaseAdvance(speed: number, dt: number): number {
+  return Math.min(Math.max(speed, 0), WALK.runSpeed) * 4.4 * Math.min(Math.max(dt, 0), MOTION.maxDt);
+}

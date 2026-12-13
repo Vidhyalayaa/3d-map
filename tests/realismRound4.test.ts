@@ -355,8 +355,10 @@ describe('REALISM ROUND 4 — plantation rows in both ground shaders', () => {
 
 describe('REALISM ROUND 4 — sun for the real place', () => {
   it('the active region default location is Mahendranagar, not the legacy Vietnam site', () => {
-    expect(ACTIVE_REGION.defaultLocation.lat).toBeCloseTo(28.964, 2);
-    expect(ACTIVE_REGION.defaultLocation.lon).toBeCloseTo(80.178, 2);
+    // Merge integration: main moved the default to the Far Western
+    // University campus (Pradip's FWU monument), still Mahendranagar.
+    expect(ACTIVE_REGION.defaultLocation.lat).toBeCloseTo(28.9548, 3);
+    expect(ACTIVE_REGION.defaultLocation.lon).toBeCloseTo(80.1777, 3);
   });
 
   it('winter-solstice noon sun altitude at Mahendranagar is ~37.6° (90 − |28.964 − (−23.44)|)', () => {

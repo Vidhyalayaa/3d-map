@@ -146,4 +146,15 @@ describe('assisted helicopter dynamics', () => {
     expect(model.position.y).toBeLessThan(101);
     expect(Number.isFinite(model.position.length())).toBe(true);
   });
+  it('does not yaw-spin on the skids and supports gentle rooftop landings at dynamic groundHeight', () => {
+    const model = run(new HelicopterPhysics(), 2, { ...idle, yaw: 1 });
+    expect(model.grounded).toBe(true);
+    expect(model.yaw).toBe(0);
+    const roof = airborne();
+    roof.position.y = 22;
+    for (let i = 0; i < 60 * 10; i++) roof.update(1 / 60, idle, 21.6);
+    expect(roof.grounded).toBe(true);
+    expect(roof.crashed).toBe(false);
+    expect(roof.position.y).toBeCloseTo(21.6);
+  });
 });

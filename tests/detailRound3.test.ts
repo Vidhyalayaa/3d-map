@@ -149,12 +149,24 @@ describe('DETAIL ROUND 3 — crown archetypes', () => {
     expect(treeCount).toBe(trees.length);
     const crowns = instByName(group, 'crowns')!;
     expect(crowns.count).toBe(trees.length);
+    // Merge integration: main's Terai palm subset hides its broadleaf
+    // crown (scale 0) and draws a palm crown at the same spot instead,
+    // so exact positions are checked across both crown meshes.
+    const palmCrowns = instByName(group, 'palm-crowns');
     const m = new THREE.Matrix4();
-    trees.forEach(([x, z], i) => {
+    const placed: [number, number][] = [];
+    for (let i = 0; i < crowns.count; i++) {
       crowns.getMatrixAt(i, m);
-      expect(m.elements[12]).toBeCloseTo(x, 4);
-      expect(m.elements[14]).toBeCloseTo(z, 4);
-    });
+      if (Math.abs(m.elements[0]) > 1e-6) placed.push([m.elements[12], m.elements[14]]);
+    }
+    if (palmCrowns) for (let i = 0; i < palmCrowns.count; i++) {
+      palmCrowns.getMatrixAt(i, m);
+      placed.push([m.elements[12], m.elements[14]]);
+    }
+    expect(placed.length).toBe(trees.length);
+    for (const [x, z] of trees) {
+      expect(placed.some(([px, pz]) => Math.abs(px - x) < 1e-4 && Math.abs(pz - z) < 1e-4)).toBe(true);
+    }
   });
 
   it('is deterministic: two builds give identical crown matrices', () => {

@@ -3353,7 +3353,7 @@ export class Traffic {
    *  each interior vertex, by path distance) for curvature slowdown. */
   private turns: { d: number; ang: number }[][] = [];
   readonly trains: THREE.InstancedMesh | null = null;
-  readonly overlay: THREE.Mesh | null = null;
+  overlay: THREE.Mesh | null = null;
   private vehicles: Vehicle[] = [];
   private people: Walker[] = [];
   private ends = new Map<string, { path: number; atStart: boolean }[]>();
@@ -3441,6 +3441,7 @@ export class Traffic {
   private obstacleDirection=new THREE.Vector3();
   private obstacleScale=new THREE.Vector3();
   private obstacles=new MovingObstacleIndex();
+  private pathBuckets: Vehicle[][];
 
   blocksCircle(x:number,z:number,radius:number):boolean {return this.obstacles.blocksCircle(x,z,radius);}
   /** OVERHAUL PHASE 3 (§4): nearest vehicle the player could enter
@@ -3979,6 +3980,7 @@ export class Traffic {
     return boarded;
   }
 
+  resolveCircle(x:number,z:number,radius:number):{hit:boolean;nx:number;nz:number;depth:number} {return this.obstacles.resolveCircle(x,z,radius);}
   stats = { vehicles: 0, segments: 0, flow: 1, people: 0, byKind: {} as Record<VehicleKind, number>, observed: 0 };
 
   /**
@@ -3992,6 +3994,7 @@ export class Traffic {
     // around the vehicle's own axes (yaw-only uses are unaffected).
     this.tmp.rotation.order = 'YXZ';
     const n = paths.length;
+    this.pathBuckets = Array.from({ length: n }, () => []);
     this.ratio = new Float32Array(n);
     this.speedRatio = new Float32Array(n).fill(1);
     this.boost = new Float32Array(n).fill(1);
@@ -4523,11 +4526,11 @@ export class Traffic {
       this.group.add(this.trains);
     }
 
-    this.overlay = this.buildOverlay();
-    if (this.overlay) this.group.add(this.overlay);
+    // Merge: overlay geometry is lazy (main) — built on first enable.
     this.buildStops();
     this.assignOwnerTrips();
     this.assignAllLife();
+    this.stats.segments = this.paths.filter((p) => p.road.cls !== 'path' && p.road.cls !== 'service' && p.road.cls !== 'residential').length;
     this.setHour(12);
   }
 
@@ -4649,7 +4652,6 @@ export class Traffic {
     m.renderOrder = -4;
     m.visible = false;
     m.name = 'trafficOverlay';
-    this.stats.segments = this.overlayRanges.filter((o) => this.paths[o.path].road.cls !== 'residential').length;
     return m;
   }
 
@@ -4758,8 +4760,14 @@ export class Traffic {
       this.assignAllLife();
     }
     this.walk = walkProfile(hour);
+    let flow = 0, flowRoads = 0;
     for (let i = 0; i < this.paths.length; i++) {
-      if (!this.peak[i]) continue;
+      const roadClass = this.paths[i].road.cls;
+      const reportsFlow = roadClass !== 'path' && roadClass !== 'service' && roadClass !== 'residential';
+      if (!this.peak[i]) {
+        if (reportsFlow) (flow += this.speedRatio[i], flowRoads++);
+        continue;
+      }
       const load = roadLoad(this.paths[i].road.cls, hour, this.boost[i]);
       this.ratio[i] = Math.min(1, load.density / this.peak[i]);
       this.speedRatio[i] = load.speedRatio;
@@ -4769,7 +4777,10 @@ export class Traffic {
         this.speedRatio[i] = obs;
         this.ratio[i] = obs < 0.3 ? 1 : obs < 0.6 ? Math.max(this.ratio[i], 0.85) : this.ratio[i];
       }
+      if (reportsFlow) (flow += this.speedRatio[i], flowRoads++);
     }
+    this.stats.flow = flowRoads ? flow / flowRoads : 1;
+    this.stats.observed = this.observed.size;
     const byKind = Object.fromEntries(VEHICLE_KINDS.map((k) => [k, 0])) as Record<VehicleKind, number>;
     let visible = 0;
     // A real jump of the clock (slider, first build) re-deals who is on the street; small steps
@@ -4789,18 +4800,19 @@ export class Traffic {
     this.cullR = cullRadiusFor(visible);
     this.stats.people = this.people.filter((w) => w.threshold < this.walk * (1 - this.night * 0.6)).length;
     if (!this.overlay) return;
+    this.updateOverlayColors();
+  }
+
+  private updateOverlayColors() {
+    if (!this.overlay) return;
     const col = this.overlay.geometry.attributes.color as THREE.BufferAttribute;
     const c = new THREE.Color();
-    let sum = 0, n = 0;
     for (const rg of this.overlayRanges) {
       const f = this.speedRatio[rg.path];
-      if (this.paths[rg.path].road.cls !== 'residential') (sum += f, n++);
       c.set(loadColor(f));
       for (let i = rg.start; i < rg.start + rg.count; i++) col.setXYZ(i, c.r, c.g, c.b);
     }
     col.needsUpdate = true;
-    this.stats.flow = n ? sum / n : 1;
-    this.stats.observed = this.observed.size;
   }
 
   setNight(night: number) {
@@ -4811,6 +4823,14 @@ export class Traffic {
   }
 
   setOverlayVisible(v: boolean) {
+    if (v && !this.overlay) {
+      this.overlay = this.buildOverlay();
+      if (this.overlay) {
+        this.group.add(this.overlay);
+        this.overlay.material instanceof THREE.MeshBasicMaterial && this.overlay.material.color.setScalar(0.9 + this.night * 0.25);
+        this.updateOverlayColors();
+      }
+    }
     if (this.overlay) this.overlay.visible = v;
   }
 
@@ -4844,7 +4864,16 @@ export class Traffic {
     // hidden vehicles cost nothing on the GPU (#22).
     const written = this.writtenCount;
     const changed = this.colorChanged;
+    // Branch: written/changed are keyed by packKey (kind:skin[:far]),
+    // so reset every key, not just VEHICLE_KINDS (main).
     for (const k of Object.keys(written)) { written[k] = 0; changed[k] = false; }
+    for (let i = 0; i < this.pathBuckets.length; i++) this.pathBuckets[i].length = 0;
+    if (dt > 0) {
+      for (let i = 0; i < this.vehicles.length; i++) {
+        const v = this.vehicles[i];
+        if (this.peak[v.path] && v.fade > 0.6 && !v.far) this.pathBuckets[v.path].push(v);
+      }
+    }
     let lit = 0;
     // Animation Round 3: behaviour pass — car-following groups, junction
     // claims and pedestrian crossings, rebuilt each frame from current
@@ -4986,7 +5015,25 @@ export class Traffic {
       if (!slow) v.accDt = 0;
       const cruise = speedOf(v.kind, p.road.cls) * v.pace * this.speedRatio[v.path] * this.weatherSlow;
       if (v.speed < 0) v.speed = cruise;
-      const step = slow ? 0 : v.speed * effDt;
+      let step = slow ? 0 : v.speed * effDt;
+      // Main-side hard car-following clamp (path buckets): never
+      // close inside the leader's gap in one step, on top of the
+      // branch speed-easing following below.
+      if (!slow && step > 0 && v.fade > 0.6 && !v.far) {
+        const bucket = this.pathBuckets[v.path];
+        for (let j = 0; j < bucket.length; j++) {
+          const other = bucket[j];
+          if (other === v || other.dir !== v.dir) continue;
+          if (Math.abs(other.lateral - v.lateral) > (WIDTH[v.kind] + WIDTH[other.kind]) * 0.52) continue;
+          const ahead = (other.d - v.d) * v.dir;
+          if (ahead <= 0) continue;
+          const minGap = (LENGTH[v.kind] + LENGTH[other.kind]) * 0.5 + 1.5;
+          if (ahead < minGap + step) {
+            step = Math.max(0, Math.min(step, ahead - minGap));
+            if (step === 0) break;
+          }
+        }
+      }
       let yieldToPlayer=false;
       let posFresh=false;
       if(!slow&&player&&trafficVisible&&v.fade>.6&&this.bodies.get(v.bodyKey)!.visible){
@@ -5475,11 +5522,12 @@ export class Traffic {
       tierQuarterR,
       player?.speed ?? 0,
       camPos ? this.group.worldToLocal(this.localCam.copy(camPos)) : undefined,
+      player,
     );
     this.updateTrains(dt);
   }
 
-  private updateWalkers(frameDt: number, focus?: THREE.Vector3, tierFocus?: THREE.Vector3, tierFarR = 160, tierQuarterR = 340, playerSpeed = 0, camLocal?: THREE.Vector3) {
+  private updateWalkers(frameDt: number, focus?: THREE.Vector3, tierFocus?: THREE.Vector3, tierFarR = 160, tierQuarterR = 340, playerSpeed = 0, camLocal?: THREE.Vector3, player?: TrafficPlayer) {
     if (!this.walkers.length) return;
     const t = this.tmp;
     const active = this.walk * (1 - this.night * 0.6);
@@ -5765,7 +5813,7 @@ export class Traffic {
       if (!integrate && !focus && tierFocus && w.packedCache) {
         // ROUND 100: cache[21] is the packed mesh index (near/far).
         const mi = w.packedCache.length > 21 ? w.packedCache[21] : w.skin * 2 + (w.bag ? 1 : 0);
-        const mesh = this.walkers[mi];
+      const mesh = this.walkers[mi];
         if (mesh) {
           const k = counts[mi]++;
           const c = w.packedCache;
@@ -5801,6 +5849,17 @@ export class Traffic {
       const camDist = camLocal ? this.pos.distanceTo(camLocal)
         : w.distSq !== undefined ? Math.sqrt(w.distSq) : 0;
       const mi = w.skin * 2 + (w.bag ? 1 : 0) + (walkerLodFar(camDist) ? 4 : 0);
+      // Main-side: nearby visible pedestrians join the same spatial
+      // index as traffic, so ride physics resolves person impacts
+      // without scanning the full crowd every substep.
+      if (player && walkFade > 0.02 && active > 0.02) {
+        this.obstaclePosition.copy(this.pos).applyMatrix4(this.group.matrixWorld);
+        const dx = this.obstaclePosition.x - player.x, dz = this.obstaclePosition.z - player.z;
+        if (dx * dx + dz * dz < 24 * 24 && Math.abs(this.obstaclePosition.y - (player.y ?? 0)) < 2.5) {
+          this.obstacleDirection.copy(this.dir).multiplyScalar(w.dir).transformDirection(this.group.matrixWorld);
+          this.obstacles.addCapsule(this.obstaclePosition.x, this.obstaclePosition.z, this.obstacleDirection.x, this.obstacleDirection.z, .55, .5);
+        }
+      }
       const mesh = this.walkers[mi];
       if (!mesh) continue;
       const k = counts[mi]++;

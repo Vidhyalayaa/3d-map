@@ -21,10 +21,13 @@ import { createRideVehicle } from './rideVehicles';
 import { CarPhysics } from './carPhysics';
 import { buildRaceRoute } from './raceRoute';
 import { createWalker, animateWalker } from './walker';
-import { createCharacterBody, charactersReady, type CharacterBody, type CharacterModel, type ClothingPart, type ClothingTint } from './humanModel';
+import { createCharacterBody, charactersReady, type CharacterBody, type ClothingPart, type ClothingTint } from './humanModel';
+import { createPradipBody, pradipReady, pradipFailed } from './pradipCharacter';
+import type { CharacterModel, PlayerCharacter } from './characterModels';
 import { findWalkSpawn, type WalkSpawn } from './walkSpawn';
 import { clampFov, clampPitch, clampZoom, closeScale, dampAngle, lookDelta, pinchFactor, wheelFactor, LOOK_DAMPING, WALK_FOV, ZOOM_DAMPING, ZOOM_MIN } from './lookMath';
 import { clipCityToBBox } from '../data/clip';
+import { smoothTurnRate, WALK } from './motion';
 import { ARCHETYPE_BY_ID, eyeHeightFor, EYE_HEIGHT, jumpStep, JUMP_VELOCITY, PLAYER_HEIGHT, type NepaliArchetypeId } from './nepaliCast';
 import { buildRoads, roadSurfaceKind, type RoadSurfaceKind } from './roads';
 import { VehicleEntry, entryPrompt, DRIVE_PROFILES, type DriveKind, type EnterableVehicle, type SeatId } from './vehicleDrive';
@@ -218,17 +221,22 @@ export class Explore {
   private car: CarPhysics | null = null;
   private ride: RidePhysics | null = null;
   private rideAxes={forward:0,lateral:0};
+  /** View offsets for orbiting around the ridden vehicle; they never affect steering. */
+  private rideCameraYaw = 0;
+  private rideCameraHeight = 0;
   setRideJoystick(forward:number,lateral:number){this.rideAxes={forward:THREE.MathUtils.clamp(Number.isFinite(forward)?forward:0,-1,1),lateral:THREE.MathUtils.clamp(Number.isFinite(lateral)?lateral:0,-1,1)};}
   private checkpointIndex = 0;
   private raceStarted = false;
-  private roadSegments: { a: THREE.Vector3; b: THREE.Vector3; width: number; surface: RoadSurfaceKind }[] = [];
+  private roadSegments: { a: THREE.Vector3; b: THREE.Vector3; width: number; surface: RoadSurfaceKind; isBridge: boolean; minX: number; maxX: number; minZ: number; maxZ: number }[] = [];
+  private roadCells = new Map<string, number[]>();
   /** Stage 5 (round 67): grid-indexed ground sampler over the
    *  same road segments + the player's foot-contact resolver. */
   private groundSampler: RoadGroundSampler | null = null;
   private walkGround = new GroundContact();
   private elapsed = 0;
   private finished = false;
-  private footprints: { ring: THREE.Vector2[]; height: number; id?: string }[] = [];
+  private footprints: { ring: THREE.Vector2[]; height: number; minHeight: number; minX: number; maxX: number; minZ: number; maxZ: number; id?: string }[] = [];
+  private buildingFootprintCount = 0;
   /** OVERHAUL PHASE 4 (§8/§9): enterable buildings + persistent
    *  door/lock/key/object state. The store survives stop()/start()
    *  so the world remembers doors within the session. */
@@ -246,17 +254,22 @@ export class Explore {
   private interiorGround = 0;
   private seatedAt: { eb: EnterableBuilding; item: InteriorItem; x: number; z: number; yaw: number } | null = null;
   private footprintCells = new Map<string, number[]>();
+  private waterPolygons: { ring: THREE.Vector2[]; minX: number; maxX: number; minZ: number; maxZ: number }[] = [];
+  private waterPolyCells = new Map<string, number[]>();
+  private waterSegments: { ax: number; az: number; bx: number; bz: number; halfWidth: number; minX: number; maxX: number; minZ: number; maxZ: number }[] = [];
+  private waterSegCells = new Map<string, number[]>();
   private abort = new AbortController();
   private canvas: HTMLCanvasElement;
   private walkPhase = 0;
   private walkVelocity = new THREE.Vector3();
+  private walkTurnRate = 0;
   private walker: THREE.Group | null = null;
   private walkerBody: CharacterBody | null = null;
   /** Player customisation (Settings panel): which cast
    * member the player is, and clothing tints. Applied at
    * walk start, on the model-load swap, and live through
    * the setters below. */
-  playerModel: CharacterModel = 'casual';
+  playerModel: PlayerCharacter = 'pradip';
   playerTint: Required<ClothingTint> = { top: null, trousers: null };
   /** Round 80: chosen Nepali cast archetype (null = model default). */
   playerArchetype: NepaliArchetypeId | null = null;
@@ -275,12 +288,17 @@ export class Explore {
   baseFov = WALK_FOV;
   swimSpeedScale = 1;
   private walkEye: THREE.Vector3 | null = null;
+  private walkGroundY = 0;
   private walkView: 'third' | 'first' = 'first';
   private walkSnap = false;
   private walkerBlend = 0;
   private dynamicCollision:((x:number,z:number,radius:number)=>boolean)|null=null;
-  setDynamicCollision(check:(x:number,z:number,radius:number)=>boolean){this.dynamicCollision=check;}
-  private extraColliders: { ring: THREE.Vector2[]; height: number }[] = [];
+  private dynamicResolve:((x:number,z:number,radius:number)=>{hit:boolean;nx:number;nz:number;depth:number})|null=null;
+  setDynamicCollision(
+    check:(x:number,z:number,radius:number)=>boolean,
+    resolve?:(x:number,z:number,radius:number)=>{hit:boolean;nx:number;nz:number;depth:number},
+  ){this.dynamicCollision=check;this.dynamicResolve=resolve??null;}
+  private extraColliders: { ring: THREE.Vector2[]; height: number; minHeight?: number }[] = [];
   onExit?: () => void;
   /** OVERHAUL PHASE 2: E-key greeting — CityScene answers with the
    * nearest NPC's line (or null when nobody is in talking range). */
@@ -495,11 +513,21 @@ export class Explore {
     this.worldInside=inside;this.worldReady=ready??null;
   }
 
+  private makeCollider(ring: THREE.Vector2[], height: number, minHeight = 0) {
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const p of ring) {
+      if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
+      if (p.y < minZ) minZ = p.y; if (p.y > maxZ) maxZ = p.y;
+    }
+    return { ring, height, minHeight, minX, maxX, minZ, maxZ };
+  }
+
   refreshWorld(data:CityData,paths:RoadPath[]) {
     this.latestWorld=data;this.latestPaths=paths;
     const proj=new LocalProjection(data.bbox);
-    this.footprints=data.buildings.filter(b=>!b.isPart&&b.minHeight<2).map(b=>({ring:b.polygon[0].map(p=>new THREE.Vector2(...proj.project(p))),height:b.height,id:b.id}));
-    this.footprints.push(...this.extraColliders);
+    this.footprints=(data.buildings??[]).filter(b=>!b.isPart&&b.minHeight<2).map(b=>({...this.makeCollider(b.polygon[0].map(p=>new THREE.Vector2(...proj.project(p))),b.height,b.minHeight??0),id:b.id}));
+    this.buildingFootprintCount=this.footprints.length;
+    for(const extra of this.extraColliders)this.footprints.push(this.makeCollider(extra.ring,extra.height,extra.minHeight??0));
     this.indexFootprints();
     // OVERHAUL PHASE 4: derive enterable buildings (front = side
     // nearest a road, via a coarse road-point grid).
@@ -540,11 +568,60 @@ export class Explore {
       this.activeInterior.view.dispose(); this.objects.remove(this.activeInterior.view.group);
       this.activeInterior = null; this.insideInterior = false; this.interiorGround = 0; this.seatedAt = null;
     }
-    this.roadSegments=paths.filter(p=>p.road.cls!=='path'&&!p.road.tunnel).flatMap(p=>p.pts.slice(1).map((b,i)=>({a:new THREE.Vector3(p.pts[i][0],p.heights[i],p.pts[i][1]),b:new THREE.Vector3(b[0],p.heights[i+1],b[1]),width:p.road.width||6,surface:roadSurfaceKind(p.road)})));
+    this.roadSegments=[];this.roadCells.clear();
+    for(const p of paths){
+      if(p.road.cls==='path'||p.road.tunnel)continue;
+      const isBridge=!!p.road.bridge||p.heights.some(h=>h>0.8);
+      const width=p.road.width||6;
+      for(let i=1;i<p.pts.length;i++){
+        const a=new THREE.Vector3(p.pts[i-1][0],p.heights[i-1]??0,p.pts[i-1][1]);
+        const b=new THREE.Vector3(p.pts[i][0],p.heights[i]??0,p.pts[i][1]);
+        const pad=width/2+2;
+        const minX=Math.min(a.x,b.x)-pad,maxX=Math.max(a.x,b.x)+pad;
+        const minZ=Math.min(a.z,b.z)-pad,maxZ=Math.max(a.z,b.z)+pad;
+        const idx=this.roadSegments.length;
+        this.roadSegments.push({a,b,width,surface:roadSurfaceKind(p.road),isBridge,minX,maxX,minZ,maxZ});
+        for(let x=Math.floor(minX/40);x<=Math.floor(maxX/40);x++)
+          for(let z=Math.floor(minZ/40);z<=Math.floor(maxZ/40);z++){
+            const key=`${x}:${z}`,cell=this.roadCells.get(key)??[];cell.push(idx);this.roadCells.set(key,cell);
+          }
+      }
+    }
     this.groundSampler=new RoadGroundSampler(this.roadSegments.map(seg=>({
       ax:seg.a.x,az:seg.a.z,bx:seg.b.x,bz:seg.b.z,ay:seg.a.y,by:seg.b.y,
       width:seg.width,surface:seg.surface,
     })));
+    this.waterPolygons=[];this.waterPolyCells.clear();
+    for(const area of data.areas??[]){
+      if(area.kind!=='water'||!area.polygon?.[0]?.length)continue;
+      const ring=area.polygon[0].map(p=>new THREE.Vector2(...proj.project(p)));
+      let minX=Infinity,maxX=-Infinity,minZ=Infinity,maxZ=-Infinity;
+      for(const p of ring){if(p.x<minX)minX=p.x;if(p.x>maxX)maxX=p.x;if(p.y<minZ)minZ=p.y;if(p.y>maxZ)maxZ=p.y;}
+      const idx=this.waterPolygons.length;
+      this.waterPolygons.push({ring,minX,maxX,minZ,maxZ});
+      for(let x=Math.floor(minX/40);x<=Math.floor(maxX/40);x++)
+        for(let z=Math.floor(minZ/40);z<=Math.floor(maxZ/40);z++){
+          const key=`${x}:${z}`,cell=this.waterPolyCells.get(key)??[];cell.push(idx);this.waterPolyCells.set(key,cell);
+        }
+    }
+
+    this.waterSegments=[];this.waterSegCells.clear();
+    for(const w of data.waterways??[]){
+      if(!w.line||w.line.length<2)continue;
+      const halfWidth=Math.max(0.5,(w.width||4)/2);
+      const pts=w.line.map(p=>proj.project(p));
+      for(let i=1;i<pts.length;i++){
+        const [ax,az]=pts[i-1],[bx,bz]=pts[i];
+        const minX=Math.min(ax,bx)-halfWidth,maxX=Math.max(ax,bx)+halfWidth;
+        const minZ=Math.min(az,bz)-halfWidth,maxZ=Math.max(az,bz)+halfWidth;
+        const idx=this.waterSegments.length;
+        this.waterSegments.push({ax,az,bx,bz,halfWidth,minX,maxX,minZ,maxZ});
+        for(let x=Math.floor(minX/40);x<=Math.floor(maxX/40);x++)
+          for(let z=Math.floor(minZ/40);z<=Math.floor(maxZ/40);z++){
+            const key=`${x}:${z}`,cell=this.waterSegCells.get(key)??[];cell.push(idx);this.waterSegCells.set(key,cell);
+          }
+      }
+    }
     // Round 76: swim water = exactly what landscape.ts draws —
     // kind:'water' polygons + non-intermittent waterway ribbons.
     // No new water body is invented; intermittent beds stay dry.
@@ -684,28 +761,26 @@ export class Explore {
 
   private indexFootprints() {
     this.footprintCells.clear();
-    this.footprints.forEach(({ring},i)=>{
-      const xs=ring.map(p=>p.x),zs=ring.map(p=>p.y);
-      for(let x=Math.floor(Math.min(...xs)/40);x<=Math.floor(Math.max(...xs)/40);x++)
-        for(let z=Math.floor(Math.min(...zs)/40);z<=Math.floor(Math.max(...zs)/40);z++){
+    this.footprints.forEach(({minX,maxX,minZ,maxZ},i)=>{
+      for(let x=Math.floor(minX/40);x<=Math.floor(maxX/40);x++)
+        for(let z=Math.floor(minZ/40);z<=Math.floor(maxZ/40);z++){
           const key=`${x}:${z}`,cell=this.footprintCells.get(key)??[];cell.push(i);this.footprintCells.set(key,cell);
         }
     });
   }
 
   /** Barriers that are not buildings (park walls, fences). They persist across world refreshes and merge into the collision index every time. */
-  setExtraColliders(list: { ring: THREE.Vector2[]; height: number }[]) {
-    const old = new Set(this.extraColliders);
-    this.footprints = this.footprints.filter((f) => !old.has(f));
+  setExtraColliders(list: { ring: THREE.Vector2[]; height: number; minHeight?: number }[]) {
+    this.footprints.length = this.buildingFootprintCount;
     this.extraColliders = list;
-    this.footprints.push(...list);
+    for (const extra of list) this.footprints.push(this.makeCollider(extra.ring, extra.height, extra.minHeight ?? 0));
     this.indexFootprints();
   }
 
   constructor(private camera: THREE.PerspectiveCamera, private controls: MapControls, private scene: THREE.Scene, canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     canvas.tabIndex = 0;
-    canvas.setAttribute('aria-label', '3D city. In walk mode click to look around, use WASD to walk, scroll to zoom, Escape to exit.');
+    canvas.setAttribute('aria-label', '3D city. In walk mode click or hold the right mouse button and drag to look around, use WASD to walk, scroll to zoom, Escape to exit.');
     const options = { signal: this.abort.signal };
     const editable = () => document.activeElement?.matches('input, textarea, select, [contenteditable="true"]') || !!document.querySelector('dialog[open]');
     document.addEventListener('pointerlockchange', () => {
@@ -793,8 +868,8 @@ export class Explore {
     }, options);
     window.addEventListener('keyup', e => { this.keys.delete(this.keyRemap.get(e.code) ?? e.code);
       if(e.code==='KeyE'&&this.search)this.releaseSearch(); }, options);
-    window.addEventListener('blur', () => {this.keys.clear();this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);this.walkMove.set(0,0,0);}, options);
-    document.addEventListener('visibilitychange', () => {this.keys.clear();this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);this.walkMove.set(0,0,0);}, options);
+    window.addEventListener('blur', () => {this.keys.clear();this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);this.walkMove.set(0,0,0);this.walkTurnRate=0;}, options);
+    document.addEventListener('visibilitychange', () => {this.keys.clear();this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);this.walkMove.set(0,0,0);this.walkTurnRate=0;}, options);
     // Look input feeds yaw/pitch targets through lookDelta (one
     // sensitivity, per-event spike clamp); update() damps the
     // applied angles toward them, so no single event — pointer
@@ -868,6 +943,44 @@ export class Explore {
       if (travelled > 6 || (e as PointerEvent).pointerType === 'touch') return;
       try { const request = canvas.requestPointerLock?.(); request?.catch(() => {}); } catch { /* Drag-look remains available. */ }
     }, options);
+    let drag: { x: number; y: number } | null = null;
+    let orbitDrag: { id: number; x: number; y: number } | null = null;
+    window.addEventListener('contextmenu', e => {
+      if (this.mode === 'walk' || this.mode === 'race' || this.mode === 'bike' || this.mode === 'tuktuk') e.preventDefault();
+    }, { ...options, capture: true });
+    // Listen at window capture so drag input still reaches the camera when a
+    // transparent HUD/control layer sits above the WebGL canvas. Right-drag
+    // works directly; Ctrl + left-drag is the single-button alternative.
+    window.addEventListener('pointerdown', e => {
+      const onHud = !!(e.target as Element | null)?.closest?.('button, a, input, select, textarea, label, dialog');
+      if (this.mode === 'walk' && e.button === 2) {
+        drag = { x: e.clientX, y: e.clientY };
+        e.preventDefault();
+      }
+      else if ((this.mode === 'race' || this.mode === 'drive' || this.mode === 'bike' || this.mode === 'tuktuk') && !onHud && (e.button === 2 || e.button === 0)) {
+        // Plain left-drag orbits the ride camera too: drag right to look
+        // around the taxi, back over the shoulder, or from the front.
+        orbitDrag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        e.preventDefault();
+      }
+    }, { ...options, capture: true });
+    window.addEventListener('pointermove', e => {
+      if (orbitDrag?.id === e.pointerId) {
+        this.rideCameraYaw = THREE.MathUtils.euclideanModulo(this.rideCameraYaw + (e.clientX - orbitDrag.x) * .008 + Math.PI, Math.PI * 2) - Math.PI;
+        this.rideCameraHeight = THREE.MathUtils.clamp(this.rideCameraHeight - (e.clientY - orbitDrag.y) * .035, -2, 8);
+        orbitDrag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+        e.preventDefault();
+        return;
+      }
+      if (!(e.buttons & 2)) { drag = null; return; }
+      if (!drag || this.mode !== 'walk') return;
+      // Feed the branch damped look targets, not yaw/pitch directly.
+      this.lookYaw -= (e.clientX - drag.x) * .004;
+      this.lookPitch = clampPitch(this.lookPitch - (e.clientY - drag.y) * .004);
+      drag = { x: e.clientX, y: e.clientY };
+    }, { ...options, capture: true });
+    window.addEventListener('pointerup', () => { drag = null; orbitDrag = null; }, { ...options, capture: true });
+    window.addEventListener('pointercancel', () => { drag = null; orbitDrag = null; }, { ...options, capture: true });
     this.scene.add(this.objects);
     // Round 76 splash pool: one Points draw call, visible only
     // while particles are alive in walk mode (bench-safe).
@@ -923,7 +1036,7 @@ export class Explore {
     }
   }
 
-  start(mode: Exclude<ExploreMode, 'map'>, data: CityData, paths: RoadPath[] = [], walkAt?: WalkSpawn) {
+  start(mode: Exclude<ExploreMode, 'map'>, data: CityData, paths: RoadPath[] = [], walkAt?: WalkSpawn, preferredWalkLocation?: { x: number; z: number }) {
     const entry = this.position?.clone() ?? this.controls.target.clone();
     this.stop();
     this.saved = { position: this.camera.position.clone(), target: this.controls.target.clone(), near: this.camera.near, fov: this.camera.fov };
@@ -934,7 +1047,7 @@ export class Explore {
     this.halfX = size.width / 2; this.halfZ = size.depth / 2;
     const proj = new LocalProjection(data.bbox);
     this.refreshWorld(data,paths);
-    this.yaw = 0; this.pitch = 0; this.lookYaw = 0; this.lookPitch = 0; this.zoomScale = 1; this.zoomTarget = 1; this.fovTarget = WALK_FOV; this.walkMove.set(0, 0, 0); this.elapsed = 0; this.finished = false;
+    this.yaw = 0; this.pitch = 0; this.lookYaw = 0; this.lookPitch = 0; this.zoomScale = 1; this.zoomTarget = 1; this.fovTarget = WALK_FOV; this.walkMove.set(0, 0, 0); this.elapsed = 0; this.finished = false;    this.rideCameraYaw = 0; this.rideCameraHeight = 0;
     this.progress = 0; this.checkpointIndex=0; this.raceStarted=false;this.waitingForWorld=false;
 
     this.camera.near = .15; this.camera.fov = this.baseFov; this.fovTarget = this.baseFov; this.camera.updateProjectionMatrix();
@@ -947,17 +1060,25 @@ export class Explore {
         groundPaths = built.paths;
         built.group.traverse(o => { const m=o as THREE.Mesh; m.geometry?.dispose(); if(m.material) (Array.isArray(m.material)?m.material:[m.material]).forEach(v=>v.dispose()); });
       }
-      const spawn = walkAt ?? findWalkSpawn(groundPaths,this.halfX,this.halfZ,(x,z)=>this.blocked(x,z,1.7,.32),this.worldInside?{x:entry.x,z:entry.z}:{x:0,z:0},this.worldInside?(x,z)=>this.worldInside!(x,z)&&(!this.worldReady||this.worldReady(x,z)):undefined);
-      if (spawn) { this.camera.position.copy(spawn.position); this.camera.position.y=EYE_HEIGHT; this.yaw=spawn.yaw; }
-      else if (this.blocked(0,0)) {
+      const preferred = preferredWalkLocation ?? (this.worldInside ? { x: entry.x, z: entry.z } : { x: 0, z: 0 });
+      const within = this.worldInside
+        ? (x: number, z: number) => this.worldInside!(x, z) && (!this.worldReady || this.worldReady(x, z))
+        : undefined;
+      const spawn = walkAt ?? findWalkSpawn(groundPaths,this.halfX,this.halfZ,(x,z)=>this.blocked(x,z,1.7,.32),preferred,within);
+      if (spawn) { this.camera.position.copy(spawn.position); this.camera.position.y=Math.max(EYE_HEIGHT, spawn.position.y-0.1); this.yaw=spawn.yaw; } // spawn y is ground+1.7 (main); branch eye is 1.60
+      else if (preferredWalkLocation || this.blocked(0,0)) {
         // No safe street: fail visibly rather than leaving the player inside a building.
         this.stop(); this.status='No clear walking street here. Select another area.'; return;
       }
       this.pitch=-.06; this.lookYaw=this.yaw; this.lookPitch=this.pitch; this.walkPhase=0;
+      this.walkGroundY=Math.max(0,this.camera.position.y-EYE_HEIGHT);
+      this.walkGround.snap(this.walkGroundY);
       this.walkEye=this.camera.position.clone();
-      // Use the rigged character when available; the procedural walker
-      // is replaced if the background model load finishes during a walk.
-      if (charactersReady()) { this.walkerBody = this.makePlayerBody(); this.walker = this.walkerBody.root; }
+      // Use the rigged character (or the static Pradip scan) when
+      // available; the procedural walker is replaced if the
+      // background model load finishes during a walk.
+      const body = this.buildPlayerBody();
+      if (body) { this.walkerBody = body; this.walker = body.root; }
       else this.walker=createWalker();
       this.objects.add(this.walker);
       this.walkView='first'; this.walkSnap=true; this.walkerBlend=0;
@@ -1035,7 +1156,11 @@ export class Explore {
       // Phase 7: a light steady breeze (parametric dressing, not
       // a weather claim) so drift/weathervaning are felt.
       this.helicopter.wind.set(this.weatherWind.x,0,this.weatherWind.z);this.helicopter.turbulence=this.weatherTurbulence;
-      this.helicopter.position.copy(this.airport?.position??entry).setY(clearance);
+      const startPoint=this.airport?.position??entry;
+      // If helicopter mode starts inside a building footprint, place the
+      // aircraft on the roof instead of spawning inside and colliding at once.
+      const startRoof=this.helicopterSurfaceHeight(startPoint.x,startPoint.z,1000,clearance);
+      this.helicopter.position.copy(startPoint).setY(startRoof+clearance);
       this.helicopter.yaw=this.airport?.yaw??0;
       this.ensureRunwayStrip();
       // Gameplay pad marks a verified airport spawn; it is not surveyed infrastructure.
@@ -1068,45 +1193,129 @@ export class Explore {
     return {position:a.clone().lerp(b,t),tangent:b.clone().sub(a).normalize()};
   }
 
-  private blocked(x:number,z:number,y=1.7,radius=0):boolean {
-    if(radius>0&&this.dynamicCollision?.(x,z,radius))return true;
-    const indices=new Set<number>();
-    for(let cx=Math.floor((x-radius)/40);cx<=Math.floor((x+radius)/40);cx++)
-      for(let cz=Math.floor((z-radius)/40);cz<=Math.floor((z+radius)/40);cz++)
-        for(const index of this.footprintCells.get(`${cx}:${cz}`)??[])indices.add(index);
-    for(const index of indices){
-      const {ring,height,id}=this.footprints[index];
-      if(id&&this.activeInterior&&id===this.activeInterior.eb.id&&(this.insideInterior||this.nearDoorway(x,z)))continue;
-      if(radius>0?height<.2:y>height+1)continue;
-      let inside=false;
-      for(let i=0,j=ring.length-1;i<ring.length;j=i++){
-        const a=ring[i],b=ring[j];
-        if((a.y>z)!==(b.y>z)&&x<(b.x-a.x)*(z-a.y)/(b.y-a.y)+a.x)inside=!inside;
-        if(radius>0){
-          const dx=b.x-a.x,dz=b.y-a.y,t=THREE.MathUtils.clamp(((x-a.x)*dx+(z-a.y)*dz)/(dx*dx+dz*dz||1),0,1);
-          if((x-a.x-dx*t)**2+(z-a.y-dz*t)**2<=radius*radius)return true;
-        }
-      }
-      if(inside)return true;
+  private polygonResolve(ring: THREE.Vector2[], x: number, z: number, radius: number): { hit: boolean; nx: number; nz: number; depth: number } {
+    let inside = false;
+    let bestDistSq = Infinity, bestCx = x, bestCz = z;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const a = ring[i], b = ring[j];
+      if ((a.y > z) !== (b.y > z) && x < (b.x - a.x) * (z - a.y) / (b.y - a.y) + a.x) inside = !inside;
+      const dx = b.x - a.x, dz = b.y - a.y;
+      const t = THREE.MathUtils.clamp(((x - a.x) * dx + (z - a.y) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+      const cx = a.x + dx * t, cz = a.y + dz * t;
+      const dSq = (x - cx) ** 2 + (z - cz) ** 2;
+      if (dSq < bestDistSq) { bestDistSq = dSq; bestCx = cx; bestCz = cz; }
     }
-    return false;
+    if (!inside && bestDistSq > radius * radius) return { hit: false, nx: 0, nz: 0, depth: 0 };
+    const dist = Math.sqrt(bestDistSq);
+    if (inside) {
+      const nx = dist > 1e-6 ? (bestCx - x) / dist : 0;
+      const nz = dist > 1e-6 ? (bestCz - z) / dist : 1;
+      return { hit: true, nx, nz, depth: dist + radius };
+    }
+    const nx = dist > 1e-6 ? (x - bestCx) / dist : 0;
+    const nz = dist > 1e-6 ? (z - bestCz) / dist : 1;
+    return { hit: true, nx, nz, depth: radius - dist };
   }
 
-  private chase(position: THREE.Vector3, yaw: number, distance: number, height: number, dt: number, snap=false) {
+  private probeCircle(x: number, z: number, y = 1.7, radius = 0, minY = 0, checkWater = true): { hit: boolean; nx: number; nz: number; depth: number } {
+    let bestHit = false, bestDepth = -1, bestNx = 0, bestNz = 0;
+    const consider = (res: { hit: boolean; nx: number; nz: number; depth: number }) => {
+      if (!res.hit) return;
+      bestHit = true;
+      if (res.depth > bestDepth) { bestDepth = res.depth; bestNx = res.nx; bestNz = res.nz; }
+    };
+    if (radius > 0) {
+      if (this.dynamicResolve) consider(this.dynamicResolve(x, z, radius));
+      else if (this.dynamicCollision?.(x, z, radius)) consider({ hit: true, nx: 0, nz: 0, depth: 0.05 });
+    }
+    const indices = new Set<number>();
+    for (let cx = Math.floor((x - radius) / 40); cx <= Math.floor((x + radius) / 40); cx++)
+      for (let cz = Math.floor((z - radius) / 40); cz <= Math.floor((z + radius) / 40); cz++)
+        for (const index of this.footprintCells.get(`${cx}:${cz}`) ?? []) indices.add(index);
+    for (const index of indices) {
+      const c = this.footprints[index];
+      // Phase 4: the active interior's own footprint never blocks
+      // the player inside it or crossing its doorway.
+      if (c.id && this.activeInterior && c.id === this.activeInterior.eb.id && (this.insideInterior || this.nearDoorway(x, z))) continue;
+      if (radius > 0 ? (c.height < Math.max(0.2, minY + 0.35) || c.minHeight > y) : (y > c.height + 1 || y < c.minHeight)) continue;
+      if (x + radius < c.minX || x - radius > c.maxX || z + radius < c.minZ || z - radius > c.maxZ) continue;
+      consider(this.polygonResolve(c.ring, x, z, radius));
+    }
+    if (checkWater && radius > 0 && minY < 1.0 && (this.waterPolygons.length || this.waterSegments.length)) {
+      const road = this.roadSurfaceAt(x, z, minY);
+      const onBridge = road.isBridge && road.distance < road.width / 2 + 0.5;
+      if (!onBridge) {
+        const wPoly = new Set<number>();
+        for (let cx = Math.floor((x - radius) / 40); cx <= Math.floor((x + radius) / 40); cx++)
+          for (let cz = Math.floor((z - radius) / 40); cz <= Math.floor((z + radius) / 40); cz++)
+            for (const index of this.waterPolyCells.get(`${cx}:${cz}`) ?? []) wPoly.add(index);
+        for (const index of wPoly) {
+          const wp = this.waterPolygons[index];
+          if (x + radius < wp.minX || x - radius > wp.maxX || z + radius < wp.minZ || z - radius > wp.maxZ) continue;
+          consider(this.polygonResolve(wp.ring, x, z, radius));
+        }
+        const wSeg = new Set<number>();
+        for (let cx = Math.floor((x - radius) / 40); cx <= Math.floor((x + radius) / 40); cx++)
+          for (let cz = Math.floor((z - radius) / 40); cz <= Math.floor((z + radius) / 40); cz++)
+            for (const index of this.waterSegCells.get(`${cx}:${cz}`) ?? []) wSeg.add(index);
+        for (const index of wSeg) {
+          const ws = this.waterSegments[index];
+          if (x + radius < ws.minX || x - radius > ws.maxX || z + radius < ws.minZ || z - radius > ws.maxZ) continue;
+          const dx = ws.bx - ws.ax, dz = ws.bz - ws.az;
+          const t = THREE.MathUtils.clamp(((x - ws.ax) * dx + (z - ws.az) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+          const px = x - ws.ax - dx * t, pz = z - ws.az - dz * t;
+          const dist = Math.hypot(px, pz), limit = ws.halfWidth + radius;
+          if (dist <= limit) {
+            const nx = dist > 1e-6 ? px / dist : 0, nz = dist > 1e-6 ? pz / dist : 1;
+            consider({ hit: true, nx, nz, depth: limit - dist });
+          }
+        }
+      }
+    }
+    return bestHit ? { hit: true, nx: bestNx, nz: bestNz, depth: Math.max(0, bestDepth) } : { hit: false, nx: 0, nz: 0, depth: 0 };
+  }
+
+  private blocked(x:number,z:number,y=1.7,radius=0,minY=0,checkWater=true):boolean {
+    return this.probeCircle(x, z, y, radius, minY, checkWater).hit;
+  }
+
+  private chase(position: THREE.Vector3, yaw: number, distance: number, height: number, dt: number, snap=false, orbitYaw=0, orbitHeight=0) {
     distance *= this.zoomScale; // wheel/pinch dolly, damped in update()
-    const forward=new THREE.Vector3(-Math.sin(yaw),0,-Math.cos(yaw));
-    const desired=position.clone().addScaledVector(forward,-distance).add(new THREE.Vector3(0,height,0));
+    const viewYaw=yaw+orbitYaw;
+    const forward=new THREE.Vector3(-Math.sin(viewYaw),0,-Math.cos(viewYaw));
+    const desired=position.clone().addScaledVector(forward,-distance).add(new THREE.Vector3(0,height+orbitHeight,0));
     const anchor=position.clone().add(new THREE.Vector3(0,2,0));
+    const samples=Math.max(24,Math.ceil(anchor.distanceTo(desired)/.4));
     let clear=anchor.clone();
-    for(let i=1;i<=16;i++){
-      const p=anchor.clone().lerp(desired,i/16);
-      if(this.blocked(p.x,p.z,p.y))break;
+    for(let i=1;i<=samples;i++){
+      const p=anchor.clone().lerp(desired,i/samples);
+      if(this.blocked(p.x,p.z,p.y,.35,Math.max(0,p.y-.35))) {
+        clear.lerp(anchor, 0.05);
+        break;
+      }
       clear.copy(p);
     }
     this.camera.position.lerp(clear,snap?1:1-Math.exp(-5*dt));
-    if(this.blocked(this.camera.position.x,this.camera.position.z,this.camera.position.y))this.camera.position.copy(clear);
-    this.controls.target.copy(position).addScaledVector(forward,distance*.55).add(new THREE.Vector3(0,1,0));
+    if(this.blocked(this.camera.position.x,this.camera.position.z,this.camera.position.y,.35,Math.max(0,this.camera.position.y-.35)))this.camera.position.copy(clear);
+    const lookAhead = Math.abs(orbitYaw) < .05 ? distance * .55 : 0;
+    this.controls.target.copy(position).addScaledVector(forward,lookAhead).add(new THREE.Vector3(0,1,0));
     this.camera.lookAt(this.controls.target);
+  }
+
+  private helicopterSurfaceHeight(x: number, z: number, currentY: number, clearance: number): number {
+    let surface = 0;
+    const skidY = currentY - clearance;
+    const road = this.roadSurfaceAt(x, z, skidY);
+    if (road.isBridge && road.onRoad && skidY >= road.height - 0.6) surface = Math.max(surface, road.height);
+    const indices = new Set<number>();
+    for (const index of this.footprintCells.get(`${Math.floor(x / 40)}:${Math.floor(z / 40)}`) ?? []) indices.add(index);
+    for (const index of indices) {
+      const c = this.footprints[index];
+      if (c.height < 0.5 || skidY < c.height - 0.6) continue;
+      if (x < c.minX || x > c.maxX || z < c.minZ || z > c.maxZ) continue;
+      if (this.polygonResolve(c.ring, x, z, 0).hit) surface = Math.max(surface, c.height);
+    }
+    return surface;
   }
 
   private updateHelicopter(dt:number,snap=false) {
@@ -1115,15 +1324,18 @@ export class Explore {
     const previous=h.position.clone();
     const preVelocity=h.velocity.clone();
     let boundary=false;
-    h.update(dt,{forward:THREE.MathUtils.clamp(this.cyclic.forward+k('KeyW')-k('KeyS'),-1,1),lateral:THREE.MathUtils.clamp(this.cyclic.lateral+k('KeyD')-k('KeyA'),-1,1),yaw:k('KeyQ','ArrowLeft')-k('KeyE','ArrowRight'),lift:k('ArrowUp','Space')-k('ArrowDown'),boost:!!k('ShiftLeft','ShiftRight')});
+    const groundY=this.helicopterSurfaceHeight(h.position.x,h.position.z,h.position.y,h.baseGroundHeight)+h.baseGroundHeight;
+    h.update(dt,{forward:THREE.MathUtils.clamp(this.cyclic.forward+k('KeyW')-k('KeyS'),-1,1),lateral:THREE.MathUtils.clamp(this.cyclic.lateral+k('KeyD')-k('KeyA'),-1,1),yaw:k('KeyQ','ArrowLeft')-k('KeyE','ArrowRight'),lift:k('ArrowUp','Space')-k('ArrowDown'),boost:!!k('ShiftLeft','ShiftRight')},groundY);
     if(!h.crashed) {
-      if(this.worldReady&&!this.worldReady(h.position.x,h.position.z)){h.position.copy(previous);h.velocity.set(0,0,0);this.waitingForWorld=true;}
+      if(this.worldReady&&!this.worldReady(h.position.x,h.position.z)){h.position.copy(previous);h.velocity.set(0,0,0);h.speed=0;h.verticalSpeed=0;this.waitingForWorld=true;}
       // Stage 5: tighter sweep sampling (0.9 m) so fast flight
       // cannot tunnel past a narrow obstacle between samples.
       const samples=Math.max(1,Math.ceil(previous.distanceTo(h.position)/.9));
       for(let i=1;i<=samples;i++){
         const p=previous.clone().lerp(h.position,i/samples);
-        const bodyHit=[[0,0],[2,0],[-2,0],[0,2],[0,-2]].some(([x,z])=>this.blocked(p.x+x,p.z+z,p.y));
+        const tailX=Math.sin(h.yaw)*5.2,tailZ=Math.cos(h.yaw)*5.2;
+        const minY=Math.max(0,p.y-h.baseGroundHeight+.3);
+        const bodyHit=[[0,0],[2,0],[-2,0],[0,2],[0,-2],[tailX,tailZ]].some(([x,z])=>this.blocked(p.x+x,p.z+z,p.y,0,minY));
         // Stage 5 rotor strike: probe the actual disc — a ring
         // at blade radius on the rotor plane, plus the tail
         // rotor. Obstacles/trees only; people are never strike
@@ -1168,7 +1380,7 @@ export class Explore {
           break;
         }
       }
-      if(this.worldInside&&!this.worldInside(h.position.x,h.position.z)){h.position.copy(previous);h.velocity.set(0,0,0);boundary=true;}
+      if(this.worldInside&&!this.worldInside(h.position.x,h.position.z)){h.position.copy(previous);h.velocity.set(0,0,0);h.speed=0;h.verticalSpeed=0;boundary=true;}
       if(h.position.y>900){h.position.y=900;h.velocity.y=Math.min(0,h.velocity.y);}
     }
     vehicle.position.copy(h.position);
@@ -1304,8 +1516,7 @@ export class Explore {
     this.walkView='first';this.walkSnap=true;
     if(!this.walker){
       // Stage 8: keep the CharacterBody handle so it animates/disposes.
-      if(charactersReady()){this.walkerBody=this.makePlayerBody();this.walker=this.walkerBody.root;}
-      else this.walker=createWalker();
+      {const body=this.buildPlayerBody();if(body){this.walkerBody=body;this.walker=body.root;}else this.walker=createWalker();}
       this.objects.add(this.walker);
     }
     this.walker.visible=false;
@@ -1487,8 +1698,7 @@ export class Explore {
     this.lookYaw = this.yaw; this.lookPitch = -0.06; this.pitch = -0.06;
     this.walkView = 'first'; this.walkSnap = true;
     if (!this.walker) {
-      if (charactersReady()) { this.walkerBody = this.makePlayerBody(); this.walker = this.walkerBody.root; }
-      else this.walker = createWalker();
+      { const body = this.buildPlayerBody(); if (body) { this.walkerBody = body; this.walker = body.root; } else this.walker = createWalker(); }
       this.objects.add(this.walker);
     }
     this.walker.visible = false;
@@ -1702,13 +1912,15 @@ export class Explore {
           + `${boundary ? ' · District boundary: turn back' : ''}`;
   }
 
-  private roadSurface(position: THREE.Vector3) {
-    // Stage 5: grid-indexed sampler (was an O(n) scan per call,
-    // several times per frame while driving). Kerb blend now
-    // eases height to the plane past the carriageway edge.
-    if(!this.groundSampler)return {onRoad:false,height:0,surface:'offroad' as const};
+  private roadSurface(position: THREE.Vector3, currentGroundY = position.y) {
+    // Merge: main bridge-aware roadSurfaceAt (height/distance/width/
+    // isBridge) + branch Stage 5 sampler surface kind + kerb blend.
+    const at = this.roadSurfaceAt(position.x, position.z, currentGroundY);
+    if(!this.groundSampler)return {...at,surface:'offroad' as RoadSurfaceKind|'offroad'};
     const s=this.groundSampler.sample(position.x,position.z);
-    return {onRoad:s.onRoad,height:s.height,
+    return {...at,
+      onRoad:at.onRoad||s.onRoad,
+      height:at.isBridge?at.height:s.height,
       surface:(s.onRoad?s.surface:'offroad') as RoadSurfaceKind|'offroad'};
   }
 
@@ -1718,21 +1930,105 @@ export class Explore {
     return this.groundSampler.gradeAlong(position.x,position.z,-Math.sin(yaw),-Math.cos(yaw));
   }
 
+  private roadSurfaceAt(x: number, z: number, currentGroundY = 0) {
+    let bestCompatDist = Infinity, bestCompatH = 0, bestCompatW = 6, bestCompatBridge = false, bestCompatNx = 0, bestCompatNz = 0;
+    let bestGroundDist = Infinity, bestGroundH = 0, bestGroundW = 6, bestGroundBridge = false, bestGroundNx = 0, bestGroundNz = 0;
+    const cx = Math.floor(x / 40), cz = Math.floor(z / 40);
+    const seen = new Set<number>();
+    for (let ix = cx - 1; ix <= cx + 1; ix++) {
+      for (let iz = cz - 1; iz <= cz + 1; iz++) {
+        for (const idx of this.roadCells.get(`${ix}:${iz}`) ?? []) {
+          if (seen.has(idx)) continue;
+          seen.add(idx);
+          const s = this.roadSegments[idx];
+          if (x < s.minX || x > s.maxX || z < s.minZ || z > s.maxZ) continue;
+          const dx = s.b.x - s.a.x, dz = s.b.z - s.a.z;
+          const t = THREE.MathUtils.clamp(((x - s.a.x) * dx + (z - s.a.z) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+          const px = s.a.x + dx * t, pz = s.a.z + dz * t;
+          const d = Math.hypot(x - px, z - pz);
+          const h = THREE.MathUtils.lerp(s.a.y, s.b.y, t);
+          const nx = d > 1e-6 ? (px - x) / d : 0, nz = d > 1e-6 ? (pz - z) / d : 0;
+          if (Math.abs(h - currentGroundY) <= 2.8 && d < bestCompatDist) {
+            bestCompatDist = d; bestCompatH = h; bestCompatW = s.width; bestCompatBridge = s.isBridge; bestCompatNx = nx; bestCompatNz = nz;
+          }
+          if (h < 1.5 && d < bestGroundDist) {
+            bestGroundDist = d; bestGroundH = h; bestGroundW = s.width; bestGroundBridge = s.isBridge; bestGroundNx = nx; bestGroundNz = nz;
+          }
+        }
+      }
+    }
+    const useCompat = bestCompatDist < bestCompatW / 2 + 1.5 || bestGroundDist >= bestGroundW / 2 + 1.5;
+    const distance = useCompat ? bestCompatDist : bestGroundDist;
+    const height = useCompat ? bestCompatH : bestGroundH;
+    const width = useCompat ? bestCompatW : bestGroundW;
+    const isBridge = useCompat ? bestCompatBridge : bestGroundBridge;
+    const nx = useCompat ? bestCompatNx : bestGroundNx;
+    const nz = useCompat ? bestCompatNz : bestGroundNz;
+    return {
+      onRoad: distance < width / 2,
+      height: distance < width / 2 + 1 ? height : 0,
+      distance,
+      width,
+      isBridge,
+      nx,
+      nz,
+    };
+  }
+
+  private boundaryHit(x: number, z: number, margin: number): { hit: boolean; nx: number; nz: number; depth: number } | null {
+    if (this.worldInside) {
+      if (!this.worldInside(x, z)) {
+        const len = Math.hypot(x, z) || 1;
+        return { hit: true, nx: -x / len, nz: -z / len, depth: 0.2 };
+      }
+    } else if (Math.abs(x) > this.halfX - margin || Math.abs(z) > this.halfZ - margin) {
+      const nx = x > this.halfX - margin ? -1 : x < -(this.halfX - margin) ? 1 : 0;
+      const nz = z > this.halfZ - margin ? -1 : z < -(this.halfZ - margin) ? 1 : 0;
+      const len = Math.hypot(nx, nz) || 1;
+      const depth = Math.max(Math.abs(x) - (this.halfX - margin), Math.abs(z) - (this.halfZ - margin));
+      return { hit: true, nx: nx / len, nz: nz / len, depth };
+    }
+    if (this.worldReady && !this.worldReady(x, z)) {
+      this.waitingForWorld = true;
+      return { hit: true, nx: 0, nz: 0, depth: 0 };
+    }
+    return null;
+  }
+
+  private resolveBridgeEdge(x: number, z: number, currentGroundY: number, halfWidthMargin: number): { hit: boolean; nx: number; nz: number; depth: number } | null {
+    if (currentGroundY <= 1.2) return null;
+    const surface = this.roadSurfaceAt(x, z, currentGroundY);
+    if (surface.distance > surface.width / 2 - halfWidthMargin) {
+      return { hit: true, nx: surface.nx, nz: surface.nz, depth: Math.max(0.05, surface.distance - (surface.width / 2 - halfWidthMargin)) };
+    }
+    return null;
+  }
+
   private updateCar(dt:number, throttle:number, steering:number, handbrake=false, snap=false) {
     if(!this.vehicle || !this.car || this.route.length<2) return;
     const car=this.car, previous=car.position.clone();
-    const surface=this.roadSurface(car.position);
+    const prevGroundY=Math.max(0,car.position.y-.25);
+    const surface=this.roadSurface(car.position,prevGroundY);
     const preVel=car.velocity.clone(), preSpeed=car.speed;
     if(!this.finished) {
       if(throttle>0 || car.velocity.lengthSq()>.1)this.raceStarted=true;
       if(this.raceStarted)this.elapsed+=dt;
-      car.update(dt,{throttle,steer:steering,handbrake},surface.surface,(x,z)=>{
-        if(this.worldInside ? !this.worldInside(x,z) : Math.abs(x)>this.halfX-2 || Math.abs(z)>this.halfZ-2)return true;
-        if(this.worldReady && !this.worldReady(x,z)){this.waitingForWorld=true;return true;}
-        const y=car.position.y+1;
-        return this.blocked(x,z,y,1) || this.blocked(x+1,z,y) || this.blocked(x-1,z,y) || this.blocked(x,z+1,y) || this.blocked(x,z-1,y);
+      car.update(dt,{throttle,steer:steering,handbrake},surface.surface,(x,z,yaw=car.yaw)=>{
+        const fx=-Math.sin(yaw),fz=-Math.cos(yaw);
+        let best:{hit:boolean;nx:number;nz:number;depth:number}={hit:false,nx:0,nz:0,depth:0};
+        for(const offset of [0,1.25,-1.25]){
+          const px=x+fx*offset,pz=z+fz*offset;
+          const b=this.boundaryHit(px,pz,2);
+          if(b)return b;
+          const bridge=this.resolveBridgeEdge(px,pz,prevGroundY,.85);
+          if(bridge&&bridge.depth>=best.depth)best=bridge;
+          const res=this.probeCircle(px,pz,prevGroundY+1.8,.9,prevGroundY);
+          if(res.hit&&res.depth>=best.depth)best=res;
+        }
+        return best;
       }, this.weatherWet, this.gradeAlong(car.position,car.yaw));
-      car.position.y=THREE.MathUtils.damp(car.position.y,this.roadSurface(car.position).height+.25,12,dt);
+      const nextSurface=this.roadSurface(car.position,prevGroundY);
+      car.position.y=THREE.MathUtils.damp(car.position.y,nextSurface.height+.25,12,dt);
       this.handleCollisionEdge(car,preVel,preSpeed,'car');
       const nextCheckpoint=Math.min((this.checkpointIndex+1)*80,this.routeLength);
       const target=this.routePoint(nextCheckpoint).position;
@@ -1749,7 +2045,7 @@ export class Explore {
     this.noteVehicleEnv('car',car.position.x,car.position.z,car.yaw,car.speed,car.steering,car.accel<-2,handbrake,car.accel,dt);
     this.objects.children.forEach(o=>{if(o.userData.checkpoint!=null)o.visible=o.userData.checkpoint>this.progress;});
     if(this.driveView==='cockpit')this.cockpitCamera(car.position,car.yaw,DRIVE_PROFILES.car.seats.driver,dt);
-    else this.chase(car.position,car.yaw,8+Math.min(4,Math.abs(car.speed)*.1),3.5,dt,snap);
+    else this.chase(car.position,car.yaw,8+Math.min(4,Math.abs(car.speed)*.1),3.5,dt,snap,this.rideCameraYaw,this.rideCameraHeight);
     const target=this.routePoint(Math.min((this.checkpointIndex+1)*80,this.routeLength)).position;
     const targetYaw=Math.atan2(-(target.x-car.position.x),-(target.z-car.position.z));
     const angle=THREE.MathUtils.euclideanModulo(targetYaw-car.yaw+Math.PI,Math.PI*2)-Math.PI;
@@ -1760,34 +2056,40 @@ export class Explore {
   private updateRide(dt:number,snap=false){
     const ride=this.ride!,vehicle=this.vehicle!;
     const k=(...codes:string[])=>codes.some(c=>this.keys.has(c))?1:0;
-    const surface=this.roadSurface(ride.position),kind=this.mode as RideKind;
-    ride.update(dt,{throttle:THREE.MathUtils.clamp(this.rideAxes.forward+k('KeyW','ArrowUp')-k('KeyS','ArrowDown'),-1,1),steer:THREE.MathUtils.clamp(this.rideAxes.lateral+k('KeyD','ArrowRight')-k('KeyA','ArrowLeft'),-1,1),brake:!!k('Space')},surface.surface,(x,z)=>{
+    const prevGroundY=Math.max(0,ride.position.y-.03);
+    const surface=this.roadSurface(ride.position,prevGroundY),kind=this.mode as RideKind;
+    ride.update(dt,{throttle:THREE.MathUtils.clamp(this.rideAxes.forward+k('KeyW','ArrowUp')-k('KeyS','ArrowDown'),-1,1),steer:THREE.MathUtils.clamp(this.rideAxes.lateral+k('KeyD','ArrowRight')-k('KeyA','ArrowLeft'),-1,1),brake:!!k('Space')},surface.surface,(x,z,yaw=ride.yaw,lean=ride.lean)=>{
       const front=kind==='tuktuk'?.7:.68,radius=kind==='tuktuk'?.88:.43;
+      let best:{hit:boolean;nx:number;nz:number;depth:number}={hit:false,nx:0,nz:0,depth:0};
       for(const offset of [0,front,-front]){
-        const px=x-Math.sin(ride.yaw)*offset,pz=z-Math.cos(ride.yaw)*offset;
-        if(this.worldInside?!this.worldInside(px,pz):Math.abs(px)>this.halfX-1||Math.abs(pz)>this.halfZ-1)return true;
-        if(this.worldReady&&!this.worldReady(px,pz)){this.waitingForWorld=true;return true;}
-        if(this.blocked(px,pz,1.7,radius))return true;
+        const px=x-Math.sin(yaw)*offset,pz=z-Math.cos(yaw)*offset;
+        const b=this.boundaryHit(px,pz,1);
+        if(b)return b;
+        const bridge=this.resolveBridgeEdge(px,pz,prevGroundY,radius);
+        if(bridge&&bridge.depth>=best.depth)best=bridge;
+        const res=this.probeCircle(px,pz,prevGroundY+1.7,radius,prevGroundY);
+        if(res.hit&&res.depth>=best.depth)best=res;
       }
       if(kind==='bike'){
-        const shift=-Math.sin(ride.lean)*1.3;
-        if(this.blocked(x+Math.cos(ride.yaw)*shift,z-Math.sin(ride.yaw)*shift,1.7,.3))return true;
+        const shift=-Math.sin(lean)*1.3;
+        const res=this.probeCircle(x+Math.cos(yaw)*shift,z-Math.sin(yaw)*shift,prevGroundY+1.7,.3,prevGroundY);
+        if(res.hit&&res.depth>=best.depth)best=res;
       }
-      return false;
+      return best;
     },this.weatherWet,this.gradeAlong(ride.position,ride.yaw));
-    ride.position.y=THREE.MathUtils.damp(ride.position.y,this.roadSurface(ride.position).height+.03,12,dt);
+    ride.position.y=THREE.MathUtils.damp(ride.position.y,this.roadSurface(ride.position,prevGroundY).height+.03,12,dt);
     vehicle.position.copy(ride.position);vehicle.rotation.set(0,ride.yaw,ride.lean,'YXZ');
     const steering=vehicle.getObjectByName('steering');if(steering)steering.rotation.y=-ride.steering;
     vehicle.traverse(o=>{if(o.type==='Group'&&o.name.startsWith('wheel-'))o.rotation.x-=ride.speed*dt/(Number(vehicle.userData.wheelRadius)||(kind==='bike'?.32:.29));});
     this.noteVehicleEnv(kind==='bike'?'moto':'tempu',ride.position.x,ride.position.z,ride.yaw,ride.speed,ride.steering,!!k('Space'),false,0,dt);
-    this.chase(ride.position,ride.yaw,kind==='bike'?5.5:7,kind==='bike'?2.7:3.7,dt,snap);
-    this.status=`${kind==='bike'?'Motorbike':'Tuk-tuk'} · ${Math.round(Math.abs(ride.speed)*3.6)} km/h${ride.speed<-.1?' · Reverse':''}${surface.onRoad?'':' · Off-road'}${ride.collided?' · Barrier: brake or reverse':''}${this.errandStatus()}${this.waitingForWorld?' · Loading nearby streets…':''}`;
+    this.chase(ride.position,ride.yaw,kind==='bike'?5.5:7,kind==='bike'?2.7:3.7,dt,snap,this.rideCameraYaw,this.rideCameraHeight);
+    this.status=`${kind==='bike'?'Motorbike':'Tuk-tuk'} · ${Math.round(Math.abs(ride.speed)*3.6)} km/h${ride.speed<-.1?' · Reverse':''}${surface.onRoad?'':' · Off-road'}${ride.collided?' · Barrier: brake or reverse':''}${this.errandStatus()}${this.waitingForWorld?' · Loading nearby streets…':''} · Drag to look`;
   }
 
   update(dt: number) {
     if(this.mode==='map')return;
     this.waitingForWorld=false;
-    if(document.querySelector('dialog[open]')||document.hidden){this.keys.clear();this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);this.walkMove.set(0,0,0);return;}
+    if(document.querySelector('dialog[open]')||document.hidden){this.keys.clear();this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);this.walkMove.set(0,0,0);this.walkTurnRate=0;return;}
     this.zoomScale=THREE.MathUtils.damp(this.zoomScale,this.zoomTarget,ZOOM_DAMPING,dt);
     const k=(...codes:string[])=>codes.some(c=>this.keys.has(c))?1:0;
     this.updatePhase6(dt);
@@ -1814,8 +2116,9 @@ export class Explore {
     }
     this.tickSearch(dt);
     this.updateInterior(dt);
-    this.lookYaw+=(k('ArrowLeft')-k('ArrowRight'))*dt*1.3;
-    this.lookPitch=clampPitch(this.lookPitch+(k('ArrowUp')-k('ArrowDown'))*dt*.8);
+    this.walkTurnRate=smoothTurnRate(this.walkTurnRate,k('ArrowLeft')-k('ArrowRight'),dt);
+    this.lookYaw+=this.walkTurnRate*dt;
+    this.lookPitch=clampPitch(this.lookPitch+(k('ArrowUp')-k('ArrowDown'))*dt*WALK.pitchRate);
     this.yaw=dampAngle(this.yaw,this.lookYaw,LOOK_DAMPING,dt);
     this.pitch=THREE.MathUtils.damp(this.pitch,this.lookPitch,LOOK_DAMPING,dt);
     const forward=new THREE.Vector3(-Math.sin(this.yaw),0,-Math.cos(this.yaw));
@@ -1827,6 +2130,16 @@ export class Explore {
     // third person the chase camera is detached, so the eye is tracked.
     const base=this.walkView==='third'&&this.walkEye?this.walkEye:this.camera.position;
     const previous=base.clone();
+    const walkGroundY=this.walkGround.y;
+    if(this.dynamicResolve&&!this.insideInterior&&!this.seatedAt){
+      const overlap=this.dynamicResolve(previous.x,previous.z,.32);
+      if(overlap.hit&&(overlap.nx!==0||overlap.nz!==0)){
+        const push=Math.min(overlap.depth+.02,.45);
+        const px=previous.x+overlap.nx*push,pz=previous.z+overlap.nz*push;
+        const clearStatic=!this.probeCircle(px,pz,walkGroundY+1.7,.32,walkGroundY).hit;
+        if(clearStatic&&(!this.worldInside||this.worldInside(px,pz))){previous.x=px;previous.z=pz;}
+      }
+    }
     const seconds=THREE.MathUtils.clamp(dt,0,.25);
     // Smooth starts/stops: velocity ramps toward the input instead of
     // snapping, and slides along walls via moveWalking's axis split.
@@ -1876,7 +2189,8 @@ export class Explore {
             this.activeInterior.view.doorAngle());
         }
       }
-      return this.blocked(x,z,1.7,radius);
+      if(this.resolveBridgeEdge(x,z,this.walkGround.y,radius))return true;
+      return this.blocked(x,z,this.walkGround.y+1.7,radius,this.walkGround.y,false); // round 76: water is swum/waded, not a wall
     },.32);
     // OVERHAUL PHASE 2: grounded jump (Space) + crouch (X) + real
     // eye height with breathing/stride bob. Head movement is a
@@ -1900,6 +2214,7 @@ export class Explore {
     // Teleports (spawn/respawn/load, flagged by walkSnap) and
     // sitting snap instead of falling through the world.
     const groundTarget=this.seatedAt?this.interiorGround:this.walkGroundTarget(result.x,result.z);
+    this.walkGroundY=groundTarget;
     if(this.walkSnap||this.seatedAt)this.walkGround.snap(groundTarget);
     else this.walkGround.update(groundTarget,seconds);
     // Round 76 swim/wade: sample the data water under the player.
@@ -2803,9 +3118,18 @@ export class Explore {
     this.start('walk',this.latestWorld,this.latestPaths,{position:ground,yaw});
   }
 
-  /** OVERHAUL PHASE 2: the player wears a Nepali cast archetype
-   * matching the chosen character (hoodie/kurta/topi/...). */
-  private makePlayerBody(): CharacterBody {
+  /** Build the body for the current player model; null while its
+   * GLB is still downloading (the procedural walker covers the gap).
+   * OVERHAUL PHASE 2: cast models wear the matching Nepali archetype
+   * dressing; Pradip's rigged scan is its own body. */
+  private buildPlayerBody(): CharacterBody | null {
+    if (this.playerModel === 'pradip') {
+      if (pradipReady()) return createPradipBody(PLAYER_HEIGHT);
+      // A missing/broken Pradip GLB must not leave the player
+      // body-less: fall back to the rigged default cast.
+      return pradipFailed() && charactersReady() ? createCharacterBody('casual', PLAYER_HEIGHT, this.playerTint) : null;
+    }
+    if (!charactersReady()) return null;
     const byModel: Partial<Record<CharacterModel, NepaliArchetypeId>> = {
       hoodie: 'hoodieYouth', casual: 'studentBoy', businessman: 'shopkeeper',
       farmer: 'elderTopi', worker: 'worker', adventurer: 'worker',
@@ -2817,7 +3141,9 @@ export class Explore {
   }
 
   refreshWalkerModel() {
-    if (this.mode !== 'walk' || this.walkerBody || !this.walker || !charactersReady()) return;
+    if (this.mode !== 'walk' || this.walkerBody || !this.walker) return;
+    const ready = this.playerModel === 'pradip' ? pradipReady() || (pradipFailed() && charactersReady()) : charactersReady();
+    if (!ready) return;
     this.replaceWalkerBody();
   }
 
@@ -2825,7 +3151,9 @@ export class Explore {
    * the current player customisation, keeping position,
    * facing and visibility. No-op outside walk mode. */
   private replaceWalkerBody() {
-    if (this.mode !== 'walk' || !this.walker || !charactersReady()) return;
+    if (this.mode !== 'walk' || !this.walker) return;
+    const body = this.buildPlayerBody();
+    if (!body) return;
     const previous = this.walker;
     const position = previous.position.clone();
     const rotation = previous.rotation.clone();
@@ -2839,8 +3167,8 @@ export class Explore {
       materials.forEach((material) => material.dispose());
     });
     this.objects.remove(previous);
-    this.walkerBody = this.makePlayerBody();
-    this.walker = this.walkerBody.root;
+    this.walkerBody = body;
+    this.walker = body.root;
     this.walker.position.copy(position);
     this.walker.rotation.copy(rotation);
     this.walker.visible = visible;
@@ -2848,7 +3176,7 @@ export class Explore {
   }
 
   /** Settings panel: switch the player's character live. */
-  setPlayerCharacter(model: CharacterModel) {
+  setPlayerCharacter(model: PlayerCharacter) {
     this.playerModel = model;
     if (this.walkerBody) this.replaceWalkerBody();
   }
@@ -2890,8 +3218,7 @@ export class Explore {
     this.walkView = 'first'; this.walkSnap = true;
     this.keys.clear();
     if (!this.walker) {
-      if (charactersReady()) { this.walkerBody = this.makePlayerBody(); this.walker = this.walkerBody.root; }
-      else this.walker = createWalker();
+      { const body = this.buildPlayerBody(); if (body) { this.walkerBody = body; this.walker = body.root; } else this.walker = createWalker(); }
       this.objects.add(this.walker);
     }
     if (this.walker) this.walker.visible = false;
@@ -4293,8 +4620,7 @@ export class Explore {
     this.resetSwimClimb();
     this.keys.clear();
     if (!this.walker) {
-      if (charactersReady()) { this.walkerBody = this.makePlayerBody(); this.walker = this.walkerBody.root; }
-      else this.walker = createWalker();
+      { const body = this.buildPlayerBody(); if (body) { this.walkerBody = body; this.walker = body.root; } else this.walker = createWalker(); }
       this.objects.add(this.walker);
     }
   }
@@ -4426,7 +4752,7 @@ export class Explore {
 
   stop() {
     if(document.pointerLockElement === this.canvas) document.exitPointerLock?.();
-    this.keys.clear();this.cyclic={forward:0,lateral:0};this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);this.mode='map';
+    this.keys.clear();this.cyclic={forward:0,lateral:0};this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);this.walkTurnRate=0;this.mode='map';
     this.walkerBody?.dispose();
     this.walkerBody=null;
     const geometries=new Set<THREE.BufferGeometry>(),materials=new Set<THREE.Material>();
@@ -4442,7 +4768,7 @@ export class Explore {
     if(this.activeInterior){this.activeInterior.view.dispose();this.activeInterior=null;}
     if(this.doorView){this.doorView.view.dispose();this.doorView=null;}
     this.interiorPromptText='';this.insideInterior=false;this.interiorGround=0;this.seatedAt=null;
-    this.vehicle=null;this.parkedMesh=null;this.cockpit=null;this.helicopter=null;this.rotorWash=null;this.aircraft=null;this.aircraftMeshes.clear();this.car=null;this.ride=null;this.walker=null;this.walkEye=null;this.route=[];this.distances=[];this.roadSegments=[];this.footprintCells.clear();this.entry=null;this.occupantFigure=null;this.vehiclePromptText='';
+    this.vehicle=null;this.parkedMesh=null;this.cockpit=null;this.helicopter=null;this.rotorWash=null;this.aircraft=null;this.aircraftMeshes.clear();this.car=null;this.ride=null;this.walker=null;this.walkEye=null;this.route=[];this.distances=[];this.roadSegments=[];this.footprintCells.clear();this.roadCells.clear();this.waterPolygons=[];this.waterPolyCells.clear();this.waterSegments=[];this.waterSegCells.clear();this.buildingFootprintCount=0;this.walkGroundY=0;this.rideCameraYaw=0;this.rideCameraHeight=0;this.entry=null;this.occupantFigure=null;this.vehiclePromptText='';
     // Phase 6: parked vehicle + damage/wanted/inventory/errand
     // persist across modes (the model is rebuilt on walk start).
     this.removePolice();
