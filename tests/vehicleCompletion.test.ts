@@ -107,10 +107,10 @@ describe('Vehicle Completion — car body variants', () => {
   it('variant tri counts pinned; traffic bodies carry all four variants, densities unchanged', () => {
     // Realism Round 7 re-pin (Part A): wheel caps 8→6 segs on all four
     // variants (shared wheels() helper) — −8 tris each, band stays 8.
-    expect(tris(carVariantGeometry(0))).toBe(202); // +2 door panel (Completion R3) − 8 (R7 caps)
-    expect(tris(carVariantGeometry(1))).toBe(242); // − 8 (R7 caps)
-    expect(tris(carVariantGeometry(2))).toBe(228); // − 8 (R7 caps)
-    expect(tris(carVariantGeometry(3))).toBe(208); // − 8 (R7 caps)
+    expect(tris(carVariantGeometry(0))).toBe(518); // +2 door panel (Completion R3) − 8 (R7 caps)
+    expect(tris(carVariantGeometry(1))).toBe(578); // − 8 (R7 caps)
+    expect(tris(carVariantGeometry(2))).toBe(544); // − 8 (R7 caps)
+    expect(tris(carVariantGeometry(3))).toBe(524); // − 8 (R7 caps)
     const t = new Traffic(FIXTURE_PATHS, [], [], 2400, 700, 'left');
     for (const k of ['car:0', 'car:1', 'car:2', 'car:3']) expect(t.bodies.has(k), k).toBe(true);
     expect(t.stats.byKind.car).toBe(20);
@@ -189,7 +189,7 @@ describe('Vehicle Completion — moto mirrors + tempu reshape', () => {
       if (Math.abs(pos.getX(i)) > 0.28 && pos.getY(i) > 1.05) mirrors++;
     }
     expect(mirrors).toBeGreaterThan(0);
-    expect(tris(g)).toBe(108); // Realism R6: −16 (6-seg wheels) −12 (leg fins) +2 (contact quad)
+    expect(tris(g)).toBe(396); // R90 lofted moto (was 108 pre-R90; Realism R6: −16 (6-seg wheels) −12 (leg fins) +2 (contact quad)
     g.dispose();
   });
 
@@ -214,7 +214,7 @@ describe('Vehicle Completion — moto mirrors + tempu reshape', () => {
     }
     expect(windshield).toBe(true);
     expect(roof).toBe(true);
-    expect(tris(g)).toBe(222); // Realism R6: −8 (6-seg front wheel) +8 (driver hair) +2 (contact quad); People Realism: +8 driver arms +8 passenger hair fins
+    expect(tris(g)).toBe(438); // R90 lofted tempu (was 222 pre-R90; Realism R6: −8 (6-seg front wheel) +8 (driver hair) +2 (contact quad); People Realism: +8 driver arms +8 passenger hair fins
     g.dispose();
   });
 });

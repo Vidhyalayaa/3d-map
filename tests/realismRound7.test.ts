@@ -86,30 +86,32 @@ describe('REALISM ROUND 7 — Part A: crown interior-face cull', () => {
 
 describe('REALISM ROUND 7 — Part A: wheel caps 8→6 (car/bus/truck only)', () => {
   it('per-kind totals: car/bus/truck −8 (4 side wheels × −2), others unchanged', () => {
-    expect(tris(vehicleGeometry('car'))).toBe(202); // was 210
-    expect(tris(vehicleGeometry('bus'))).toBe(212); // was 220
-    expect(tris(vehicleGeometry('truck'))).toBe(208); // was 216
-    expect(tris(vehicleGeometry('moto'))).toBe(108); // seg-6 wheels, untouched
-    expect(tris(vehicleGeometry('bicycle'))).toBe(104); // seg-6 wheels, untouched
-    expect(tris(vehicleGeometry('tempu'))).toBe(222); // seg-6 wheels, untouched
-    expect(tris(carVariantGeometry(0))).toBe(202); // was 210
-    expect(tris(carVariantGeometry(1))).toBe(242); // was 250
-    expect(tris(carVariantGeometry(2))).toBe(228); // was 236
-    expect(tris(carVariantGeometry(3))).toBe(208); // was 216
+    expect(tris(vehicleGeometry('car'))).toBe(518); // was 210
+    expect(tris(vehicleGeometry('bus'))).toBe(528); // was 220
+    expect(tris(vehicleGeometry('truck'))).toBe(554); // was 216
+    expect(tris(vehicleGeometry('moto'))).toBe(396); // seg-6 wheels, untouched
+    expect(tris(vehicleGeometry('bicycle'))).toBe(272); // seg-6 wheels, untouched
+    expect(tris(vehicleGeometry('tempu'))).toBe(438); // seg-6 wheels, untouched
+    expect(tris(carVariantGeometry(0))).toBe(518); // was 210
+    expect(tris(carVariantGeometry(1))).toBe(578); // was 250
+    expect(tris(carVariantGeometry(2))).toBe(544); // was 236
+    expect(tris(carVariantGeometry(3))).toBe(524); // was 216
   });
 
-  it('wheel vertex counts pin the 22-tri side wheel (8-seg band + 6-seg cap)', () => {
-    // Side wheel: band 16 tris + cap 6 tris = 22 tris = 66 verts.
+  it('wheel vertex counts pin the R90 dished side wheel (8-seg band + dish cap)', () => {
+    // R90: side wheel band 16 tris + dished cap 24 tris = 40 tris
+    // = 120 verts (was 22 tris / 66 verts pre-R90).
     for (const kind of ['car', 'bus', 'truck'] as VehicleKind[]) {
       const g = vehicleGeometry(kind);
-      expect(wheelVerts(g), kind).toBe(4 * 66);
+      expect(wheelVerts(g), kind).toBe(4 * 120);
       g.dispose();
     }
-    // Centre-line wheels keep both 6-seg caps: 24 tris = 72 verts each.
-    expect(wheelVerts(vehicleGeometry('moto'))).toBe(2 * 72);
+    // Centre-line moto wheels: 8-seg band + both caps = 32 tris.
+    expect(wheelVerts(vehicleGeometry('moto'))).toBe(2 * 96);
+    // Bicycle keeps 6-seg centre wheels: 24 tris = 72 verts each.
     expect(wheelVerts(vehicleGeometry('bicycle'))).toBe(2 * 72);
-    // Tempu: centre front (72) + two 6-seg side rears (18 tris = 54 each).
-    expect(wheelVerts(vehicleGeometry('tempu'))).toBe(72 + 2 * 54);
+    // Tempu: centre front 8-seg (96) + two 8-seg side rears (72 each).
+    expect(wheelVerts(vehicleGeometry('tempu'))).toBe(96 + 2 * 72);
   });
 
   it('6-seg caps still land flat on y=0 (flat-down contact logic preserved)', () => {

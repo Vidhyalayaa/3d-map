@@ -26,7 +26,7 @@ import { inTemple } from './temple';
 import { sampleAlong, type XZ } from './geometry';
 import { nearestOnRing } from './park';
 import type { RoadPath } from './roads';
-import { applyTint, applyVehicleDetail, parkedVariantGeometry } from './traffic';
+import { applyTint, applyVehicleDetail, fenderArc, loftBody, parkedVariantGeometry, tubePart } from './traffic';
 
 /** Muted colours for parked cars, as in the traffic palette but duller.
  *  Detail Round 4 appends a few more everyday tones (lookup only). */
@@ -113,10 +113,38 @@ export const BIN_COLORS = ['#4a5560', '#55604a', '#5d5348', '#46525e', '#6b5a4a'
  *  floated ~0.15 m above the road. QUALITY ROUND 2 trim: the 8 cm handlebar
  *  nub dropped (sub-pixel beyond a few metres), 48 → 36 tris. */
 function bikeGeometry(): THREE.BufferGeometry {
+  // R90: lofted tank/seat body, engine, fork tubes, fenders and
+  // real wheel discs instead of three stacked boxes. Attribute set
+  // (position/normal/color/tint/limb/pivot/pivotX) matches the
+  // traffic merged parts; instance colour tints the paint loft.
+  const disc = (z: number) => {
+    const d = new THREE.CircleGeometry(0.3, 10).rotateZ(Math.PI / 10).rotateY(Math.PI / 2).translate(0, 0.3, z).toNonIndexed();
+    d.deleteAttribute('uv');
+    const n = d.getAttribute('position').count;
+    const c = new THREE.Color('#17181a');
+    const col = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
+    d.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    d.setAttribute('tint', new THREE.BufferAttribute(new Float32Array(n), 1));
+    d.setAttribute('limb', new THREE.BufferAttribute(new Float32Array(n), 1));
+    d.setAttribute('pivot', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+    d.setAttribute('pivotX', new THREE.BufferAttribute(new Float32Array(n), 1));
+    return d;
+  };
   return mergeGeometries([
-    new THREE.BoxGeometry(0.07, 0.34, 1.45).translate(0, 0.17, 0),
-    new THREE.BoxGeometry(0.4, 0.55, 1.7).translate(0, 0.42, 0),
-    new THREE.BoxGeometry(0.34, 0.12, 0.7).translate(0, 0.78, -0.3),
+    loftBody([
+      [-0.78, 0.12, 0.6, 0.84, 0.09], [-0.4, 0.18, 0.5, 0.9, 0.14],
+      [0.1, 0.2, 0.46, 0.96, 0.15], [0.5, 0.16, 0.54, 0.94, 0.12], [0.75, 0.09, 0.66, 0.86, 0.06],
+    ], '#2f3238'),
+    loftBody([
+      [-0.7, 0.13, 0.82, 0.92, 0.1], [-0.25, 0.16, 0.84, 0.96, 0.12], [0.3, 0.17, 0.86, 1.0, 0.13],
+    ], null),
+    tubePart([-0.06, 0.3, 0.62], [-0.06, 0.98, 0.42], 0.026, '#3a3d42'),
+    tubePart([0.06, 0.3, 0.62], [0.06, 0.98, 0.42], 0.026, '#3a3d42'),
+    tubePart([0.13, 0.4, 0.2], [0.15, 0.48, -0.7], 0.042, '#7d838a'),
+    fenderArc(0.35, 0.15, 0.3, 0.62, '#2f3238', -0.9, 0.75),
+    fenderArc(0.35, 0.17, 0.3, -0.62, '#2f3238', -1.25, 0.35),
+    disc(0.62), disc(-0.62),
   ])!;
 }
 
@@ -126,12 +154,37 @@ function bikeGeometry(): THREE.BufferGeometry {
  *  floorboard slab dropped (hidden between body and shield at map range),
  *  72 → 60 tris. */
 export function scooterGeometry(): THREE.BufferGeometry {
+  // R90: lofted step-through body + curved front shield + seat,
+  // wheel discs and fender instead of stacked boxes.
+  const disc = (z: number, r: number) => {
+    const d = new THREE.CircleGeometry(r, 10).rotateZ(Math.PI / 10).rotateY(Math.PI / 2).translate(0, r, z).toNonIndexed();
+    d.deleteAttribute('uv');
+    const n = d.getAttribute('position').count;
+    const c = new THREE.Color('#17181a');
+    const col = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b], i * 3);
+    d.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    d.setAttribute('tint', new THREE.BufferAttribute(new Float32Array(n), 1));
+    d.setAttribute('limb', new THREE.BufferAttribute(new Float32Array(n), 1));
+    d.setAttribute('pivot', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+    d.setAttribute('pivotX', new THREE.BufferAttribute(new Float32Array(n), 1));
+    return d;
+  };
   return mergeGeometries([
-    new THREE.BoxGeometry(0.07, 0.3, 1.3).translate(0, 0.15, -0.05),
-    new THREE.BoxGeometry(0.36, 0.5, 1.1).translate(0, 0.45, -0.25),
-    new THREE.BoxGeometry(0.34, 0.1, 0.6).translate(0, 0.78, -0.35),
-    new THREE.BoxGeometry(0.34, 0.65, 0.12).rotateX(-0.25).translate(0, 0.62, 0.62),
-    new THREE.BoxGeometry(0.44, 0.07, 0.09).translate(0, 1.0, 0.55),
+    loftBody([
+      [-0.85, 0.15, 0.42, 0.78, 0.12], [-0.45, 0.19, 0.36, 0.84, 0.15],
+      [0.05, 0.17, 0.34, 0.62, 0.13], [0.45, 0.15, 0.4, 0.78, 0.11],
+    ], null),
+    loftBody([ // seat
+      [-0.78, 0.15, 0.78, 0.88, 0.12], [-0.35, 0.17, 0.8, 0.9, 0.14], [0.02, 0.14, 0.78, 0.86, 0.11],
+    ], '#26221e'),
+    loftBody([ // raked front shield
+      [0.42, 0.17, 0.45, 0.72, 0.14], [0.58, 0.18, 0.5, 0.98, 0.14], [0.66, 0.15, 0.62, 1.04, 0.11],
+    ], null),
+    tubePart([-0.22, 1.02, 0.52], [0.22, 1.02, 0.52], 0.024, '#1c1e22'),
+    tubePart([0.12, 0.34, -0.1], [0.14, 0.4, -0.78], 0.04, '#7d838a'),
+    fenderArc(0.3, 0.14, 0.25, 0.58, '#2f3238', -0.9, 0.8),
+    disc(0.58, 0.25), disc(-0.62, 0.25),
   ])!;
 }
 

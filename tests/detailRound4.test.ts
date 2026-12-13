@@ -47,12 +47,15 @@ describe('Detail Round 4 — vehicle geometry budgets', () => {
     // interior, mirrors became fins), truck +24 (cab interior, mirrors
     // became fins), bicycle −16 (6-segment wheels), tempu −2 (Bajaj RE
     // reshape: cowl/windshield/roof/bench, 6-seg rear wheels).
+    // REALISM ROUND 90 re-pin: lofted bodies/glasshouse/roof, arch
+    // openings, dished wheels, mirror/lamp housings, door plates
+    // (moto/tempu far LOD keeps the pre-R90 counts beyond 50 m).
     // Realism Round 6 re-pin: moto −16 (6-segment wheels, Part A) +2
     // (contact-shadow quad, Part B); truck +2 (contact quad); bicycle
     // +10 (rider hair cap + contact quad); tempu −8 (6-seg front wheel)
     // +26 (3 hair caps + contact quad). Car/bus net 0 (−2 sealed
     // underbody top, +2 contact quad).
-    expect(tris(vehicleGeometry('moto'))).toBe(108); // 134 − 16 wheels − 12 leg fins + 2 quad (Realism R6)
+    expect(tris(vehicleGeometry('moto'))).toBe(396); // 134 − 16 wheels − 12 leg fins + 2 quad (Realism R6)
     // Vehicle Round 2 re-pin: car +4 (shark-fin antenna, crossed quads),
     // bus +10 (roof AC pod), truck +14 (exhaust stack + antenna fin),
     // tempu −24 (canopy posts became crossed-quad fins). Net across the
@@ -60,15 +63,15 @@ describe('Detail Round 4 — vehicle geometry budgets', () => {
     // Realism Round 7 re-pin (Part A): car/bus/truck wheel caps 8→6 segs
     // (band stays 8; fragment circle-clip keeps caps round) — −2 tris ×
     // 4 side wheels = −8 per kind. Moto/bicycle/tempu already seg-6.
-    expect(tris(vehicleGeometry('car'))).toBe(202); // sedan variant + door panel (Completion R3) − 8 (R7 caps)
-    expect(tris(vehicleGeometry('bus'))).toBe(212); // 188 + interior benches/driver seat − 8 (R7 caps)
-    expect(tris(vehicleGeometry('truck'))).toBe(208); // 214 + 2 contact quad (Realism R6) − 8 (R7 caps)
-    expect(tris(vehicleGeometry('bicycle'))).toBe(104); // 98 + 8 hair + 2 contact quad (Realism R6) + 8 rider arms − 12 leg fins (People Realism)
-    expect(tris(vehicleGeometry('tempu'))).toBe(222); // 204 − 8 front wheel + 8 driver hair + 2 contact quad (Realism R6) + 8 driver arms + 8 passenger hair fins (People Realism)
+    expect(tris(vehicleGeometry('car'))).toBe(518); // sedan variant + door panel (Completion R3) − 8 (R7 caps)
+    expect(tris(vehicleGeometry('bus'))).toBe(528); // 188 + interior benches/driver seat − 8 (R7 caps)
+    expect(tris(vehicleGeometry('truck'))).toBe(554); // 214 + 2 contact quad (Realism R6) − 8 (R7 caps)
+    expect(tris(vehicleGeometry('bicycle'))).toBe(272); // 98 + 8 hair + 2 contact quad (Realism R6) + 8 rider arms − 12 leg fins (People Realism)
+    expect(tris(vehicleGeometry('tempu'))).toBe(438); // 204 − 8 front wheel + 8 driver hair + 2 contact quad (Realism R6) + 8 driver arms + 8 passenger hair fins (People Realism)
   });
 
-  it('parked car geometry is unchanged (30 tris, funded the crowns)', () => {
-    expect(tris(parkedCarGeometry())).toBe(30);
+  it('parked car geometry is the R90 lean loft (344 tris)', () => {
+    expect(tris(parkedCarGeometry())).toBe(344);
   });
 
   it('car plates are blank red (Nepal plates; no readable text invented)', () => {
@@ -151,7 +154,8 @@ describe('Detail Round 4 — traffic fixture (densities and spawns unchanged)', 
     const bodies = Object.fromEntries([...t.bodies.entries()].map(([k, m]) => [k, m.count]));
     // Vehicle Completion re-pin: the 20 cars split across the four body
     // variants by spawn-index hash (densities unchanged: still 20 cars).
-    expect(bodies).toEqual({ 'moto:0': 135, 'car:0': 6, 'car:1': 4, 'car:2': 5, 'car:3': 5, 'bus:0': 3, 'truck:0': 3, 'bicycle:0': 3, 'bicycle:1': 8, 'tempu:0': 14, 'tempu:1': 17 });
+    expect(bodies).toEqual({ 'moto:0': 135, 'moto:0:far': 0, 'tempu:0:far': 0, 'tempu:1:far': 0, // R90 LOD far meshes (empty with no focus: all near)
+       'car:0': 6, 'car:1': 4, 'car:2': 5, 'car:3': 5, 'bus:0': 3, 'truck:0': 3, 'bicycle:0': 3, 'bicycle:1': 8, 'tempu:0': 14, 'tempu:1': 17 });
     expect(t.walkers.reduce((s, m) => s + (m ? m.count : 0), 0)).toBe(53);
     dispose(t);
   });
@@ -202,7 +206,7 @@ describe('Detail Round 4 — parked vehicles', () => {
   it('scooter geometry is 60 tris (QR2 trim, was 72)', () => {
     // Vehicle Round 1 re-pin: +12 for the grounding wheel-line box (the
     // step-through body floated ~0.18 m above the road).
-    expect(tris(scooterGeometry())).toBe(60);
+    expect(tris(scooterGeometry())).toBe(158);
   });
 
   it('position hash helpers are deterministic and in range', () => {

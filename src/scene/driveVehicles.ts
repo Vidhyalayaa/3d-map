@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CAR_FAMILY, DRIVE_PROFILES, type DriveKind } from './vehicleDrive';
 import { POWERTRAINS, blinkAt, headlightIntensity, type IndicatorState } from './vehicleSystems';
 import { createRideVehicle } from './rideVehicles';
+import { bodyStations, bumper, loftBody, roofPanel } from './traffic';
 
 /**
  * OVERHAUL PHASE 3 — detailed player-drivable vehicles (§3/§7).
@@ -64,7 +65,8 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
   root.userData.kind = kind;
   root.userData.wheelRadius = P.wheelRadius;
 
-  const paintMat = new THREE.MeshPhysicalMaterial({ color: paint ?? PAINTS[kind], roughness: .32, metalness: .25, clearcoat: .7, clearcoatRoughness: .25 });
+  // R90: matte paint (was glossy clearcoat — read plastic/toy).
+  const paintMat = new THREE.MeshPhysicalMaterial({ color: paint ?? PAINTS[kind], roughness: .44, metalness: .16, clearcoat: .32, clearcoatRoughness: .42 });
   const dark = new THREE.MeshStandardMaterial({ color: '#23272c', roughness: .8, metalness: .1 });
   const trim = new THREE.MeshStandardMaterial({ color: '#c9ced4', roughness: .35, metalness: .7 });
   const glass = new THREE.MeshPhysicalMaterial({ color: '#7fa8bc', roughness: .08, metalness: .1, transparent: true, opacity: .38, depthWrite: false, side: THREE.DoubleSide });
@@ -107,16 +109,31 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
     : family ? L / 2 - 0.18 : L / 2 - 0.1;
   const beltY = kind === 'car' ? 0.95 : family ? 1.04 : 1.55; // window sill height
   const roofY = H - 0.04;
+  const axleF = -P.wheelbase / 2, axleR = P.wheelbase / 2;
+  const wheelZ = kind === 'bus' ? [-3.4, 3.4] : kind === 'truck' ? [-2.7, 1.9] : [axleF, axleR];
 
-  // --- Body shell: lower body, nose/tail shaping, roof, pillars ---
-  box(W, beltY - 0.32, L - 0.1, paintMat, 0, (beltY + 0.32) / 2, 0, root, 'body-lower');
-  box(W - 0.06, 0.34, L - 0.04, dark, 0, 0.3, 0, root, 'body-skirt'); // lower valance / shadow gap
+  // --- Body shell: R90 lofted lower body (arch openings over both
+  // axles, dropped/tapered nose, tucked tail, rolled shoulders)
+  // instead of the slab box; loft forward is +Z, drive forward -Z.
+  const bodyLoft = mesh(loftBody(bodyStations({
+    len: L, hw: W / 2, y0: 0.3, belt: beltY, noseY: beltY - 0.07, tailY: beltY - 0.02,
+    wheelF: -wheelZ[0], wheelR: -wheelZ[1],
+    archR: P.wheelRadius + 0.14, archTop: P.wheelRadius * 2 + 0.05,
+  }), null), paintMat, 0, 0, 0, root, 'body-lower');
+  bodyLoft.rotation.y = Math.PI;
+  box(W - 0.2, 0.34, L - 0.3, dark, 0, 0.3, 0, root, 'body-skirt'); // wheel-well / shadow gap
   if (family) {
-    const hood = box(W - 0.14, 0.09, 1.15, paintMat, 0, beltY - 0.04, -L / 2 + 0.58, root, 'hood');
-    hood.rotation.x = kind === 'car' ? 0.1 : 0.04;
+    // R90: hood/trunk as tapered loft wedges with rolled edges.
+    const hood = mesh(loftBody([
+      [0, W / 2 - 0.1, 0, 0.045, W / 2 - 0.2], [0.55, W / 2 - 0.07, 0, 0.085, W / 2 - 0.16],
+      [1.12, W / 2 - 0.12, -0.035, 0.015, W / 2 - 0.22],
+    ], null), paintMat, 0, beltY - 0.05, -L / 2 + 1.14, root, 'hood');
+    hood.rotation.y = Math.PI;
     if (kind === 'car') {
-      const trunk = box(W - 0.14, 0.09, 0.8, paintMat, 0, beltY + 0.02, L / 2 - 0.42, root, 'trunk');
-      trunk.rotation.x = -0.06;
+      mesh(loftBody([
+        [0, W / 2 - 0.12, -0.03, 0.02, W / 2 - 0.22], [0.45, W / 2 - 0.08, 0, 0.07, W / 2 - 0.17],
+        [0.82, W / 2 - 0.1, 0, 0.05, W / 2 - 0.19],
+      ], null), paintMat, 0, beltY - 0.01, L / 2 - 0.84, root, 'trunk');
     }
   }
   if (kind === 'pickup') {
@@ -160,7 +177,8 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
   }
   // Roof + pillars + glazing band
   const cabLen = cabBack - cabFront;
-  box(W - 0.16, 0.09, cabLen + 0.25, paintMat, 0, roofY, (cabFront + cabBack) / 2, root, 'roof');
+  const roofMesh = mesh(roofPanel(-cabLen / 2 - 0.12, cabLen / 2 + 0.12, W / 2 - 0.08, roofY), paintMat, 0, 0, (cabFront + cabBack) / 2, root, 'roof');
+  roofMesh.rotation.y = Math.PI;
   const glassH = roofY - beltY - 0.05;
   const wind = box(W - 0.24, glassH + 0.18, 0.03, glass, 0, beltY + glassH / 2, cabFront + 0.12, root, 'windscreen');
   wind.rotation.x = kind === 'car' ? -0.42 : family ? -0.3 : -0.1;
@@ -193,6 +211,7 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
   const frontZ = -L / 2 - 0.01, rearZ = L / 2 + 0.01;
   const lampY = family ? 0.72 : 0.92;
   for (const s of [-1, 1]) {
+    box(W * 0.34, 0.22, 0.05, dark, s * W * 0.32, lampY, frontZ + 0.015, root, 'r90-lamp-housing');
     box(W * 0.3, 0.17, 0.06, headlamp, s * W * 0.32, lampY, frontZ, root, 'headlamp');
     box(0.14, 0.12, 0.06, s > 0 ? indicatorR : indicatorL, s * (W / 2 - 0.1), lampY, frontZ, root, 'indicator-front');
     box(W * 0.28, 0.15, 0.06, tailLamp, s * W * 0.33, lampY + 0.06, rearZ, root, 'taillamp');
@@ -202,8 +221,10 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
   }
   box(W * 0.42, 0.2, 0.05, dark, 0, lampY - 0.05, frontZ, root, 'grille');
   for (let i = 0; i < 3; i++) box(W * 0.4, 0.025, 0.055, trim, 0, lampY - 0.12 + i * 0.07, frontZ);
-  box(W - 0.04, 0.26, 0.14, dark, 0, 0.38, frontZ + 0.02, root, 'bumper-front');
-  box(W - 0.04, 0.26, 0.14, dark, 0, 0.4, rearZ - 0.02, root, 'bumper-rear');
+  const bf = mesh(bumper(L, W / 2 + 0.01, 0.24, 0.52, true), dark, 0, 0, 0, root, 'bumper-front');
+  bf.rotation.y = Math.PI;
+  const br = mesh(bumper(L, W / 2 + 0.01, 0.26, 0.54, false), dark, 0, 0, 0, root, 'bumper-rear');
+  br.rotation.y = Math.PI;
   box(0.46, 0.13, 0.03, trim, 0, 0.52, frontZ - 0.02, root, 'plate-front'); // blank plate
   box(0.46, 0.13, 0.03, trim, 0, 0.58, rearZ + 0.02, root, 'plate-rear');
   // Exhaust outlet + soot-dark tip
@@ -232,8 +253,6 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
   bore.rotation.x = Math.PI / 2;
 
   // --- Wheels: tyre, rim spokes, hub; front pair steers ---
-  const axleF = -P.wheelbase / 2, axleR = P.wheelbase / 2;
-  const wheelZ = kind === 'bus' ? [-3.4, 3.4] : kind === 'truck' ? [-2.7, 1.9] : [axleF, axleR];
   for (const s of [-1, 1]) for (let a = 0; a < 2; a++) {
     const front = a === 0;
     const steerGroup = new THREE.Group();
@@ -243,10 +262,19 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
     const wheel = new THREE.Group();
     wheel.name = `wheel-${s > 0 ? 'right' : 'left'}-${front ? 'front' : 'rear'}`;
     steerGroup.add(wheel);
-    const tyre = mesh(new THREE.CylinderGeometry(P.wheelRadius, P.wheelRadius, 0.24, 22), rubber, 0, 0, 0, wheel, 'tyre');
+    // R90: lathe-profile tyre (rounded shoulders, sidewall step)
+    // + dished rim with brake disc behind the spokes.
+    const R = P.wheelRadius;
+    const tyrePts = [[0.6, -0.115], [0.86, -0.125], [0.98, -0.09], [1, -0.035], [1, 0.035], [0.98, 0.09], [0.86, 0.125], [0.6, 0.115]]
+      .map(([r, y]) => new THREE.Vector2(r * R, y));
+    const tyre = mesh(new THREE.LatheGeometry(tyrePts, 28), rubber, 0, 0, 0, wheel, 'tyre');
     tyre.rotation.z = Math.PI / 2;
-    const rim = mesh(new THREE.CylinderGeometry(P.wheelRadius * 0.58, P.wheelRadius * 0.58, 0.25, 14), trim, 0, 0, 0, wheel, 'rim');
+    const rimPts = [[0.16, -0.1], [0.52, -0.118], [0.6, -0.07], [0.6, 0.07], [0.52, 0.118], [0.16, 0.1]]
+      .map(([r, y]) => new THREE.Vector2(r * R, y));
+    const rim = mesh(new THREE.LatheGeometry(rimPts, 24), trim, 0, 0, 0, wheel, 'rim');
     rim.rotation.z = Math.PI / 2;
+    const disc = mesh(new THREE.CylinderGeometry(R * 0.42, R * 0.42, 0.03, 20), trim, 0, 0, 0, wheel, 'r90-brake-disc');
+    disc.rotation.z = Math.PI / 2;
     for (let i = 0; i < 5; i++) {
       const ang = (i / 5) * Math.PI * 2;
       const spoke = box(0.26, P.wheelRadius * 0.5, 0.07, dark, 0, Math.cos(ang) * P.wheelRadius * 0.3, Math.sin(ang) * P.wheelRadius * 0.3, wheel);

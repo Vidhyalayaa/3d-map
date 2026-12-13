@@ -48,10 +48,10 @@ const dispose = (t: Traffic) => {
 
 describe('Completion R3 — parked-car variants (item 1)', () => {
   it('variant tri counts pinned; dims inside the moving-variant class ranges', () => {
-    expect(tris(parkedVariantGeometry(0))).toBe(30); // original sedan
-    expect(tris(parkedVariantGeometry(1))).toBe(70); // pickup: body+cab+roof+2 bed walls+tailgate+slab
-    expect(tris(parkedVariantGeometry(2))).toBe(40); // SUV
-    expect(tris(parkedVariantGeometry(3))).toBe(40); // microvan
+    expect(tris(parkedVariantGeometry(0))).toBe(344); // original sedan
+    expect(tris(parkedVariantGeometry(1))).toBe(394); // pickup: body+cab+roof+2 bed walls+tailgate+slab
+    expect(tris(parkedVariantGeometry(2))).toBe(344); // SUV
+    expect(tris(parkedVariantGeometry(3))).toBe(344); // microvan
     const dims = (g: THREE.BufferGeometry) => {
       g.computeBoundingBox();
       const b = g.boundingBox!;

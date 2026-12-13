@@ -3264,3 +3264,53 @@ snapshot hash 167c4fb intact (mapCompletion green).
 QC: hidden_files/REALISM-R89-TEXTURES-QC.md — QUALITY INSPECTION
 complete. FULLY COMPLETED not claimed.
 Agent clone, NOT pushed — queued after rounds 61-88.
+
+## Round 90 — Vehicle GEOMETRY uplift (2026-12-12)
+
+User order: every vehicle realistic, no cartoon/plastic/toy look.
+R85 QC problem closed: bodies were stacked boxes under shader
+detail (sedan 202 tris, bus 212, moto 108). Audit first, none
+missed: traffic moto/car(sedan/pickup/SUV/microvan)/bus/truck/
+bicycle/tempu, parked car variants + parked bike/scooter, station
+coach/minibus/van (scaled bus geometry), drive car/SUV/pickup/
+emergency/bus/truck + ride tempu/moto; helicopter + prop/jet
+aircraft re-audited OK (ellipsoid/extruded forms, R63/R77), not
+touched. Procedural in-code geometry (loftBody/bodyStations/
+glasshouse/roofPanel/bumper/doorPlates/mirrorUnit/tubePart/
+fenderArc in traffic.ts): chamfered cross-section swept through
+profile stations with smooth normals — dropped/tapered nose,
+tucked tail, rolled shoulders, tumblehome glasshouse with raked
+screens, rolled roof, real wheel-arch openings over both axles
+(dark underbody = wheel well), dished wheels (sidewall step +
+recessed rim face, circle-scaled shoulder), mirror housings with
+glass, swept lamp housings, door plates + handles, A/B pillars,
+tube bicycle frame, lofted moto tank/seat + round helmet, lofted
+tempu cowl/canopy. Drive vehicles: lofted body/hood/trunk/roof/
+bumpers, lathe-profile tyres + dished rims + brake discs, matte
+paint (roughness .44/clearcoat .32, was glossy plastic); ride
+tuktuk lofted body/cowl/canopy, lathe tyres, matte paint.
+Dimensions/glass bands/door apertures unchanged, so R85 shader
+detail + seeded variation land as before; plain plates, no
+invented liveries/lettering, no tractor/sports car.
+LOD/instancing: bench probe showed moto 550 + tempu 174 packed
+instances dominate; moto/tempu split near (lofted, <=50 m) / far
+(pooled pre-R90 geometry) = +3 draw calls; cars/bus/truck/bicycle
+detailed at all ranges; parked lean loft (arch tyre discs) in
+detail-LOD chunks. Tools: procedural TypeScript only — Blender
+4.5.3 available but glTF cannot carry the merged tint/limb/pivot
+attribute set without a loader rewrite, recorded honestly;
+Runway/media generation not used (no texture gap this round);
+Higgsfield/Anthropic keys invalid, Krea/FLUX/MeltFlex/WebCAD/
+ElevenLabs not connected, Mixamo no connector — none claimed.
+Verify: typecheck clean, 1381/1381 tests (125 files, +8
+realismR90Vehicles; tri pins + unculled totals re-baselined
+443,937 -> 650,591 colour / 711,779 -> 918,433 real, detail-LOD
+culled at bench framing), build clean (dist 38,258,743 ->
+38,296,126 B, +37,383), bench color 39 calls / 294,816 tris
+(gate <=40/300k; mono 39/294,816, real 39/681,859 — GLSL 0
+shader/page errors color/mono/real, only pre-existing
+PCFSoftShadowMap warning; timing budgets over = pre-existing
+SwiftShader artefact), snapshot hash 167c4fb intact.
+QC: hidden_files/REALISM-R90-VEHICLES-QC.md — QUALITY INSPECTION
+complete. FULLY COMPLETED not claimed.
+Agent clone, NOT pushed — queued after rounds 61-89.

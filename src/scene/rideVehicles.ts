@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { loftBody } from './traffic';
 
 export type RideVehicleKind='tuktuk'|'bike';
 
@@ -6,7 +7,8 @@ export type RideVehicleKind='tuktuk'|'bike';
 export function createRideVehicle(kind:RideVehicleKind):THREE.Group {
   const root=new THREE.Group();root.name=`player-${kind}`;root.userData.wheelRadius=kind==='tuktuk'?.29:.32;root.userData.wheelbase=kind==='tuktuk'?1.86:1.56;
   const material=(color:string,roughness=.5,metalness=.15)=>new THREE.MeshStandardMaterial({color,roughness,metalness});
-  const green=material('#258d65',.32,.28),yellow=material('#edc455',.38,.2),red=material('#ba3d3b',.3,.3);
+  // R90: matte paint (was glossy — read plastic/toy).
+  const green=material('#258d65',.46,.14),yellow=material('#edc455',.48,.1),red=material('#ba3d3b',.44,.16);
   const frame=material('#26313b',.6,.35),rubber=material('#13191e',.95,0),chrome=material('#bac7cf',.28,.75);
   const seat=material('#332e2b',.9,0),shirt=material('#375b91',.8,0),pants=material('#293640',.9,0),skin=material('#ba855f',.85,0);
   const lamp=new THREE.MeshStandardMaterial({color:'#f7eed1',emissive:'#f5d89a',emissiveIntensity:.6});
@@ -18,8 +20,11 @@ export function createRideVehicle(kind:RideVehicleKind):THREE.Group {
   function strut(a:[number,number,number],b:[number,number,number],radius:number,m:THREE.Material,parent:THREE.Object3D=root){const start=new THREE.Vector3(...a),end=new THREE.Vector3(...b),d=end.clone().sub(start);const o=mesh(new THREE.CylinderGeometry(radius,radius,d.length(),8),m,0,0,0,parent);o.position.copy(start).add(end).multiplyScalar(.5);o.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),d.normalize());return o;}
   function wheel(name:string,x:number,y:number,z:number,radius:number,width:number,parent:THREE.Object3D=root){
     const group=new THREE.Group();group.name=name;group.position.set(x,y,z);parent.add(group);
-    const tire=mesh(new THREE.CylinderGeometry(radius,radius,width,20),rubber,0,0,0,group);tire.rotation.z=Math.PI/2;
-    const hub=mesh(new THREE.CylinderGeometry(radius*.52,radius*.52,width+.012,12),chrome,0,0,0,group);hub.rotation.z=Math.PI/2;
+    // R90: lathe-profile tyre (rounded shoulders) + dished rim.
+    const tirePts=[[.58,-.5],[.85,-.52],[.98,-.36],[1,-.14],[1,.14],[.98,.36],[.85,.52],[.58,.5]].map(([r,y])=>new THREE.Vector2(r*radius,y*width));
+    const tire=mesh(new THREE.LatheGeometry(tirePts,24),rubber,0,0,0,group);tire.rotation.z=Math.PI/2;
+    const rimPts=[[.16,-.42],[.5,-.5],[.58,-.28],[.58,.28],[.5,.5],[.16,.42]].map(([r,y])=>new THREE.Vector2(r*radius,y*width));
+    const hub=mesh(new THREE.LatheGeometry(rimPts,20),chrome,0,0,0,group);hub.rotation.z=Math.PI/2;
     for(let i=0;i<6;i++){const a=i*Math.PI/3;strut([0,0,0],[0,Math.cos(a)*radius*.73,Math.sin(a)*radius*.73],.012,chrome,group);}
     // R85: tread blocks, sidewall rings, brake disc + caliper.
     for(let i=0;i<14;i++){const a=i/14*Math.PI*2;const tb=box(width+.01,.022,.06,rubber,0,Math.cos(a)*(radius-.03),Math.sin(a)*(radius-.03),group);tb.name='r85-tread-block';tb.rotation.x=-a+(i%2?.16:-.16);}
@@ -77,9 +82,12 @@ export function createRideVehicle(kind:RideVehicleKind):THREE.Group {
 
   if(kind==='tuktuk'){
     box(1.26,.15,2.35,frame,0,.4,.08);
-    box(1.31,.45,1.35,green,0,.67,.54);
-    box(1.27,.16,.95,green,0,.61,-.61);
-    const nose=box(.84,.4,.42,green,0,.77,-1.02);nose.rotation.x=-.16;
+    // R90: lofted rear body + front cowl (rolled shoulders, tapered
+    // nose) instead of stacked boxes; loft forward +Z, ride -Z.
+    const rearBody=mesh(loftBody([[-.68,.58,.45,.9,.5],[0,.655,.44,.92,.56],[.68,.62,.46,.88,.52]],null),green,0,0,.54);
+    rearBody.rotation.y=Math.PI;rearBody.name='r90-body-loft';
+    const cowl=mesh(loftBody([[0,.6,.48,.72,.52],[.45,.55,.5,.85,.46],[.85,.4,.55,.95,.32],[1.05,.3,.62,.88,.22]],null),green,0,0,-.18);
+    cowl.rotation.y=Math.PI;cowl.name='r90-cowl-loft';
     box(1.08,.11,.14,chrome,0,.45,-1.24);
     box(1.22,.12,.12,frame,0,.44,1.27);
     for(const side of [-1,1]){
@@ -95,7 +103,8 @@ export function createRideVehicle(kind:RideVehicleKind):THREE.Group {
       strut([side*.57,1.34,-.75],[side*.78,1.43,-.84],.018,chrome);
       box(.14,.12,.035,frame,side*.78,1.45,-.85);
     }
-    const canopy=box(1.43,.13,1.96,yellow,0,1.94,.29);canopy.name='canopy';
+    const canopy=mesh(loftBody([[-.98,.66,1.84,1.92,.56],[0,.715,1.86,1.97,.6],[.98,.66,1.84,1.92,.56]],null),yellow,0,0,.29);
+    canopy.rotation.y=Math.PI;canopy.name='canopy';
     box(1.24,.08,.12,yellow,0,1.81,-.69);
     const windscreen=box(1.15,.68,.025,glass,0,1.45,-.73);windscreen.rotation.x=-.13;windscreen.name='windscreen';
     box(.026,.72,.025,frame,0,1.46,-.738);

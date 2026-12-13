@@ -110,14 +110,14 @@ describe('Vehicle Round 2 — geometry additions inside the same meshes', () => 
     // Realism Round 6 re-pin: moto −26 net (6-seg wheels, leg fins, contact quad),
     // truck +2 (contact quad), bicycle +10 (hair + contact quad), tempu
     // +2 net (6-seg front wheel, driver hair cap, contact quad).
-    expect(tris(vehicleGeometry('moto'))).toBe(108);
+    expect(tris(vehicleGeometry('moto'))).toBe(396);
     // Realism Round 7 re-pin (Part A): car/bus/truck wheel caps 8→6 segs
     // (band stays 8; fragment circle-clip keeps caps round) — −8 per kind.
-    expect(tris(vehicleGeometry('car'))).toBe(202); // sedan variant + door panel (Completion R3) − 8 (R7 caps)
-    expect(tris(vehicleGeometry('bus'))).toBe(212); // + interior benches − 8 (R7 caps)
-    expect(tris(vehicleGeometry('truck'))).toBe(208); // + cab interior + contact quad (R6) − 8 (R7 caps)
-    expect(tris(vehicleGeometry('bicycle'))).toBe(104); // 6-segment wheels + hair + contact quad (R6) + rider arms − leg fins (People Realism)
-    expect(tris(vehicleGeometry('tempu'))).toBe(222); // Bajaj RE reshape + driver hair + contact quad (R6) + driver arms + passenger hair fins (People Realism)
+    expect(tris(vehicleGeometry('car'))).toBe(518); // sedan variant + door panel (Completion R3) − 8 (R7 caps)
+    expect(tris(vehicleGeometry('bus'))).toBe(528); // + interior benches − 8 (R7 caps)
+    expect(tris(vehicleGeometry('truck'))).toBe(554); // + cab interior + contact quad (R6) − 8 (R7 caps)
+    expect(tris(vehicleGeometry('bicycle'))).toBe(272); // 6-segment wheels + hair + contact quad (R6) + rider arms − leg fins (People Realism)
+    expect(tris(vehicleGeometry('tempu'))).toBe(438); // Bajaj RE reshape + driver hair + contact quad (R6) + driver arms + passenger hair fins (People Realism)
   });
 
   it('car antenna fin and bus AC pod reach their roof lines; tyres still touch y=0', () => {

@@ -101,17 +101,17 @@ describe('People Realism Round — walker shaders', () => {
 });
 
 describe('People Realism Round — riders', () => {
-  it('bicycle rider has arms reaching to the handlebar (104 tris)', () => {
+  it('bicycle rider has arms reaching to the handlebar (272 tris, R90 tube frame)', () => {
     const g = vehicleGeometry('bicycle', '#b07a52');
-    expect(tris(g)).toBe(104);
+    expect(tris(g)).toBe(272) // R90 tube frame + lofted rider;
     // Skin-coloured arm fins ahead of the torso, grip height ~1 m.
     expect(countColoured(g, '#b07a52', (_x, y, z) => z > 0.3 && y > 0.9 && y < 1.5)).toBeGreaterThan(0);
     g.dispose();
   });
 
-  it('tempu driver has arms to the bar; passengers wear hair fins (222 tris)', () => {
+  it('tempu driver has arms to the bar; passengers wear hair fins (438 tris, R90 loft)', () => {
     const g = vehicleGeometry('tempu', '#8a5a3b');
-    expect(tris(g)).toBe(222);
+    expect(tris(g)).toBe(438) // R90 lofted body/cowl/canopy;
     expect(countColoured(g, '#8a5a3b', (_x, y, z) => z > 0.7 && y > 0.95 && y < 1.4)).toBeGreaterThan(0);
     g.dispose();
   });

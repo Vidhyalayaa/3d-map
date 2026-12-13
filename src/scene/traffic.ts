@@ -88,6 +88,10 @@ interface Vehicle {
    *  pure waste. Only used at steady fade in map mode (no player focus). */
   packedCache?: Float32Array;
   lightCache?: Float32Array;
+  /** R90 LOD: packed into the pooled far mesh last frame (moto/tempu
+   *  beyond VEHICLE_NEAR_R); packKey is the actual bodies-map key. */
+  lodFar?: boolean;
+  packKey?: string;
   /** Animation Round 1: current speed (m/s), eased toward the cruise target
    *  with per-kind accel/brake limits. -1 = not yet initialised (snap to cruise). */
   speed: number;
@@ -393,9 +397,51 @@ function tagLimb(g: THREE.BufferGeometry, tag: number, py = 0, pz = 0): THREE.Bu
  * count, so nothing visible changes. Moto/bicycle/tempu already pass
  * seg 6 (capSeg defaults to seg) and are untouched.
  */
-function wheel(r: number, w: number, x: number, y: number, z: number, tag: number, seg = 8, capSeg = seg): THREE.BufferGeometry {
+function wheel(r: number, w: number, x: number, y: number, z: number, tag: number, seg = 8, capSeg = seg, dish = false): THREE.BufferGeometry {
   const band = new THREE.CylinderGeometry(r, r, w, seg, 1, true).rotateZ(Math.PI / 2);
   const parts: THREE.BufferGeometry[] = [band];
+  // REALISM ROUND 90: dished cap — sidewall step in from the tread
+  // shoulder to a recessed rim face with a raised hub, real depth
+  // instead of one flat disc (the shader still paints spokes/rim/
+  // sidewall rings on it; onCap x-gate still passes at the recess).
+  // Ring radii stay <= r so the circle-clip never eats the shoulder.
+  if (dish) {
+    const capDish = (side: 1 | -1) => {
+      const rings: [number, number][] = [
+        [r * 1.055, w / 2], [r * 0.62, w / 2 - 0.032],
+      ];
+      const cp: number[] = [], cn: number[] = [];
+      const pt = (rad: number, xo: number, a: number): [number, number, number] =>
+        [side * xo, Math.cos(a) * rad, Math.sin(a) * rad];
+      const tri = (a: [number, number, number], b: [number, number, number], c: [number, number, number]) => {
+        const t = side > 0 ? [a, b, c] : [a, c, b];
+        for (const v of t) cp.push(...v);
+        const u = new THREE.Vector3().subVectors(new THREE.Vector3(...t[1]), new THREE.Vector3(...t[0]));
+        const v2 = new THREE.Vector3().subVectors(new THREE.Vector3(...t[2]), new THREE.Vector3(...t[0]));
+        const n = new THREE.Vector3().crossVectors(u, v2).normalize();
+        for (let i = 0; i < 3; i++) cn.push(n.x, n.y, n.z);
+      };
+      for (let i = 0; i < capSeg; i++) {
+        const a0 = ((i + 0.5) / capSeg) * Math.PI * 2, a1 = ((i + 1.5) / capSeg) * Math.PI * 2; // flat-down: scaled ring never dips below road
+        for (let k = 0; k + 1 < rings.length; k++) {
+          const [r0, x0] = rings[k], [r1, x1] = rings[k + 1];
+          tri(pt(r0, x0, a0), pt(r0, x0, a1), pt(r1, x1, a1));
+          tri(pt(r0, x0, a0), pt(r1, x1, a1), pt(r1, x1, a0));
+        }
+        tri(pt(rings[1][0], rings[1][1], a0), pt(rings[1][0], rings[1][1], a1), [side * (w / 2 - 0.014), 0, 0]);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(cp), 3));
+      g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(cn), 3));
+      return g;
+    };
+    if (x >= 0) parts.push(capDish(1));
+    if (x <= 0) parts.push(capDish(-1));
+    const g = mergeGeometries(parts.map((p2) => { const n = p2.index ? p2.toNonIndexed() : p2; n.deleteAttribute('uv'); return n; }))!;
+    if ((seg / 2) % 2 === 1) g.rotateX(-Math.PI / seg);
+    g.translate(x, y, z);
+    return finishWheel(g, r, x, y, z, tag);
+  }
   // Completion Round 3: caps are scaled by 1/cos(π/capSeg) so their flats
   // sit ON the true circle; the detail fragment shader then discards
   // cap fragments beyond r, clipping the polygon outline to a perfect
@@ -422,6 +468,11 @@ function wheel(r: number, w: number, x: number, y: number, z: number, tag: numbe
   // keeping the contact patch on the ground (y=0) at every segment count.
   if (bandRot !== 0) g.rotateX(bandRot);
   g.translate(x, y, z);
+  return finishWheel(g, r, x, y, z, tag);
+}
+
+/** R90: shared wheel vertex-colour/attribute finish (flat + dish). */
+function finishWheel(g: THREE.BufferGeometry, r: number, x: number, y: number, z: number, tag: number): THREE.BufferGeometry {
   const pos = g.getAttribute('position');
   const col = new Float32Array(pos.count * 3);
   const tyre = new THREE.Color(TYRE);
@@ -614,6 +665,218 @@ function contactDisc(r: number): THREE.BufferGeometry {
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   return finishPart(g, '#23201c');
+}
+
+/**
+ * REALISM ROUND 90 — vehicle GEOMETRY uplift. R85 QC: bodies were
+ * stacked boxes under shader detail (sedan 202 tris, bus 212, moto
+ * 108) and read toy/plastic at close zoom. Bodies are now LOFTED:
+ * a chamfered cross-section swept through profile stations, so the
+ * nose drops and tapers, the tail tucks, shoulders roll into the
+ * roof/glasshouse (tumblehome), sills tuck under, and the lower
+ * edge rises over each axle — a real wheel-arch opening in the
+ * silhouette with the dark underbody as the wheel well, instead of
+ * only a painted recess. Smooth (averaged) normals along the loft
+ * make panels read pressed/curved; end caps stay flat so the
+ * detail shader's lamp/grille/glass painting (vn.z / |vn.x| gates)
+ * keeps landing exactly where it did. Dimensions, wheel positions,
+ * glass bands and door apertures are unchanged from the box models
+ * (shader constants in VEHICLE_DETAIL stay valid); instance colour
+ * (tint 1), fixed colour (tint 0), limb/pivot attributes and the
+ * seeded R85 variation are preserved. Procedural in-code geometry
+ * (no glTF): the merged instanced attribute set (tint/limb/pivot/
+ * pivotX) has no glTF equivalent without a loader rewrite, and one
+ * pooled geometry per kind/variant keeps 1 draw call each — the
+ * far LOD is the existing cull radius + shader micro fade.
+ *
+ * Station: [z, halfW, yBottom, yTop, topHalfW?, botHalfW?], z
+ * ascending (rear -> front, forward is +z). Cross-section (6 pts):
+ * (-bot,y0) (-hw,mid) (-top,y1) (top,y1) (hw,mid) (bot,y0) with
+ * mid at 55% height — the character crease line. Bottom face is
+ * omitted (never seen; underbody slab closes the underside).
+ */
+export type LoftStation = [number, number, number, number, number?, number?];
+export function loftBody(stations: LoftStation[], hex: string | null, shade = 1): THREE.BufferGeometry {
+  const ring = (s: LoftStation): [number, number][] => {
+    const [, hw, y0, y1, top = hw * 0.86, bot = hw * 0.88] = s;
+    const mid = y0 + (y1 - y0) * 0.55;
+    return [[-bot, y0], [-hw, mid], [-top, y1], [top, y1], [hw, mid], [bot, y0]];
+  };
+  const rings = stations.map(ring);
+  const pos: number[] = [];
+  const idx: number[] = [];
+  stations.forEach((s, i) => { for (const [x, y] of rings[i]) pos.push(x, y, s[0]); });
+  for (let i = 0; i + 1 < stations.length; i++) {
+    for (let j = 0; j < 5; j++) {
+      const a = i * 6 + j, b = (i + 1) * 6 + j;
+      idx.push(a, b, b + 1, a, b + 1, a + 1);
+    }
+  }
+  const side = new THREE.BufferGeometry();
+  side.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+  side.setIndex(idx);
+  side.computeVertexNormals(); // smooth along the loft = curved panels
+  const parts: THREE.BufferGeometry[] = [side.toNonIndexed()];
+  // Flat end caps (duplicated rim verts, flat normal) so lamp/glass
+  // shader painting on the front/rear faces is unchanged.
+  const cap = (i: number, front: boolean) => {
+    const s = stations[i];
+    const cy = (s[2] + s[3]) / 2;
+    const cp: number[] = [], cn: number[] = [];
+    for (let j = 0; j < 6; j++) {
+      const p = rings[i][j], q = rings[i][(j + 1) % 6];
+      const tri: [number, number][] = front ? [[0, cy], p, q] : [[0, cy], q, p];
+      for (const [x, y] of tri) { cp.push(x, y, s[0]); cn.push(0, 0, front ? 1 : -1); }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(cp), 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(cn), 3));
+    return g;
+  };
+  parts.push(cap(0, false), cap(stations.length - 1, true));
+  const g = mergeGeometries(parts)!;
+  const p = g.getAttribute('position');
+  const col = new Float32Array(p.count * 3);
+  const c = hex ? new THREE.Color(hex) : null;
+  const yLo = Math.min(...stations.map((s) => s[2]));
+  const yHi = Math.max(...stations.map((s) => s[3]));
+  for (let i = 0; i < p.count; i++) {
+    if (c) col.set([c.r, c.g, c.b], i * 3);
+    else {
+      // Road-dust gradient low on the body, as box() had.
+      const t = Math.min(1, Math.max(0, (p.getY(i) - yLo) / Math.max((yHi - yLo) * 0.6, 0.01)));
+      const s = shade * (0.8 + 0.2 * t);
+      col.set([s, s, s], i * 3);
+    }
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setAttribute('tint', new THREE.BufferAttribute(new Float32Array(p.count).fill(hex ? 0 : 1), 1));
+  g.setAttribute('limb', new THREE.BufferAttribute(new Float32Array(p.count), 1));
+  g.setAttribute('pivot', new THREE.BufferAttribute(new Float32Array(p.count * 2), 2));
+  g.setAttribute('pivotX', new THREE.BufferAttribute(new Float32Array(p.count), 1));
+  return g;
+}
+
+/** R90: lower-body stations with real arch openings over both axles,
+ *  dropped/tapered nose, tucked tail. `belt` is the sill/glass base
+ *  height the shader constants assume; nose/tail tops sit below it. */
+export function bodyStations(o: {
+  len: number; hw: number; y0: number; belt: number; noseY: number; tailY: number;
+  wheelF: number; wheelR: number; archR: number; archTop: number;
+}): LoftStation[] {
+  const { len, hw, y0, belt, noseY, tailY, wheelF, wheelR, archR, archTop } = o;
+  const rise = y0 + (archTop - y0) * 0.55;
+  const st: LoftStation[] = [
+    [-len / 2, hw * 0.93, y0 + 0.06, tailY - 0.05, hw * 0.8, hw * 0.82],
+    [-len / 2 + 0.22, hw * 0.99, y0, tailY, hw * 0.88],
+    [wheelR - archR, hw, y0, belt, hw * 0.9],
+    [wheelR - archR * 0.5, hw, rise, belt, hw * 0.9, hw * 0.97],
+    [wheelR, hw, archTop, belt, hw * 0.9, hw * 0.98],
+    [wheelR + archR, hw, y0, belt, hw * 0.9],
+    [wheelF - archR, hw, y0, belt, hw * 0.9],
+    [wheelF, hw, archTop, belt, hw * 0.9, hw * 0.98],
+    [wheelF + archR * 0.5, hw, rise, belt, hw * 0.9, hw * 0.97],
+    [wheelF + archR, hw, y0, belt, hw * 0.9],
+    [len / 2, hw * 0.94, y0 + 0.07, noseY - 0.06, hw * 0.8, hw * 0.84],
+  ];
+  // Keep z strictly ascending even when an arch meets the nose/tail
+  // shoulder (short-wheelbase kinds): nudge duplicates apart.
+  for (let i = 1; i < st.length; i++) if (st[i][0] <= st[i - 1][0] + 0.02) st[i][0] = st[i - 1][0] + 0.02;
+  return st;
+}
+
+/** R90: glasshouse loft — raked windscreen, tumblehome sides,
+ *  sloped rear glass. Stations rear-base -> roof-rear -> roof-front
+ *  -> windscreen-base; the roof panel loft caps the top. */
+export function glasshouse(o: {
+  belt: number; roofY: number; hw: number; zRearBase: number; zRoofRear: number;
+  zRoofFront: number; zFrontBase: number;
+}): THREE.BufferGeometry {
+  const { belt, roofY, hw } = o;
+  return loftBody([
+    [o.zRearBase, hw * 0.97, belt, belt + 0.07, hw * 0.9],
+    [o.zRoofRear, hw, belt, roofY, hw * 0.82],
+    [o.zRoofFront, hw, belt, roofY, hw * 0.82],
+    [o.zFrontBase, hw * 0.97, belt, belt + 0.07, hw * 0.9],
+  ], GLASS);
+}
+
+/** R90: roof panel loft (paint) with rolled edges, sitting over the
+ *  glasshouse top; ends taper down toward the screens. */
+export function roofPanel(z0: number, z1: number, hw: number, y: number): THREE.BufferGeometry {
+  return loftBody([
+    [z0, hw * 0.94, y - 0.05, y + 0.015, hw * 0.8],
+    [(z0 + z1) / 2, hw, y - 0.02, y + 0.05, hw * 0.84],
+    [z1, hw * 0.94, y - 0.05, y + 0.015, hw * 0.8],
+  ], null);
+}
+
+/** R90: centred beam/box with the merged-attribute set, for pillars,
+ *  mirror housings, lamp housings, handles. Caller rotates/translates.
+ *  hex null = body paint (tint 1, shader lamp paint lands on it). */
+export function beam(w: number, h: number, l: number, hex: string | null, shade = 1): THREE.BufferGeometry {
+  const g = hex ? fixed(w, h, l, -h / 2, 0, hex) : box(w, h, l, -h / 2, 0, shade);
+  return g;
+}
+
+/** R90: bumper loft — wraps the corners (tapered ends) instead of a
+ *  slab box. `front` mirrors it to the rear. */
+export function bumper(len: number, hw: number, y0: number, y1: number, front: boolean): THREE.BufferGeometry {
+  const zc = front ? len / 2 : -len / 2;
+  const s = front ? 1 : -1;
+  const st: LoftStation[] = [
+    [zc - s * 0.3, hw, y0, y1, hw * 0.92],
+    [zc + s * 0.0, hw * 0.95, y0 + 0.04, y1 - 0.05, hw * 0.86, hw * 0.88],
+  ];
+  if (!front) st.reverse();
+  return loftBody(st, '#26282c');
+}
+
+/** R90: side door panel plate with real edge depth (proud of the
+ *  flank, slightly darker shade) + handle plate. Both flanks. */
+export function doorPlates(hw: number, y0: number, y1: number, spans: [number, number][], handleY: number): THREE.BufferGeometry[] {
+  const out: THREE.BufferGeometry[] = [];
+  for (const side of [1, -1]) {
+    for (const [z0, z1] of spans) {
+      const g = new THREE.PlaneGeometry(z1 - z0 - 0.04, y1 - y0)
+        .rotateY(side * Math.PI / 2)
+        .translate(side * (hw + 0.007), (y0 + y1) / 2, (z0 + z1) / 2)
+        .toNonIndexed();
+      g.deleteAttribute('uv');
+      const n = g.getAttribute('position').count;
+      g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).fill(0.95), 3));
+      g.setAttribute('tint', new THREE.BufferAttribute(new Float32Array(n).fill(1), 1));
+      g.setAttribute('limb', new THREE.BufferAttribute(new Float32Array(n), 1));
+      g.setAttribute('pivot', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+      g.setAttribute('pivotX', new THREE.BufferAttribute(new Float32Array(n), 1));
+      out.push(g);
+      // Handle: small dark plate near the trailing top corner.
+      const hg = new THREE.PlaneGeometry(0.17, 0.035)
+        .rotateY(side * Math.PI / 2)
+        .translate(side * (hw + 0.014), handleY, z0 + 0.16)
+        .toNonIndexed();
+      hg.deleteAttribute('uv');
+      const hn = hg.getAttribute('position').count;
+      const hc = new THREE.Color('#1e2023');
+      const hcol = new Float32Array(hn * 3);
+      for (let i = 0; i < hn; i++) hcol.set([hc.r, hc.g, hc.b], i * 3);
+      hg.setAttribute('color', new THREE.BufferAttribute(hcol, 3));
+      hg.setAttribute('tint', new THREE.BufferAttribute(new Float32Array(hn), 1));
+      hg.setAttribute('limb', new THREE.BufferAttribute(new Float32Array(hn), 1));
+      hg.setAttribute('pivot', new THREE.BufferAttribute(new Float32Array(hn * 2), 2));
+      hg.setAttribute('pivotX', new THREE.BufferAttribute(new Float32Array(hn), 1));
+      out.push(hg);
+    }
+  }
+  return out;
+}
+
+/** R90: mirror on a stalk — housing box + rear-facing glass plate,
+ *  replacing the crossed-quad fin on car/bus/truck. */
+export function mirrorUnit(side: number, x: number, y: number, z: number, tall = 0.13): THREE.BufferGeometry[] {
+  const housing = beam(0.16, tall, 0.07, '#26282c').translate(side * x, y, z);
+  const glassP = plate(0.13, tall - 0.03, y - (tall - 0.03) / 2, z - 0.04, '#9fb4c0', true).translate(side * x, 0, 0);
+  return [housing, glassP];
 }
 
 /** REALISM ROUND 6: hair colour per skin tone (dark brown / near-black). */
@@ -2166,41 +2429,90 @@ export function carVariantFor(index: number): number {
 }
 
 /**
- * Vehicle Completion: the four car body variants, modelled on real
- * Nepalese vehicle classes with real dimensions — 0 sedan/hatch
- * (4.30 m), 1 double-cab pickup with open bed (Bolero class, 4.60 m),
- * 2 tall boxy SUV with roof rails (Scorpio class, 4.56 m), 3 cab-forward
- * microvan (Eeco class, 4.40 m). All carry real interior geometry
- * (seats, dashboard, RHD steering wheel, rearview mirror) inside the
- * glass. Lengths stay within ~0.3 m of the traffic model's 4.3 m car
- * envelope so queue gaps never close up (see QC note).
+ * REALISM ROUND 90: shared car-family builder — lofted lower body
+ * (arch openings, dropped nose, tucked tail), lofted glasshouse
+ * with raked screens + tumblehome, rolled roof panel, dished
+ * wheels, mirror housings with glass, swept lamp housings (paint,
+ * so the detail shader lenses land on them), door plates with
+ * handles, A/B pillars. Dimensions/glass bands/door apertures match
+ * the pre-R90 box models so VEHICLE_DETAIL shader constants, queue
+ * gaps and class ranges are unchanged.
  */
-export function carVariantGeometry(variant: number): THREE.BufferGeometry {
-  const wheels = (x: number, zf: number, zr: number) => [
-    // REALISM ROUND 7 (Part A): 8-seg band, 6-seg cap (22 tris/wheel).
-    wheel(WHEEL_R.car, 0.2, -x, WHEEL_R.car, zf, 4, 8, 6),
-    wheel(WHEEL_R.car, 0.2, x, WHEEL_R.car, zf, 4, 8, 6),
-    wheel(WHEEL_R.car, 0.2, -x, WHEEL_R.car, zr, 5, 8, 6),
-    wheel(WHEEL_R.car, 0.2, x, WHEEL_R.car, zr, 5, 8, 6),
+interface CarSpec {
+  len: number; hw: number; y0: number; belt: number; noseY: number; tailY: number;
+  wheelZ: number; wheelX: number;
+  glassHw: number; roofY: number; zRearBase: number; zRoofRear: number; zRoofFront: number; zFrontBase: number;
+  roofZ0: number; roofZ1: number; roofHw: number;
+  doorSpans: [number, number][]; handleY: number; mirrorY: number; mirrorZ: number;
+  lampY: number; lampX: number;
+}
+function carFamily(s: CarSpec): THREE.BufferGeometry[] {
+  const parts: THREE.BufferGeometry[] = [
+    loftBody(bodyStations({
+      len: s.len, hw: s.hw, y0: s.y0, belt: s.belt, noseY: s.noseY, tailY: s.tailY,
+      wheelF: s.wheelZ, wheelR: -s.wheelZ, archR: 0.46, archTop: 0.72,
+    }), null),
+    glasshouse({
+      belt: s.belt, roofY: s.roofY, hw: s.glassHw,
+      zRearBase: s.zRearBase, zRoofRear: s.zRoofRear, zRoofFront: s.zRoofFront, zFrontBase: s.zFrontBase,
+    }),
+    roofPanel(s.roofZ0, s.roofZ1, s.roofHw, s.roofY + 0.01),
+    fixed(s.hw * 1.66, 0.45, s.len - 1.3, 0.12, 0, TYRE, true), // underbody / wheel wells
+    bumper(s.len, s.hw + 0.02, 0.26, 0.52, true),
+    bumper(s.len, s.hw + 0.02, 0.26, 0.52, false),
+    plate(0.52, 0.13, 0.33, s.len / 2 + 0.012, '#a52a2a'),
+    plate(0.52, 0.13, 0.33, -s.len / 2 - 0.012, '#a52a2a', true),
+    ...doorPlates(s.hw, 0.5, s.belt - 0.04, s.doorSpans, s.handleY),
   ];
+  for (const side of [1, -1]) {
+    parts.push(...mirrorUnit(side, s.hw - 0.01, s.mirrorY, s.mirrorZ));
+    // Swept lamp housings, paint-tinted so shader lenses/DRL land.
+    parts.push(beam(0.38, 0.25, 0.1, null).rotateY(-side * 0.16).translate(side * s.lampX, s.lampY, s.len / 2 - 0.07));
+    // A-pillar (paint fin along the windscreen edge) + B-pillar plate.
+    const aLen = Math.hypot(s.zFrontBase - s.zRoofFront, s.roofY - s.belt);
+    const aAng = Math.atan2(s.zFrontBase - s.zRoofFront, s.roofY - s.belt);
+    parts.push(fin(0.07, aLen, null).rotateX(-aAng).translate(side * (s.glassHw - 0.02), s.belt + 0.02, s.zFrontBase - 0.03));
+    const bp = new THREE.PlaneGeometry(0.07, s.roofY - s.belt - 0.04)
+      .rotateY(side * Math.PI / 2)
+      .translate(side * (s.glassHw + 0.006), (s.belt + s.roofY) / 2, (s.zRoofRear + s.zRoofFront) / 2)
+      .toNonIndexed();
+    bp.deleteAttribute('uv');
+    const bn = bp.getAttribute('position').count;
+    const bc = new THREE.Color('#1e2023');
+    const bcol = new Float32Array(bn * 3);
+    for (let i = 0; i < bn; i++) bcol.set([bc.r, bc.g, bc.b], i * 3);
+    bp.setAttribute('color', new THREE.BufferAttribute(bcol, 3));
+    bp.setAttribute('tint', new THREE.BufferAttribute(new Float32Array(bn), 1));
+    bp.setAttribute('limb', new THREE.BufferAttribute(new Float32Array(bn), 1));
+    bp.setAttribute('pivot', new THREE.BufferAttribute(new Float32Array(bn * 2), 2));
+    bp.setAttribute('pivotX', new THREE.BufferAttribute(new Float32Array(bn), 1));
+    parts.push(bp);
+    parts.push(wheel(WHEEL_R.car, 0.2, side * s.wheelX, WHEEL_R.car, s.wheelZ, 4, 8, 8, true));
+    parts.push(wheel(WHEEL_R.car, 0.2, side * s.wheelX, WHEEL_R.car, -s.wheelZ, 5, 8, 8, true));
+  }
+  parts.push(contactQuad(0.95, 2.2));
+  return parts;
+}
+
+export function carVariantGeometry(variant: number): THREE.BufferGeometry {
   switch (variant) {
     case 1: // Double-cab pickup, open bed (Bolero class).
       return mergeGeometries([
-        box(1.8, 0.62, 4.6, 0.32),
-        fixed(1.62, 0.66, 1.9, 0.94, 0.55, GLASS),
-        box(1.56, 0.08, 1.75, 1.6, 0.5),
-        // Open bed: side walls + tailgate in body colour (bed floor is
+        ...carFamily({
+          len: 4.6, hw: 0.9, y0: 0.32, belt: 0.94, noseY: 0.9, tailY: 0.94,
+          wheelZ: 1.5, wheelX: 0.78, glassHw: 0.81, roofY: 1.6,
+          zRearBase: -0.4, zRoofRear: -0.2, zRoofFront: 1.05, zFrontBase: 1.5,
+          roofZ0: -0.28, roofZ1: 1.12, roofHw: 0.8,
+          doorSpans: [[0.5, 1.42], [-0.35, 0.5]], handleY: 0.82, mirrorY: 1.14, mirrorZ: 1.35,
+          lampY: 0.74, lampX: 0.68,
+        }),
+        // Open bed: walls with a top rail + tailgate (bed floor is
         // the body top; the cab rear closes the front of the bed).
         box(0.08, 0.42, 1.9, 0.94, -1.25).translate(-0.86, 0, 0),
         box(0.08, 0.42, 1.9, 0.94, -1.25).translate(0.86, 0, 0),
+        beam(0.12, 0.05, 1.94, null).translate(-0.86, 1.36, -1.25),
+        beam(0.12, 0.05, 1.94, null).translate(0.86, 1.36, -1.25),
         box(1.8, 0.42, 0.08, 0.94, -2.26),
-        fixed(1.5, 0.45, 3.4, 0.12, 0, TYRE, true), // R6 Part A: top sealed inside body
-        fixed(1.84, 0.22, 0.18, 0.28, 2.24, '#26282c'),
-        fixed(1.84, 0.22, 0.18, 0.28, -2.24, '#26282c'),
-        fin(0.16, 0.14, '#26282c').translate(-0.95, 1.08, 1.35),
-        fin(0.16, 0.14, '#26282c').translate(0.95, 1.08, 1.35),
-        plate(0.52, 0.13, 0.33, 2.34, '#a52a2a'),
-        plate(0.52, 0.13, 0.33, -2.34, '#a52a2a', true),
         fin(0.13, 0.18, '#26282c').translate(0.72, 0.94, 1.95),
         dashBox(1.4, 1.0, 1.15),
         seatBack(0.5, 0.52, 0.98, 0.75, -0.38),
@@ -2209,23 +2521,19 @@ export function carVariantGeometry(variant: number): THREE.BufferGeometry {
         steeringWheel(-0.38, 1.04, 0.98),
         plate(0.24, 0.08, 1.46, 1.42, MIRRORC, true),
         doorPanel(0.9, 0.4, 0.92, 0.5, 1.42),
-        ...wheels(0.78, 1.5, -1.5),
-        contactQuad(0.95, 2.2), // REALISM ROUND 6: contact shadow
       ])!;
     case 2: // Tall boxy SUV with roof rails (Scorpio class).
       return mergeGeometries([
-        box(1.82, 0.68, 4.56, 0.32),
-        fixed(1.66, 0.72, 3.1, 1.0, -0.35, GLASS),
-        box(1.6, 0.08, 2.9, 1.72, -0.4),
+        ...carFamily({
+          len: 4.56, hw: 0.91, y0: 0.32, belt: 1.0, noseY: 0.94, tailY: 1.0,
+          wheelZ: 1.4, wheelX: 0.79, glassHw: 0.83, roofY: 1.72,
+          zRearBase: -1.9, zRoofRear: -1.7, zRoofFront: 0.75, zFrontBase: 1.2,
+          roofZ0: -1.78, roofZ1: 0.85, roofHw: 0.82,
+          doorSpans: [[0.2, 1.12], [-0.85, 0.2]], handleY: 0.86, mirrorY: 1.16, mirrorZ: 1.05,
+          lampY: 0.74, lampX: 0.7,
+        }),
         box(0.06, 0.07, 2.2, 1.8, -0.4).translate(-0.62, 0, 0),
         box(0.06, 0.07, 2.2, 1.8, -0.4).translate(0.62, 0, 0),
-        fixed(1.52, 0.45, 3.2, 0.12, 0, TYRE, true), // R6 Part A: top sealed inside body
-        fixed(1.86, 0.24, 0.18, 0.3, 2.22, '#26282c'),
-        fixed(1.86, 0.24, 0.18, 0.3, -2.22, '#26282c'),
-        fin(0.16, 0.14, '#26282c').translate(-0.97, 1.1, 1.05),
-        fin(0.16, 0.14, '#26282c').translate(0.97, 1.1, 1.05),
-        plate(0.52, 0.13, 0.35, 2.32, '#a52a2a'),
-        plate(0.52, 0.13, 0.35, -2.32, '#a52a2a', true),
         dashBox(1.45, 1.04, 0.95),
         seatBack(0.52, 0.55, 1.0, 0.5, -0.4),
         seatBack(0.52, 0.55, 1.0, 0.5, 0.4),
@@ -2233,21 +2541,17 @@ export function carVariantGeometry(variant: number): THREE.BufferGeometry {
         steeringWheel(-0.4, 1.08, 0.78),
         plate(0.24, 0.08, 1.58, 1.12, MIRRORC, true),
         doorPanel(0.91, 0.4, 0.98, 0.2, 1.12),
-        ...wheels(0.79, 1.4, -1.4),
-        contactQuad(0.95, 2.2), // REALISM ROUND 6: contact shadow
       ])!;
     case 3: // Cab-forward microvan (Eeco class).
       return mergeGeometries([
-        box(1.7, 0.62, 4.4, 0.3),
-        fixed(1.56, 0.78, 3.6, 0.92, -0.25, GLASS),
-        box(1.52, 0.08, 3.4, 1.7, -0.3),
-        fixed(1.42, 0.42, 3.0, 0.1, 0, TYRE, true), // R6 Part A: top sealed inside body
-        fixed(1.74, 0.22, 0.16, 0.28, 2.14, '#26282c'),
-        fixed(1.74, 0.22, 0.16, 0.28, -2.14, '#26282c'),
-        fin(0.15, 0.13, '#26282c').translate(-0.9, 1.06, 1.45),
-        fin(0.15, 0.13, '#26282c').translate(0.9, 1.06, 1.45),
-        plate(0.52, 0.13, 0.33, 2.23, '#a52a2a'),
-        plate(0.52, 0.13, 0.33, -2.23, '#a52a2a', true),
+        ...carFamily({
+          len: 4.4, hw: 0.85, y0: 0.3, belt: 0.92, noseY: 0.86, tailY: 0.92,
+          wheelZ: 1.3, wheelX: 0.74, glassHw: 0.78, roofY: 1.7,
+          zRearBase: -2.05, zRoofRear: -1.85, zRoofFront: 1.05, zFrontBase: 1.55,
+          roofZ0: -1.92, roofZ1: 1.15, roofHw: 0.77,
+          doorSpans: [[0.6, 1.5], [-0.4, 0.6]], handleY: 0.8, mirrorY: 1.12, mirrorZ: 1.45,
+          lampY: 0.67, lampX: 0.63,
+        }),
         dashBox(1.35, 0.98, 1.25),
         seatBack(0.5, 0.52, 0.96, 0.85, -0.37),
         seatBack(0.5, 0.52, 0.96, 0.85, 0.37),
@@ -2255,22 +2559,17 @@ export function carVariantGeometry(variant: number): THREE.BufferGeometry {
         steeringWheel(-0.37, 1.02, 1.08),
         plate(0.24, 0.08, 1.56, 1.48, MIRRORC, true),
         doorPanel(0.85, 0.4, 0.9, 0.6, 1.5),
-        ...wheels(0.74, 1.3, -1.3),
-        contactQuad(0.95, 2.2), // REALISM ROUND 6: contact shadow
       ])!;
-    default: // 0: sedan/hatch (the R1/R2 car) + interior; mirrors are
-      // crossed-quad fins now (8 tris vs 20) — funds the interior.
+    default: // 0: sedan/hatch.
       return mergeGeometries([
-        box(1.8, 0.62, 4.3, 0.32),
-        fixed(1.62, 0.55, 2.25, 0.94, -0.2, GLASS),
-        box(1.56, 0.08, 1.9, 1.49, -0.25),
-        fixed(1.5, 0.45, 3.0, 0.12, 0, TYRE, true), // R6 Part A: top sealed inside body
-        fixed(1.84, 0.22, 0.18, 0.28, 2.1, '#26282c'),
-        fixed(1.84, 0.22, 0.18, 0.28, -2.1, '#26282c'),
-        fin(0.14, 0.12, '#26282c').translate(-0.92, 1.0, 0.82),
-        fin(0.14, 0.12, '#26282c').translate(0.92, 1.0, 0.82),
-        plate(0.52, 0.13, 0.33, 2.2, '#a52a2a'),
-        plate(0.52, 0.13, 0.33, -2.2, '#a52a2a', true),
+        ...carFamily({
+          len: 4.3, hw: 0.9, y0: 0.32, belt: 0.94, noseY: 0.88, tailY: 0.92,
+          wheelZ: 1.35, wheelX: 0.78, glassHw: 0.81, roofY: 1.49,
+          zRearBase: -1.325, zRoofRear: -0.95, zRoofFront: 0.35, zFrontBase: 0.925,
+          roofZ0: -1.0, roofZ1: 0.42, roofHw: 0.8,
+          doorSpans: [[0.02, 0.88], [-0.98, 0.02]], handleY: 0.8, mirrorY: 1.06, mirrorZ: 0.82,
+          lampY: 0.69, lampX: 0.68,
+        }),
         fin(0.15, 0.13, null).translate(0, 1.56, -1.02),
         dashBox(1.4, 0.98, 0.72),
         seatBack(0.5, 0.5, 0.95, 0.25, -0.38),
@@ -2278,209 +2577,315 @@ export function carVariantGeometry(variant: number): THREE.BufferGeometry {
         steeringWheel(-0.38, 1.0, 0.55),
         plate(0.24, 0.08, 1.36, 0.86, MIRRORC, true),
         doorPanel(0.9, 0.4, 0.92, 0.02, 0.88),
-        ...wheels(0.78, 1.35, -1.35),
-        contactQuad(0.95, 2.2), // REALISM ROUND 6: contact shadow
       ])!;
   }
 }
 
-/** Low-poly models, one per kind; the instance colour tints the shade 1 parts.
- *  Detail Round 4 additions (same meshes, no new draw calls): rider legs on
- *  moto/bicycle, blank red plates on cars (no readable text invented), bus
- *  underbody + blank destination box, truck cargo takes the cab colour
- *  (shade 0.82) instead of one fixed pale, tempu rear passengers.
- *  Vehicle Round 1 additions (same meshes, funded by the wheel-cap trim
- *  and plate quads): bumpers and side mirrors on car/bus/truck, a front
- *  bumper on the tempu, a headlight lens on the moto; plates and the bus
- *  destination board are 2-tri quads. Door seams, handles, grilles, lamp
- *  lenses, glass gradients/interiors and rim detail are drawn by the
- *  applyVehicleDetail fragment shader (0 tris).
- *  Vehicle Round 2 additions: shark-fin antennas (car/truck, crossed-quad
- *  fins), truck exhaust stack, bus roof AC pod — funded by tempu canopy
- *  posts becoming crossed-quad fins (40 → 16 tris). Everything else this
- *  round is fragment-shader detail in applyVehicleDetail. */
+/** R90: tube between two points with the merged-attribute set
+ *  (bicycle frame, moto fork/swingarm/exhaust). */
+export function tubePart(a: [number, number, number], b: [number, number, number], r: number, hex: string, seg = 5): THREE.BufferGeometry {
+  const start = new THREE.Vector3(...a), end = new THREE.Vector3(...b);
+  const d = new THREE.Vector3().subVectors(end, start);
+  const g = new THREE.CylinderGeometry(r, r, d.length(), seg, 1, true).toNonIndexed();
+  g.deleteAttribute('uv');
+  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize()));
+  const mid = start.add(end).multiplyScalar(0.5);
+  g.translate(mid.x, mid.y, mid.z);
+  return finishPart(g, hex);
+}
+
+/** R90: arc band (fender) over a wheel, in the YZ plane. */
+export function fenderArc(r: number, w: number, y: number, z: number, hex: string, a0 = -0.5, a1 = 1.15): THREE.BufferGeometry {
+  const seg = 6, pos: number[] = [], nor: number[] = [];
+  for (let i = 0; i < seg; i++) {
+    const t0 = a0 + (a1 - a0) * (i / seg), t1 = a0 + (a1 - a0) * ((i + 1) / seg);
+    const p = (t: number, x: number): [number, number, number] => [x, y + Math.cos(t) * r, z + Math.sin(t) * r];
+    const quad: [number, number, number][] = [p(t0, -w / 2), p(t0, w / 2), p(t1, w / 2), p(t0, -w / 2), p(t1, w / 2), p(t1, -w / 2)];
+    for (const v of quad) pos.push(...v);
+    for (let k = 0; k < 6; k++) nor.push(0, Math.cos((t0 + t1) / 2), Math.sin((t0 + t1) / 2));
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nor), 3));
+  return finishPart(g, hex);
+}
+
 export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.BufferGeometry {
   switch (kind) {
-    case 'moto':
-      // Dark bike; rider = torso in a coloured shirt, arms reaching forward
-      // to the handlebar, light helmet, legs angled down to the pegs either side.
-      // Animation Round 2: real spinning wheels (tags 4/5) under a raised
-      // engine block instead of the ground-touching slab.
-      // Vehicle Round 1: pale headlight lens on the front of the body slab.
+    case 'moto': {
+      // R90: lofted tank/seat body, engine block, fork + swingarm
+      // tubes, fenders, exhaust, round helmet with visor, mirror
+      // housings, 8-seg wheels. Rider shirt = instance colour.
+      const helmet = new THREE.SphereGeometry(0.165, 8, 5).scale(1, 1.05, 1.05).translate(0, 1.62, -0.08).toNonIndexed();
+      helmet.deleteAttribute('uv');
       return mergeGeometries([
-        fixed(0.4, 0.55, 1.5, 0.35, 0, '#2f3238'),
-        box(0.46, 0.62, 0.36, 0.85, -0.12),
-        box(0.44, 0.14, 0.55, 1.15, 0.18),
-        fixed(0.3, 0.3, 0.32, 1.47, -0.08, HELMET),
-        // REALISM ROUND 6 (Part A): rider legs as crossed-quad fins
-        // (4 tris vs 10-tri boxes) — at 12 cm thickness the cross reads
-        // as a leg from every street angle. −12 tris on the commonest kind.
+        loftBody([
+          [-0.78, 0.13, 0.62, 0.86, 0.1], [-0.45, 0.19, 0.52, 0.92, 0.15],
+          [-0.05, 0.21, 0.48, 0.98, 0.16], [0.35, 0.2, 0.5, 1.02, 0.15],
+          [0.62, 0.15, 0.58, 0.98, 0.11], [0.78, 0.09, 0.68, 0.9, 0.06],
+        ], '#2f3238'),
+        loftBody([ // tank + seat spine in paint (instance colour)
+          [-0.72, 0.14, 0.84, 0.94, 0.11], [-0.3, 0.17, 0.86, 0.98, 0.13],
+          [0.15, 0.19, 0.88, 1.04, 0.14], [0.5, 0.16, 0.86, 1.0, 0.12],
+        ], null),
+        fixed(0.34, 0.34, 0.55, 0.3, 0.02, '#24272c'), // engine
+        tubePart([-0.07, 0.32, 0.62], [-0.07, 1.02, 0.42], 0.028, '#3a3d42'),
+        tubePart([0.07, 0.32, 0.62], [0.07, 1.02, 0.42], 0.028, '#3a3d42'),
+        tubePart([0.14, 0.42, 0.25], [0.16, 0.5, -0.72], 0.045, '#7d838a'), // exhaust
+        fenderArc(0.37, 0.16, WHEEL_R.moto, 0.62, '#2f3238', -0.9, 0.75),
+        fenderArc(0.37, 0.18, WHEEL_R.moto, -0.62, '#2f3238', -1.25, 0.35),
+        beam(0.52, 0.05, 0.06, '#1c1e22').translate(0, 1.14, 0.4), // handlebar
+        plate(0.17, 0.15, 0.8, 0.8, '#d8d4c0'), // headlight lens
+        beam(0.2, 0.18, 0.09, '#1c1e22').translate(0, 0.87, 0.74),
+        plate(0.14, 0.09, 0.78, -0.8, '#a3242c', true), // tail light
+        ...mirrorUnit(1, 0.27, 1.3, 0.4, 0.11),
+        ...mirrorUnit(-1, 0.27, 1.3, 0.4, 0.11),
+        // Rider: lofted torso (shirt), arms to the bars, legs, helmet.
+        loftBody([
+          [-0.34, 0.2, 0.9, 1.34, 0.16], [-0.18, 0.23, 0.88, 1.44, 0.18], [0.02, 0.21, 0.9, 1.42, 0.17],
+        ], null),
+        fin(0.09, 0.56, skin).rotateX(-0.85).translate(-0.23, 1.02, 0.2),
+        fin(0.09, 0.56, skin).rotateX(-0.85).translate(0.23, 1.02, 0.2),
         fin(0.12, 0.55, '#2d3138').rotateX(0.7).translate(-0.24, 0.45, 0.1),
         fin(0.12, 0.55, '#2d3138').rotateX(0.7).translate(0.24, 0.45, 0.1),
-        plate(0.16, 0.14, 0.78, 0.76, '#d8d4c0'),
-        // Vehicle Completion: handlebar mirrors as crossed-quad fins
-        // (8 tris/moto — reads as stalk+mirror from every angle).
-        fin(0.12, 0.2, '#1c1e22').translate(-0.3, 1.18, 0.38),
-        fin(0.12, 0.2, '#1c1e22').translate(0.3, 1.18, 0.38),
-        // REALISM ROUND 6 (Part A): 6-segment wheels (was 8) — the bicycle
-        // precedent; the fragment circle-clip keeps the caps round and the
-        // band flats read as sidewall bulge. −16 tris on the commonest kind.
-        wheel(WHEEL_R.moto, 0.09, 0, WHEEL_R.moto, 0.62, 4, 6),
-        wheel(WHEEL_R.moto, 0.09, 0, WHEEL_R.moto, -0.62, 5, 6),
-        // REALISM ROUND 6: contact shadow.
+        finishPart(helmet, HELMET),
+        plate(0.24, 0.1, 1.58, 0.1, '#20242c'), // visor
+        wheel(WHEEL_R.moto, 0.09, 0, WHEEL_R.moto, 0.62, 4, 8),
+        wheel(WHEEL_R.moto, 0.09, 0, WHEEL_R.moto, -0.62, 5, 8),
         contactQuad(0.34, 0.94),
       ])!;
-    case 'bicycle':
-      // Frame slab, rider torso + head, legs opposed mid-pedal. Animation
-      // Round 1 tags the legs (1/2) so the vertex shader rotates them around
-      // the hip pivot with the pedal phase — they actually pedal now.
-      // Animation Round 2 adds spinning wheels (tags 4/5).
+    }
+    case 'bicycle': {
+      // R90: real tube frame (down/top/seat tubes, fork, stays),
+      // handlebar, saddle, cranks; rider arms/legs as before,
+      // 8-seg wheels with hub cylinders.
+      const head = new THREE.SphereGeometry(0.13, 8, 5).scale(0.92, 1.08, 0.98).translate(0, 1.6, -0.1).toNonIndexed();
+      head.deleteAttribute('uv');
+      const frameC = '#3a3f45';
       return mergeGeometries([
-        fixed(0.09, 0.5, 1.4, 0.32, 0, '#3a3a3a'),
-        box(0.42, 0.62, 0.3, 0.85, -0.15),
-        fixed(0.24, 0.26, 0.26, 1.47, -0.1, skin),
-        // REALISM ROUND 6: rider hair + contact shadow.
+        tubePart([0, 0.92, 0.42], [0, 0.42, -0.02], 0.026, frameC), // down tube
+        tubePart([0, 0.95, 0.4], [0, 0.98, -0.32], 0.024, frameC), // top tube
+        tubePart([0, 0.98, -0.32], [0, 0.42, -0.02], 0.024, frameC), // seat tube
+        tubePart([0, 0.34, 0.55], [0, 0.94, 0.43], 0.022, frameC), // fork
+        tubePart([-0.04, 0.34, -0.55], [-0.04, 0.96, -0.33], 0.016, frameC), // seat stays
+        tubePart([0.04, 0.34, -0.55], [0.04, 0.96, -0.33], 0.016, frameC),
+        beam(0.46, 0.04, 0.05, '#1c1e22').translate(0, 1.04, 0.4), // handlebar
+        beam(0.2, 0.06, 0.3, '#26221e').translate(0, 1.02, -0.36), // saddle
+        tubePart([-0.09, 0.42, -0.02], [0.09, 0.42, -0.02], 0.035, '#555b62'), // bottom bracket
+        fenderArc(0.38, 0.07, WHEEL_R.bicycle, -0.55, frameC, -1.2, 0.4),
+        // Rider
+        loftBody([
+          [-0.34, 0.19, 0.9, 1.32, 0.15], [-0.18, 0.22, 0.88, 1.44, 0.17], [0.0, 0.2, 0.9, 1.4, 0.16],
+        ], null),
+        finishPart(head, skin),
         hairCap(0.24, 0.26, 1.73, -0.1, hairFor(skin)),
-        // PEOPLE REALISM ROUND: rider arms reaching to the handlebar
-        // (the rider had no arms at all before this round).
-        fin(0.07, 0.68, skin).rotateX(-0.91).translate(-0.20, 0.98, 0.42),
-        fin(0.07, 0.68, skin).rotateX(-0.91).translate(0.20, 0.98, 0.42),
+        fin(0.07, 0.68, skin).rotateX(-0.91).translate(-0.2, 0.98, 0.42),
+        fin(0.07, 0.68, skin).rotateX(-0.91).translate(0.2, 0.98, 0.42),
         contactQuad(0.24, 0.88),
-        // People Realism Round: pedalling legs as crossed fins (the R6
-        // moto-leg trim) — funds the rider arms inside the budget.
         tagLimb(fin(0.11, 0.52, '#2d3138').rotateX(0.55).translate(-0.1, 0.55, 0.02), 1, 0.88, -0.05),
         tagLimb(fin(0.11, 0.52, '#2d3138').rotateX(-0.55).translate(0.1, 0.55, -0.18), 2, 0.88, -0.05),
-        // Vehicle Completion: 6-segment wheels on the bicycle (thin,
-        // rider-dominated) — frees 16 tris/bike for the car interiors.
         wheel(WHEEL_R.bicycle, 0.045, 0, WHEEL_R.bicycle, 0.55, 4, 6),
         wheel(WHEEL_R.bicycle, 0.045, 0, WHEEL_R.bicycle, -0.55, 5, 6),
       ])!;
+    }
     case 'car':
-      // Vehicle Completion: four body variants (sedan/hatch, pickup,
-      // SUV, microvan) with real interiors — see carVariantGeometry.
-      // vehicleGeometry('car') stays the sedan (variant 0) for callers
-      // and tests that predate variants. Wheels at ±0.78: the outer cap
-      // (x ±0.88) sits 2 cm inside the body face (±0.9) like a real arch
-      // inset — at ±0.8 the cap was coplanar with the body side and
-      // z-fought (Vehicle Round 1 QC).
       return carVariantGeometry(0);
-    case 'bus':
-      // Two-tone like Nepal's local buses: painted lower body, dark window band,
-      // pale roof that stays pale whatever the livery colour is, dark underbody
-      // between four spinning wheels (Animation Round 2), blank pale
-      // destination board on the front (no text invented).
-      // Vehicle Round 1: bumpers, tall side mirrors at the front corners;
-      // the destination board is a quad seated on the glass (it previously
-      // floated ~0.2 m ahead of the front face).
-      return mergeGeometries([
-        box(2.5, 1.3, 11, 0.35),
-        fixed(2.52, 1.0, 10.4, 1.65, 0.1, GLASS),
-        fixed(2.5, 0.4, 11, 2.65, 0, '#e9e7e0'),
-        fixed(2.0, 0.3, 9.6, 0.25, 0, TYRE, true), // R6 Part A: top sealed inside body
-        fixed(2.54, 0.3, 0.2, 0.3, 5.45, '#26282c'),
-        fixed(2.54, 0.3, 0.2, 0.3, -5.45, '#26282c'),
-        // Vehicle Completion: mirrors as crossed-quad fins (funds the
-        // interior below).
-        fin(0.12, 0.34, '#26282c').translate(-1.32, 2.15, 5.35),
-        fin(0.12, 0.34, '#26282c').translate(1.32, 2.15, 5.35),
-        plate(1.1, 0.35, 2.05, 5.32, '#e9e7e0'),
-        // Vehicle Completion: real interior — two seat-row benches, the
-        // driver's seat, dashboard and steering wheel inside the glass.
+    case 'bus': {
+      // R90: lofted body with arch openings, raked windscreen
+      // glasshouse, rolled pale roof, dished wheels, mirror
+      // housings, lamp housings, front-door plates. Station
+      // coach/minibus/van reuse this geometry scaled (busStation).
+      const parts: THREE.BufferGeometry[] = [
+        loftBody(bodyStations({
+          len: 11, hw: 1.25, y0: 0.35, belt: 1.65, noseY: 1.6, tailY: 1.65,
+          wheelF: 3.4, wheelR: -3.4, archR: 0.62, archTop: 1.02,
+        }), null),
+        glasshouse({
+          belt: 1.65, roofY: 2.65, hw: 1.26,
+          zRearBase: -5.1, zRoofRear: -4.9, zRoofFront: 4.7, zFrontBase: 5.3,
+        }),
+        loftBody([
+          [-5.45, 1.18, 2.6, 2.92, 1.02], [0, 1.25, 2.62, 3.05, 1.08], [5.45, 1.18, 2.6, 2.92, 1.02],
+        ], '#e9e7e0'),
+        fixed(2.0, 0.3, 9.6, 0.25, 0, TYRE, true),
+        bumper(11, 1.27, 0.28, 0.6, true),
+        bumper(11, 1.27, 0.28, 0.6, false),
+        plate(1.1, 0.35, 0, 0, '#e9e7e0').rotateX(-0.54).translate(0, 2.08, 5.04), // blank destination board
+        fixed(1.2, 0.18, 3.0, 3.04, -0.5, '#d8d5cc'), // roof AC pod
         fixed(0.45, 0.55, 8.5, 1.7, -0.3, SEAT).translate(-0.75, 0, 0),
         fixed(0.45, 0.55, 8.5, 1.7, -0.3, SEAT).translate(0.75, 0, 0),
         seatBack(0.55, 0.6, 1.7, 4.6, -0.7),
         dashBox(1.8, 1.75, 5.0),
         steeringWheel(-0.7, 1.95, 4.82),
-        // Vehicle Round 2: roof air-conditioning pod (local buses carry
-        // them; reads instantly from aerial and street views).
-        fixed(1.2, 0.18, 3.0, 3.04, -0.5, '#d8d5cc'),
-        // REALISM ROUND 7 (Part A): 8-seg band, 6-seg cap (22 tris/wheel).
-        wheel(WHEEL_R.bus, 0.28, -1.05, WHEEL_R.bus, 3.4, 4, 8, 6),
-        wheel(WHEEL_R.bus, 0.28, 1.05, WHEEL_R.bus, 3.4, 4, 8, 6),
-        wheel(WHEEL_R.bus, 0.28, -1.05, WHEEL_R.bus, -3.4, 5, 8, 6),
-        wheel(WHEEL_R.bus, 0.28, 1.05, WHEEL_R.bus, -3.4, 5, 8, 6),
-        // REALISM ROUND 6: contact shadow.
+        ...doorPlates(1.25, 0.5, 1.6, [[3.95, 4.65]], 1.3),
         contactQuad(1.38, 5.55),
-      ])!;
-    case 'truck':
-      // Cab + glass, cargo box in the cab colour at shade 0.82 (painted cargo
-      // bodies are the local norm; the old fixed pale read as one fleet).
-      // Animation Round 2: four spinning wheels under a raised chassis slab.
-      // Vehicle Round 1: front bumper, rear underrun bar, cab mirrors.
-      return mergeGeometries([
-        box(2.3, 1.2, 2.1, 0.5, 2.65),
-        fixed(2.32, 0.7, 1.9, 1.7, 2.7, GLASS),
-        box(2.4, 2.6, 5.2, 0.55, -1.2, 0.82),
+      ];
+      for (const side of [1, -1]) {
+        parts.push(...mirrorUnit(side, 1.28, 2.32, 5.3, 0.34));
+        parts.push(beam(0.42, 0.34, 0.1, null).rotateY(-side * 0.14).translate(side * 0.99, 0.86, 5.47));
+        parts.push(beam(0.36, 0.3, 0.09, null).rotateY(side * 0.12).translate(side * 1.0, 0.95, -5.47));
+        parts.push(wheel(WHEEL_R.bus, 0.28, side * 1.05, WHEEL_R.bus, 3.4, 4, 8, 8, true));
+        parts.push(wheel(WHEEL_R.bus, 0.28, side * 1.05, WHEEL_R.bus, -3.4, 5, 8, 8, true));
+      }
+      return mergeGeometries(parts)!;
+    }
+    case 'truck': {
+      // R90: lofted cab (arch over front axle, raked glasshouse)
+      // + lofted cargo body with arch over the rear axle, corner
+      // posts and top rails, dished wheels, mirror housings.
+      const parts: THREE.BufferGeometry[] = [
+        loftBody([
+          [1.58, 1.12, 0.56, 1.66, 1.0], [2.08, 1.15, 0.5, 1.7, 1.04, 1.12],
+          [2.7, 1.15, 1.08, 1.7, 1.04, 1.13], [3.32, 1.15, 0.5, 1.68, 1.04],
+          [3.7, 1.07, 0.58, 1.6, 0.95, 0.98],
+        ], null),
+        glasshouse({
+          belt: 1.7, roofY: 2.4, hw: 1.16,
+          zRearBase: 1.75, zRoofRear: 1.9, zRoofFront: 3.3, zFrontBase: 3.65,
+        }),
+        roofPanel(1.82, 3.38, 1.12, 2.41),
+        loftBody([
+          [-3.8, 1.16, 0.62, 3.08, 1.06], [-3.55, 1.2, 0.55, 3.15, 1.1],
+          [-2.52, 1.2, 0.55, 3.15, 1.1, 1.17], [-1.9, 1.2, 1.12, 3.15, 1.1, 1.18],
+          [-1.28, 1.2, 0.55, 3.15, 1.1, 1.17], [1.4, 1.2, 0.55, 3.15, 1.1],
+        ], null, 0.82),
         fixed(2.0, 0.5, 6.6, 0.3, 0.4, TYRE),
-        fixed(2.34, 0.28, 0.18, 0.35, 3.68, '#26282c'),
+        bumper(7.5, 1.18, 0.32, 0.62, true).translate(0, 0, 0.05),
         fixed(2.44, 0.24, 0.16, 0.4, -3.78, '#26282c'),
-        // Vehicle Completion: mirrors as crossed-quad fins (funds the
-        // cab interior below).
-        fin(0.12, 0.32, '#26282c').translate(-1.24, 1.85, 3.5),
-        fin(0.12, 0.32, '#26282c').translate(1.24, 1.85, 3.5),
-        // Vehicle Completion: real cab interior — dashboard, two seats,
-        // RHD steering wheel, rearview mirror.
         dashBox(1.9, 1.75, 3.35),
         seatBack(0.55, 0.55, 1.75, 2.5, -0.55),
         seatBack(0.55, 0.55, 1.75, 2.5, 0.55),
         steeringWheel(-0.55, 1.95, 3.12),
         plate(0.26, 0.09, 2.24, 3.58, MIRRORC, true),
-        // Vehicle Round 2: vertical exhaust stack behind the cab (the
-        // local truck norm) + a cab-roof antenna fin.
         fixed(0.12, 2.2, 0.12, 0.8, 1.5, '#3a3d42').translate(1.05, 0, 0),
-        fin(0.14, 0.15, null).translate(0, 2.39, 2.0),
-        // REALISM ROUND 7 (Part A): 8-seg band, 6-seg cap (22 tris/wheel).
-        wheel(WHEEL_R.truck, 0.28, -1.05, WHEEL_R.truck, 2.7, 4, 8, 6),
-        wheel(WHEEL_R.truck, 0.28, 1.05, WHEEL_R.truck, 2.7, 4, 8, 6),
-        wheel(WHEEL_R.truck, 0.28, -1.05, WHEEL_R.truck, -1.9, 5, 8, 6),
-        wheel(WHEEL_R.truck, 0.28, 1.05, WHEEL_R.truck, -1.9, 5, 8, 6),
-        // REALISM ROUND 6: contact shadow.
+        fin(0.14, 0.15, null).translate(0, 2.44, 2.0),
+        ...doorPlates(1.15, 0.65, 1.65, [[1.85, 3.5]], 1.55),
         contactQuad(1.28, 3.8),
-      ])!;
-    case 'tempu':
-      // Vehicle Completion reshape (Bajaj RE class): two-step front cowl
-      // over the single front wheel, raked windshield, canopy roof on
-      // fin posts, open sides, driver with handlebar up front (+z), two
-      // passengers on the rear bench with a bench back. Proportions
-      // follow the player tuktuk in rideVehicles.ts (~1.4 m wide,
-      // ~2.55 m long, canopy top ~1.95 m). Rear wheels drop to 6
-      // segments (small, under the body) to fund the cowl.
-      return mergeGeometries([
-        box(1.35, 0.55, 2.3, 0.32, -0.05),
-        box(0.85, 0.5, 0.45, 0.45, 1.05),
-        box(0.68, 0.28, 0.32, 0.9, 0.98),
-        fixed(1.38, 0.18, 0.12, 0.26, 1.3, '#26282c'),
+      ];
+      for (const side of [1, -1]) {
+        parts.push(...mirrorUnit(side, 1.18, 2.02, 3.5, 0.32));
+        parts.push(beam(0.4, 0.3, 0.1, null).rotateY(-side * 0.14).translate(side * 0.88, 0.92, 3.67));
+        // Cargo corner posts + top rail (panel depth on the box body).
+        parts.push(beam(0.07, 2.5, 0.07, null, 0.74).translate(side * 1.19, 1.85, -3.72));
+        parts.push(beam(0.07, 2.5, 0.07, null, 0.74).translate(side * 1.19, 1.85, 1.34));
+        parts.push(beam(0.06, 0.09, 5.1, null, 0.74).translate(side * 1.2, 3.1, -1.2));
+        parts.push(wheel(WHEEL_R.truck, 0.28, side * 1.05, WHEEL_R.truck, 2.7, 4, 8, 8, true));
+        parts.push(wheel(WHEEL_R.truck, 0.28, side * 1.05, WHEEL_R.truck, -1.9, 5, 8, 8, true));
+      }
+      return mergeGeometries(parts)!;
+    }
+    case 'tempu': {
+      // R90: lofted body with rear arch openings, lofted front
+      // cowl, curved canopy roof loft, mirror housings, lamp
+      // housings, mudflaps, 8-seg wheels. Bajaj RE proportions,
+      // driver + two passengers as before.
+      const parts: THREE.BufferGeometry[] = [
+        loftBody(bodyStations({
+          len: 2.3, hw: 0.675, y0: 0.32, belt: 0.87, noseY: 0.82, tailY: 0.87,
+          wheelF: 0.85, wheelR: -0.8, archR: 0.36, archTop: 0.6,
+        }), null).translate(0, 0, -0.05),
+        loftBody([ // front cowl over the single front wheel
+          [0.72, 0.4, 0.42, 0.95, 0.34], [1.0, 0.42, 0.45, 1.12, 0.35],
+          [1.3, 0.28, 0.58, 0.92, 0.22, 0.25],
+        ], null),
+        bumper(2.62, 0.62, 0.24, 0.44, true),
         plate(1.15, 0.55, 0, 0, GLASS).rotateX(-0.12).translate(0, 1.02, 1.0),
-        box(1.42, 0.09, 2.0, 1.86, -0.1, 0.8),
+        loftBody([ // canopy roof, rolled edges
+          [-1.12, 0.66, 1.82, 1.9, 0.56], [-0.1, 0.71, 1.84, 1.95, 0.6], [0.92, 0.66, 1.82, 1.9, 0.56],
+        ], null, 0.8),
         fin(0.05, 0.85, '#2f3238').translate(-0.62, 0.85, 0.8),
         fin(0.05, 0.85, '#2f3238').translate(0.62, 0.85, 0.8),
         fin(0.05, 0.85, '#2f3238').translate(-0.62, 0.85, -1.0),
         fin(0.05, 0.85, '#2f3238').translate(0.62, 0.85, -1.0),
-        // REALISM ROUND 6 (Part A): front wheel 8→6 segments like the rears.
-        wheel(WHEEL_R.tempu, 0.1, 0, WHEEL_R.tempu, 0.8, 4, 6),
-        wheel(WHEEL_R.tempu, 0.1, -0.55, WHEEL_R.tempu, -0.8, 5, 6),
-        wheel(WHEEL_R.tempu, 0.1, 0.55, WHEEL_R.tempu, -0.8, 5, 6),
+        wheel(WHEEL_R.tempu, 0.1, 0, WHEEL_R.tempu, 0.8, 4, 8),
+        wheel(WHEEL_R.tempu, 0.1, -0.55, WHEEL_R.tempu, -0.8, 5, 8),
+        wheel(WHEEL_R.tempu, 0.1, 0.55, WHEEL_R.tempu, -0.8, 5, 8),
         box(0.42, 0.55, 0.3, 0.85, 0.62),
         fixed(0.24, 0.26, 0.24, 1.42, 0.62, skin),
-        // REALISM ROUND 6: driver + passenger hair caps.
         hairCap(0.24, 0.24, 1.68, 0.62, hairFor(skin)),
         fin(0.5, 0.08, '#1c1e22').translate(0, 1.02, 0.78),
-        // PEOPLE REALISM ROUND: driver arms to the handlebar.
         fin(0.07, 0.36, skin).rotateX(-0.41).translate(-0.18, 1.02, 0.76),
         fin(0.07, 0.36, skin).rotateX(-0.41).translate(0.18, 1.02, 0.76),
         trousersBox(0.4, 0.5, 0.26, 0.85, -0.55).translate(-0.32, 0, 0),
         trousersBox(0.4, 0.5, 0.26, 0.85, -0.55).translate(0.32, 0, 0),
         fixed(0.22, 0.24, 0.22, 1.37, -0.55, skin).translate(-0.32, 0, 0),
         fixed(0.22, 0.24, 0.22, 1.37, -0.55, skin).translate(0.32, 0, 0),
-        // PEOPLE REALISM ROUND: passenger hair as crossed fins (trimmed
-        // in R6 for budget; fins restore the read at half the cost).
-        fin(0.2, 0.14, hairFor(skin)).translate(-0.32, 1.50, -0.55),
-        fin(0.2, 0.14, hairFor(skin)).translate(0.32, 1.50, -0.55),
+        fin(0.2, 0.14, hairFor(skin)).translate(-0.32, 1.5, -0.55),
+        fin(0.2, 0.14, hairFor(skin)).translate(0.32, 1.5, -0.55),
         fin(1.1, 0.4, SEAT).translate(0, 0.9, -0.78),
-        // REALISM ROUND 6: contact shadow.
         contactQuad(0.74, 1.36),
-      ])!;
+      ];
+      for (const side of [1, -1]) {
+        parts.push(...mirrorUnit(side, 0.58, 1.42, 0.86, 0.12));
+        parts.push(beam(0.2, 0.16, 0.08, null).translate(side * 0.28, 0.65, 1.26));
+        parts.push(plate(0.2, 0.28, 0.06, -1.14, '#1e2023', true).translate(side * 0.55, 0, 0)); // mudflap
+      }
+      return mergeGeometries(parts)!;
+    }
   }
+}
+
+/**
+ * R90 LOD: pooled far geometry for the two highest-count kinds
+ * (moto ~550 + tempu ~174 packed in the bench frame). Beyond
+ * VEHICLE_NEAR_R the pre-R90 box models draw (same shader detail,
+ * same silhouette envelope); inside it the lofted models above.
+ * One extra instanced mesh per split kind/skin — bench draw calls
+ * 36 -> 39, inside the <=40 gate. Cars/bus/truck/bicycle counts are
+ * small enough to draw detailed at every range.
+ */
+export const VEHICLE_NEAR_R = 50;
+export const LOD_SPLIT_KINDS = new Set<VehicleKind>(['moto', 'tempu']);
+export function vehicleLodFar(kind: VehicleKind, dist: number): boolean {
+  return LOD_SPLIT_KINDS.has(kind) && dist > VEHICLE_NEAR_R;
+}
+export function vehicleGeometryFar(kind: VehicleKind, skin: string = SKIN): THREE.BufferGeometry {
+  if (kind === 'moto') {
+    return mergeGeometries([
+      fixed(0.4, 0.55, 1.5, 0.35, 0, '#2f3238'),
+      box(0.46, 0.62, 0.36, 0.85, -0.12),
+      box(0.44, 0.14, 0.55, 1.15, 0.18),
+      fixed(0.3, 0.3, 0.32, 1.47, -0.08, HELMET),
+      fin(0.12, 0.55, '#2d3138').rotateX(0.7).translate(-0.24, 0.45, 0.1),
+      fin(0.12, 0.55, '#2d3138').rotateX(0.7).translate(0.24, 0.45, 0.1),
+      plate(0.16, 0.14, 0.78, 0.76, '#d8d4c0'),
+      fin(0.12, 0.2, '#1c1e22').translate(-0.3, 1.18, 0.38),
+      fin(0.12, 0.2, '#1c1e22').translate(0.3, 1.18, 0.38),
+      wheel(WHEEL_R.moto, 0.09, 0, WHEEL_R.moto, 0.62, 4, 6),
+      wheel(WHEEL_R.moto, 0.09, 0, WHEEL_R.moto, -0.62, 5, 6),
+      contactQuad(0.34, 0.94),
+    ])!;
+  }
+  // tempu far (pre-R90 Bajaj RE box model)
+  return mergeGeometries([
+    box(1.35, 0.55, 2.3, 0.32, -0.05),
+    box(0.85, 0.5, 0.45, 0.45, 1.05),
+    box(0.68, 0.28, 0.32, 0.9, 0.98),
+    fixed(1.38, 0.18, 0.12, 0.26, 1.3, '#26282c'),
+    plate(1.15, 0.55, 0, 0, GLASS).rotateX(-0.12).translate(0, 1.02, 1.0),
+    box(1.42, 0.09, 2.0, 1.86, -0.1, 0.8),
+    fin(0.05, 0.85, '#2f3238').translate(-0.62, 0.85, 0.8),
+    fin(0.05, 0.85, '#2f3238').translate(0.62, 0.85, 0.8),
+    fin(0.05, 0.85, '#2f3238').translate(-0.62, 0.85, -1.0),
+    fin(0.05, 0.85, '#2f3238').translate(0.62, 0.85, -1.0),
+    wheel(WHEEL_R.tempu, 0.1, 0, WHEEL_R.tempu, 0.8, 4, 6),
+    wheel(WHEEL_R.tempu, 0.1, -0.55, WHEEL_R.tempu, -0.8, 5, 6),
+    wheel(WHEEL_R.tempu, 0.1, 0.55, WHEEL_R.tempu, -0.8, 5, 6),
+    box(0.42, 0.55, 0.3, 0.85, 0.62),
+    fixed(0.24, 0.26, 0.24, 1.42, 0.62, skin),
+    hairCap(0.24, 0.24, 1.68, 0.62, hairFor(skin)),
+    fin(0.5, 0.08, '#1c1e22').translate(0, 1.02, 0.78),
+    fin(0.07, 0.36, skin).rotateX(-0.41).translate(-0.18, 1.02, 0.76),
+    fin(0.07, 0.36, skin).rotateX(-0.41).translate(0.18, 1.02, 0.76),
+    trousersBox(0.4, 0.5, 0.26, 0.85, -0.55).translate(-0.32, 0, 0),
+    trousersBox(0.4, 0.5, 0.26, 0.85, -0.55).translate(0.32, 0, 0),
+    fixed(0.22, 0.24, 0.22, 1.37, -0.55, skin).translate(-0.32, 0, 0),
+    fixed(0.22, 0.24, 0.22, 1.37, -0.55, skin).translate(0.32, 0, 0),
+    fin(0.2, 0.14, hairFor(skin)).translate(-0.32, 1.5, -0.55),
+    fin(0.2, 0.14, hairFor(skin)).translate(0.32, 1.5, -0.55),
+    fin(1.1, 0.4, SEAT).translate(0, 0.9, -0.78),
+    contactQuad(0.74, 1.36),
+  ])!;
 }
 
 /** Detail Round 4 widens every palette (appended colours only — the spawn
@@ -2498,58 +2903,80 @@ const CLOTHES = ['#2d3436', '#0984e3', '#d63031', '#fdcb6e', '#00b894', '#e17055
  *  palette (kurta/sari/shirt colour blocks) so the crowd reads varied. */
 const BAZAAR_CLOTHES = [...CLOTHES, '#efe6d0', '#3d348b', '#b5542c', '#f4f1de', '#9b2226', '#ee9b00', '#005f73', '#94d2bd'];
 
-/** Parked cars are static dressing: same silhouette as the traffic car minus the
- * separate roof slab (30 tris instead of 40), which funds richer tree crowns. */
-export function parkedCarGeometry(): THREE.BufferGeometry {
-  return mergeGeometries([
-    box(1.8, 0.62, 4.3, 0.32),
-    fixed(1.62, 0.62, 2.25, 0.94, -0.2, GLASS),
-    fixed(1.9, 0.6, 3.32, 0.0, 0, TYRE),
-  ])!;
+/**
+ * R90: parked variants get the same lofted silhouette as traffic
+ * (arch openings, raked glasshouse, rolled roof, mirrors, lamp
+ * housings, door plates) in lean form — 8-station body, tyre discs
+ * in the arches instead of spinning wheels, no interior — because
+ * kerbside chunks instance hundreds at once. Dimensions match
+ * carVariantGeometry; hash selection in streetDetails unchanged.
+ */
+function parkedLean(s: CarSpec, bed: boolean): THREE.BufferGeometry {
+  const archTop = 0.72, archR = 0.46;
+  const st: LoftStation[] = [
+    [-s.len / 2, s.hw * 0.93, s.y0 + 0.06, s.tailY - 0.05, s.hw * 0.8, s.hw * 0.82],
+    [-s.wheelZ - archR, s.hw, s.y0, s.belt, s.hw * 0.9],
+    [-s.wheelZ, s.hw, archTop, s.belt, s.hw * 0.9, s.hw * 0.98],
+    [-s.wheelZ + archR, s.hw, s.y0, s.belt, s.hw * 0.9],
+    [s.wheelZ - archR, s.hw, s.y0, s.belt, s.hw * 0.9],
+    [s.wheelZ, s.hw, archTop, s.belt, s.hw * 0.9, s.hw * 0.98],
+    [s.wheelZ + archR, s.hw, s.y0, s.belt, s.hw * 0.9],
+    [s.len / 2, s.hw * 0.94, s.y0 + 0.07, s.noseY - 0.06, s.hw * 0.8, s.hw * 0.84],
+  ];
+  const parts: THREE.BufferGeometry[] = [
+    loftBody(st, null),
+    glasshouse({
+      belt: s.belt, roofY: s.roofY, hw: s.glassHw,
+      zRearBase: s.zRearBase, zRoofRear: s.zRoofRear, zRoofFront: s.zRoofFront, zFrontBase: s.zFrontBase,
+    }),
+    roofPanel(s.roofZ0, s.roofZ1, s.roofHw, s.roofY + 0.01),
+    fixed(s.hw * 1.66, 0.45, s.len - 1.3, 0.12, 0, TYRE, true),
+    bumper(s.len, s.hw + 0.02, 0.26, 0.52, true),
+    bumper(s.len, s.hw + 0.02, 0.26, 0.52, false),
+    plate(0.52, 0.13, 0.33, s.len / 2 + 0.012, '#a52a2a'),
+    plate(0.52, 0.13, 0.33, -s.len / 2 - 0.012, '#a52a2a', true),
+    ...doorPlates(s.hw, 0.5, s.belt - 0.04, s.doorSpans, s.handleY),
+  ];
+  if (bed) {
+    parts.push(
+      box(0.08, 0.42, 1.9, 0.94, -1.25).translate(-0.86, 0, 0),
+      box(0.08, 0.42, 1.9, 0.94, -1.25).translate(0.86, 0, 0),
+      beam(0.12, 0.05, 1.94, null).translate(-0.86, 1.36, -1.25),
+      beam(0.12, 0.05, 1.94, null).translate(0.86, 1.36, -1.25),
+      box(1.8, 0.42, 0.08, 0.94, -2.26),
+    );
+  }
+  for (const side of [1, -1]) {
+    parts.push(...mirrorUnit(side, s.hw - 0.01, s.mirrorY, s.mirrorZ));
+    parts.push(beam(0.38, 0.25, 0.1, null).rotateY(-side * 0.16).translate(side * s.lampX, s.lampY, s.len / 2 - 0.07));
+    // Tyre + hub discs seated in the arch openings.
+    for (const wz of [s.wheelZ, -s.wheelZ]) {
+      const disc = new THREE.CircleGeometry(WHEEL_R.car, 10)
+        .rotateZ(Math.PI / 10).rotateY(side * Math.PI / 2).translate(side * (s.hw - 0.04), WHEEL_R.car, wz).toNonIndexed();
+      disc.deleteAttribute('uv');
+      parts.push(finishPart(disc, TYRE));
+      const hub = new THREE.CircleGeometry(WHEEL_R.car * 0.55, 8)
+        .rotateY(side * Math.PI / 2).translate(side * (s.hw - 0.03), WHEEL_R.car, wz).toNonIndexed();
+      hub.deleteAttribute('uv');
+      parts.push(finishPart(hub, '#565c63'));
+    }
+  }
+  return mergeGeometries(parts)!;
 }
 
-/**
- * Completion Round 3: parked-car body variants — the same four real
- * Nepalese classes as moving traffic (sedan / double-cab pickup / tall
- * SUV / cab-forward microvan, dimensions matching carVariantGeometry)
- * in parked form: shaped body + glasshouse + tyre slab, no interior
- * geometry and no spinning wheels (parked glass stays opaque, doors
- * stay closed). Hash-selected per placement in streetDetails, so a
- * kerbside reads as a mixed row of real vehicle classes instead of one
- * repeated sedan. Variant 0 is the original parkedCarGeometry.
- */
+const PARKED_SPECS: CarSpec[] = [
+  { len: 4.3, hw: 0.9, y0: 0.32, belt: 0.94, noseY: 0.88, tailY: 0.92, wheelZ: 1.35, wheelX: 0.78, glassHw: 0.81, roofY: 1.49, zRearBase: -1.325, zRoofRear: -0.95, zRoofFront: 0.35, zFrontBase: 0.925, roofZ0: -1.0, roofZ1: 0.42, roofHw: 0.8, doorSpans: [[0.02, 0.88], [-0.98, 0.02]], handleY: 0.8, mirrorY: 1.06, mirrorZ: 0.82, lampY: 0.69, lampX: 0.68 },
+  { len: 4.6, hw: 0.9, y0: 0.32, belt: 0.94, noseY: 0.9, tailY: 0.94, wheelZ: 1.5, wheelX: 0.78, glassHw: 0.81, roofY: 1.6, zRearBase: -0.4, zRoofRear: -0.2, zRoofFront: 1.05, zFrontBase: 1.5, roofZ0: -0.28, roofZ1: 1.12, roofHw: 0.8, doorSpans: [[0.5, 1.42], [-0.35, 0.5]], handleY: 0.82, mirrorY: 1.14, mirrorZ: 1.35, lampY: 0.74, lampX: 0.68 },
+  { len: 4.56, hw: 0.91, y0: 0.32, belt: 1.0, noseY: 0.94, tailY: 1.0, wheelZ: 1.4, wheelX: 0.79, glassHw: 0.83, roofY: 1.72, zRearBase: -1.9, zRoofRear: -1.7, zRoofFront: 0.75, zFrontBase: 1.2, roofZ0: -1.78, roofZ1: 0.85, roofHw: 0.82, doorSpans: [[0.2, 1.12], [-0.85, 0.2]], handleY: 0.86, mirrorY: 1.16, mirrorZ: 1.05, lampY: 0.74, lampX: 0.7 },
+  { len: 4.4, hw: 0.85, y0: 0.3, belt: 0.92, noseY: 0.86, tailY: 0.92, wheelZ: 1.3, wheelX: 0.74, glassHw: 0.78, roofY: 1.7, zRearBase: -2.05, zRoofRear: -1.85, zRoofFront: 1.05, zFrontBase: 1.55, roofZ0: -1.92, roofZ1: 1.15, roofHw: 0.77, doorSpans: [[0.6, 1.5], [-0.4, 0.6]], handleY: 0.8, mirrorY: 1.12, mirrorZ: 1.45, lampY: 0.67, lampX: 0.63 },
+];
+
+export function parkedCarGeometry(): THREE.BufferGeometry {
+  return parkedLean(PARKED_SPECS[0], false);
+}
+
 export function parkedVariantGeometry(variant: number): THREE.BufferGeometry {
-  if (variant === 1) {
-    // Double-cab pickup: cab + open load bed (side walls + tailgate).
-    return mergeGeometries([
-      box(1.8, 0.62, 4.6, 0.34), // body (cab + bed base)
-      fixed(1.62, 0.66, 1.9, 0.94, 0.55, GLASS), // cab glass
-      box(1.66, 0.06, 1.95, 1.6, 0.55), // cab roof
-      box(0.08, 0.42, 1.9, 0.94, -1.32).translate(0.86, 0, 0), // bed wall +x
-      box(0.08, 0.42, 1.9, 0.94, -1.32).translate(-0.86, 0, 0), // bed wall −x
-      box(1.72, 0.42, 0.08, 0.94, -2.26), // tailgate
-      fixed(1.9, 0.6, 3.5, 0.0, 0, TYRE), // underbody / tyre slab
-    ])!;
-  }
-  if (variant === 2) {
-    // Tall SUV: high body, long glasshouse, roof slab.
-    return mergeGeometries([
-      box(1.82, 0.68, 4.56, 0.36), // body
-      fixed(1.64, 0.72, 3.1, 1.0, -0.35, GLASS), // glasshouse
-      box(1.7, 0.07, 3.2, 1.72, -0.35), // roof
-      fixed(1.92, 0.6, 3.5, 0.0, 0, TYRE), // underbody / tyre slab
-    ])!;
-  }
-  if (variant === 3) {
-    // Cab-forward microvan: tall slab body, full-length glass band.
-    return mergeGeometries([
-      box(1.7, 0.55, 4.4, 0.34), // body
-      fixed(1.56, 0.78, 3.6, 0.92, -0.25, GLASS), // glasshouse
-      box(1.62, 0.06, 3.7, 1.7, -0.25), // roof
-      fixed(1.8, 0.6, 3.4, 0.0, 0, TYRE), // underbody / tyre slab
-    ])!;
-  }
-  return parkedCarGeometry();
+  return parkedLean(PARKED_SPECS[variant] ?? PARKED_SPECS[0], variant === 1);
 }
 
 /**
@@ -3415,6 +3842,39 @@ export class Traffic {
         this.writtenCount[key] = 0;
         this.colorChanged[key] = false;
         this.group.add(m);
+        // R90 LOD: pooled far mesh for moto/tempu (pre-R90 geometry,
+        // same material/shader, same capacity). +3 draw calls total
+        // (moto x1 skin, tempu x2 skins), bench 36 -> 39 <= 40 gate.
+        if (LOD_SPLIT_KINDS.has(kind)) {
+          const farKey = `${key}:far`;
+          const farGeo = cachedGeometry(`vehfar:${kind}:${tone}`, () => vehicleGeometryFar(kind, WALKER_SKINS[tone]));
+          const farMat = applyTint(new THREE.MeshLambertMaterial({ vertexColors: true }));
+          applyLimbMotion(farMat, VEHICLE_LIMBS);
+          applyVehicleDetail(farMat, kind, true, variant);
+          const fPhase = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, cap)), 1);
+          fPhase.setUsage(THREE.DynamicDrawUsage);
+          farGeo.setAttribute('aPhase', fPhase);
+          this.bodyPhase.set(farKey, fPhase);
+          const fAnim = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, cap) * 3), 3);
+          fAnim.setUsage(THREE.DynamicDrawUsage);
+          farGeo.setAttribute('aAnim', fAnim);
+          this.bodyAnim.set(farKey, fAnim);
+          const fWheel = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, cap)), 1);
+          fWheel.setUsage(THREE.DynamicDrawUsage);
+          farGeo.setAttribute('aWheel', fWheel);
+          this.bodyWheel.set(farKey, fWheel);
+          const fm = new THREE.InstancedMesh(farGeo, farMat, Math.max(1, cap));
+          fm.count = 0;
+          fm.castShadow = false;
+          fm.name = 'vehicles';
+          fm.userData.vehicleKind = kind;
+          fm.userData.carVariant = variant;
+          fm.frustumCulled = false;
+          this.bodies.set(farKey, fm);
+          this.writtenCount[farKey] = 0;
+          this.colorChanged[farKey] = false;
+          this.group.add(fm);
+        }
       }
     }
     for (const v of this.vehicles) {
@@ -4398,16 +4858,17 @@ export class Traffic {
       // pos/dir so collision queries stay correct every frame.
       if (slow && !focus && tierFocus && v.shown && v.fade >= 1 && v.packedCache) {
         const c = v.packedCache;
-        const mesh = this.bodies.get(v.bodyKey)!;
-        const k = written[v.bodyKey]++;
+        const packKey = v.packKey ?? v.bodyKey;
+        const mesh = this.bodies.get(packKey)!;
+        const k = written[packKey]++;
         (mesh.instanceMatrix.array as Float32Array).set(c.subarray(0, 16), k * 16);
-        const phaseAttr = this.bodyPhase.get(v.bodyKey);
+        const phaseAttr = this.bodyPhase.get(packKey);
         if (phaseAttr) (phaseAttr.array as Float32Array)[k] = c[16];
-        const wheelAttr = this.bodyWheel.get(v.bodyKey);
+        const wheelAttr = this.bodyWheel.get(packKey);
         if (wheelAttr) (wheelAttr.array as Float32Array)[k] = c[17];
-        const animAttr = this.bodyAnim.get(v.bodyKey);
+        const animAttr = this.bodyAnim.get(packKey);
         if (animAttr) (animAttr.array as Float32Array).set(c.subarray(18, 21), k * 3);
-        if (writeInstanceColor(mesh, k, v.color)) changed[v.bodyKey] = true;
+        if (writeInstanceColor(mesh, k, v.color)) changed[packKey] = true;
         this.pos.set(c[21], c[22], c[23]);
         this.dir.set(c[24], c[25], c[26]);
         this.obstaclePosition.copy(this.pos).applyMatrix4(this.group.matrixWorld);
@@ -4431,6 +4892,7 @@ export class Traffic {
       // Collision/obstacle size keeps the full fade — only the drawn
       // scale eases.
       let cullFade = 1;
+      let focusDist = 0;
       if (focus) {
         const distSq = this.obstaclePosition.distanceToSquared(focus);
         // Completion Round 3: the draw radius (and the far half-rate
@@ -4440,7 +4902,8 @@ export class Traffic {
         v.far = distSq > farR * farR;
         // SMOOTHNESS ROUND: beyond the draw radius nothing is drawn, so
         // quarter rate; between farR and the radius, half rate as before.
-        v.tier = tierForDistance(Math.sqrt(distSq), farR, this.cullR);
+        focusDist = Math.sqrt(distSq);
+        v.tier = tierForDistance(focusDist, farR, this.cullR);
         if (distSq > this.cullR * this.cullR) continue;
         cullFade = THREE.MathUtils.clamp((this.cullR - Math.sqrt(distSq)) / 18, 0, 1);
         if (cullFade <= 0) continue;
@@ -4448,14 +4911,20 @@ export class Traffic {
         // Map mode: no draw culling, but tier by distance from the view
         // centre (radii scale with camera distance, set by CityScene).
         const dist = this.obstaclePosition.distanceTo(tierFocus);
+        focusDist = dist;
         v.far = dist > tierFarR;
         v.tier = tierForDistance(dist, tierFarR, tierQuarterR);
       } else { v.far = false; v.tier = 1; }
       if (v.dir < 0) this.dir.negate();
       // Inside a covered tunnel: not visible from above.
       if (this.pos.y < TUNNEL_COVERED) continue;
-      const mesh = this.bodies.get(v.bodyKey)!;
-      const k = written[v.bodyKey]++;
+      // R90 LOD: moto/tempu beyond VEHICLE_NEAR_R pack into the
+      // pooled far mesh; everything else draws the detailed model.
+      v.lodFar = vehicleLodFar(v.kind, focusDist);
+      const packKey = v.lodFar ? `${v.bodyKey}:far` : v.bodyKey;
+      v.packKey = packKey;
+      const mesh = this.bodies.get(packKey)!;
+      const k = written[packKey]++;
       // Animation Round 1: heading turns at a per-kind rate limit (no snaps
       // at polyline corners or U-turns); body roll follows the turn (riders
       // lean in, cars roll out), pitch follows acceleration. Far vehicles
@@ -4486,9 +4955,9 @@ export class Traffic {
       t.scale.setScalar(v.fade * cullFade);
       t.updateMatrix();
       mesh.setMatrixAt(k, t.matrix);
-      const phaseAttr = this.bodyPhase.get(v.bodyKey);
+      const phaseAttr = this.bodyPhase.get(packKey);
       if (phaseAttr) (phaseAttr.array as Float32Array)[k] = v.pedal;
-      const wheelAttr = this.bodyWheel.get(v.bodyKey);
+      const wheelAttr = this.bodyWheel.get(packKey);
       if (wheelAttr) (wheelAttr.array as Float32Array)[k] = v.wheel;
       // Vehicle Completion: turn-indicator state — blink toward the
       // kerb while pulling over, away while rejoining; otherwise follow
@@ -4521,7 +4990,7 @@ export class Traffic {
         }
         v.door = approachSpeed(v.door, doorTarget, 2.2, 2.2, dt);
       }
-      const animAttr = this.bodyAnim.get(v.bodyKey);
+      const animAttr = this.bodyAnim.get(packKey);
       if (animAttr) {
         const arr = animAttr.array as Float32Array;
         if (v.kind === 'bicycle') arr[k * 3] = Math.min(1, v.speed / 4);
@@ -4534,7 +5003,7 @@ export class Traffic {
         // (per-vehicle phase offset so traffic doesn't blink in unison).
         arr[k * 3 + 2] = v.ind * (((this.time * 1.5 + (v.slot % 9) * 0.11) % 1) < 0.55 ? 1 : 0);
       }
-      if (writeInstanceColor(mesh, k, v.color)) changed[v.bodyKey] = true;
+      if (writeInstanceColor(mesh, k, v.color)) changed[packKey] = true;
       if(trafficVisible&&mesh.visible&&v.fade>.6&&(!player||Math.abs(this.obstaclePosition.y-(player.y??0))<3)){
         this.obstacleDirection.copy(this.dir).transformDirection(this.group.matrixWorld);
         this.obstacles.addCapsule(this.obstaclePosition.x,this.obstaclePosition.z,this.obstacleDirection.x,this.obstacleDirection.z,LENGTH[v.kind]*v.fade*horizontalScale,WIDTH[v.kind]*v.fade*horizontalScale);
@@ -4544,7 +5013,7 @@ export class Traffic {
         const c = v.packedCache ??= new Float32Array(27);
         c.set((mesh.instanceMatrix.array as Float32Array).subarray(k * 16, k * 16 + 16), 0);
         c[16] = v.pedal; c[17] = v.wheel;
-        const animAttr = this.bodyAnim.get(v.bodyKey);
+        const animAttr = this.bodyAnim.get(packKey);
         if (animAttr) c.set((animAttr.array as Float32Array).subarray(k * 3, k * 3 + 3), 18);
         c[21] = this.pos.x; c[22] = this.pos.y; c[23] = this.pos.z;
         c[24] = this.dir.x; c[25] = this.dir.y; c[26] = this.dir.z;
