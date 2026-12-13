@@ -6,6 +6,10 @@ import { minAreaRect, polygonArea } from './roofs';
 import type { XZ } from './geometry';
 import { ARCHETYPE_BY_ID, archetypeColour, type NepaliArchetypeId } from './nepaliCast';
 import { npcDoorAllowed, occupantPresent } from './npcLife';
+import {
+  INTERIOR_KIND_ID, applyInteriorDetail, classifyInteriorKind, clockHands,
+  createTvScreen, interiorHash, type InteriorKindName, type InteriorPaletteLike,
+} from './interiorRealism';
 
 /**
  * OVERHAUL PHASE 4 (§8 enterable buildings, §9 doors/keys/access,
@@ -785,10 +789,23 @@ class BoxBatch {
   private pos: number[] = [];
   private nor: number[] = [];
   private col: number[] = [];
+  // ROUND 97: per-vertex local pos / half extents / material kind /
+  // seed for the interior detail shader (interiorRealism.ts).
+  private loc: number[] = [];
+  private half: number[] = [];
+  private kind: number[] = [];
+  private seedAttr: number[] = [];
+  private boxes = 0;
   private c = new THREE.Color();
+  /** Palette for colour->kind classification (set by buildInterior). */
+  palette: InteriorPaletteLike | null = null;
 
-  box(x: number, y: number, z: number, w: number, h: number, d: number, color: string, yaw = 0) {
+  constructor(private readonly seed = 0) {}
+
+  box(x: number, y: number, z: number, w: number, h: number, d: number, color: string, yaw = 0, kind?: InteriorKindName) {
     this.c.set(color);
+    const kindId = INTERIOR_KIND_ID[classifyInteriorKind(color, this.palette, kind)];
+    const boxSeed = interiorHash(this.seed, this.boxes++);
     const cos = Math.cos(yaw), sin = Math.sin(yaw);
     const faces: [number, number, number, number[][]][] = [
       [0, 1, 0, [[-1, 1, -1], [1, 1, -1], [1, 1, 1], [-1, 1, 1]]],
@@ -807,6 +824,10 @@ class BoxBatch {
         this.pos.push(x + lx * cos + lz * sin, y + cy * h / 2, z - lx * sin + lz * cos);
         this.nor.push(nx * cos + nz * sin, ny, -nx * sin + nz * cos);
         this.col.push(this.c.r * shade, this.c.g * shade, this.c.b * shade);
+        this.loc.push(lx, cy * h / 2, lz);
+        this.half.push(w / 2, h / 2, d / 2);
+        this.kind.push(kindId);
+        this.seedAttr.push(boxSeed);
       }
     }
   }
@@ -816,7 +837,13 @@ class BoxBatch {
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
-    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 }));
+    g.setAttribute('aIntLocal', new THREE.Float32BufferAttribute(this.loc, 3));
+    g.setAttribute('aIntHalf', new THREE.Float32BufferAttribute(this.half, 3));
+    g.setAttribute('aIntKind', new THREE.Float32BufferAttribute(this.kind, 1));
+    g.setAttribute('aIntSeed', new THREE.Float32BufferAttribute(this.seedAttr, 1));
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92 });
+    applyInteriorDetail(mat, this.seed);
+    const m = new THREE.Mesh(g, mat);
     m.name = name;
     m.receiveShadow = true;
     return m;
@@ -831,7 +858,10 @@ function furniture(batch: BoxBatch, it: InteriorItem, pal: InteriorLayout['palet
   const y0 = it.floor * FLOOR_H;
   const B = (dx: number, dy: number, dz: number, w: number, h: number, d: number, color: string, yaw = 0) => {
     const cos = Math.cos(it.yaw), sin = Math.sin(it.yaw);
-    batch.box(it.x + dx * cos + dz * sin, y0 + dy, it.z - dx * sin + dz * cos, w, h, d, color, it.yaw + yaw);
+    // ROUND 97: shelf/counter goods + books get the plain label-band
+    // kind; wood/fabric/etc. classify from palette + colour.
+    const hint = GOODS.includes(color) || BOOKS.includes(color) ? 'goods' as const : undefined;
+    batch.box(it.x + dx * cos + dz * sin, y0 + dy, it.z - dx * sin + dz * cos, w, h, d, color, it.yaw + yaw, hint);
   };
   const wood = pal.wood, darkWood = '#4a3421';
   switch (it.type) {
@@ -972,7 +1002,7 @@ function occupantFigure(o: InteriorOccupant, seed: number): THREE.Group {
   const { top, bottom } = archetypeColour(a, seed);
   const g = new THREE.Group();
   g.name = `occupant-${o.role}`;
-  const batch = new BoxBatch();
+  const batch = new BoxBatch(seed);
   const skin = ['#b07a4f', '#8d5524', '#c68863', '#a0663a'][seed % 4];
   const hairC = a.hair.startsWith('grey') ? '#c9c9c4' : '#1d150e';
   const seated = o.activity === 'sitTv' || o.activity === 'study' || o.activity === 'wait' || o.activity === 'desk';
@@ -980,46 +1010,57 @@ function occupantFigure(o: InteriorOccupant, seed: number): THREE.Group {
   const s = a.height / 1.72;
   // Legs (bent when seated), torso, head, hair/accessory.
   if (seated) {
-    batch.box(-0.11, 0.46, 0.22, 0.13, 0.13, 0.44, bottom);
-    batch.box(0.11, 0.46, 0.22, 0.13, 0.13, 0.44, bottom);
-    batch.box(-0.11, 0.22, 0.42, 0.11, 0.44, 0.11, bottom);
-    batch.box(0.11, 0.22, 0.42, 0.11, 0.44, 0.11, bottom);
+    batch.box(-0.11, 0.46, 0.22, 0.13, 0.13, 0.44, bottom, 0, 'fabric');
+    batch.box(0.11, 0.46, 0.22, 0.13, 0.13, 0.44, bottom, 0, 'fabric');
+    batch.box(-0.11, 0.22, 0.42, 0.11, 0.44, 0.11, bottom, 0, 'fabric');
+    batch.box(0.11, 0.22, 0.42, 0.11, 0.44, 0.11, bottom, 0, 'fabric');
   } else {
-    batch.box(-0.11, 0.44, 0, 0.14, 0.88, 0.15, bottom);
-    batch.box(0.11, 0.44, 0, 0.14, 0.88, 0.15, bottom);
+    batch.box(-0.11, 0.44, 0, 0.14, 0.88, 0.15, bottom, 0, 'fabric');
+    batch.box(0.11, 0.44, 0, 0.14, 0.88, 0.15, bottom, 0, 'fabric');
   }
   batch.box(-0.11, 0.035, seated ? 0.46 : 0.05, 0.12, 0.07, 0.26, '#3a332c');
   batch.box(0.11, 0.035, seated ? 0.46 : 0.05, 0.12, 0.07, 0.26, '#3a332c');
   if (a.accessory === 'kurta' || a.accessory === 'dress' || a.accessory === 'shawl') {
-    batch.box(0, hipY + 0.18, 0, 0.42, 0.62, 0.3, top); // kurta/dress flare
+    batch.box(0, hipY + 0.18, 0, 0.42, 0.62, 0.3, top, 0, 'fabric'); // kurta/dress flare
   }
-  batch.box(0, hipY + 0.34, 0, 0.4, 0.58, 0.24, top);
-  if (a.accessory === 'apron') batch.box(0, hipY + 0.26, 0.14, 0.34, 0.52, 0.04, '#e7e0cf');
-  if (a.accessory === 'uniform') batch.box(0, hipY + 0.42, 0.13, 0.09, 0.4, 0.03, '#7f1d1d'); // tie
-  if (a.accessory === 'backpack') batch.box(0, hipY + 0.36, -0.2, 0.34, 0.44, 0.16, '#334155');
-  if (a.accessory === 'topiVest') batch.box(0, hipY + 0.34, 0.13, 0.42, 0.56, 0.03, '#4a3b2c'); // vest front
+  batch.box(0, hipY + 0.34, 0, 0.4, 0.58, 0.24, top, 0, 'fabric');
+  if (a.accessory === 'apron') batch.box(0, hipY + 0.26, 0.14, 0.34, 0.52, 0.04, '#e7e0cf', 0, 'fabric');
+  if (a.accessory === 'uniform') batch.box(0, hipY + 0.42, 0.13, 0.09, 0.4, 0.03, '#7f1d1d', 0, 'fabric'); // tie
+  if (a.accessory === 'backpack') batch.box(0, hipY + 0.36, -0.2, 0.34, 0.44, 0.16, '#334155', 0, 'fabric');
+  if (a.accessory === 'topiVest') batch.box(0, hipY + 0.34, 0.13, 0.42, 0.56, 0.03, '#4a3b2c', 0, 'fabric'); // vest front
   const body = batch.build('occupant-body');
   g.add(body);
   const head = new THREE.Group();
   head.name = 'head';
   head.position.set(0, hipY + 0.72, 0);
-  const hb = new BoxBatch();
-  hb.box(0, 0.1, 0, 0.23, 0.27, 0.24, skin);
-  hb.box(0, 0.26, -0.02, 0.25, 0.1, 0.26, hairC);
-  if (a.hair === 'ponytail') hb.box(0, 0.05, -0.17, 0.1, 0.34, 0.08, hairC);
-  if (a.hair === 'bun' || a.hair === 'greyBun') hb.box(0, 0.3, -0.14, 0.13, 0.13, 0.13, hairC);
-  if (a.accessory === 'topiVest') hb.box(0, 0.34, 0, 0.24, 0.13, 0.24, '#b98a5a'); // Dhaka topi (plain pattern colour)
-  if (a.accessory === 'police') { hb.box(0, 0.3, 0, 0.26, 0.09, 0.26, '#173a6b'); hb.box(0, 0.26, 0.17, 0.24, 0.03, 0.12, '#10294d'); }
-  if (a.accessory === 'hood') hb.box(0, 0.14, -0.1, 0.3, 0.34, 0.14, top);
+  const hb = new BoxBatch(seed + 7);
+  hb.box(0, 0.1, 0, 0.23, 0.27, 0.24, skin, 0, 'skin');
+  // ROUND 97 face: eyes, brows, nose, lips, ears (heads were
+  // featureless boxes). Seeded eye spacing keeps neighbours apart.
+  const eyeX = 0.052 + interiorHash(seed, 11) * 0.01;
+  for (const sx of [-1, 1] as const) {
+    hb.box(sx * eyeX, 0.145, 0.122, 0.034, 0.026, 0.012, '#241a12');
+    hb.box(sx * eyeX, 0.19, 0.122, 0.05, 0.013, 0.012, hairC, 0, 'hair');
+    hb.box(sx * 0.122, 0.1, 0, 0.02, 0.07, 0.05, skin, 0, 'skin'); // ear
+  }
+  hb.box(0, 0.085, 0.132, 0.036, 0.07, 0.03, skin, 0, 'skin'); // nose
+  hb.box(0, 0.012, 0.122, 0.056, 0.018, 0.012, '#9a5a4a', 0, 'skin'); // lips
+  hb.box(0, 0.26, -0.02, 0.25, 0.1, 0.26, hairC, 0, 'hair');
+  if (a.hair === 'ponytail') hb.box(0, 0.05, -0.17, 0.1, 0.34, 0.08, hairC, 0, 'hair');
+  if (a.hair === 'bun' || a.hair === 'greyBun') hb.box(0, 0.3, -0.14, 0.13, 0.13, 0.13, hairC, 0, 'hair');
+  if (a.accessory === 'topiVest') hb.box(0, 0.34, 0, 0.24, 0.13, 0.24, '#b98a5a', 0, 'fabric'); // Dhaka topi (plain pattern colour)
+  if (a.accessory === 'police') { hb.box(0, 0.3, 0, 0.26, 0.09, 0.26, '#173a6b', 0, 'fabric'); hb.box(0, 0.26, 0.17, 0.24, 0.03, 0.12, '#10294d', 0, 'fabric'); }
+  if (a.accessory === 'hood') hb.box(0, 0.14, -0.1, 0.3, 0.34, 0.14, top, 0, 'fabric');
   head.add(hb.build('occupant-head'));
   g.add(head);
   for (const side of [-1, 1] as const) {
     const arm = new THREE.Group();
     arm.name = side < 0 ? 'arm-l' : 'arm-r';
     arm.position.set(side * 0.26, hipY + 0.56, 0);
-    const ab = new BoxBatch();
-    ab.box(0, -0.24, 0, 0.11, 0.5, 0.12, top);
-    ab.box(0, -0.54, 0, 0.1, 0.14, 0.1, skin);
+    const ab = new BoxBatch(seed + (side < 0 ? 13 : 17));
+    ab.box(0, -0.24, 0, 0.11, 0.5, 0.12, top, 0, 'fabric');
+    ab.box(0, -0.54, 0, 0.1, 0.14, 0.1, skin, 0, 'skin');
+    ab.box(-side * 0.055, -0.52, 0.03, 0.035, 0.09, 0.04, skin, 0, 'skin'); // thumb
     arm.add(ab.build('occupant-arm'));
     arm.rotation.z = side * 0.08;
     g.add(arm);
@@ -1062,36 +1103,41 @@ function buildInterior(eb: EnterableBuilding, layout: InteriorLayout, store: Int
   group.rotation.y = eb.yaw;
   const pal = layout.palette;
   const W = eb.width, D = eb.depth, hx = W / 2, hz = D / 2;
-  const batch = new BoxBatch();
+  const batch = new BoxBatch(eb.hash);
+  batch.palette = pal;
   const dynamics: { update(dt: number, time: number, p: { x: number; z: number } | null, greeted: boolean): void; setHour?(hour: number): void }[] = [];
 
   // --- Door assembly on the front wall (always present when near) ---
   const doorPivot = new THREE.Group();
   doorPivot.name = 'building-door';
   doorPivot.position.set(eb.doorX - 0.5, 0, hz + 0.03);
-  const doorBatch = new BoxBatch();
+  const doorBatch = new BoxBatch(eb.hash + 3);
+  doorBatch.palette = pal;
   const doorColor = ['#5a3d28', '#1d4e89', '#176b5d', '#7f1d1d'][eb.hash % 4];
-  doorBatch.box(0.5, 1.08, 0, 1.0, 2.16, 0.07, doorColor);
-  doorBatch.box(0.5, 1.55, 0.05, 0.72, 0.8, 0.03, '#00000022'.slice(0, 7) === '#000000' ? doorColor : doorColor);
-  doorBatch.box(0.5, 0.55, 0.05, 0.72, 0.7, 0.03, doorColor);
-  doorBatch.box(0.88, 1.05, 0.09, 0.16, 0.05, 0.05, '#c9a227'); // handle
-  doorBatch.box(0.88, 0.92, 0.07, 0.07, 0.12, 0.04, '#8a6d1f'); // lock plate
+  // ROUND 97: inset panels were the exact door colour (invisible);
+  // darker inset + wood grain/contact AO now read as real panels.
+  const insetColor = `#${new THREE.Color(doorColor).multiplyScalar(0.78).getHexString()}`;
+  doorBatch.box(0.5, 1.08, 0, 1.0, 2.16, 0.07, doorColor, 0, 'wood');
+  doorBatch.box(0.5, 1.55, 0.05, 0.72, 0.8, 0.03, insetColor, 0, 'wood');
+  doorBatch.box(0.5, 0.55, 0.05, 0.72, 0.7, 0.03, insetColor, 0, 'wood');
+  doorBatch.box(0.88, 1.05, 0.09, 0.16, 0.05, 0.05, '#c9a227', 0, 'metal'); // handle
+  doorBatch.box(0.88, 0.92, 0.07, 0.07, 0.12, 0.04, '#8a6d1f', 0, 'metal'); // lock plate
   doorPivot.add(doorBatch.build('door-panel'));
   group.add(doorPivot);
   // Frame, step, porch light, planter with plants (signboard/plant rule:
   // plain board only where the data names the place — no invented text).
-  batch.box(eb.doorX - 0.58, 1.12, hz + 0.02, 0.14, 2.3, 0.16, '#e7e0cf');
-  batch.box(eb.doorX + 0.58, 1.12, hz + 0.02, 0.14, 2.3, 0.16, '#e7e0cf');
-  batch.box(eb.doorX, 2.32, hz + 0.02, 1.3, 0.16, 0.16, '#e7e0cf');
+  batch.box(eb.doorX - 0.58, 1.12, hz + 0.02, 0.14, 2.3, 0.16, '#e7e0cf', 0, 'plaster');
+  batch.box(eb.doorX + 0.58, 1.12, hz + 0.02, 0.14, 2.3, 0.16, '#e7e0cf', 0, 'plaster');
+  batch.box(eb.doorX, 2.32, hz + 0.02, 1.3, 0.16, 0.16, '#e7e0cf', 0, 'plaster');
   batch.box(eb.doorX, 0.07, hz + 0.42, 1.5, 0.14, 0.8, '#9a958c'); // step
-  batch.box(eb.doorX + 0.85, 2.15, hz + 0.1, 0.16, 0.22, 0.12, '#f5d98b'); // porch lamp
-  batch.box(eb.doorX + 1.15, 0.22, hz + 0.55, 0.62, 0.44, 0.5, '#9a5a34'); // planter
-  batch.box(eb.doorX + 1.15, 0.62, hz + 0.55, 0.55, 0.42, 0.45, '#3f6b35');
-  batch.box(eb.doorX + 1.02, 0.9, hz + 0.48, 0.3, 0.3, 0.3, '#4d7d40');
-  batch.box(eb.doorX - 1.15, 0.22, hz + 0.55, 0.62, 0.44, 0.5, '#8a6a4a');
-  batch.box(eb.doorX - 1.15, 0.6, hz + 0.55, 0.5, 0.4, 0.42, '#466f3a');
+  batch.box(eb.doorX + 0.85, 2.15, hz + 0.1, 0.16, 0.22, 0.12, '#f5d98b', 0, 'ceramic'); // porch lamp
+  batch.box(eb.doorX + 1.15, 0.22, hz + 0.55, 0.62, 0.44, 0.5, '#9a5a34', 0, 'ceramic'); // planter
+  batch.box(eb.doorX + 1.15, 0.62, hz + 0.55, 0.55, 0.42, 0.45, '#3f6b35', 0, 'leaf');
+  batch.box(eb.doorX + 1.02, 0.9, hz + 0.48, 0.3, 0.3, 0.3, '#4d7d40', 0, 'leaf');
+  batch.box(eb.doorX - 1.15, 0.22, hz + 0.55, 0.62, 0.44, 0.5, '#8a6a4a', 0, 'ceramic');
+  batch.box(eb.doorX - 1.15, 0.6, hz + 0.55, 0.5, 0.4, 0.42, '#466f3a', 0, 'leaf');
   if (eb.kind === 'shop' || eb.kind === 'restaurant') {
-    batch.box(eb.doorX, 2.62, hz + 0.09, Math.min(W - 1, 4.2), 0.5, 0.08, pal.accent); // plain signboard, no lettering
+    batch.box(eb.doorX, 2.62, hz + 0.09, Math.min(W - 1, 4.2), 0.5, 0.08, pal.accent, 0, 'plaster'); // plain signboard, no lettering
   }
   // Dark entry reveal behind the door so opening never shows a void;
   // fades as the player crosses (real interior takes over).
@@ -1104,9 +1150,9 @@ function buildInterior(eb: EnterableBuilding, layout: InteriorLayout, store: Int
   // Discoverable key by the planter (locked buildings only).
   let keyMesh: THREE.Mesh | null = null;
   if (eb.locked && !store.hasKey(eb)) {
-    const kb = new BoxBatch();
-    kb.box(0, 0, 0, 0.16, 0.03, 0.05, '#d4af37');
-    kb.box(0.09, 0, 0.04, 0.05, 0.03, 0.07, '#d4af37');
+    const kb = new BoxBatch(eb.hash + 5);
+    kb.box(0, 0, 0, 0.16, 0.03, 0.05, '#d4af37', 0, 'metal');
+    kb.box(0.09, 0, 0.04, 0.05, 0.03, 0.07, '#d4af37', 0, 'metal');
     keyMesh = kb.build('door-key');
     keyMesh.position.set(eb.doorX + 1.15, 0.47, hz + 0.55);
     group.add(keyMesh);
@@ -1120,19 +1166,19 @@ function buildInterior(eb: EnterableBuilding, layout: InteriorLayout, store: Int
     for (let f = 0; f < eb.floors; f++) {
       const y0 = f * FLOOR_H;
       // Floor slab + tile seams + skirting; ceiling with beams.
-      batch.box(0, y0 + 0.03, 0, W - 0.2, 0.06, D - 0.2, pal.floor);
+      batch.box(0, y0 + 0.03, 0, W - 0.2, 0.06, D - 0.2, pal.floor, 0, 'floor');
       for (let tx = -ihx + 0.8; tx < ihx; tx += 0.8) batch.box(tx, y0 + 0.065, 0, 0.025, 0.012, D - 0.4, '#000000');
-      batch.box(0, y0 + FLOOR_H - 0.04, 0, W - 0.2, 0.08, D - 0.2, '#efe9dc');
-      for (let bx = -ihx + 1.2; bx < ihx; bx += 1.6) batch.box(bx, y0 + FLOOR_H - 0.14, 0, 0.14, 0.12, D - 0.4, pal.wood);
+      batch.box(0, y0 + FLOOR_H - 0.04, 0, W - 0.2, 0.08, D - 0.2, '#efe9dc', 0, 'plaster');
+      for (let bx = -ihx + 1.2; bx < ihx; bx += 1.6) batch.box(bx, y0 + FLOOR_H - 0.14, 0, 0.14, 0.12, D - 0.4, pal.wood, 0, 'wood');
       // Interior walls with real window openings (glass + curtains):
       // from inside you see the street; frames sit in the opening.
       const wallRun = (horizontal: boolean, fixed: number, from: number, to: number, outward: number) => {
         const len = to - from;
         const wins = Math.max(1, Math.floor(len / 2.6));
         const winW = 1.05, sill = 0.95, top = 2.25;
-        const put = (a: number, y: number, l: number, h: number, color: string, thick = 0.14) => {
-          if (horizontal) batch.box((from + to) / 2 + a, y0 + y, fixed, l, h, thick, color);
-          else batch.box(fixed, y0 + y, (from + to) / 2 + a, thick, h, l, color);
+        const put = (a: number, y: number, l: number, h: number, color: string, thick = 0.14, kind: InteriorKindName = 'plaster') => {
+          if (horizontal) batch.box((from + to) / 2 + a, y0 + y, fixed, l, h, thick, color, 0, kind);
+          else batch.box(fixed, y0 + y, (from + to) / 2 + a, thick, h, l, color, 0, kind);
         };
         put(0, sill / 2, len, sill, pal.wall);
         put(0, (top + FLOOR_H) / 2, len, FLOOR_H - top, pal.wall);
@@ -1142,13 +1188,13 @@ function buildInterior(eb: EnterableBuilding, layout: InteriorLayout, store: Int
           const segLen = centre - winW / 2 - cursor;
           if (segLen > 0.02) put(cursor + segLen / 2, (sill + top) / 2, segLen, top - sill, pal.wall);
           // Frame + mullions + sill + curtains.
-          put(centre, top - 0.04, winW + 0.1, 0.08, pal.wood, 0.18);
-          put(centre, sill + 0.02, winW + 0.16, 0.07, pal.wood, 0.24);
-          put(centre - winW / 2, (sill + top) / 2, 0.07, top - sill, pal.wood, 0.18);
-          put(centre + winW / 2, (sill + top) / 2, 0.07, top - sill, pal.wood, 0.18);
-          put(centre, (sill + top) / 2, 0.05, top - sill, pal.wood, 0.1);
-          put(centre - winW / 2 + 0.14, (sill + top) / 2, 0.26, top - sill - 0.05, pal.curtain, 0.05);
-          put(centre + winW / 2 - 0.14, (sill + top) / 2, 0.26, top - sill - 0.05, pal.curtain, 0.05);
+          put(centre, top - 0.04, winW + 0.1, 0.08, pal.wood, 0.18, 'wood');
+          put(centre, sill + 0.02, winW + 0.16, 0.07, pal.wood, 0.24, 'wood');
+          put(centre - winW / 2, (sill + top) / 2, 0.07, top - sill, pal.wood, 0.18, 'wood');
+          put(centre + winW / 2, (sill + top) / 2, 0.07, top - sill, pal.wood, 0.18, 'wood');
+          put(centre, (sill + top) / 2, 0.05, top - sill, pal.wood, 0.1, 'wood');
+          put(centre - winW / 2 + 0.14, (sill + top) / 2, 0.26, top - sill - 0.05, pal.curtain, 0.05, 'curtain');
+          put(centre + winW / 2 - 0.14, (sill + top) / 2, 0.26, top - sill - 0.05, pal.curtain, 0.05, 'curtain');
           cursor = centre + winW / 2;
         }
         const tail = len / 2 - cursor;
@@ -1159,16 +1205,16 @@ function buildInterior(eb: EnterableBuilding, layout: InteriorLayout, store: Int
       if (f === 0) {
         const leftW = (eb.doorX - 0.55) - (-ihx);
         const rightW = ihx - (eb.doorX + 0.55);
-        if (leftW > 0.1) batch.box(-ihx + leftW / 2, y0 + FLOOR_H / 2, ihz, leftW, FLOOR_H, 0.14, pal.wall);
-        if (rightW > 0.1) batch.box(ihx - rightW / 2, y0 + FLOOR_H / 2, ihz, rightW, FLOOR_H, 0.14, pal.wall);
-        batch.box(eb.doorX, y0 + (2.2 + FLOOR_H) / 2, ihz, 1.1, FLOOR_H - 2.2, 0.14, pal.wall);
+        if (leftW > 0.1) batch.box(-ihx + leftW / 2, y0 + FLOOR_H / 2, ihz, leftW, FLOOR_H, 0.14, pal.wall, 0, 'plaster');
+        if (rightW > 0.1) batch.box(ihx - rightW / 2, y0 + FLOOR_H / 2, ihz, rightW, FLOOR_H, 0.14, pal.wall, 0, 'plaster');
+        batch.box(eb.doorX, y0 + (2.2 + FLOOR_H) / 2, ihz, 1.1, FLOOR_H - 2.2, 0.14, pal.wall, 0, 'plaster');
         // Windows punched visually into the solid runs via frame+glass insets.
         for (const wx of [-ihx + 1.2, ihx - 1.2]) {
           if (Math.abs(wx - eb.doorX) < 1.3) continue;
-          batch.box(wx, y0 + 1.6, ihz - 0.09, 1.05, 1.3, 0.05, '#b9d4de');
-          batch.box(wx, y0 + 2.28, ihz - 0.1, 1.15, 0.08, 0.08, pal.wood);
-          batch.box(wx - 0.42, y0 + 1.6, ihz - 0.12, 0.24, 1.25, 0.04, pal.curtain);
-          batch.box(wx + 0.42, y0 + 1.6, ihz - 0.12, 0.24, 1.25, 0.04, pal.curtain);
+          batch.box(wx, y0 + 1.6, ihz - 0.09, 1.05, 1.3, 0.05, '#b9d4de', 0, 'glass');
+          batch.box(wx, y0 + 2.28, ihz - 0.1, 1.15, 0.08, 0.08, pal.wood, 0, 'wood');
+          batch.box(wx - 0.42, y0 + 1.6, ihz - 0.12, 0.24, 1.25, 0.04, pal.curtain, 0, 'curtain');
+          batch.box(wx + 0.42, y0 + 1.6, ihz - 0.12, 0.24, 1.25, 0.04, pal.curtain, 0, 'curtain');
         }
       } else {
         wallRun(true, ihz, -ihx, ihx, 1);
@@ -1177,12 +1223,13 @@ function buildInterior(eb: EnterableBuilding, layout: InteriorLayout, store: Int
       wallRun(false, -ihx, -ihz, ihz, -1);
       wallRun(false, ihx, -ihz, ihz, 1);
       // Skirting + wall clock + plain calendar/photo frames.
-      batch.box(0, y0 + 0.09, ihz - 0.09, W - 0.4, 0.18, 0.04, pal.wood);
-      batch.box(0, y0 + 0.09, -ihz + 0.09, W - 0.4, 0.18, 0.04, pal.wood);
-      batch.box(-ihx + 1.4, y0 + 2.25, -ihz + 0.1, 0.42, 0.42, 0.05, '#f8f5ec');
-      batch.box(-ihx + 1.4, y0 + 2.25, -ihz + 0.14, 0.05, 0.3, 0.02, '#222222');
-      batch.box(ihx - 1.3, y0 + 1.95, -ihz + 0.1, 0.5, 0.68, 0.04, '#e7e0cf');
-      batch.box(ihx - 1.3, y0 + 2.05, -ihz + 0.13, 0.4, 0.4, 0.02, pal.accent);
+      batch.box(0, y0 + 0.09, ihz - 0.09, W - 0.4, 0.18, 0.04, pal.wood, 0, 'wood');
+      batch.box(0, y0 + 0.09, -ihz + 0.09, W - 0.4, 0.18, 0.04, pal.wood, 0, 'wood');
+      batch.box(-ihx + 1.4, y0 + 2.25, -ihz + 0.1, 0.42, 0.42, 0.05, '#f8f5ec', 0, 'paper');
+      // ROUND 97: clock hands are dynamic (below) and show the real
+      // game hour; the old single static hand never moved.
+      batch.box(ihx - 1.3, y0 + 1.95, -ihz + 0.1, 0.5, 0.68, 0.04, '#e7e0cf', 0, 'paper');
+      batch.box(ihx - 1.3, y0 + 2.05, -ihz + 0.13, 0.4, 0.4, 0.02, pal.accent, 0, 'paper');
     }
     // Partition walls with door gaps + lintels.
     for (const w of layout.walls) {
@@ -1195,14 +1242,14 @@ function buildInterior(eb: EnterableBuilding, layout: InteriorLayout, store: Int
       const gw = (w.gapW ?? 0.95) / 2;
       const seg = (s: number, e: number) => {
         if (e - s < 0.03) return;
-        if (horiz) batch.box((s + e) / 2, y0 + FLOOR_H / 2, fixed, e - s, FLOOR_H, 0.12, pal.wall);
-        else batch.box(fixed, y0 + FLOOR_H / 2, (s + e) / 2, 0.12, FLOOR_H, e - s, pal.wall);
+        if (horiz) batch.box((s + e) / 2, y0 + FLOOR_H / 2, fixed, e - s, FLOOR_H, 0.12, pal.wall, 0, 'plaster');
+        else batch.box(fixed, y0 + FLOOR_H / 2, (s + e) / 2, 0.12, FLOOR_H, e - s, pal.wall, 0, 'plaster');
       };
       seg(a0, gap - gw);
       seg(gap + gw, a1);
       if (Number.isFinite(gap)) {
-        if (horiz) batch.box(gap, y0 + (2.15 + FLOOR_H) / 2, fixed, gw * 2, FLOOR_H - 2.15, 0.12, pal.wall);
-        else batch.box(fixed, y0 + (2.15 + FLOOR_H) / 2, gap, 0.12, FLOOR_H - 2.15, gw * 2, pal.wall);
+        if (horiz) batch.box(gap, y0 + (2.15 + FLOOR_H) / 2, fixed, gw * 2, FLOOR_H - 2.15, 0.12, pal.wall, 0, 'plaster');
+        else batch.box(fixed, y0 + (2.15 + FLOOR_H) / 2, gap, 0.12, FLOOR_H - 2.15, gw * 2, pal.wall, 0, 'plaster');
       }
     }
     // Stairs between floors along the -x wall.
@@ -1213,12 +1260,12 @@ function buildInterior(eb: EnterableBuilding, layout: InteriorLayout, store: Int
         for (let i = 0; i < steps; i++) {
           const t = (i + 0.5) / steps;
           const z = s.z0 + (s.z1 - s.z0) * t;
-          batch.box(s.x, f * FLOOR_H + t * FLOOR_H - 0.09, z, s.w, 0.18, Math.abs(s.z1 - s.z0) / steps + 0.04, i % 2 ? '#b7a6a0' : '#c9b18c');
+          batch.box(s.x, f * FLOOR_H + t * FLOOR_H - 0.09, z, s.w, 0.18, Math.abs(s.z1 - s.z0) / steps + 0.04, i % 2 ? '#b7a6a0' : '#c9b18c', 0, 'floor');
         }
         for (let i = 0; i <= 6; i++) {
           const t = i / 6;
           const z = s.z0 + (s.z1 - s.z0) * t;
-          batch.box(s.x + s.w / 2 + 0.04, f * FLOOR_H + t * FLOOR_H + 0.45, z, 0.06, 0.9, 0.06, pal.wood);
+          batch.box(s.x + s.w / 2 + 0.04, f * FLOOR_H + t * FLOOR_H + 0.45, z, 0.06, 0.9, 0.06, pal.wood, 0, 'wood');
         }
       }
     }
@@ -1234,6 +1281,38 @@ function buildInterior(eb: EnterableBuilding, layout: InteriorLayout, store: Int
         light.intensity = lampOn ? 26 : 13;
       },
     });
+    // ROUND 97 dynamic wall clocks: hour/minute hands follow the
+    // game hour, second hand sweeps with the clock (was one static
+    // hand box baked into the wall).
+    for (let f = 0; f < eb.floors; f++) {
+      const clock = new THREE.Group();
+      clock.name = `wall-clock-${f}`;
+      clock.position.set(-ihx + 1.4, f * FLOOR_H + 2.25, -ihz + 0.15);
+      const hand = (len: number, wid: number, color: string, name: string) => {
+        const pivot = new THREE.Group();
+        pivot.name = name;
+        const hb2 = new BoxBatch(eb.hash + f);
+        hb2.box(0, len / 2 - 0.02, 0, wid, len, 0.012, color, 0, 'metal');
+        pivot.add(hb2.build(name));
+        clock.add(pivot);
+        return pivot;
+      };
+      const hourHand = hand(0.13, 0.032, '#222222', 'clock-hour');
+      const minuteHand = hand(0.19, 0.022, '#222222', 'clock-minute');
+      const secondHand = hand(0.2, 0.008, '#b91c2e', 'clock-second');
+      group.add(clock);
+      let lastHour = 12;
+      dynamics.push({
+        setHour(hour: number) { lastHour = hour; },
+        update(_dt, time) {
+          const hands = clockHands(lastHour);
+          hourHand.rotation.z = -hands.hourAngle;
+          minuteHand.rotation.z = -hands.minuteAngle;
+          const t = Number.isFinite(time) ? time : 0;
+          secondHand.rotation.z = -((t % 60) / 60) * Math.PI * 2;
+        },
+      });
+    }
     // Dynamic object parts: cupboard/fridge doors, fan, TV screen.
     for (const it of layout.items) {
       const y0 = it.floor * FLOOR_H;
@@ -1244,10 +1323,11 @@ function buildInterior(eb: EnterableBuilding, layout: InteriorLayout, store: Int
         const lx = -it.w / 2, lz = it.d / 2;
         pivot.position.set(it.x + lx * cos + lz * sin, y0, it.z - lx * sin + lz * cos);
         pivot.rotation.y = it.yaw;
-        const db = new BoxBatch();
+        const db = new BoxBatch(eb.hash + 19);
+        db.palette = pal;
         const h = it.interact === 'fridge' ? 1.68 : 1.96;
-        db.box(it.w / 2, h / 2 + 0.02, 0, it.w, h, 0.05, it.interact === 'fridge' ? '#e3e9ed' : pal.wood);
-        db.box(it.w - 0.12, 1.05, 0.06, 0.05, 0.3, 0.05, '#c9a227');
+        db.box(it.w / 2, h / 2 + 0.02, 0, it.w, h, 0.05, it.interact === 'fridge' ? '#e3e9ed' : pal.wood, 0, it.interact === 'fridge' ? 'metal' : 'wood');
+        db.box(it.w - 0.12, 1.05, 0.06, 0.05, 0.3, 0.05, '#c9a227', 0, 'metal');
         pivot.add(db.build('object-door-panel'));
         group.add(pivot);
         let ang = store.objectOn(eb, it.id) ? 1.7 : 0;
@@ -1262,16 +1342,16 @@ function buildInterior(eb: EnterableBuilding, layout: InteriorLayout, store: Int
         const fan = new THREE.Group();
         fan.name = `fan-${it.id}`;
         fan.position.set(it.x, y0 + FLOOR_H - 0.32, it.z);
-        const fb = new BoxBatch();
-        fb.box(0, 0.16, 0, 0.07, 0.32, 0.07, '#5a4632');
-        fb.box(0, 0, 0, 0.3, 0.16, 0.3, '#8a6a4a');
+        const fb = new BoxBatch(eb.hash + 23);
+        fb.box(0, 0.16, 0, 0.07, 0.32, 0.07, '#5a4632', 0, 'metal');
+        fb.box(0, 0, 0, 0.3, 0.16, 0.3, '#8a6a4a', 0, 'metal');
         fan.add(fb.build('fan-motor'));
         const blades = new THREE.Group();
         blades.name = 'fan-blades';
-        const bb = new BoxBatch();
+        const bb = new BoxBatch(eb.hash + 29);
         for (let i = 0; i < 3; i++) {
           const a = (i / 3) * Math.PI * 2;
-          bb.box(Math.cos(a) * 0.42, 0, Math.sin(a) * 0.42, 0.62, 0.025, 0.2, '#c9b18c', -a);
+          bb.box(Math.cos(a) * 0.42, 0, Math.sin(a) * 0.42, 0.62, 0.025, 0.2, '#c9b18c', -a, 'wood');
         }
         blades.add(bb.build('fan-blade-mesh'));
         fan.add(blades);
@@ -1285,7 +1365,10 @@ function buildInterior(eb: EnterableBuilding, layout: InteriorLayout, store: Int
           },
         });
       } else if (it.interact === 'tv') {
-        const screenMat = new THREE.MeshBasicMaterial({ color: '#0b0e13' });
+        // ROUND 97: scanlines/rolling bar/static/vignette shader
+        // over the base colour (was a flat HSL rectangle).
+        const tv = createTvScreen();
+        const screenMat = tv.material;
         const screen = new THREE.Mesh(new THREE.PlaneGeometry(1.05, 0.58), screenMat);
         screen.name = `tv-screen-${it.id}`;
         const cos = Math.cos(it.yaw), sin = Math.sin(it.yaw);
@@ -1294,7 +1377,9 @@ function buildInterior(eb: EnterableBuilding, layout: InteriorLayout, store: Int
         group.add(screen);
         dynamics.push({
           update(_dt, time) {
-            if (store.objectOn(eb, it.id)) {
+            const on = store.objectOn(eb, it.id);
+            tv.setPicture(on, time);
+            if (on) {
               const hue = 0.55 + 0.25 * Math.sin(time * 0.7);
               screenMat.color.setHSL(hue, 0.65, 0.42 + 0.12 * Math.sin(time * 3.1));
             } else screenMat.color.set('#0b0e13');

@@ -3558,3 +3558,56 @@ snapshot 167c4fb intact, 721 trees untouched, MAH files untouched.
 QC: hidden_files/REALISM-R96-FINAL-QA-QC.md — QUALITY INSPECTION
 complete. FULLY COMPLETED not claimed.
 Agent clone, NOT pushed — queued after rounds 61-95.
+
+## Round 97 — Enterable interiors realism (2026-12-13)
+Audit (all 10 master-prompt aspects, R85-R96 QC + code, weakest
+first): 1 buildings — exteriors done R87/R94 but enterable
+interiors untouched since Phase 4 (interiors.ts zero
+onBeforeCompile, one flat vertex-colour material roughness 0.92
+for plaster/fabric/fridge/skin alike, door inset panels in the
+exact door colour = invisible, flat HSL TV, static clock hand,
+occupant heads featureless boxes); 2 sound (synth only, no
+voices/recordings, never listen-checked, R96 tracking); 3 people
+(close-up faces/hands stylized, no teeth/phonemes, R93 life);
+4 performance (evening peak + real mode over 300k tris, presets
+exist); 5 animation/life (rich NPC routines; occupants do not
+walk rooms, browse slides); 6 materials/textures (R89 nine
+512-768px textures, interiors excluded until now); 7 vehicles
+(R85/R90/R96, opaque glass, low-poly extreme close-up); 8
+roads/streets (R87/R94 shader form, no displacement); 9 nature
+(R91/R95, flat cloud puffs, two-colour water); 10 sky/light/
+weather (R92/R95 fog=horizon, moon crescent; no volumetric/RT).
+Built Round 97 = buildings/interiors, shader-first, seeded, zero
+new draw calls (interior-only occupant face/clock boxes): new
+interiorRealism.ts (interiorProfile/interiorHash seeded bounds,
+classifyInteriorKind palette-first, interiorRoughness,
+clockHands, tvPicture, applyInteriorDetail, createTvScreen).
+BoxBatch writes aIntLocal/aIntHalf/aIntKind/aIntSeed per vertex;
+one shared patch shades plaster mottle/trowel/grime, floor tile
+grout + per-tile tint + speckle, wood grain + plank seams,
+fabric weave/folds, curtain folds/hem, ceramic glaze, brushed
+metal (+metalness), plain goods label bands (no lettering),
+skin/hair/leaf/paper-border/glass streak, edge contact AO +
+floor grounding, per-kind roughness. Explicit kinds at walls/
+floor/ceiling/curtains/glass/door/furniture goods/occupants;
+door insets darkened so panels read; occupant eyes/brows/nose/
+lips/ears/thumb; TV scanlines/rolling bar/static/vignette +
+off-glass streak; wall clock hour/minute hands follow game hour
++ sweeping second hand. Mono patch composes (verified render).
+Tools: procedural TS/GLSL only; Blender not integrated (shader
+work, glTF attr limits), Higgsfield/Anthropic keys invalid,
+ElevenLabs not connected, Mixamo no connector — none claimed,
+no spending.
+Verify: typecheck clean, 1467/1467 tests (132 files, +13
+realismR97Interiors, no re-pins), build clean (dist
+38,428,914 -> 38,444,908 B), bench color 38/253,264 at 14:31
+slider (gate 40/300k met; mono 38/253,264 at 14:32, real
+38/479,958 at 14:33, real-mode tri cost pre-existing; timing
+over budget = pre-existing SwiftShader artefact), GLSL 0
+shader/page errors color/mono/real + interior shader compile/
+render probe 19 calls/6,060 tris house+door, snapshot 167c4fb
+intact, 721 trees untouched, MAH files untouched, hand pumps
+untouched.
+QC: hidden_files/REALISM-R97-INTERIORS-QC.md — QUALITY
+INSPECTION complete. FULLY COMPLETED not claimed.
+Agent clone, NOT pushed — queued after rounds 61-96.
