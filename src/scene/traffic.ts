@@ -30,6 +30,12 @@ import {
   playerAvoidOffset, talkPrompt, TALK_RANGE,
   type CastContext, type PlaceHint,
 } from './nepaliCast';
+import {
+  activityFor, chooseDestination, greetingWithMemory, identityFor,
+  sanitizeLifePlaces, schedulePhase, spawnAllowed, stopDwellSeconds,
+  stopLineCapSpeed, vehicleReaction, PASSENGER_CAPACITY,
+  type LifePlace, type NpcActivity,
+} from './cityLife';
 
 export { hourProfile as densityAt } from './trafficModel';
 
@@ -136,6 +142,15 @@ interface Vehicle {
    *  the instanced copy fades out and never rejoins traffic; the
    *  detailed player model becomes this vehicle in the world. */
   claimed?: boolean;
+  /** OVERHAUL PHASE 5 (§18): bus/tempu stop cycle — 0 cruising,
+   *  1 rolling to a stop line, 2 dwelling while passengers board/
+   *  alight. `passengers` holds aboard walker indices (they ride
+   *  hidden inside and alight at a later stop — never vanish). */
+  stopState: 0 | 1 | 2;
+  stopD: number;
+  stopT: number;
+  nextStopAfter: number;
+  passengers: number[];
 }
 
 interface Walker {
@@ -202,6 +217,21 @@ interface Walker {
   /** SMOOTHNESS ROUND: last packed instance (matrix 16 + phase + anim 3),
    *  reused on tiered map-mode frames like the vehicle cache. */
   packedCache?: Float32Array;
+  /** OVERHAUL PHASE 5 (§17): living-city state — schedule activity,
+   *  real-place destination, dwell/inside timers, visit counter,
+   *  greeting memory, vehicle-reaction timer, and the vehicle index
+   *  while riding a bus/tempu (-1 = on foot). */
+  activity: NpcActivity;
+  destName: string | null;
+  destX: number;
+  destZ: number;
+  dwellT: number;
+  insideT: number;
+  visit: number;
+  greetCount: number;
+  lastGreetAt: number;
+  reactT: number;
+  aboard: number;
 }
 
 /** Skin tones across the local range; walkers are split across one mesh per tone. */
@@ -2419,6 +2449,13 @@ export class Traffic {
   /** Per body-mesh packed-instance counters, reset each frame (no per-frame Map). */
   private writtenCount: Record<string, number> = {};
   private colorChanged: Record<string, boolean> = {};
+  /** OVERHAUL PHASE 5: real named places (data POIs) NPCs head to,
+   *  bus/tempu stop distances per path, current schedule phase, and
+   *  the player's local position (spawn keep-out + reactions). */
+  private lifePlaces: LifePlace[] = [];
+  private stopsByPath = new Map<number, number[]>();
+  private lifePhase = schedulePhase(12);
+  private playerLocal: { x: number; z: number } | null = null;
   private obstaclePosition=new THREE.Vector3();
   private obstacleDirection=new THREE.Vector3();
   private obstacleScale=new THREE.Vector3();
@@ -2456,13 +2493,14 @@ export class Traffic {
   claimVehicle(id:number):boolean {
     const v=this.vehicles[id];
     if(!v||v.claimed)return false;
-    v.claimed=true;v.shown=false;v.speed=0;v.parkState=2;v.parkT=1e9;v.ind=0;v.door=0;
+    this.alightPassengers(v, true);
+    v.claimed=true;v.shown=false;v.speed=0;v.parkState=2;v.parkT=1e9;v.ind=0;v.door=0;v.stopState=0;
     return true;
   }
   /** Animation Round 3: additive debug views for behaviour tests
    *  (precedent: PeopleManager.debugPositions). Read-only snapshots. */
   debugVehicles() {
-    return this.vehicles.map((v) => ({ path: v.path, d: v.d, dir: v.dir, speed: v.speed, lateral: v.latCur, kind: v.kind, fade: v.fade, steer: v.steer, park: v.parkState, ind: v.ind, variant: v.variant, door: v.door, accel: v.accel, brakeHold: v.brakeHold }));
+    return this.vehicles.map((v) => ({ path: v.path, d: v.d, dir: v.dir, speed: v.speed, lateral: v.latCur, kind: v.kind, fade: v.fade, steer: v.steer, park: v.parkState, ind: v.ind, variant: v.variant, door: v.door, accel: v.accel, brakeHold: v.brakeHold, stopState: v.stopState, passengers: v.passengers.length }));
   }
 
   /** Realism Completion test view: vacated kerb spots per path. */
@@ -2472,14 +2510,160 @@ export class Traffic {
   debugWalkers() {
     return this.people.map((w) => ({ path: w.path, d: w.d, dir: w.dir, lateral: w.lateral + w.latOff, cross: w.cross, speed: w.curSpeed, mate: w.mate }));
   }
+
+  /** OVERHAUL PHASE 5 (§18): bus/tempu stop points. Real bus places
+   *  from the data are projected onto their nearest drivable path;
+   *  through roads without a mapped stop keep the parametric shelter
+   *  spacing streetDetails already builds (~every 250 m on primary/
+   *  secondary, flagged parametric in QC — no stop is claimed as a
+   *  surveyed location). */
+  private buildStops() {
+    const add = (path: number, d: number) => {
+      const list = this.stopsByPath.get(path) ?? [];
+      if (!list.some((x) => Math.abs(x - d) < 40)) list.push(d);
+      this.stopsByPath.set(path, list);
+    };
+    for (const place of this.lifePlaces) {
+      if (place.kind !== 'bus') continue;
+      let bestPath = -1, bestD = 0, bestDist = 70;
+      for (let i = 0; i < this.paths.length; i++) {
+        const p = this.paths[i];
+        if (FREE_SPEED[p.road.cls] <= 0) continue;
+        for (let j = 0; j < p.pts.length; j++) {
+          const dist = Math.hypot(p.pts[j][0] - place.x, p.pts[j][1] - place.z);
+          if (dist < bestDist) { bestDist = dist; bestPath = i; bestD = p.dist[j]; }
+        }
+      }
+      if (bestPath >= 0) add(bestPath, bestD);
+    }
+    for (let i = 0; i < this.paths.length; i++) {
+      const p = this.paths[i];
+      if (p.road.cls !== 'primary' && p.road.cls !== 'secondary') continue;
+      if (this.stopsByPath.has(i)) continue;
+      for (let d = 140; d < p.length - 20; d += 250) add(i, d);
+    }
+    for (const list of this.stopsByPath.values()) list.sort((a, b) => a - b);
+  }
+
+  /** OVERHAUL PHASE 5 (§17): (re)assign one walker's schedule
+   *  activity + real-place destination for the current hour. Called
+   *  on schedule-phase changes and after each dwell/ride — never
+   *  per frame. No destination in the data → stays local. */
+  private assignLife(w: Walker, wi: number) {
+    if (w.aboard >= 0 || w.insideT > 0 || w.dwellT > 0) return;
+    const arch = NEPALI_CAST[w.archetype];
+    const plan = activityFor(arch.id, this.lastHour, wi + 1, w.visit);
+    w.activity = plan.activity;
+    const p = this.paths[w.path];
+    const mid = p.pts[Math.floor(p.pts.length / 2)];
+    const from = Number.isNaN(w.wx) ? { x: mid[0], z: mid[1] } : { x: w.wx, z: w.wz };
+    const dest = chooseDestination(this.lifePlaces, from, plan.destinationKinds, wi + 1 + w.visit * 131);
+    w.destName = dest?.name ?? null;
+    w.destX = dest?.x ?? NaN;
+    w.destZ = dest?.z ?? NaN;
+    w.dwellT = 0;
+    w.insideT = 0;
+  }
+
+  private assignAllLife() {
+    for (let wi = 0; wi < this.people.length; wi++) this.assignLife(this.people[wi], wi);
+  }
+
+  /** OVERHAUL PHASE 5 (§2): player horn — nearby pedestrians look
+   *  toward it and step back from the kerb. */
+  honk(x: number, z: number): number {
+    let reacted = 0;
+    for (const w of this.people) {
+      if (w.aboard >= 0 || w.insideT > 0 || Number.isNaN(w.wx)) continue;
+      const d = Math.hypot(w.wx - x, w.wz - z);
+      if (vehicleReaction(d, 0, true) !== 'none') { w.reactT = Math.max(w.reactT, 1.4); reacted++; }
+    }
+    return reacted;
+  }
+
+  /** OVERHAUL PHASE 5 test/QC view of the living city. */
+  debugLife() {
+    return {
+      phase: this.lifePhase,
+      places: this.lifePlaces.length,
+      stops: [...this.stopsByPath.values()].reduce((a, l) => a + l.length, 0),
+      walkers: this.people.map((w, wi) => ({
+        identity: identityFor(wi, NEPALI_CAST[w.archetype].id),
+        activity: w.activity, destination: w.destName,
+        dwell: w.dwellT, inside: w.insideT, aboard: w.aboard, x: w.wx, z: w.wz,
+        greetCount: w.greetCount,
+      })),
+      vehicles: this.vehicles.map((v) => ({
+        kind: v.kind, stopState: v.stopState, passengers: v.passengers.length,
+      })),
+    };
+  }
+
+  /** OVERHAUL PHASE 5 (§18): alight passengers at a stop — they
+   *  emerge on the footpath beside the vehicle and resume their
+   *  schedule. `all` releases everyone (claim/end of service). */
+  private alightPassengers(v: Vehicle, all = false): number {
+    if (!v.passengers.length) return 0;
+    const p = this.paths[v.path];
+    let released = 0;
+    const keep: number[] = [];
+    for (const wi of v.passengers) {
+      const w = this.people[wi];
+      if (!w) continue;
+      const leave = all || keep.length === 0
+        || ((((wi + 1) * 2654435761 + Math.round(v.d)) >>> 9) % 2) === 0;
+      if (!leave) { keep.push(wi); continue; }
+      w.aboard = -1;
+      w.path = v.path;
+      w.dir = v.dir;
+      w.d = Math.min(Math.max(v.d + v.dir * 2, 0.5), Math.max(0.5, p.length - 0.5));
+      w.lateral = p.road.width / 2 + 0.9;
+      w.latOff = 0;
+      w.cross = 0;
+      w.curSpeed = 0.3;
+      w.wx = NaN; w.wz = NaN;
+      w.visit++;
+      this.assignLife(w, wi);
+      released++;
+    }
+    v.passengers = keep;
+    return released;
+  }
+
+  /** OVERHAUL PHASE 5 (§18): waiting walkers near the stop board —
+   *  they ride hidden inside and alight at a later stop. */
+  private boardPassengers(vi: number, v: Vehicle): number {
+    if (v.kind !== 'bus' && v.kind !== 'tempu') return 0;
+    const cap = PASSENGER_CAPACITY[v.kind];
+    if (v.passengers.length >= cap) return 0;
+    const p = this.paths[v.path];
+    pointAt(p, v.d, 0, this.pos, this.dir);
+    this.scratchWorld.copy(this.pos).applyMatrix4(this.group.matrixWorld);
+    const sx = this.scratchWorld.x, sz = this.scratchWorld.z;
+    let boarded = 0;
+    const maxBoard = v.kind === 'bus' ? 6 : 3;
+    for (let wi = 0; wi < this.people.length && boarded < maxBoard && v.passengers.length < cap; wi++) {
+      const w = this.people[wi];
+      if (w.aboard >= 0 || w.insideT > 0 || w.activity !== 'waitBus' || Number.isNaN(w.wx)) continue;
+      if (Math.hypot(w.wx - sx, w.wz - sz) > 20) continue;
+      w.aboard = vi;
+      w.activity = 'rideBus';
+      w.dwellT = 0;
+      v.passengers.push(wi);
+      boarded++;
+    }
+    return boarded;
+  }
+
   stats = { vehicles: 0, segments: 0, flow: 1, people: 0, byKind: {} as Record<VehicleKind, number>, observed: 0 };
 
   /**
    * @param attractors local x/z of markets, schools, hospitals… (raise traffic nearby)
    * @param maxVehicles cap on simulated vehicles (fewer on phones)
    */
-  constructor(readonly paths: RoadPath[], private readonly rails: RailPath[], attractors: XZ[] = [], maxVehicles = 2400, maxPeople = 700, private readonly drivingSide: RegionProfile['drivingSide'] = 'right', private readonly bazaarCentre: XZ | null = null, private readonly marketLanesZone: MarketLanesZone | null = null, private readonly busStationZone: BusStationZone | null = null, private readonly municipalZone: MunicipalZone | null = null, private readonly districtAdminZone: DistrictAdminZone | null = null, private readonly mahParksZone: MahendraParksZone | null = null, private readonly chowkZone: MadannChowkZone | null = null, private readonly eyeHospitalZone: EyeHospitalZone | null = null, private readonly highwayZone: HighwayZone | null = null, private readonly airportRoadZone: AirportRoadZone | null = null, private readonly hospitalRoadZone: HospitalRoadZone | null = null, private readonly universityZone: UniversityRoadZone | null = null, private readonly residentialZone: ResidentialBlockZone | null = null, private readonly westernZone: WesternFrontageZone | null = null, private readonly madanZone: MadanZone | null = null, private readonly riverfrontZone: RiverfrontZone | null = null) {
+  constructor(readonly paths: RoadPath[], private readonly rails: RailPath[], attractors: XZ[] = [], maxVehicles = 2400, maxPeople = 700, private readonly drivingSide: RegionProfile['drivingSide'] = 'right', private readonly bazaarCentre: XZ | null = null, private readonly marketLanesZone: MarketLanesZone | null = null, private readonly busStationZone: BusStationZone | null = null, private readonly municipalZone: MunicipalZone | null = null, private readonly districtAdminZone: DistrictAdminZone | null = null, private readonly mahParksZone: MahendraParksZone | null = null, private readonly chowkZone: MadannChowkZone | null = null, private readonly eyeHospitalZone: EyeHospitalZone | null = null, private readonly highwayZone: HighwayZone | null = null, private readonly airportRoadZone: AirportRoadZone | null = null, private readonly hospitalRoadZone: HospitalRoadZone | null = null, private readonly universityZone: UniversityRoadZone | null = null, private readonly residentialZone: ResidentialBlockZone | null = null, private readonly westernZone: WesternFrontageZone | null = null, private readonly madanZone: MadanZone | null = null, private readonly riverfrontZone: RiverfrontZone | null = null, places: readonly LifePlace[] = []) {
     this.group.name = 'traffic';
+    this.lifePlaces = sanitizeLifePlaces(places);
     // Animation Round 1: yaw-first Euler order so body pitch/roll compose
     // around the vehicle's own axes (yaw-only uses are unaffected).
     this.tmp.rotation.order = 'YXZ';
@@ -2566,7 +2750,7 @@ export class Traffic {
         const bodyKey = bodyKeyOf(kind, skin, variant);
         const slot = perKey.get(bodyKey) ?? 0;
         perKey.set(bodyKey, slot + 1);
-        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, brakeHold: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100, wheel: (((this.vehicles.length + 1) * 2246822519) >>> 10) % 628 / 100, bounceY: 0, latCur: 0, filterOff: 0, steer: 0, variant, parkState: 0, parkT: 0, parkStopD: 0, parkSpotD: 0, nextParkAt: 25 + (((this.vehicles.length + 1) * 3266489917) >>> 9) % 140, parkCapable: kind === 'car' && (((this.vehicles.length + 1) * 2246822519) >>> 10) % 4 === 0, ind: 0, door: 0 });
+        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, brakeHold: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100, wheel: (((this.vehicles.length + 1) * 2246822519) >>> 10) % 628 / 100, bounceY: 0, latCur: 0, filterOff: 0, steer: 0, variant, parkState: 0, parkT: 0, parkStopD: 0, parkSpotD: 0, nextParkAt: 25 + (((this.vehicles.length + 1) * 3266489917) >>> 9) % 140, parkCapable: kind === 'car' && (((this.vehicles.length + 1) * 2246822519) >>> 10) % 4 === 0, ind: 0, door: 0, stopState: 0, stopD: 0, stopT: 0, nextStopAfter: 0, passengers: [] });
         this.placeInLane(this.vehicles[this.vehicles.length - 1]);
         this.vehicles[this.vehicles.length - 1].latCur = this.vehicles[this.vehicles.length - 1].lateral;
       }
@@ -2852,7 +3036,7 @@ export class Traffic {
         // Detail Round 4: backpack carriers (~25%) from the spawn-index
         // hash, not the shared RNG stream — spawn sequence unchanged.
         const bag = (((this.people.length + 1) * 2246822519) >>> 9) % 4 === 0;
-        this.people.push({ path: i, d: r() * p.length, dir: r() < 0.5 ? 1 : -1, lateral, speed: 1.1 + r() * 0.5, threshold: r(), color: new THREE.Color(palette[Math.floor(r() * palette.length)]), skin: r() < 0.5 ? 0 : 1, bag, hScale: 0.92 + r() * 0.16, wScale: 0.9 + r() * 0.22, phase: (((this.people.length + 1) * 2246822519) >>> 10) % 628 / 100, yaw: NaN, curSpeed: -1, headYaw: 0, armVar: 0.75 + ((((this.people.length + 1) * 3266489917) >>> 8) % 51) / 100, latOff: 0, cross: 0, crossT: 0, waitTotal: 0, crossKey: '', crossFrom: 0, crossTo: 0, crossings: 0, pauseT: 0, sincePause: 0, pauseCount: 0, mate: -1, mateSide: 1, archetype: 0, greetT: 0, wx: NaN, wz: NaN });
+        this.people.push({ path: i, d: r() * p.length, dir: r() < 0.5 ? 1 : -1, lateral, speed: 1.1 + r() * 0.5, threshold: r(), color: new THREE.Color(palette[Math.floor(r() * palette.length)]), skin: r() < 0.5 ? 0 : 1, bag, hScale: 0.92 + r() * 0.16, wScale: 0.9 + r() * 0.22, phase: (((this.people.length + 1) * 2246822519) >>> 10) % 628 / 100, yaw: NaN, curSpeed: -1, headYaw: 0, armVar: 0.75 + ((((this.people.length + 1) * 3266489917) >>> 8) % 51) / 100, latOff: 0, cross: 0, crossT: 0, waitTotal: 0, crossKey: '', crossFrom: 0, crossTo: 0, crossings: 0, pauseT: 0, sincePause: 0, pauseCount: 0, mate: -1, mateSide: 1, archetype: 0, greetT: 0, wx: NaN, wz: NaN, activity: 'stroll', destName: null, destX: NaN, destZ: NaN, dwellT: 0, insideT: 0, visit: 0, greetCount: 0, lastGreetAt: -1e9, reactT: 0, aboard: -1 });
         // Phase 2 dressing override (after every RNG draw, so the
         // spawn stream/positions/counts are unchanged): archetype
         // height/build/pace/clothing colour/bag from the cast sheet.
@@ -2946,6 +3130,8 @@ export class Traffic {
 
     this.overlay = this.buildOverlay();
     if (this.overlay) this.group.add(this.overlay);
+    this.buildStops();
+    this.assignAllLife();
     this.setHour(12);
   }
 
@@ -3111,6 +3297,13 @@ export class Traffic {
   setHour(hour: number) {
     const prev = this.lastHour;
     this.lastHour = hour;
+    // OVERHAUL PHASE 5: schedules re-evaluate on phase change only
+    // (morning/midday/afternoon/evening/night), never per frame.
+    const phase = schedulePhase(hour);
+    if (phase !== this.lifePhase) {
+      this.lifePhase = phase;
+      this.assignAllLife();
+    }
     this.walk = walkProfile(hour);
     for (let i = 0; i < this.paths.length; i++) {
       if (!this.peak[i]) continue;
@@ -3179,6 +3372,12 @@ export class Traffic {
    */
   update(dt: number, focus?: THREE.Vector3, player?:TrafficPlayer, tierFocus?: THREE.Vector3, tierFarR = 160, tierQuarterR = 340) {
     this.frame++;
+    // OVERHAUL PHASE 5: player position in traffic-local coords for
+    // spawn keep-out and pedestrian reactions.
+    if (focus) {
+      const local = this.group.worldToLocal(this.scratchWorld.copy(focus));
+      this.playerLocal = { x: local.x, z: local.z };
+    } else this.playerLocal = null;
     this.time += dt;
     this.obstacles.clear();
     this.group.updateWorldMatrix(true,false);
@@ -3411,6 +3610,47 @@ export class Traffic {
             }
           }
         }
+        // OVERHAUL PHASE 5 (§18): bus/tempu stop cycle. Roll to the
+        // stop line, dwell while passengers board/alight, then pull
+        // away. Leader following, junction yield and the no-overlap
+        // clamp below are untouched — a dwelling bus is a stopped
+        // leader, exactly like a kerb-parked car.
+        if ((v.kind === 'bus' || v.kind === 'tempu') && v.parkState === 0 && !v.claimed) {
+          if (v.stopState === 2) {
+            v.stopT -= effDt;
+            if (v.stopT <= 0) {
+              v.stopState = 0;
+              v.nextStopAfter = this.time + (v.kind === 'bus' ? 35 : 22) + ((i * 37) % 20);
+            }
+          } else {
+            const stops = this.stopsByPath.get(v.path);
+            if (stops && stops.length && this.time >= v.nextStopAfter && v.fade > 0.3) {
+              let aheadStop = Infinity, stopAt = 0;
+              for (const sd of stops) {
+                const ahead = (sd - v.d) * v.dir;
+                if (ahead > -1 && ahead < aheadStop) { aheadStop = ahead; stopAt = sd; }
+              }
+              if (v.stopState === 0) {
+                const wantStop = v.passengers.length > 0
+                  || ((((i + 1) * 2654435761 + Math.round(stopAt) * 40503) >>> 9) % 100) < (v.kind === 'bus' ? 55 : 70);
+                if (wantStop && aheadStop < Math.max(20, v.speed * 2.4) && aheadStop > 0.5) {
+                  v.stopState = 1;
+                  v.stopD = stopAt;
+                }
+              } else {
+                const toStop = (v.stopD - v.d) * v.dir;
+                if (toStop < -2.5) { v.stopState = 0; v.nextStopAfter = this.time + 20; }
+                else if (toStop <= 0.45 && v.speed < 0.2) {
+                  v.stopState = 2;
+                  const alighted = this.alightPassengers(v);
+                  const boarded = this.boardPassengers(i, v);
+                  posFresh = false;
+                  v.stopT = stopDwellSeconds(v.kind, boarded, alighted);
+                }
+              }
+            } else if (v.stopState === 1) v.stopState = 0;
+          }
+        }
         const prevSpeed = v.speed;
         const li = this.leaderOf[i];
         const leader = li >= 0 ? this.vehicles[li] : null;
@@ -3450,6 +3690,9 @@ export class Traffic {
           // stop at the chosen spot, stay stopped while parked.
           if (v.parkState === 1) target = Math.min(target, Math.max(0, (v.parkStopD - v.d) * v.dir * 0.45));
           else if (v.parkState === 2 || v.parkState === 4) target = 0;
+          // Phase 5: smooth stop-line profile for bus/tempu stops.
+          if (v.stopState === 1) target = Math.min(target, stopLineCapSpeed((v.stopD - v.d) * v.dir));
+          else if (v.stopState === 2) target = 0;
           v.speed = approachSpeed(v.speed, target, ACCEL[v.kind], BRAKE[v.kind], effDt);
         }
         v.accel = effDt > 0 ? (v.speed - prevSpeed) / effDt : 0;
@@ -3621,7 +3864,7 @@ export class Traffic {
       {
         let ind = 0;
         const kerbInd = this.drivingSide === 'left' ? 1 : -1;
-        if (v.parkState === 1 || v.parkState === 4) ind = kerbInd;
+        if (v.parkState === 1 || v.parkState === 4 || v.stopState !== 0) ind = kerbInd;
         else if (v.parkState === 3) ind = -kerbInd;
         else if (v.parkState === 0) {
           if (Math.abs(v.steer) > 0.06) ind = Math.sign(v.steer);
@@ -3742,11 +3985,12 @@ export class Traffic {
       tierFocus ? this.group.worldToLocal(this.tierLocalFocus.copy(tierFocus)) : undefined,
       tierFarR,
       tierQuarterR,
+      player?.speed ?? 0,
     );
     this.updateTrains(dt);
   }
 
-  private updateWalkers(frameDt: number, focus?: THREE.Vector3, tierFocus?: THREE.Vector3, tierFarR = 160, tierQuarterR = 340) {
+  private updateWalkers(frameDt: number, focus?: THREE.Vector3, tierFocus?: THREE.Vector3, tierFarR = 160, tierQuarterR = 340, playerSpeed = 0) {
     if (!this.walkers.length) return;
     const t = this.tmp;
     const active = this.walk * (1 - this.night * 0.6);
@@ -3799,6 +4043,53 @@ export class Traffic {
       // draws), so the simulation stays deterministic.
       if (integrate) {
       let target = w.speed;
+      // OVERHAUL PHASE 5 (§17): schedule life — dwell at the
+      // destination, step inside buildings (hidden, then exit and
+      // head to the next activity), wait at bus stops, and react to
+      // a fast player vehicle nearby. All O(1) per integrating
+      // walker; far walkers tier exactly as before.
+      if (w.aboard >= 0) {
+        target = 0;
+        w.curSpeed = 0;
+      } else {
+        if (w.reactT > 0) w.reactT = Math.max(0, w.reactT - dt);
+        if (focus && playerSpeed >= 4 && !Number.isNaN(w.wx)) {
+          const local = this.group.worldToLocal(this.scratchWorld.set(w.wx, 0, w.wz));
+          const pd = Math.hypot(focus.x - local.x, focus.z - local.z);
+          if (vehicleReaction(pd, playerSpeed) === 'stepBack') w.reactT = Math.max(w.reactT, 1.2);
+          else if (vehicleReaction(pd, playerSpeed) === 'look') w.reactT = Math.max(w.reactT, 0.7);
+        }
+        if (w.insideT > 0) {
+          w.insideT -= dt;
+          target = 0;
+          if (w.insideT <= 0) { w.visit++; this.assignLife(w, wi); }
+        } else if (w.dwellT > 0) {
+          w.dwellT -= dt;
+          target = 0;
+          if (w.dwellT <= 0) { w.visit++; this.assignLife(w, wi); }
+        } else if (w.cross === 0 && w.destName && !Number.isNaN(w.wx)) {
+          const dx = w.destX - w.wx, dz = w.destZ - w.wz;
+          if (dx * dx + dz * dz < 225) {
+            // Arrived at the real place. Indoor activities step
+            // inside (unless the player is right there watching the
+            // door); outdoor ones dwell visibly — park sitting/
+            // socializing, temple visit, bus-stop waiting.
+            const plan = activityFor(NEPALI_CAST[w.archetype].id, this.lastHour, wi + 1, w.visit);
+            const dwell = Math.min(90, Math.max(18, plan.dwellSeconds * 0.35));
+            const playerNear = focus !== undefined
+              && Math.hypot(focus.x - w.wx, focus.z - w.wz) < 30;
+            if (plan.indoors && !playerNear) w.insideT = dwell;
+            else w.dwellT = w.activity === 'waitBus' ? 120 : dwell;
+            target = 0;
+          }
+        } else if (w.activity === 'waitBus' && !w.destName && w.dwellT <= 0) {
+          // No mapped bus place in the data: wait at the kerb here;
+          // a bus/tempu stopping nearby can still pick them up.
+          w.dwellT = 120;
+          target = 0;
+        }
+        if (w.reactT > 0 && w.cross === 0) target = Math.min(target, 0.15);
+      }
       if (w.cross === 1) {
         // Waiting at the kerb: stand, look both ways (head scan below),
         // step out when no vehicle is bearing down on the junction — or
@@ -3867,6 +4158,11 @@ export class Traffic {
             if (ahead < 1.1) target = Math.min(target, Math.max(0.15, ahead / 1.1) * w.speed);
           }
         }
+        // Phase 5: step back from the kerb when reacting to a horn
+        // or a fast vehicle (away from the carriageway).
+        if (w.reactT > 0 && p.road.cls !== 'path') {
+          latTarget = (Math.sign(w.lateral) || 1) * 0.65;
+        }
         w.latOff = approachSpeed(w.latOff, latTarget, 1.6, 1.6, dt);
         // Stay on the footpath: never sidestep into the carriageway.
         if (p.road.cls !== 'path') {
@@ -3903,6 +4199,9 @@ export class Traffic {
         }
       }
       }
+      // Phase 5: riding inside a bus/tempu or inside a building —
+      // not drawn, not collidable, not greetable until they emerge.
+      if (w.aboard >= 0 || w.insideT > 0) continue;
       // SMOOTHNESS ROUND: tiered map-mode frame — repack cached instance.
       if (!integrate && !focus && tierFocus && w.packedCache) {
         const mi = w.skin * 2 + (w.bag ? 1 : 0);
@@ -4034,7 +4333,7 @@ export class Traffic {
   /** Player body collision against instanced pedestrians. */
   walkerBlocksCircle(x: number, z: number, radius: number): boolean {
     for (const w of this.people) {
-      if (Number.isNaN(w.wx)) continue;
+      if (Number.isNaN(w.wx) || w.aboard >= 0 || w.insideT > 0) continue;
       if (circlesCollide(x, z, radius, w.wx, w.wz, 0.32)) return true;
     }
     return false;
@@ -4045,7 +4344,7 @@ export class Traffic {
     let best: Walker | null = null;
     let bestD = Infinity;
     for (const w of this.people) {
-      if (Number.isNaN(w.wx)) continue;
+      if (Number.isNaN(w.wx) || w.aboard >= 0 || w.insideT > 0) continue;
       const d = Math.hypot(w.wx - player.x, w.wz - player.z);
       if (d < bestD) { best = w; bestD = d; }
     }
@@ -4061,14 +4360,22 @@ export class Traffic {
     let best: Walker | null = null;
     let bestD = Infinity;
     for (const w of this.people) {
-      if (Number.isNaN(w.wx)) continue;
+      if (Number.isNaN(w.wx) || w.aboard >= 0 || w.insideT > 0) continue;
       const d = Math.hypot(w.wx - player.x, w.wz - player.z);
       if (d < bestD) { best = w; bestD = d; }
     }
     if (!best || bestD > TALK_RANGE) return null;
     best.greetT = 2.4;
     best.pauseT = Math.max(best.pauseT, 1.8);
-    return greetingFor(NEPALI_CAST[best.archetype], best.phase * 10, { x: best.wx, z: best.wz }, places);
+    // Phase 5: they remember you, and say where they are heading.
+    const base = greetingFor(NEPALI_CAST[best.archetype], best.phase * 10, { x: best.wx, z: best.wz }, places);
+    const line = greetingWithMemory(
+      base, { count: best.greetCount, lastAt: best.lastGreetAt }, this.time,
+      best.destName, best.activity,
+    );
+    best.greetCount++;
+    best.lastGreetAt = this.time;
+    return line;
   }
 
   /** Animation Round 3: is a visible vehicle bearing down on the path end
@@ -4104,6 +4411,23 @@ export class Traffic {
     w.latOff = 0;
   }
 
+  /** OVERHAUL PHASE 5 (§17): at a junction, prefer the connected
+   *  footpath whose far end leads toward the walker's real-place
+   *  destination (greedy wayfinding on the existing path graph).
+   *  Null when they have no destination — hash choice as before. */
+  private lifeConnection(w: Walker, conns: { path: number; atStart: boolean }[]) {
+    if (!w.destName || Number.isNaN(w.destX)) return null;
+    let best: { path: number; atStart: boolean } | null = null;
+    let bestD = Infinity;
+    for (const c of conns) {
+      const np = this.paths[c.path];
+      const far = c.atStart ? np.pts[np.pts.length - 1] : np.pts[0];
+      const d = Math.hypot(far[0] - w.destX, far[1] - w.destZ);
+      if (d < bestD) { bestD = d; best = c; }
+    }
+    return best;
+  }
+
   /** Animation Round 3: a crossing finished — continue onto a connected
    *  walkable path (~2/3 of the time, hash-chosen) or walk back along the
    *  same road on the opposite footpath. */
@@ -4118,7 +4442,8 @@ export class Traffic {
     const conns = (this.walkEnds.get(endKey(endPt)) ?? []).filter((c) => c.path !== w.path);
     const goOn = conns.length > 0 && ((((w.crossings * 2654435761) + w.path * 40503) >>> 9) % 3) !== 0;
     if (goOn) {
-      const c = conns[(((w.crossings * 2246822519) + w.path * 668265263) >>> 10) % conns.length];
+      const c = this.lifeConnection(w, conns)
+        ?? conns[(((w.crossings * 2246822519) + w.path * 668265263) >>> 10) % conns.length];
       this.enterPath(w, c, endPt[0], endPt[1], px, pz);
     } else {
       w.lateral = w.crossTo;
@@ -4137,7 +4462,8 @@ export class Traffic {
     if (!conns.length) return false;
     pointAt(p, w.d, w.lateral + w.latOff, this.pos, this.dir);
     const px = this.pos.x, pz = this.pos.z;
-    const c = conns[(((w.crossings * 2246822519) + w.path * 668265263 + w.pauseCount * 40503) >>> 10) % conns.length];
+    const c = this.lifeConnection(w, conns)
+      ?? conns[(((w.crossings * 2246822519) + w.path * 668265263 + w.pauseCount * 40503) >>> 10) % conns.length];
     w.crossings++;
     this.enterPath(w, c, endPt[0], endPt[1], px, pz);
     w.curSpeed *= 0.6;
@@ -4188,6 +4514,14 @@ export class Traffic {
   /** Move a vehicle onto its next path at a junction. Returns false when
    *  the entry is occupied — the caller keeps the vehicle waiting at the
    *  end of its current path and retries next frame (junction queueing). */
+  /** OVERHAUL PHASE 5 (§18): never pop a vehicle into view in front
+   *  of the player — a re-deal near them defers to the next junction. */
+  private shownAllowed(v: Vehicle, x: number, z: number): boolean {
+    if (v.claimed || v.threshold >= this.ratio[v.path] * this.densityScale) return false;
+    if (this.playerLocal && !spawnAllowed(Math.hypot(x - this.playerLocal.x, z - this.playerLocal.z))) return false;
+    return true;
+  }
+
   private advance(v: Vehicle): boolean {
     // Vehicle Completion: reaching a junction mid-pull-over aborts the
     // parking manoeuvre (the stop point was on the old path).
@@ -4213,7 +4547,7 @@ export class Traffic {
       v.path = o.path;
       v.dir = ndir as 1 | -1;
       v.d = nd;
-      v.shown = !v.claimed && v.threshold < this.ratio[v.path] * this.densityScale;
+      v.shown = this.shownAllowed(v, end[0], end[1]);
       this.placeInLane(v);
     } else if (!p.road.oneway) {
       // Dead end: U-turn. Animation Round 1: slow right down for it — the
@@ -4228,7 +4562,8 @@ export class Traffic {
       // One-way dead end (usually the edge of the model): leave, and come back in at the start.
       v.d = v.dir > 0 ? 0.01 : p.length - 0.01;
       v.fade = 0;
-      v.shown = !v.claimed && v.threshold < this.ratio[v.path] * this.densityScale;
+      const endPt = v.dir > 0 ? p.pts[0] : p.pts[p.pts.length - 1];
+      v.shown = this.shownAllowed(v, endPt[0], endPt[1]);
     }
     return true;
   }

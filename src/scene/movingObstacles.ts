@@ -5,7 +5,7 @@ export interface MovingCapsule {
   length:number; width:number;
   visible?:boolean;
 }
-export interface TrafficPlayer { x:number; z:number; radius:number; y?:number }
+export interface TrafficPlayer { x:number; z:number; radius:number; y?:number; /** OVERHAUL PHASE 5: player ground speed (m/s) for pedestrian reactions. */ speed?:number }
 const CELL=10;
 function valid(c:MovingCapsule){
   return Number.isFinite(c.x)&&Number.isFinite(c.z)&&Number.isFinite(c.dx)&&Number.isFinite(c.dz)

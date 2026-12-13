@@ -26,6 +26,7 @@ import {
   playerAvoidOffset, talkPrompt, TALK_RANGE,
   type CastContext, type GestureKind, type NepaliArchetype, type PlaceHint,
 } from './nepaliCast';
+import { activityFor, greetingWithMemory, identityFor, vehicleReaction, type NpcActivity } from './cityLife';
 
 /**
  * Ambient people: locals who live in the scene — walking
@@ -138,6 +139,12 @@ interface Person {
   context: CastContext;
   /** Greeting wave timer after the player talks to this person. */
   greetT: number;
+  /** OVERHAUL PHASE 5: schedule activity, greeting memory, horn/
+   *  vehicle reaction timer. */
+  activity: NpcActivity;
+  greetCount: number;
+  lastGreetAt: number;
+  reactT: number;
 }
 
 const PARK_CAST: CastSpec[] = [
@@ -350,6 +357,29 @@ export class PeopleManager {
    * walking, null otherwise — NPCs notice, look, step aside. */
   private playerPos: { x: number; z: number } | null = null;
   setPlayer(pos: { x: number; z: number } | null): void { this.playerPos = pos; }
+  /** OVERHAUL PHASE 5 (§17): schedule activity per cast member for
+   *  the world-clock hour (phase-driven; cheap, called on setTime). */
+  setHour(hour: number): void {
+    this.people.forEach((person, i) => {
+      person.activity = activityFor(person.archetype.id, hour, i + 1).activity;
+    });
+  }
+  /** OVERHAUL PHASE 5 (§2): horn reaction — look and step aside. */
+  reactToHorn(x: number, z: number): number {
+    let reacted = 0;
+    for (const person of this.people) {
+      const d = Math.hypot(person.pos.x - x, person.pos.z - z);
+      if (vehicleReaction(d, 0, true) !== 'none') { person.reactT = Math.max(person.reactT, 1.4); reacted++; }
+    }
+    return reacted;
+  }
+  /** Phase 5 test/QC view: identity + activity per cast member. */
+  debugLife() {
+    return this.people.map((person, i) => ({
+      identity: identityFor(i, person.archetype.id),
+      activity: person.activity, greetCount: person.greetCount,
+    }));
+  }
 
   private addCollider(ring: XZ[], height: number): void {
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
@@ -762,7 +792,7 @@ export class PeopleManager {
         body, mode: 'walk', route, cum, total: cum[cum.length - 1], dist: 0, dir: rnd() > .5 ? 1 : -1,
         speed, curSpeed: speed, headYaw: 0, blend: 0, offset: (rnd() - .5) * 1.1, avoidOff: 0,
         yaw: 0, baseYaw: 0, seed: rnd() * 10, pos: new THREE.Vector3(),
-        archetype, context, greetT: 0,
+        archetype, context, greetT: 0, activity: 'stroll', greetCount: 0, lastGreetAt: -1e9, reactT: 0,
       };
       person.dist = rnd() * person.total;
       const start = m.sample(person, person.dist); // place at the start spot
@@ -787,7 +817,7 @@ export class PeopleManager {
       const person: Person = {
         body, mode: 'idle', route: [], cum: [0], total: 0, dist: 0, dir: 1, speed: 0, curSpeed: 0, headYaw: 0, blend: 0, avoidOff: 0,
         offset: 0, yaw, baseYaw: yaw, seed: rnd() * 10, pos: new THREE.Vector3(at[0], 0, at[1]), seated,
-        archetype, context, greetT: 0,
+        archetype, context, greetT: 0, activity: 'stroll', greetCount: 0, lastGreetAt: -1e9, reactT: 0,
       };
       m.people.push(person);
       dress(person);
@@ -1180,7 +1210,12 @@ export class PeopleManager {
     best.greetT = 2.4;
     const faceYaw = Math.atan2(-(player.x - best.pos.x), -(player.z - best.pos.z));
     if (best.mode === 'idle' && !best.seated) best.baseYaw = faceYaw;
-    return greetingFor(best.archetype, best.seed, best.pos, places);
+    const base = greetingFor(best.archetype, best.seed, best.pos, places);
+    const now = performance.now() / 1000;
+    const line = greetingWithMemory(base, { count: best.greetCount, lastAt: best.lastGreetAt }, now, null, best.activity);
+    best.greetCount++;
+    best.lastGreetAt = now;
+    return line;
   }
 
   private gestureFor(person: Person): GestureKind {
@@ -1212,6 +1247,7 @@ export class PeopleManager {
       const root = person.body.root;
       const visible = camPos.distanceToSquared(person.pos) < 280 * 280;
       person.greetT = Math.max(0, person.greetT - step);
+      person.reactT = Math.max(0, person.reactT - step);
       // OVERHAUL PHASE 2: notice the player — head (and, for
       // standing idlers, a slight body turn) toward them nearby.
       let noticeYaw = 0;

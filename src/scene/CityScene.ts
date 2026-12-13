@@ -30,6 +30,7 @@ import { buildGroundAOField, groundAOTexture, type GroundAOUniforms, buildWaterD
 import type { AmbientAudio } from './ambientAudio';
 import { lighting, sunState, type SunState } from './sun';
 import { Traffic } from './traffic';
+import { classifyLifePlace, type LifePlace } from './cityLife';
 import { bazaarCentre } from './bazaar';
 import { marketLanesZone } from './marketLanes';
 import { busParkCentre } from './busPark';
@@ -202,6 +203,7 @@ export class CityScene {
   roadPaths: RoadPath[] = [];
   private parkGateWatch: { group: THREE.Group; sig: string }[] = [];
   private people: PeopleManager | null = null;
+  private prevPlayerPos: { x: number; z: number } | null = null;
   private parkCollisions=new ParkCollisionRegistry<THREE.Object3D>();
   private spatialGraphics: SpatialGraphics | null = null;
   graphicsStats = { visible: 0, total: 0 };
@@ -469,6 +471,12 @@ export class CityScene {
     // A search flight ends the moment the user grabs the map.
     this.controls.addEventListener('start', () => { this.flight = null; });
     window.addEventListener('keydown', (e) => {
+      // OVERHAUL PHASE 5: H = horn while driving/riding.
+      if (e.code === 'KeyH' && ['bike', 'tuktuk', 'race', 'drive'].includes(this.exploration.mode)) {
+        const p = this.exploration.position;
+        if (p) { this.traffic?.honk(p.x, p.z); this.people?.reactToHorn(p.x, p.z); }
+        return;
+      }
       if (!this.flight) return;
       if ((e.target as HTMLElement | null)?.closest('input, textarea, [contenteditable]')) return;
       this.flight = null;
@@ -722,9 +730,18 @@ export class CityScene {
     await nextFrame();
     const tTraffic = performance.now();
     const attractors = data.pois.filter((p) => /market|school|college|university|hospital|place_of_worship|stadium/.test(p.kind)).map((p) => proj.project(p.pos));
+    // OVERHAUL PHASE 5 (§17): NPC destinations are real named places
+    // from the data only — shops, schools, hospital, bus stops,
+    // temples, parks. Nothing invented; unnamed POIs are dropped.
+    const lifePlaces: LifePlace[] = data.pois
+      .filter((p) => p.name && p.name.trim().length >= 2)
+      .map((p) => {
+        const [x, z] = proj.project(p.pos);
+        return { name: p.name, kind: classifyLifePlace(p.kind, p.name), x, z };
+      });
     this.roadPaths = built.paths;
     const bzCentre = bazaarCentre(data, proj);
-    this.traffic = new Traffic(built.paths, built.railPaths, attractors, MOBILE ? 1100 : 2400, MOBILE ? 300 : 700, ACTIVE_REGION.drivingSide, bzCentre, marketLanesZone(data, proj, bzCentre), busStationZone(data, proj, busParkCentre(data, proj)), municipalZone(data, proj, municipalAnchors(data, proj)), districtAdminZone(data, proj, districtAdminAnchors(data, proj)), mahendraParksZone(data, proj, mahendraParkAnchors(data, proj)), madannChowkZone(data, proj, madannChowkAnchors(data, proj)), eyeHospitalZone(data, proj, eyeHospitalAnchors(data, proj)), highwayZone(data, proj, highwayAnchors(data, proj)), airportRoadZone(data, proj, airportRoadAnchors(data, proj)), hospitalRoadZone(data, proj, hospitalRoadAnchors(data, proj)), universityRoadZone(data, proj, universityRoadAnchors(data, proj)), residentialBlockZone(data, proj, residentialBlockAnchors(data, proj)), westernFrontageZone(data, proj, westernFrontageAnchors(data, proj)), madanChowkZone(data, proj, madanChowkAnchors(data, proj)), mahakaliRiverfrontZone(data, proj, mahakaliRiverfrontAnchors(data, proj)));
+    this.traffic = new Traffic(built.paths, built.railPaths, attractors, MOBILE ? 1100 : 2400, MOBILE ? 300 : 700, ACTIVE_REGION.drivingSide, bzCentre, marketLanesZone(data, proj, bzCentre), busStationZone(data, proj, busParkCentre(data, proj)), municipalZone(data, proj, municipalAnchors(data, proj)), districtAdminZone(data, proj, districtAdminAnchors(data, proj)), mahendraParksZone(data, proj, mahendraParkAnchors(data, proj)), madannChowkZone(data, proj, madannChowkAnchors(data, proj)), eyeHospitalZone(data, proj, eyeHospitalAnchors(data, proj)), highwayZone(data, proj, highwayAnchors(data, proj)), airportRoadZone(data, proj, airportRoadAnchors(data, proj)), hospitalRoadZone(data, proj, hospitalRoadAnchors(data, proj)), universityRoadZone(data, proj, universityRoadAnchors(data, proj)), residentialBlockZone(data, proj, residentialBlockAnchors(data, proj)), westernFrontageZone(data, proj, westernFrontageAnchors(data, proj)), madanChowkZone(data, proj, madanChowkAnchors(data, proj)), mahakaliRiverfrontZone(data, proj, mahakaliRiverfrontAnchors(data, proj)), lifePlaces);
     this.mainThreadSlices.traffic = performance.now() - tTraffic;
     this.scene.add(this.traffic.group);
     // Animation Round 3: cast walkers wait instead of stepping into a
@@ -1161,6 +1178,7 @@ export class CityScene {
     }
     if (this.buildingUniforms) this.buildingUniforms.uLit.value = litShare(localHour);
     this.traffic?.setHour(localHour);
+    this.people?.setHour(localHour);
     this.traffic?.setNight(s.night);
     for (const c of this.worldChunks.values()) {
       for (const u of c.uniforms) { u.uNight.value = s.night; u.uLit.value = litShare(localHour); }
@@ -1567,7 +1585,14 @@ export class CityScene {
       this.applySky();
     }
     const player=this.exploration.position,mode=this.exploration.mode;
-    const groundPlayer=player&&['walk','bike','tuktuk','race','drive'].includes(mode)?{x:player.x,z:player.z,y:player.y,radius:mode==='tuktuk'?.9:mode==='bike'?.45:(mode==='race'||mode==='drive')?1:.35}:undefined;
+    // OVERHAUL PHASE 5 (§2): player ground speed so pedestrians can
+    // react to a fast vehicle; H honks (NPCs look / step back).
+    let playerSpeed=0;
+    if(player&&this.prevPlayerPos&&dt>0){
+      playerSpeed=Math.min(30,Math.hypot(player.x-this.prevPlayerPos.x,player.z-this.prevPlayerPos.z)/dt);
+    }
+    this.prevPlayerPos=player?{x:player.x,z:player.z}:null;
+    const groundPlayer=player&&['walk','bike','tuktuk','race','drive'].includes(mode)?{x:player.x,z:player.z,y:player.y,radius:mode==='tuktuk'?.9:mode==='bike'?.45:(mode==='race'||mode==='drive')?1:.35,speed:playerSpeed}:undefined;
     // SMOOTHNESS ROUND: in map mode there is no player focus, so traffic
     // used to integrate every vehicle/walker every frame. Tier by
     // distance from the view centre instead, with radii scaled to the

@@ -2098,3 +2098,48 @@ complex footprints are not enterable, occupants are
 low-mesh cast figures, no save-to-disk persistence
 (Phase 6), GTA not claimed. QC:
 hidden_files/OVERHAUL-P4-QC.md.
+
+OVERHAUL PHASE 5 (2026-12-09; Kanchanpur World overhaul
+spec §17/§18/§2: NPC intelligence, traffic simulation,
+schedules, city life). Built: pure cityLife module
+(identity/occupation/personality per cast member,
+schedule phases night/morning/midday/afternoon/evening
+from the world clock, activity plans per archetype —
+students to school, shopkeepers/vendors at work, elders
+park/temple, evening socializing, night home — and
+destination choice from REAL named POI places only:
+shops/schools/hospital/bus stops/temples/parks, never
+invented); instanced crowd lives it (destination-guided
+junction choices on the existing footpath graph, dwell
+at destinations, indoor activities step inside and
+emerge, bus-stop waiting, greeting memory with
+destination line, horn/fast-vehicle look + step-back,
+H honks while driving); rigged cast gets schedule
+activity + greeting memory + horn reaction; bus/tempu
+stop cycle (real bus places projected to paths,
+parametric ~250 m shelter spacing on through roads
+flagged, smooth stop-line profile, dwell scaled by
+boarding, waiting walkers board and ride hidden, alight
+at later stops, capacity pinned, claim releases
+passengers); traffic contracts kept (lane discipline,
+leader spacing/no-overlap, junction + crossing yield,
+indicators before turns, kerb parking, density by
+district/hour, no spawning in front of the player, no
+traffic lights invented — no signal data). Smoothness
+preserved: AI distance-tiered with existing tiers,
+schedules re-evaluate on phase change only, no
+per-frame allocation storms, populations pinned.
+Parametric schedules/occupations flagged; hand pumps/
+signboards/planting/MAH-001..016/Phase 1-4/snapshot
+untouched; no pin re-baselines (bus/tempu door state
+not opened — no door-panel geometry on those kinds).
+Verification: typecheck/build clean (dist rebuilt);
+990/990 tests (+17 overhaulPhase5 guards); bench
+same-session 37/251,334 -> 37/251,334 (budget
+40/300k); traffic CPU probe at caps (2399 vehicles/
+701 walkers, focus) median 3.62 ms/update in node.
+Limits: greedy junction wayfinding not full routing,
+destination arrival at POI point not Phase 4 door,
+passengers hidden not seated-visible, no rigid-body/
+damage (Phase 6), GTA not claimed.
+QC: hidden_files/OVERHAUL-P5-QC.md.
