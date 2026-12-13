@@ -172,7 +172,7 @@ describe('R86 — instanced crowd + rider (LOD paths)', () => {
     expect(traffic).toContain('REALISM ROUND 86: gait character per archetype');
     expect(traffic).toContain('REALISM ROUND 86: rider close-up shading');
     expect(traffic).toContain('cloth-r86');
-    expect(traffic).toContain('vehdetail-r86');
+    expect(traffic).toContain('vehdetail-r96'); // cache key bumped R96 (was r86)
   });
 
   it('helmeted ride rider carries visor/strap/face/fingers/boots, grounded', () => {

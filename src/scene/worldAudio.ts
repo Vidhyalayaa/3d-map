@@ -28,9 +28,13 @@ const clamp01 = (v: number) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v))
 
 /** Inverse-distance gain: full within `ref` m, fading to silence at `max` m. */
 export function spatialGain(distance: number, ref = 4, max = 120): number {
-  if (!Number.isFinite(distance) || distance >= max) return 0;
-  if (distance <= ref) return 1;
-  return Math.max(0, (ref / distance) * (1 - (distance - ref) / (max - ref)));
+  // R96 final QA: hostile ref/max (NaN, inverted) used to return
+  // NaN gain; sanitize to the defaults, finite calls unchanged.
+  const r = Number.isFinite(ref) && ref > 0 ? ref : 4;
+  const m = Number.isFinite(max) && max > r ? max : Math.max(120, r + 1);
+  if (!Number.isFinite(distance) || distance >= m) return 0;
+  if (distance <= r) return 1;
+  return Math.max(0, (r / distance) * (1 - (distance - r) / (m - r)));
 }
 
 /** Stereo pan from a world offset relative to listener heading (radians, 0 = facing -Z). */
@@ -95,7 +99,9 @@ export function worldGains(s: WorldAudioState) {
   const gust = Number.isFinite(s.gust) ? Math.min(1.6, Math.max(0.35, s.gust as number)) : 1;
   const storm = clamp01(s.storm ?? 0);
   return {
-    engine: s.engineRpm < 0 ? 0 : 0.05 + rpm * 0.09 + clamp01(s.engineLoad) * 0.05,
+    // R96: NaN rpm read as "not < 0" and idled the engine layer;
+    // a non-finite rpm is no engine.
+    engine: !Number.isFinite(s.engineRpm) || s.engineRpm < 0 ? 0 : 0.05 + rpm * 0.09 + clamp01(s.engineLoad) * 0.05,
     tyre: clamp01(Math.abs(s.speed) / 28) * (0.05 + clamp01(s.wet) * 0.05),
     rain: clamp01(s.rain) * 0.11 * (s.interior ? 0.35 : 1) * (1 + storm * 0.25),
     wind: clamp01(s.wind) * 0.07 * gust * (s.interior ? 0.4 : 1) * (1 + storm * 0.3),
@@ -149,6 +155,44 @@ export function aircraftAudioGain(spool: number): number {
 export function aircraftHz(spool: number, jet: boolean): number {
   const v = clamp01(spool);
   return jet ? 320 + v * 980 : 42 + v * 95;
+}
+
+/** ROUND 96 synth realism (pure, bounded, conservative — levels
+ *  unchanged, only filter/rate tracking so layers stop sounding
+ *  like one fixed synth patch; NOT listen-checked, ambient
+ *  defaults untouched): engine lowpass opens with rpm/load,
+ *  tyre roar pitch rises with speed and brightens wet, rotor
+ *  chop rate follows spool, rain/wind filters follow intensity. */
+export function engineFilterHz(rpm01: number, load01: number): number {
+  return 420 + clamp01(rpm01) * 1250 + clamp01(load01) * 650; // 420..2320
+}
+export function tyreFilterHz(speedMs: number, wet01: number): number {
+  const sp = Number.isFinite(speedMs) ? clamp01(Math.abs(speedMs) / 28) : 0;
+  return 520 + sp * 880 + clamp01(wet01) * 380; // 520..1780
+}
+export function rotorChopHz(spool01: number): number {
+  return 3.5 + clamp01(spool01) * 9.5; // ~13 Hz at full spool
+}
+/** Chop depth as a fraction of the rotor layer gain. R96 defect:
+ *  the LFO depth was a fixed 0.5 added to the gain AudioParam, so
+ *  chopped rotor noise sounded at ~half scale even with no
+ *  helicopter present. Depth now scales with the layer itself:
+ *  silent spool = silent chop. */
+export function rotorChopDepth(rotorGain: number): number {
+  return (Number.isFinite(rotorGain) ? Math.max(0, rotorGain) : 0) * 0.35;
+}
+export function rainFilterHz(rain01: number, storm01: number): number {
+  return 1400 + clamp01(rain01) * 700 + clamp01(storm01) * 500; // 1400..2600
+}
+export function windFilterHz(wind01: number, gust: number): number {
+  const g = Number.isFinite(gust) ? Math.min(1.6, Math.max(0.35, gust)) : 1;
+  return 300 + clamp01(wind01) * 320 * g; // 300..~810
+}
+/** Per-step variation so footsteps are not one identical burst
+ *  looped: filter/duration multipliers from a 0..1 draw. */
+export function stepVariation(rand01: number): { freqMul: number; durMul: number } {
+  const r = clamp01(rand01);
+  return { freqMul: 0.86 + r * 0.3, durMul: 0.85 + r * 0.35 };
 }
 
 export type OneShotKind =
@@ -220,6 +264,14 @@ interface Nodes {
   aircraftGain: GainNode;
   aircraftNoiseGain: GainNode;
   // Round 81 dynamic layers + reverb send.
+  // Round 96 filter tracking + rotor chop depth + engine sub.
+  tyreFilter: BiquadFilterNode;
+  rainFilter: BiquadFilterNode;
+  windFilter: BiquadFilterNode;
+  engineFilter: BiquadFilterNode;
+  engineSubOsc: OscillatorNode;
+  engineSubGain: GainNode;
+  rotorLfoDepth: GainNode;
   sprayGain: GainNode;
   squealOsc: OscillatorNode;
   squealGain: GainNode;
@@ -304,20 +356,24 @@ export class WorldAudio {
         const g = ctx.createGain(); g.gain.value = 0;
         src.connect(f); f.connect(g); g.connect(muffle);
         src.start(); sources.push(src);
-        return g;
+        return { gain: g, filter: f };
       };
-      const tyreGain = noiseLayer('bandpass', 900, 0.4);
-      const rainGain = noiseLayer('highpass', 1800, 0.3);
-      const windGain = noiseLayer('lowpass', 500, 0.4);
-      const rotorGain = noiseLayer('bandpass', 220, 1.2);
-      // Rotor chop: ~13 Hz amplitude modulation.
-      const rotorLfo = ctx.createOscillator(); rotorLfo.type = 'square'; rotorLfo.frequency.value = 13;
-      const lfoDepth = ctx.createGain(); lfoDepth.gain.value = 0.5;
-      rotorLfo.connect(lfoDepth); lfoDepth.connect(rotorGain.gain); rotorLfo.start();
+      const tyreLayer = noiseLayer('bandpass', 900, 0.4);
+      const rainLayer = noiseLayer('highpass', 1800, 0.3);
+      const windLayer = noiseLayer('lowpass', 500, 0.4);
+      const rotorLayer = noiseLayer('bandpass', 220, 1.2);
+      const tyreGain = tyreLayer.gain, rainGain = rainLayer.gain;
+      const windGain = windLayer.gain, rotorGain = rotorLayer.gain;
+      // Rotor chop: amplitude modulation whose rate follows spool
+      // and whose depth scales with the layer gain (R96 — a fixed
+      // 0.5 depth chopped audibly with no helicopter present).
+      const rotorLfo = ctx.createOscillator(); rotorLfo.type = 'square'; rotorLfo.frequency.value = rotorChopHz(0);
+      const rotorLfoDepth = ctx.createGain(); rotorLfoDepth.gain.value = 0;
+      rotorLfo.connect(rotorLfoDepth); rotorLfoDepth.connect(rotorGain.gain); rotorLfo.start();
 
       // Round 77 aircraft layer: oscillator (prop pulse / jet
       // whine) + band-passed noise (prop wash / jet rush).
-      const aircraftNoiseGain = noiseLayer('bandpass', 700, 0.7);
+      const aircraftNoiseGain = noiseLayer('bandpass', 700, 0.7).gain;
       const aircraftOsc = ctx.createOscillator();
       aircraftOsc.type = 'sawtooth';
       aircraftOsc.frequency.value = aircraftHz(0, false);
@@ -330,9 +386,9 @@ export class WorldAudio {
 
       // Round 81 layers: wet spray (bright hiss), roof-rain patter
       // (dull drumming), cabin rumble (low wash), tyre squeal osc.
-      const sprayGain = noiseLayer('bandpass', 2600, 0.5);
-      const roofRainGain = noiseLayer('lowpass', 850, 0.4);
-      const cabinGain = noiseLayer('lowpass', 240, 0.5);
+      const sprayGain = noiseLayer('bandpass', 2600, 0.5).gain;
+      const roofRainGain = noiseLayer('lowpass', 850, 0.4).gain;
+      const cabinGain = noiseLayer('lowpass', 240, 0.5).gain;
       const squealOsc = ctx.createOscillator();
       squealOsc.type = 'sine'; squealOsc.frequency.value = 1050;
       const squealGain = ctx.createGain(); squealGain.gain.value = 0;
@@ -344,8 +400,17 @@ export class WorldAudio {
       const engineGain = ctx.createGain(); engineGain.gain.value = 0;
       engineOsc.connect(engineFilter); engineFilter.connect(engineGain); engineGain.connect(muffle);
       engineOsc.start();
+      // R96: sub-octave triangle under the saw fundamental — a
+      // lone sawtooth reads as a synth buzz, the sub gives the
+      // exhaust body. Gain rides at a fraction of the engine
+      // layer (apply), so levels stay conservative.
+      const engineSubOsc = ctx.createOscillator(); engineSubOsc.type = 'triangle';
+      engineSubOsc.frequency.value = engineHz(0) / 2;
+      const engineSubGain = ctx.createGain(); engineSubGain.gain.value = 0;
+      engineSubOsc.connect(engineSubGain); engineSubGain.connect(muffle);
+      engineSubOsc.start();
 
-      this.nodes = { master, muffle, engineOsc, engineGain, tyreGain, rainGain, windGain, rotorGain, rotorLfo, aircraftOsc, aircraftGain, aircraftNoiseGain, sprayGain, squealOsc, squealGain, roofRainGain, cabinGain, reverbWet, sources, noise };
+      this.nodes = { master, muffle, engineOsc, engineGain, tyreGain, rainGain, windGain, rotorGain, rotorLfo, aircraftOsc, aircraftGain, aircraftNoiseGain, tyreFilter: tyreLayer.filter, rainFilter: rainLayer.filter, windFilter: windLayer.filter, engineFilter, engineSubOsc, engineSubGain, rotorLfoDepth, sprayGain, squealOsc, squealGain, roofRainGain, cabinGain, reverbWet, sources, noise };
       this.apply(true);
       return true;
     } catch {
@@ -360,6 +425,7 @@ export class WorldAudio {
     if (!n) return;
     for (const s of n.sources) { try { s.stop(); } catch { /* done */ } }
     try { n.engineOsc.stop(); } catch { /* done */ }
+    try { n.engineSubOsc.stop(); } catch { /* done */ }
     try { n.aircraftOsc.stop(); } catch { /* done */ }
     try { n.squealOsc.stop(); } catch { /* done */ }
     try { n.rotorLfo.stop(); } catch { /* done */ }
@@ -390,14 +456,26 @@ export class WorldAudio {
     const t = this.ctx.currentTime;
     const tc = 0.25;
     this.nodes.engineGain.gain.setTargetAtTime(g.engine, t, tc);
-    this.nodes.engineOsc.frequency.setTargetAtTime(
-      this.state.engineHz && this.state.engineHz > 0
-        ? this.state.engineHz : engineHz(Math.max(0, this.state.engineRpm)), t, 0.08);
+    const engHz = this.state.engineHz && this.state.engineHz > 0
+      ? this.state.engineHz : engineHz(Math.max(0, this.state.engineRpm));
+    this.nodes.engineOsc.frequency.setTargetAtTime(engHz, t, 0.08);
+    // R96 tone tracking (levels unchanged): filter opens with
+    // rpm/load, sub-octave rides under the fundamental.
+    this.nodes.engineFilter.frequency.setTargetAtTime(
+      engineFilterHz(Math.max(0, this.state.engineRpm), this.state.engineLoad), t, 0.12);
+    this.nodes.engineSubOsc.frequency.setTargetAtTime(engHz / 2, t, 0.08);
+    this.nodes.engineSubGain.gain.setTargetAtTime(g.engine * 0.4, t, tc);
     this.nodes.tyreGain.gain.setTargetAtTime(g.tyre, t, tc);
+    this.nodes.tyreFilter.frequency.setTargetAtTime(tyreFilterHz(this.state.speed, this.state.wet), t, tc);
     this.nodes.rainGain.gain.setTargetAtTime(g.rain, t, 1.2);
+    this.nodes.rainFilter.frequency.setTargetAtTime(rainFilterHz(this.state.rain, this.state.storm ?? 0), t, 1.2);
     this.nodes.windGain.gain.setTargetAtTime(g.wind, t, 1.2);
-    // Base gain carries half; the LFO adds the chop on top.
+    this.nodes.windFilter.frequency.setTargetAtTime(windFilterHz(this.state.wind, this.state.gust ?? 1), t, 1.2);
+    // Base gain carries part; the LFO adds the chop on top, with
+    // depth scaled to the layer (R96) and rate following spool.
     this.nodes.rotorGain.gain.setTargetAtTime(g.rotor * 0.6, t, tc);
+    this.nodes.rotorLfoDepth.gain.setTargetAtTime(rotorChopDepth(g.rotor), t, tc);
+    this.nodes.rotorLfo.frequency.setTargetAtTime(rotorChopHz(this.state.rotor), t, 0.3);
     const aircraftGain = aircraftAudioGain(this.state.aircraft ?? 0);
     this.nodes.aircraftGain.gain.setTargetAtTime(aircraftGain * 0.65, t, tc);
     this.nodes.aircraftNoiseGain.gain.setTargetAtTime(aircraftGain * 0.5, t, tc);
@@ -534,12 +612,28 @@ export class WorldAudio {
         env(1, dur);
         osc.connect(out); osc.start(t); osc.stop(t + dur + 0.05);
         osc.onended = done;
+        if (kind === 'horn') {
+          // R96: real horns are dual-tone (~370 + ~440 Hz); a lone
+          // square reads as a synth beep. Second voice at lower
+          // level through the same envelope, peak unchanged.
+          const osc2 = ctx.createOscillator();
+          osc2.type = 'square'; osc2.frequency.setValueAtTime(440, t);
+          const g2 = ctx.createGain(); g2.gain.value = 0.55;
+          osc2.connect(g2); g2.connect(out);
+          osc2.start(t); osc2.stop(t + dur + 0.05);
+        }
       } else {
         const src = ctx.createBufferSource(); src.buffer = this.nodes.noise;
         const f = ctx.createBiquadFilter();
         f.type = kind === 'collision' ? 'lowpass' : 'bandpass';
         f.frequency.value = kind === 'collision' ? 160 : kind === 'door' ? 500 : kind === 'splash' ? 850 : kind === 'step-puddle' ? 950 : kind === 'step-dirt' ? 700 : 1400;
-        const dur = kind === 'collision' ? 0.35 : kind === 'splash' ? 0.28 : kind === 'step-puddle' ? 0.16 : kind === 'door' ? 0.16 : 0.09;
+        let dur = kind === 'collision' ? 0.35 : kind === 'splash' ? 0.28 : kind === 'step-puddle' ? 0.16 : kind === 'door' ? 0.16 : 0.09;
+        if (kind.startsWith('step-')) {
+          // R96: no two footsteps identical (filter/duration jitter).
+          const sv = stepVariation(Math.random());
+          f.frequency.value *= sv.freqMul;
+          dur *= sv.durMul;
+        }
         env(1, dur);
         src.connect(f); f.connect(out);
         src.start(t, Math.random()); src.stop(t + dur + 0.05);

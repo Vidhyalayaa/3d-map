@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { visualUniforms } from './colorMode';
 
 /**
  * Ambient helicopter (Animation Round 1, user-requested "helicopter too" —
@@ -103,13 +104,17 @@ export function helicopterMaterial(): { material: THREE.MeshLambertMaterial; rot
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uRotor = rotor;
     shader.uniforms.uDisc = disc;
+    // ROUND 96: live sky for the glazing fresnel (shared uniform,
+    // mono-adjusted; was flat dark vertex colour at every hour).
+    shader.uniforms.uHeliSky = visualUniforms.uSkyZenith;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uRotor;\nattribute float rotor;\nvarying float vRotor;\nvarying vec3 vLocal;')
+      .replace('#include <common>', '#include <common>\nuniform float uRotor;\nattribute float rotor;\nvarying float vRotor;\nvarying vec3 vLocal;\nvarying vec3 vHeliN;')
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
         vRotor = rotor;
         vLocal = position;
+        vHeliN = normalize(normalMatrix * normal);
         if (rotor > 0.5 && rotor < 1.5) {
           float rc = cos(uRotor), rs = sin(uRotor);
           vec2 rp = vec2(transformed.x - ${MAIN_PIVOT[0].toFixed(2)}, transformed.z - ${MAIN_PIVOT[1].toFixed(2)});
@@ -124,7 +129,33 @@ export function helicopterMaterial(): { material: THREE.MeshLambertMaterial; rot
         }`,
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uDisc;\nvarying float vRotor;\nvarying vec3 vLocal;')
+      .replace('#include <common>', '#include <common>\nuniform float uDisc;\nuniform vec3 uHeliSky;\nvarying float vRotor;\nvarying vec3 vLocal;\nvarying vec3 vHeliN;')
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        if (vRotor < 0.5) {
+          // R96 airframe close-up (shader-only, neutral livery kept,
+          // no markings): glazing fresnel to the live sky, cabin
+          // door shut-lines + window band edge on the flanks,
+          // exhaust soot behind the cowling, belly grime gradient.
+          float heliFres = pow(1.0 - abs(dot(normalize(vHeliN), normalize(vViewPosition))), 3.0);
+          if (diffuseColor.b > diffuseColor.r * 2.0 && diffuseColor.r < 0.05) {
+            diffuseColor.rgb = mix(diffuseColor.rgb, uHeliSky * 0.55, 0.18 + 0.62 * heliFres);
+          } else {
+            float flank = step(0.45, abs(vLocal.x)) * step(-2.1, vLocal.z) * step(vLocal.z, 0.7)
+              * step(-0.85, vLocal.y) * step(vLocal.y, 0.85);
+            float doorSeam = flank * max(
+              1.0 - smoothstep(0.0, 0.02, abs(vLocal.z + 1.15)),
+              max(1.0 - smoothstep(0.0, 0.02, abs(vLocal.z - 0.05)),
+                  1.0 - smoothstep(0.0, 0.02, abs(vLocal.y + 0.62))));
+            diffuseColor.rgb *= 1.0 - 0.28 * doorSeam;
+            float soot = smoothstep(0.55, 0.95, vLocal.y) * smoothstep(0.2, 0.9, vLocal.z)
+              * (1.0 - smoothstep(1.4, 2.6, vLocal.z)) * step(abs(vLocal.x), 0.5);
+            diffuseColor.rgb *= 1.0 - 0.22 * soot;
+            diffuseColor.rgb *= 1.0 - 0.18 * (1.0 - smoothstep(-1.3, -0.35, vLocal.y));
+          }
+        }`,
+      )
       .replace(
         '#include <clipping_planes_fragment>',
         `#include <clipping_planes_fragment>
@@ -134,14 +165,19 @@ export function helicopterMaterial(): { material: THREE.MeshLambertMaterial; rot
             float rr = vRotor < 3.5
               ? length(vLocal.xz - vec2(${MAIN_PIVOT[0].toFixed(2)}, ${MAIN_PIVOT[1].toFixed(2)})) / 4.5
               : length(vLocal.yz - vec2(${TAIL_PIVOT[0].toFixed(2)}, ${TAIL_PIVOT[1].toFixed(2)})) / 0.62;
-            if (dith > uDisc * 0.6 * smoothstep(1.0, 0.9, rr)) discard;
+            // R96 rotor-blur density: blades sweep more material
+            // near the tip and the disc edge feathers out — the
+            // uniform disc read as a solid frisbee with a hard rim.
+            float discDensity = uDisc * (0.18 + 0.62 * smoothstep(0.12, 0.92, rr))
+              * smoothstep(1.0, 0.90, rr);
+            if (dith > discDensity) discard;
           } else if (dith < uDisc * 0.75) {
             discard;
           }
         }`,
       );
   };
-  material.customProgramCacheKey = () => 'ambient-helicopter';
+  material.customProgramCacheKey = () => 'ambient-helicopter-r96';
   return { material, rotor, disc };
 }
 

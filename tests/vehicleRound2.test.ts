@@ -34,7 +34,7 @@ describe('Vehicle Round 2 — fresnel environment glass + clearcoat paint', () =
     expect(s.vertexShader).toContain('vVehViewNormal = transformedNormal;');
     expect(s.fragmentShader).toContain('pow(1.0 - abs(dot(normalize(vVehViewNormal), vDir)), 3.0)');
     // Environment reflection gradient on glass (sky top / ground bounce).
-    expect(s.fragmentShader).toContain('0.30, 0.38, 0.48');
+    expect(s.fragmentShader).toContain('uVehSkyZenith * 0.60'); // R96 live sky, was hardcoded day-blue
     expect(s.fragmentShader).toContain('0.22 + 0.70 * fres');
     // Metallic flake is fwidth-faded (Quality Round 2 band-limiting rule).
     expect(s.fragmentShader).toContain('flakeFade');

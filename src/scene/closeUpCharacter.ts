@@ -40,7 +40,7 @@ export const CLOSE_UP_ARCHETYPE: NepaliArchetypeId = 'hoodieYouth';
 /** Greeting window in seconds (matches PeopleManager greetT). */
 export const GREET_DURATION = 2.4;
 
-const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+const clamp01 = (v: number) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0); // R96: NaN-safe
 const smooth = (v: number) => { const t = clamp01(v); return t * t * (3 - 2 * t); };
 
 /**
@@ -49,7 +49,7 @@ const smooth = (v: number) => { const t = clamp01(v); return t * t * (3 - 2 * t)
  * never snaps up or drops.
  */
 export function greetingEnvelope(elapsed: number, duration = GREET_DURATION): number {
-  if (!Number.isFinite(elapsed) || elapsed <= 0 || elapsed >= duration) return 0;
+  if (!Number.isFinite(elapsed) || !Number.isFinite(duration) || duration <= 0 || elapsed <= 0 || elapsed >= duration) return 0; // R96
   return Math.min(smooth(elapsed / 0.35), smooth((duration - elapsed) / 0.45));
 }
 
@@ -62,7 +62,7 @@ export function greetingEnvelope(elapsed: number, duration = GREET_DURATION): nu
  * widens the floor so slow turn-creep stays planted too.)
  */
 export function strideTimeScale(speed: number, nominal: number, running: boolean): number {
-  if (!Number.isFinite(speed) || speed <= 0 || nominal <= 0) return running ? 0.5 : 0.25;
+  if (!Number.isFinite(speed) || !Number.isFinite(nominal) || speed <= 0 || nominal <= 0) return running ? 0.5 : 0.25; // R96
   const ratio = speed / nominal;
   return running
     ? Math.min(2.2, Math.max(0.5, ratio))
@@ -126,7 +126,7 @@ export function gazeAt(time: number, life: LifeVariation): { yaw: number; pitch:
  * by `talking` (0 silent .. 1 full conversation).
  */
 export function mouthAmount(time: number, life: LifeVariation, talking: number): number {
-  if (!Number.isFinite(time) || talking <= 0) return 0;
+  if (!Number.isFinite(time) || !Number.isFinite(talking) || talking <= 0) return 0; // R96
   const t = time * life.talkRate;
   const syllable = 0.5 + 0.5 * Math.sin(t * 11.3 + Math.sin(t * 3.1) * 2.2);
   const phrase = lifeHash(life.gazeSeed + Math.floor(t / 1.7) * 71);
@@ -186,8 +186,13 @@ export function closeUpPose(
   profile: CastProfile = CAST_PROFILES[CLOSE_UP_ARCHETYPE],
   life?: LifeVariation,
 ): CloseUpPose {
-  const { time, speed } = input;
-  const phase = ((input.phase % 1) + 1) % 1;
+  // R96 final QA: hostile clock/speed/phase must never poison bone
+  // rotations with NaN (a NaN pose collapses the body). Finite
+  // inputs are byte-identical to before.
+  const time = Number.isFinite(input.time) ? input.time : 0;
+  const speed = Number.isFinite(input.speed) ? Math.max(0, input.speed) : 0;
+  const rawPhase = Number.isFinite(input.phase) ? input.phase : 0;
+  const phase = ((rawPhase % 1) + 1) % 1;
   const gait = phase * Math.PI * 2;
   const moving = clamp01(speed / 1.2);
   const runFactor = clamp01((speed - 2.2) / 1.6);

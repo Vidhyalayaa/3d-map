@@ -3506,3 +3506,55 @@ intact, 721 trees untouched.
 QC: hidden_files/REALISM-R95-NATURE-QC.md — QUALITY INSPECTION
 complete. FULLY COMPLETED not claimed.
 Agent clone, NOT pushed — queued after rounds 61-94.
+
+## Round 96 — Vehicles/aircraft/helicopter close-up + sound + final QA (2026-12-13)
+Audit (R85/R90/R93/R94/R95 QC + code): lofted bodies, shader detail,
+seeded variation, far LODs already rich, not rebuilt. Genuine gaps:
+vehicle glass/paint mirrored hardcoded day-blue at midnight/dusk
+and vehicles stayed dry while roads/foliage wetted (R95); lamp
+lenses were flat washes, tread had chevrons but no circumferential
+main grooves/shoulder blocks, lower-body dust only darkened
+(invisible on dark paint), panel gaps had no highlight wall,
+exhaust no heat tint; helicopter glazing flat vertex colour, no
+door seams, uniform blur disc with hard rim; aircraft glossy
+clearcoat paint + metallic glass, uniform prop-blur disc, orange-
+plastic exhaust glow; drive/ride glazing pale plastic blue. Sound:
+fixed synth patches (engine/tyre/rain/wind filters never tracked
+state), lone-saw engine, single-tone horn, identical footsteps,
+and a DEFECT — rotor chop LFO depth fixed 0.5 on the gain param,
+so chopped rotor noise sounded with no helicopter present.
+Final-QA probes over R93-R95 found NaN defects: closeUpPose
+hostile time/speed/phase poisoned bone rotations, mouthAmount
+NaN talking, greetingEnvelope NaN duration, strideTimeScale NaN
+nominal, spatialGain NaN ref/max, NaN rpm idled the engine layer.
+Built (shader-first, seeded, zero new tris/calls): traffic vehicle
+detail on live-sky uniforms (glass env + paint sheen follow dusk/
+overcast/night/mono) + wet response (paint darkens, dust washes,
+glass runnels/speckle, wet tyre), fluted lamp lenses + housing
+gasket + facets, tail-lens ribs, three circumferential tread
+grooves + shoulder blocks + tread dust + sidewall ring shading,
+pale-tan Terai dust, panel-gap highlight walls, exhaust heat
+tint. Helicopter: glazing fresnel to live sky, door shut-lines,
+exhaust soot, belly grime, radial rotor-blur density. Aircraft:
+matte paint, dielectric glass, feathered prop blur, additive
+exhaust. Drive/ride darker dielectric glazing. Sound: pure
+bounded filter/rate tracking (engine/tyre/rotor/rain/wind),
+engine sub-octave, dual-tone horn, footstep jitter, rotor chop
+depth scaled to layer gain (defect fix); levels conservative,
+ambient defaults untouched, not listen-checked. All NaN defects
+fixed with regression tests.
+Tools: procedural TS/GLSL only; Blender not integrated (shader/
+material work), Higgsfield/Anthropic keys invalid, ElevenLabs
+not connected (no voice claims), Mixamo no connector — none
+claimed, no spending.
+Verify: typecheck clean, 1454/1454 tests (131 files, +14
+realismR96FinalQa; re-pins: vehicleRound1/vehicleRound2 sky-env
+token, realismR86Characters cache key), build clean (dist
+38,409,516 -> 38,428,914 B), bench color 38/267,162 at 13:37
+slider (zero geometry added; mono 38/266,816 at 13:38, real
+38/493,624 at 13:39; gate 40/300k met; GLSL 0 shader/page errors
+color/mono/real, only pre-existing PCFSoftShadowMap warning),
+snapshot 167c4fb intact, 721 trees untouched, MAH files untouched.
+QC: hidden_files/REALISM-R96-FINAL-QA-QC.md — QUALITY INSPECTION
+complete. FULLY COMPLETED not claimed.
+Agent clone, NOT pushed — queued after rounds 61-95.

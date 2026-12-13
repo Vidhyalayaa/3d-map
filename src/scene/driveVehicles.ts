@@ -69,7 +69,8 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
   const paintMat = new THREE.MeshPhysicalMaterial({ color: paint ?? PAINTS[kind], roughness: .44, metalness: .16, clearcoat: .32, clearcoatRoughness: .42 });
   const dark = new THREE.MeshStandardMaterial({ color: '#23272c', roughness: .8, metalness: .1 });
   const trim = new THREE.MeshStandardMaterial({ color: '#c9ced4', roughness: .35, metalness: .7 });
-  const glass = new THREE.MeshPhysicalMaterial({ color: '#7fa8bc', roughness: .08, metalness: .1, transparent: true, opacity: .38, depthWrite: false, side: THREE.DoubleSide });
+  // R96: darker dielectric glazing (pale blue read as plastic film).
+  const glass = new THREE.MeshPhysicalMaterial({ color: '#3d5a68', roughness: .1, metalness: 0, clearcoat: .8, clearcoatRoughness: .12, envMapIntensity: 1.0, transparent: true, opacity: .42, depthWrite: false, side: THREE.DoubleSide });
   const rubber = new THREE.MeshStandardMaterial({ color: '#14161a', roughness: .95 });
   const cabin = new THREE.MeshStandardMaterial({ color: '#3a3f45', roughness: .9 });
   const seatMat = new THREE.MeshStandardMaterial({ color: kind === 'bus' ? '#31517a' : '#4a4238', roughness: .95 });

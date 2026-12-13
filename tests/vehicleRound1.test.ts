@@ -152,8 +152,8 @@ describe('Vehicle Round 1 — detail shader', () => {
       if (!limbs) expect(s.vertexShader).toContain('attribute float pivotX;');
       expect(s.fragmentShader).toContain('vehNoise');
       // Vehicle Round 2 re-pin: the flat sky gradient became a fresnel
-      // environment reflection (sky top 0.30, 0.38, 0.48).
-      expect(s.fragmentShader).toContain('0.30, 0.38, 0.48'); // sky env reflection top of glass
+      // environment reflection (R96: live sky uniforms, was hardcoded day-blue).
+      expect(s.fragmentShader).toContain('uVehSkyZenith * 0.60'); // live-sky env reflection top of glass
       expect(s.fragmentShader).toContain('abs(vp.z - 0.880)'); // front door seam
       expect(s.fragmentShader).toContain('0.795775'); // 5-spoke rim pattern
       expect(s.fragmentShader).toContain('3.8197'); // tread grooves
@@ -175,7 +175,7 @@ describe('Vehicle Round 1 — detail shader', () => {
     const moto = applyVehicleDetail(applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), 'moto', true);
     const sm = fakeShader();
     moto.onBeforeCompile(sm as never, undefined as never);
-    expect(sm.fragmentShader).not.toContain('0.30, 0.38, 0.48'); // no glass system
+    expect(sm.fragmentShader).not.toContain('uVehSkyHorizon * 0.42'); // no glass system (R96 live-sky env)
     expect(sm.fragmentShader).toContain('0.795775'); // wheels still detailed
     moto.dispose();
   });

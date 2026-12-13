@@ -35,18 +35,22 @@ export function createAircraftModel(kind: AircraftClass): THREE.Group {
     : new THREE.Vector3(-0.36, 0.5, -2.6);
 
   const mats: Record<MatKey, THREE.Material> = {
+    // R96: matte airframe paint (glossy clearcoat read plastic,
+    // same verdict as drive vehicles R90); neutral livery kept.
     paint: new THREE.MeshPhysicalMaterial({
-      color: '#e9e7df', roughness: 0.3, metalness: 0.15,
-      clearcoat: 0.7, clearcoatRoughness: 0.25,
+      color: '#e9e7df', roughness: 0.42, metalness: 0.08,
+      clearcoat: 0.35, clearcoatRoughness: 0.45, envMapIntensity: 0.7,
     }),
     accent: new THREE.MeshPhysicalMaterial({
-      color: kind === 'prop' ? '#2e6f8e' : '#5a6b7d', roughness: 0.34,
-      metalness: 0.2, clearcoat: 0.6, clearcoatRoughness: 0.3,
+      color: kind === 'prop' ? '#2e6f8e' : '#5a6b7d', roughness: 0.44,
+      metalness: 0.1, clearcoat: 0.3, clearcoatRoughness: 0.5, envMapIntensity: 0.7,
     }),
     dark: new THREE.MeshStandardMaterial({ color: '#26313c', roughness: 0.45, metalness: 0.3 }),
+    // R96: glazing is a dielectric — metalness 0.35 tinted every
+    // reflection like a mirror foil; clearcoat carries the sheen.
     glass: new THREE.MeshPhysicalMaterial({
-      color: '#274b5e', roughness: 0.1, metalness: 0.35,
-      clearcoat: 1, clearcoatRoughness: 0.08,
+      color: '#274b5e', roughness: 0.12, metalness: 0,
+      clearcoat: 1, clearcoatRoughness: 0.08, envMapIntensity: 1.1,
     }),
     rubber: new THREE.MeshStandardMaterial({ color: '#14181d', roughness: 0.95 }),
     metal: new THREE.MeshStandardMaterial({ color: '#b9c4cc', roughness: 0.35, metalness: 0.7 }),
@@ -253,6 +257,20 @@ export function createAircraftModel(kind: AircraftClass): THREE.Group {
         color: '#cfd6d8', transparent: true, opacity: 0,
         side: THREE.DoubleSide, depthWrite: false,
       }));
+    // R96 prop-blur radial density: feathered rim, denser toward
+    // the tip (uniform disc read as a solid frisbee). Alpha rides
+    // the existing spool-driven material.opacity.
+    (blur.material as THREE.MeshBasicMaterial).onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec2 vBlurUv;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvBlurUv = uv;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec2 vBlurUv;')
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          float blurR = length(vBlurUv - 0.5) * 2.0;
+          diffuseColor.a *= smoothstep(1.0, 0.88, blurR) * (0.30 + 0.70 * smoothstep(0.10, 0.92, blurR));`);
+    };
+    (blur.material as THREE.MeshBasicMaterial).customProgramCacheKey = () => 'prop-blur-r96';
     blur.name = 'prop-blur';
     blur.position.set(0, -0.02, -4.3);
     blur.visible = false;
@@ -264,6 +282,7 @@ export function createAircraftModel(kind: AircraftClass): THREE.Group {
         new THREE.MeshBasicMaterial({
           color: '#ffb36a', transparent: true, opacity: 0.25,
           side: THREE.DoubleSide, depthWrite: false,
+          blending: THREE.AdditiveBlending, // R96: hot gas glows, not orange plastic
         }));
       glow.name = 'exhaust';
       glow.position.set(s * 0.92, 0.42, 4.35);
