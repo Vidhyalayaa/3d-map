@@ -11,6 +11,7 @@ import { highwayLayout, inHighwayFrontage, type HighwayZone } from './highwayFro
 import { nh01CorridorLayout } from './nh01Corridor';
 import type { FieldsPondsLayout } from './fieldsPonds';
 import type { AirstripLayout } from './airstrip';
+import type { OutskirtsLayout } from './outskirts';
 import { airportRoadLayout, type AirportRoadZone } from './airportRoad';
 import { hospitalRoadLayout, type HospitalRoadZone } from './hospitalRoad';
 import { universityRoadLayout, type UniversityRoadZone } from './universityRoad';
@@ -1505,6 +1506,58 @@ function airstripSignGeometry(): THREE.BufferGeometry {
 }
 
 /**
+ * AREA-012 plain verge kerb block (outskirts.ts, Round
+ * 74): low concrete block at the fringe road edge, open-
+ * land side — generic plain profile, no painted claim.
+ */
+function outskirtsKerbGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(2.2, 0.22, 0.32).translate(0, 0.11, 0), '#b8b2a4'),
+    tintGeo(new THREE.BoxGeometry(2.2, 0.08, 0.4).translate(0, 0.04, 0), '#8a7a5c'),
+  ])!;
+}
+
+/** AREA-012 plain verge marker post — no lettering. */
+function outskirtsMarkerGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(0.16, 0.95, 0.16).translate(0, 0.47, 0), '#ddd6c4'),
+    tintGeo(new THREE.BoxGeometry(0.18, 0.16, 0.18).translate(0, 0.82, 0), '#7d7663'),
+  ])!;
+}
+
+/** AREA-012 plain signboard — no lettering. */
+function outskirtsSignGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(0.1, 2.1, 0.1).translate(-0.85, 1.05, 0), '#5d646b'),
+    tintGeo(new THREE.BoxGeometry(0.1, 2.1, 0.1).translate(0.85, 1.05, 0), '#5d646b'),
+    tintGeo(new THREE.BoxGeometry(2.2, 1.1, 0.08).translate(0, 1.95, 0), '#b9b2a0'),
+    tintGeo(new THREE.BoxGeometry(2.26, 0.1, 0.1).translate(0, 2.52, 0), '#7d7663'),
+  ])!;
+}
+
+/**
+ * AREA-012 short plain wall stub at a data barrier
+ * endpoint (the mapped barrier itself is
+ * infrastructure.ts) with a coping cap.
+ */
+function outskirtsWallGeometry(len: number): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(len, 1.15, 0.24).translate(0, 0.57, 0), '#cbbfa8'),
+    tintGeo(new THREE.BoxGeometry(len, 0.1, 0.34).translate(0, 1.2, 0), '#9a9486'),
+  ])!;
+}
+
+/** AREA-012 plain gate at a data barrier endpoint. */
+function outskirtsGateGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(0.22, 1.45, 0.22).translate(-1.15, 0.72, 0), '#9a9486'),
+    tintGeo(new THREE.BoxGeometry(0.22, 1.45, 0.22).translate(1.15, 0.72, 0), '#9a9486'),
+    tintGeo(new THREE.BoxGeometry(2.3, 1.05, 0.06).translate(0, 0.62, 0), '#4a5a52'),
+    tintGeo(new THREE.BoxGeometry(2.3, 0.08, 0.08).translate(0, 1.18, 0), '#3f4a44'),
+  ])!;
+}
+
+/**
  * MAH-016 motorable/barrage pier row: concrete wall pier
  * across the deck with a cap beam and footing, under the
  * data bridge line (Banbasa Barrage / four-lane bridge
@@ -2294,7 +2347,7 @@ function eyeWallGeometry(len: number): THREE.BufferGeometry {
  * campus.ts), never at every place of worship or school.
  * Everything is instanced ('detail-' names), deterministic per POI seed, and capped.
  */
-export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null, chowkZone: MadannChowkZone | null = null, chowkAnchors: MadannChowkAnchors | null = null, eyeZone: EyeHospitalZone | null = null, eyeAnchors: EyeHospitalAnchors | null = null, highwayZone: HighwayZone | null = null, airportZone: AirportRoadZone | null = null, hospitalRoadZone: HospitalRoadZone | null = null, universityZone: UniversityRoadZone | null = null, residentialZone: ResidentialBlockZone | null = null, westernZone: WesternFrontageZone | null = null, madanZone: MadanZone | null = null, riverfrontZone: RiverfrontZone | null = null, fieldsPonds: FieldsPondsLayout | null = null, airstrip: AirstripLayout | null = null): THREE.Group {
+export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null, chowkZone: MadannChowkZone | null = null, chowkAnchors: MadannChowkAnchors | null = null, eyeZone: EyeHospitalZone | null = null, eyeAnchors: EyeHospitalAnchors | null = null, highwayZone: HighwayZone | null = null, airportZone: AirportRoadZone | null = null, hospitalRoadZone: HospitalRoadZone | null = null, universityZone: UniversityRoadZone | null = null, residentialZone: ResidentialBlockZone | null = null, westernZone: WesternFrontageZone | null = null, madanZone: MadanZone | null = null, riverfrontZone: RiverfrontZone | null = null, fieldsPonds: FieldsPondsLayout | null = null, airstrip: AirstripLayout | null = null, outskirts: OutskirtsLayout | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'poiDetails';
   const fuel: THREE.Matrix4[] = [];
@@ -3032,6 +3085,27 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
     for (const sh of airstrip.shrubs) rbGeos.push(xform(madanShrubGeometry(sh.s, sh.tone), sh.x, sh.z, sh.tone * Math.PI * 2));
     for (const g of airstrip.grass) rbGeos.push(xform(madanGrassGeometry(g.s, g.tone), g.x, g.z, g.tone * Math.PI * 2));
     for (const t of airstrip.trees) rbGeos.push(xform(madanTreeGeometry(t.s, t.tone), t.x, t.z, t.tone * Math.PI * 2));
+  }
+
+  // AREA-012 remaining outskirts (outskirts.ts, Round
+  // 74): plain verge kerbs/markers/signboards, wall stubs
+  // + plain gates only at data barrier endpoints, and
+  // verge stones/shrubs/grass/trees on unnamed low-density
+  // roads adjoining data open land — merged into
+  // detail-residential-blocks (rbGeos), no new draw call.
+  // Named corridors, AREA-010 south fields, AREA-007 NH01
+  // and AREA-011 runway are never duplicated; no village
+  // names, buildings or hand pumps invented.
+  if (outskirts) {
+    for (const k of outskirts.kerbs) rbGeos.push(xform(outskirtsKerbGeometry(), k.x, k.z, k.yaw));
+    for (const m of outskirts.markers) rbGeos.push(xform(outskirtsMarkerGeometry(), m.x, m.z, m.yaw));
+    for (const s of outskirts.signboards) rbGeos.push(xform(outskirtsSignGeometry(), s.x, s.z, s.yaw));
+    for (const w of outskirts.walls) rbGeos.push(xform(outskirtsWallGeometry(w.len), w.x, w.z, w.yaw));
+    for (const g of outskirts.gates) rbGeos.push(xform(outskirtsGateGeometry(), g.x, g.z, g.yaw));
+    for (const st of outskirts.stones) rbGeos.push(xform(madanBankStoneGeometry().scale(st.s, st.s, st.s), st.x, st.z, st.yaw));
+    for (const sh of outskirts.shrubs) rbGeos.push(xform(madanShrubGeometry(sh.s, sh.tone), sh.x, sh.z, sh.tone * Math.PI * 2));
+    for (const g of outskirts.grass) rbGeos.push(xform(madanGrassGeometry(g.s, g.tone), g.x, g.z, g.tone * Math.PI * 2));
+    for (const tr of outskirts.trees) rbGeos.push(xform(madanTreeGeometry(tr.s, tr.tone), tr.x, tr.z, tr.tone * Math.PI * 2));
   }
 
   const add = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[], colors?: THREE.Color[]) => {

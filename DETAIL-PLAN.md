@@ -2572,3 +2572,31 @@ empty), GLSL 0 errors color/mono/real, snapshot 167c4fb,
 pins unmoved. QC: hidden_files/AREA-011-QC.md. Agent clone
 only, NOT pushed — queued after rounds 61-72; snapshot tar
 hidden_files/round73-area011-sync.tar.
+
+## Round 74 — AREA-012 remaining outskirts (2026-12-12)
+Geographic reference first (AREA-012-GEOGRAPHIC-REFERENCE.md;
+no live Google Earth used — catalogue/MAH studies + bundled
+snapshot/tiles, UNVERIFIED labelled). Residual area defined
+by exclusion from data, no village names/buildings invented:
+named corridors, NH01 (AREA-007), riverfront, residential
+south, south fields/ponds (AREA-010) and airstrip (AREA-011)
+already covered unmodified. Genuinely missing slice built
+only: verge micro-detail on unnamed low-density
+(<=8 buildings/60 m) residential/service/path samples within
+35 m of data open land (farmland/orchard/vineyard, forest,
+scrub/meadow/wetland; south-half farmland skipped as
+AREA-010's) — plain kerb blocks/marker posts, <=4 plain
+signboards (no lettering), wall stubs + plain gates only at
+data barrier endpoints, verge stones/shrubs/grass/trees on
+the open-land side — pure layout src/scene/outskirts.ts,
+merged into detail-residential-blocks (no new draw call).
+No hand pumps added (none evidenced; existing kept).
+Snapshot: 36 samples/10 roads, 36 kerbs/18 markers/4 signs/
+48 stones/32 shrubs/32 grass/6 trees, 0 walls/gates (no
+barriers in snapshot); tiles e32/n0/ne8/nw49/s1/se27/sw59/
+w17 samples; demo empty. 1136/1136 tests (+6), bench
+37/264,118 (budget 40/300k; demo delta is traffic variance,
+layout empty), GLSL 0 errors color/mono/real, snapshot
+167c4fb, pins unmoved. QC: hidden_files/AREA-012-QC.md.
+Agent clone only, NOT pushed — queued after rounds 61-73;
+snapshot tar hidden_files/round74-area012-sync.tar.
