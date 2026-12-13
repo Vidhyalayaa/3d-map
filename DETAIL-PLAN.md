@@ -2549,3 +2549,26 @@ pin +3,848 documented (441,425 colour / 709,267 real).
 QC: hidden_files/AREA-010-QC.md. Agent clone only, NOT
 pushed — queued after rounds 61-71; snapshot tar
 hidden_files/round72-area010-sync.tar.
+
+## Round 73 — AREA-011 airstrip west (2026-12-12)
+Geographic reference first (AREA-011-GEOGRAPHIC-REFERENCE.md;
+no live Google Earth used — docs/AIRPORT-SPAWN.md OSM/CAAN
+verification 2026-11-29 + bundled data, UNVERIFIED labelled).
+Runway evidenced (OSM way 27281293, ground, 30 m, endpoints
+28.9568024,80.1475412 → 28.9646475,80.1456200; CAAN 17/35
+884×30) but ~2.7 km west of snapshot bbox — absent from
+snapshot/demo; deck + helicopter spawn strip already covered.
+Genuinely missing slice built only: perimeter/approach detail
+anchored only on a qualifying data runway centreline (wide
+dirt path ≥300 m) — plain edge markers/threshold bars (no
+lettering), parametric fence + plain gate/poles/signboard,
+fence-line stones/shrubs/grass/trees — pure layout
+src/scene/airstrip.ts, merged into detail-residential-blocks
+(no new draw call). No buildings/aircraft/hand pumps invented.
+Snapshot/demo empty; synthetic + evidenced-endpoint fixtures
+prove activation. 1130/1130 tests (+6), bench 37/261,468
+(budget 40/300k; demo delta is traffic variance, layout
+empty), GLSL 0 errors color/mono/real, snapshot 167c4fb,
+pins unmoved. QC: hidden_files/AREA-011-QC.md. Agent clone
+only, NOT pushed — queued after rounds 61-72; snapshot tar
+hidden_files/round73-area011-sync.tar.

@@ -10,6 +10,7 @@ import { eyeHospitalLayout, type EyeHospitalAnchors, type EyeHospitalZone } from
 import { highwayLayout, inHighwayFrontage, type HighwayZone } from './highwayFrontage';
 import { nh01CorridorLayout } from './nh01Corridor';
 import type { FieldsPondsLayout } from './fieldsPonds';
+import type { AirstripLayout } from './airstrip';
 import { airportRoadLayout, type AirportRoadZone } from './airportRoad';
 import { hospitalRoadLayout, type HospitalRoadZone } from './hospitalRoad';
 import { universityRoadLayout, type UniversityRoadZone } from './universityRoad';
@@ -1445,6 +1446,65 @@ function reedGeometry(s: number, tone: number): THREE.BufferGeometry {
 }
 
 /**
+ * AREA-011 plain edge-marker block (airstrip.ts, Round
+ * 73): pale concrete block outside the dirt strip edge —
+ * generic plain marking, no painted centreline/numbers.
+ */
+function airstripMarkerGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(1.6, 0.32, 0.7).translate(0, 0.16, 0), '#ddd6c4'),
+    tintGeo(new THREE.BoxGeometry(1.6, 0.1, 0.74).translate(0, 0.05, 0), '#8a7a5c'),
+  ])!;
+}
+
+/** AREA-011 plain threshold bar lying on the strip end. */
+function airstripThresholdGeometry(len: number): THREE.BufferGeometry {
+  return tintGeo(new THREE.BoxGeometry(len, 0.07, 1.1).translate(0, 0.035, 0), '#e3dcc8');
+}
+
+/** AREA-011 perimeter fence segment: posts + two rails. */
+function airstripFenceGeometry(len: number): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.BoxGeometry(len, 0.07, 0.07).translate(0, 1.25, 0), '#7d838a'),
+    tintGeo(new THREE.BoxGeometry(len, 0.07, 0.07).translate(0, 0.7, 0), '#7d838a'),
+  ];
+  const posts = Math.max(2, Math.round(len / 6));
+  for (let i = 0; i <= posts; i++) {
+    const x = -len / 2 + (i / posts) * len;
+    parts.push(tintGeo(new THREE.BoxGeometry(0.11, 1.45, 0.11).translate(x, 0.72, 0), '#5d646b'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/** AREA-011 plain gate: two posts + barrier arm across gap. */
+function airstripGateGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(0.28, 1.5, 0.28).translate(-3.4, 0.75, 0), '#9a9486'),
+    tintGeo(new THREE.BoxGeometry(0.28, 1.5, 0.28).translate(3.4, 0.75, 0), '#9a9486'),
+    tintGeo(new THREE.BoxGeometry(6.8, 0.14, 0.14).translate(0, 1.15, 0), '#c8c2b2'),
+    tintGeo(new THREE.BoxGeometry(1.1, 0.5, 0.5).translate(-3.4, 0.25, 0.5), '#8a8478'),
+  ])!;
+}
+
+/** AREA-011 plain perimeter pole + crossarm (no lamp claim). */
+function airstripPoleGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(0.2, 6.4, 0.2).translate(0, 3.2, 0), '#6e6257'),
+    tintGeo(new THREE.BoxGeometry(0.1, 0.1, 1.7).translate(0, 5.9, 0), '#6e6257'),
+  ])!;
+}
+
+/** AREA-011 plain signboard by the gate — no lettering. */
+function airstripSignGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(0.12, 2.4, 0.12).translate(-1.1, 1.2, 0), '#5d646b'),
+    tintGeo(new THREE.BoxGeometry(0.12, 2.4, 0.12).translate(1.1, 1.2, 0), '#5d646b'),
+    tintGeo(new THREE.BoxGeometry(3.0, 1.5, 0.1).translate(0, 2.2, 0), '#b9b2a0'),
+    tintGeo(new THREE.BoxGeometry(3.06, 0.12, 0.12).translate(0, 2.98, 0), '#7d7663'),
+  ])!;
+}
+
+/**
  * MAH-016 motorable/barrage pier row: concrete wall pier
  * across the deck with a cap beam and footing, under the
  * data bridge line (Banbasa Barrage / four-lane bridge
@@ -2234,7 +2294,7 @@ function eyeWallGeometry(len: number): THREE.BufferGeometry {
  * campus.ts), never at every place of worship or school.
  * Everything is instanced ('detail-' names), deterministic per POI seed, and capped.
  */
-export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null, chowkZone: MadannChowkZone | null = null, chowkAnchors: MadannChowkAnchors | null = null, eyeZone: EyeHospitalZone | null = null, eyeAnchors: EyeHospitalAnchors | null = null, highwayZone: HighwayZone | null = null, airportZone: AirportRoadZone | null = null, hospitalRoadZone: HospitalRoadZone | null = null, universityZone: UniversityRoadZone | null = null, residentialZone: ResidentialBlockZone | null = null, westernZone: WesternFrontageZone | null = null, madanZone: MadanZone | null = null, riverfrontZone: RiverfrontZone | null = null, fieldsPonds: FieldsPondsLayout | null = null): THREE.Group {
+export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null, chowkZone: MadannChowkZone | null = null, chowkAnchors: MadannChowkAnchors | null = null, eyeZone: EyeHospitalZone | null = null, eyeAnchors: EyeHospitalAnchors | null = null, highwayZone: HighwayZone | null = null, airportZone: AirportRoadZone | null = null, hospitalRoadZone: HospitalRoadZone | null = null, universityZone: UniversityRoadZone | null = null, residentialZone: ResidentialBlockZone | null = null, westernZone: WesternFrontageZone | null = null, madanZone: MadanZone | null = null, riverfrontZone: RiverfrontZone | null = null, fieldsPonds: FieldsPondsLayout | null = null, airstrip: AirstripLayout | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'poiDetails';
   const fuel: THREE.Matrix4[] = [];
@@ -2951,6 +3011,27 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
     for (const sh of fieldsPonds.shrubs) rbGeos.push(xform(madanShrubGeometry(sh.s, sh.tone), sh.x, sh.z, sh.tone * Math.PI * 2));
     for (const g of fieldsPonds.grass) rbGeos.push(xform(madanGrassGeometry(g.s, g.tone), g.x, g.z, g.tone * Math.PI * 2));
     for (const t of fieldsPonds.trees) rbGeos.push(xform(madanTreeGeometry(t.s, t.tone), t.x, t.z, t.tone * Math.PI * 2));
+  }
+
+
+  // AREA-011 airstrip west (airstrip.ts, Round 73): plain
+  // edge markers + threshold bars, parametric perimeter
+  // fence/gate/poles/plain signboard and fence-line
+  // stones/shrubs/grass/trees on a data runway centreline
+  // only — merged into detail-residential-blocks (rbGeos),
+  // no new draw call. Empty in snapshot/demo (runway is
+  // west of the bbox); no buildings/aircraft/hand pumps.
+  if (airstrip) {
+    for (const m of airstrip.edgeMarkers) rbGeos.push(xform(airstripMarkerGeometry(), m.x, m.z, m.yaw));
+    for (const b of airstrip.thresholdBars) rbGeos.push(xform(airstripThresholdGeometry(b.len), b.x, b.z, b.yaw));
+    for (const f of airstrip.fence) rbGeos.push(xform(airstripFenceGeometry(f.len), f.x, f.z, f.yaw));
+    if (airstrip.gate) rbGeos.push(xform(airstripGateGeometry(), airstrip.gate.x, airstrip.gate.z, airstrip.gate.yaw));
+    for (const p of airstrip.poles) rbGeos.push(xform(airstripPoleGeometry(), p.x, p.z, p.yaw));
+    if (airstrip.signboard) rbGeos.push(xform(airstripSignGeometry(), airstrip.signboard.x, airstrip.signboard.z, airstrip.signboard.yaw));
+    for (const st of airstrip.stones) rbGeos.push(xform(madanBankStoneGeometry().scale(st.s, st.s, st.s), st.x, st.z, st.yaw));
+    for (const sh of airstrip.shrubs) rbGeos.push(xform(madanShrubGeometry(sh.s, sh.tone), sh.x, sh.z, sh.tone * Math.PI * 2));
+    for (const g of airstrip.grass) rbGeos.push(xform(madanGrassGeometry(g.s, g.tone), g.x, g.z, g.tone * Math.PI * 2));
+    for (const t of airstrip.trees) rbGeos.push(xform(madanTreeGeometry(t.s, t.tone), t.x, t.z, t.tone * Math.PI * 2));
   }
 
   const add = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[], colors?: THREE.Color[]) => {
