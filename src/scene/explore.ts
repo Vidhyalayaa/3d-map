@@ -50,6 +50,15 @@ import {
   type SaveGame, type VehicleDamage, type WantedState,
 } from './damage';
 import { DamageFx, applyDamageVisual } from './damageFx';
+import {
+  LootState, SearchSession, carryBlockLine, carryBlocks, carryPaceFactor,
+  choosePrompt, containerContents, containerForInteriorType, contentsLine,
+  earn, giveMoneyReaction, giveReaction, goodsFor, isGiveable, isPermitted,
+  isSellable, itemsWeightKg, priceListLine, searchPrompt, sellValue, spend,
+  throwVelocity, transferItem, trunkCapFor, venueHoursLine, venueOpen,
+  GLOVEBOX_CAP, GIVE_MONEY_RS, INVENTORY_CAPACITY_KG,
+  type ContainerKind, type ContainerOwnership, type VenueKind,
+} from './lootEconomy';
 import { LocationPin } from './locationPin';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
@@ -294,7 +303,21 @@ export class Explore {
     group: THREE.Group; x: number; z: number; yaw: number; speed: number;
     red: THREE.MeshStandardMaterial; blue: THREE.MeshStandardMaterial; stopT: number;
   } | null = null;
-  private dropped: { item: InventoryItem; mesh: THREE.Mesh; x: number; z: number }[] = [];
+  private dropped: { item: InventoryItem; mesh: THREE.Mesh; x: number; z: number;
+    vx?: number; vy?: number; vz?: number; y?: number }[] = [];
+  /** Round 79 loot/economy: looted containers, trunk/glovebox
+   *  contents, carried item, economy stats (persist in save). */
+  readonly loot = new LootState();
+  private worldHour = 12;
+  setHour(hour: number) { this.worldHour = ((hour % 24) + 24) % 24; }
+  private search: { id: string; kind: ContainerKind; ownership: ContainerOwnership;
+    session: SearchSession; x: number; z: number; heldFor: number; witnessed: boolean } | null = null;
+  private lootPromptText = '';
+  private catalogue: { venue: VenueKind; placeName: string; mode: 'buy' | 'sell';
+    index: number } | null = null;
+  private carriedMesh: THREE.Mesh | null = null;
+  private worldItems: { item: InventoryItem; x: number; z: number; taken: boolean }[] = [];
+  private worldItemMesh: THREE.InstancedMesh | null = null;
   private props: { kind: PropKind; slot: number; x: number; z: number; yaw: number; broken: number }[] = [];
   private propMeshes: Partial<Record<PropKind, THREE.InstancedMesh>> = {};
   private propGroup = new THREE.Group();
@@ -508,7 +531,7 @@ export class Explore {
    *  from dry ground, wading and swimming (climb-out over a low
    *  bank fence/railing); never inside an interior or seated. */
   private mantleCandidate(running:boolean):MantlePlan|null{
-    if(!this.walkEye||this.insideInterior||this.seatedAt||this.crouched)return null;
+    if(!this.walkEye||this.insideInterior||this.seatedAt||this.crouched||carryBlocks(this.loot.carried,'climb'))return null;
     const dirX=-Math.sin(this.yaw),dirZ=-Math.cos(this.yaw);
     const fromY=this.swim.mode==='swim'?0:this.walkGround.y;
     return findMantle(this.walkEye.x,this.walkEye.z,dirX,dirZ,
@@ -518,6 +541,7 @@ export class Explore {
   }
 
   private tryLadderAttach():boolean{
+    if(carryBlocks(this.loot.carried,'climb')){this.showNotice(carryBlockLine(this.loot.carried!,'climb'));return false;}
     if(!this.walkEye||!this.ladders.length||this.ladder.active)return false;
     return this.ladder.tryAttach(this.walkEye.x,this.walkEye.z,this.yaw,this.ladders);
   }
@@ -655,21 +679,34 @@ export class Explore {
         if(e.code==='KeyL'){e.preventDefault();this.lightBarOn=!this.lightBarOn;this.status=this.entry?.vehicle.kind==='emergency'?(this.lightBarOn?'Light bar on':'Light bar off'):'Headlights come on automatically at night';return;}
         if(e.code==='KeyK'){e.preventDefault();this.tryToggleLock();return;}
         if(e.code==='KeyU'){e.preventDefault();this.tryToggleTrunk();return;}
+        if(e.code==='KeyJ'){e.preventDefault();this.gloveboxTransfer(e.shiftKey);return;}
       }
       if(this.mode==='walk'&&!e.repeat){
         if(e.code==='KeyK'){e.preventDefault();this.tryToggleLock();return;}
         if(e.code==='KeyU'){e.preventDefault();this.tryToggleTrunk();return;}
         if(e.code==='KeyO'){e.preventDefault();this.cycleOffer();return;}
-        if(e.code==='Enter'){e.preventDefault();this.confirmOffer(e.shiftKey?'buy':'rent');return;}
+        if(e.code==='KeyJ'){e.preventDefault();this.cycleCatalogue(e.shiftKey);return;}
+        if(e.code==='KeyM'){e.preventDefault();this.giveToNpc(e.shiftKey);return;}
+        if(e.code==='KeyZ'){e.preventDefault();this.throwCarried();return;}
+        if(e.code==='Enter'){e.preventDefault();
+          if(this.catalogue&&!e.shiftKey)this.confirmCatalogue();
+          else this.confirmOffer(e.shiftKey?'buy':'rent');return;}
       }
-      if(e.code==='KeyE'&&this.mode==='walk'){e.preventDefault();if(!e.repeat){const line=(this.tryLadderAttach()?null:this.tryInteriorInteract()??this.onInteract?.());if(line){this.talkMessage=line;this.talkMessageT=4.5;}}return;}
+      if(e.code==='KeyE'&&this.mode==='walk'){e.preventDefault();if(!e.repeat){
+        // Round 79 hold-vs-tap: holding E searches a container in
+        // reach; a quick tap keeps the old interact/greet action.
+        if(this.beginSearch())return;
+        const line=(this.tryLadderAttach()?null:this.tryInteriorInteract()??this.onInteract?.());
+        if(line){this.talkMessage=line;this.talkMessageT=4.5;}}return;}
       if(e.code==='KeyX'&&this.mode==='walk'){e.preventDefault();if(!e.repeat)this.crouched=!this.crouched;return;}
       if(e.code==='KeyR'&&(this.mode==='walk'||this.mode==='drive')){e.preventDefault();if(!e.repeat)this.tryRepair();return;}
       if(e.code==='KeyT'&&(this.mode==='walk'||this.mode==='drive')){e.preventDefault();if(!e.repeat)this.toggleErrand();return;}
-      if(e.code==='KeyP'&&this.mode==='walk'){e.preventDefault();if(!e.repeat)this.pickupDropped();return;}
+      if(e.code==='KeyP'&&this.mode==='walk'){e.preventDefault();if(!e.repeat){
+        if(e.shiftKey)this.storeToTrunk();else this.pickupDropped();}return;}
       if (['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyR','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','Space'].includes(e.code)) { e.preventDefault(); this.keys.add(e.code); }
     }, options);
-    window.addEventListener('keyup', e => this.keys.delete(e.code), options);
+    window.addEventListener('keyup', e => { this.keys.delete(e.code);
+      if(e.code==='KeyE'&&this.search)this.releaseSearch(); }, options);
     window.addEventListener('blur', () => {this.keys.clear();this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);this.walkMove.set(0,0,0);}, options);
     document.addEventListener('visibilitychange', () => {this.keys.clear();this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);this.walkMove.set(0,0,0);}, options);
     // Look input feeds yaw/pitch targets through lookDelta (one
@@ -1648,7 +1685,9 @@ export class Explore {
       const nearLadder=this.ladders.length&&this.walkEye
         ?this.ladders.some(l=>Math.hypot(l.x-this.walkEye!.x,l.z-this.walkEye!.z)<=0.85):false;
       this.mantlePromptText=nearLadder?'E climb ladder':plan?'Space climb over':'';
+      this.refreshLootPrompt();
     }
+    this.tickSearch(dt);
     this.updateInterior(dt);
     this.lookYaw+=(k('ArrowLeft')-k('ArrowRight'))*dt*1.3;
     this.lookPitch=clampPitch(this.lookPitch+(k('ArrowUp')-k('ArrowDown'))*dt*.8);
@@ -1670,7 +1709,7 @@ export class Explore {
     // Stage 5 slope footing: uphill slows, past grip the feet
     // slide downhill (never harmed). Inside, floors/stairs are
     // handled by interiorGround + the contact resolver.
-    let pace=(running?5:this.crouched?0.9:2)*this.lookScale();
+    let pace=(running?5:this.crouched?0.9:2)*this.lookScale()*carryPaceFactor(this.loot.carried);
     let slide={x:0,z:0};
     if(!this.insideInterior&&this.groundSampler){
       if(move.lengthSq()>0.001){
@@ -1745,6 +1784,10 @@ export class Explore {
       ?this.waterIndex?.sample(result.x,result.z)??null:null;
     const swimSpeed=Math.hypot(this.walkMove.x,this.walkMove.z);
     const transition=this.swim.update(waterSample,seconds,swimSpeed);
+    if(transition.entered&&this.swim.mode==='swim'&&carryBlocks(this.loot.carried,'swim')){
+      this.dropCarried(previous.x,previous.z);
+      this.showNotice('Too heavy to swim with — you leave it at the bank (P picks it up).',5);
+    }
     if(transition.entered||transition.exited||transition.stroke){
       const strength=transition.stroke?0.55:0.9;
       this.splashPool.spawn(result.x,0,result.z,strength,this.walkTime*7);
@@ -1827,16 +1870,22 @@ export class Explore {
     // Round 76 camera guard: never dip the chase camera under the
     // surface while swimming (simple handling, no underwater view).
     if(this.swim.mode==='swim'&&this.camera.position.y<0.18)this.camera.position.y=0.18;
+    this.syncCarriedMesh(eye);
     this.talkMessageT=Math.max(0,this.talkMessageT-dt);
+    const promptText=choosePrompt([
+      {id:'loot',text:this.lootPromptText,distance:1,priority:60},
+      {id:'interior',text:this.interiorPromptText,distance:1.5,priority:55},
+      {id:'vehicle',text:this.vehiclePromptText,distance:2,priority:50},
+      {id:'talk',text:this.talkPromptText,distance:2.5,priority:40},
+      {id:'mantle',text:this.mantlePromptText,distance:1,priority:35},
+    ])?.text??'';
     this.status=this.waitingForWorld?'Loading nearby streets…'
       :this.noticeT>0?this.notice
       :this.talkMessageT>0?this.talkMessage
       :this.swim.mode==='swim'?`Swimming · WASD swim · Shift faster · Space climb out at a low bank · C ${this.walkView==='third'?'first':'third'} person · Esc exit`
       :this.swim.mode==='wade'?'Wading · WASD move · deeper water swims · Esc exit'
-      :this.interiorPromptText?this.interiorPromptText
-      :this.vehiclePromptText?this.vehiclePromptText
-      :this.talkPromptText?this.talkPromptText
-      :this.mantlePromptText?this.mantlePromptText
+      :this.search?`Searching… ${Math.round(this.search.session.progress*100)}% — keep holding E (release cancels)`
+      :promptText?promptText
       :`Walking · WASD move · Shift run · Space jump/climb · X crouch · E greet · C ${this.walkView==='third'?'first':'third'} person · Esc exit${this.errandStatus()}`;
   }
 
@@ -1938,9 +1987,13 @@ export class Explore {
         if (!it.interact || it.floor !== floor) continue;
         const d = Math.hypot(it.x - l.x, it.z - l.z);
         if (d < 2.1 && (!best || d < best.d)) {
-          const verb = it.interact === 'sit' ? `sit on the ${it.label}`
+          const containerKind = containerForInteriorType(it.type);
+          const verb = containerKind
+            ? searchPrompt(containerKind, this.containerOwnership(act.eb.kind),
+                this.loot.isLooted(`${act.eb.id}:${it.id}`)).replace(/^Hold E — /,'hold E to ')
+            : it.interact === 'sit' ? `sit on the ${it.label}`
             : it.interact === 'sleep' ? `rest on the ${it.label}`
-            : it.interact === 'buy' ? (act.eb.kind === 'restaurant' ? 'order food' : 'buy something')
+            : it.interact === 'buy' ? 'see the price list · J choose goods · Shift+J sell'
             : it.interact === 'tv' ? (this.interiorStore.objectOn(act.eb, it.id) ? 'switch the television off' : 'switch the television on')
             : it.interact === 'fan' ? (this.interiorStore.objectOn(act.eb, it.id) ? 'switch the fan off' : 'switch the fan on')
             : it.interact === 'lamp' ? (this.interiorStore.objectOn(act.eb, it.id) ? 'switch the light off' : 'switch the light on')
@@ -2004,7 +2057,13 @@ export class Explore {
           this.lookYaw = this.yaw;
           return best.interact === 'sleep' ? 'You lie down and rest a while. E to get up.' : `You sit on the ${best.label}. E to stand.`;
         }
-        if (best.interact === 'buy') return this.interiorStore.buy(act.eb);
+        if (best.interact === 'buy') {
+          const venue: VenueKind = act.eb.kind === 'restaurant' ? 'restaurant' : 'shop';
+          const place = act.eb.name ?? (venue === 'restaurant' ? 'Restaurant' : 'Shop');
+          return venueOpen(venue, this.worldHour)
+            ? priceListLine(venue, place, this.interiorStore.wallet)
+            : venueHoursLine(venue, place);
+        }
         return this.interiorStore.toggleObject(act.eb, best);
       }
       if (Math.hypot(act.eb.door.x - px, act.eb.door.z - pz) < 2.8) {
@@ -2081,6 +2140,9 @@ export class Explore {
   /** F in walk mode: enter the nearest stopped/parked vehicle. */
   tryEnterVehicle(seat: SeatId = 'driver'): boolean {
     if (this.mode !== 'walk' || this.entry || !this.walkEye) return false;
+    if (carryBlocks(this.loot.carried, 'drive')) {
+      this.showNotice(carryBlockLine(this.loot.carried!, 'drive')); return false;
+    }
     if (this.tryEnterParkedAircraft()) return true;
     if (this.tryEnterParkedHelicopter()) return true;
     const found = this.nearestVehicle();
@@ -2222,8 +2284,9 @@ export class Explore {
       this.showNotice('Trunk is locked — unlock the vehicle first (K).'); return false;
     }
     const cap = trunkCapacity(title.kind);
+    const contents = this.loot.trunk.map((i) => `${i.label}${i.qty > 1 ? ` ×${i.qty}` : ''}`).join(', ');
     this.showNotice(title.trunkOpen
-      ? `Trunk open — ${cap.litres} L / ${cap.kg} kg capacity (${title.trunkKgUsed} kg used).`
+      ? `Trunk open — ${cap.litres} L / ${cap.kg} kg (${itemsWeightKg(this.loot.trunk).toFixed(1)} kg used)${contents ? `: ${contents}` : ': empty'}. Shift+P stores, P takes.`
       : 'Trunk closed.');
     return true;
   }
@@ -2809,6 +2872,17 @@ export class Explore {
           : `Taxi to ${failed.toName} ran out of time — no reward, no penalty. Press T to try another.`, 7);
       }
     }
+    // Round 79 thrown items: simple gravity arc to the ground.
+    for (const d of this.dropped) {
+      if (d.vy === undefined) continue;
+      d.vy -= 9.8 * Math.min(dt, 0.05);
+      d.x += (d.vx ?? 0) * dt;
+      d.z += (d.vz ?? 0) * dt;
+      d.y = (d.y ?? 1.2) + d.vy * dt;
+      if (d.y <= 0.18) { d.y = 0.18; d.vx = d.vy = d.vz = undefined; }
+      d.mesh.position.set(d.x, d.y, d.z);
+      d.mesh.rotation.x += dt * 4;
+    }
     this.syncErrandPin(dt);
   }
 
@@ -2974,18 +3048,528 @@ export class Explore {
   }
   pickupDropped(): boolean {
     if (!this.walkEye) return false;
-    let best = -1, bestD = 3;
+    // P while carrying drops the carried item at your feet.
+    if (this.loot.carried) {
+      const fwd = { x: -Math.sin(this.yaw), z: -Math.cos(this.yaw) };
+      return this.dropCarried(this.walkEye.x + fwd.x * 0.9, this.walkEye.z + fwd.z * 0.9);
+    }
+    // P at your open trunk takes the first stored item back.
+    if (this.nearOwnParked(9) && this.parkedDrive!.title.trunkOpen && this.loot.trunk.length) {
+      const result = transferItem(this.loot.trunk, this.inventory.items,
+        this.loot.trunk[0].id, 1, { kg: INVENTORY_CAPACITY_KG }, 'Inventory');
+      this.syncTrunkKg();
+      this.showNotice(result.ok ? `${result.line} Trunk: ${this.trunkContentsLine()}` : result.line);
+      return result.ok;
+    }
+    // Nearest dropped or world item: heavy/large is carried in
+    // both hands, small goes into the inventory.
+    let bestDropped = -1, bestWorld = -1, bestD = 3;
     this.dropped.forEach((d, i) => {
       const dist = Math.hypot(d.x - this.walkEye!.x, d.z - this.walkEye!.z);
-      if (dist < bestD) { bestD = dist; best = i; }
+      if (dist < bestD) { bestD = dist; bestDropped = i; bestWorld = -1; }
     });
-    if (best < 0) { this.showNotice('Nothing to pick up here.'); return false; }
-    const [d] = this.dropped.splice(best, 1);
-    this.fx.group.remove(d.mesh);
-    d.mesh.geometry.dispose();
-    (d.mesh.material as THREE.Material).dispose();
-    this.showNotice(this.inventory.add(d.item));
+    this.worldItems.forEach((w, i) => {
+      if (w.taken) return;
+      const dist = Math.hypot(w.x - this.walkEye!.x, w.z - this.walkEye!.z);
+      if (dist < bestD) { bestD = dist; bestWorld = i; bestDropped = -1; }
+    });
+    if (bestDropped < 0 && bestWorld < 0) { this.showNotice('Nothing to pick up here.'); return false; }
+    let item: InventoryItem;
+    if (bestWorld >= 0) {
+      const w = this.worldItems[bestWorld];
+      w.taken = true;
+      this.syncWorldItemMesh();
+      item = { ...w.item };
+    } else {
+      const [d] = this.dropped.splice(bestDropped, 1);
+      this.fx.group.remove(d.mesh);
+      d.mesh.geometry.dispose();
+      (d.mesh.material as THREE.Material).dispose();
+      item = d.item;
+    }
+    if (item.weight * item.qty >= 2.5) {
+      this.loot.carried = { item };
+      this.showNotice(`Carrying the ${item.label.toLowerCase()} (${(item.weight * item.qty).toFixed(1)} kg) — P drops${item.weight * item.qty >= 4 ? ', too heavy to drive/swim/climb' : ''}, Z throws light items.`);
+      return true;
+    }
+    const line = this.inventory.add(item);
+    if (line.startsWith('Too heavy')) {
+      this.spawnDropped(item, this.walkEye.x + 0.8, this.walkEye.z + 0.8);
+    }
+    this.showNotice(line);
     return true;
+  }
+
+  // ---------- ROUND 79: looting / interaction / economy ----------
+
+  private containerOwnership(kind: string): ContainerOwnership {
+    if (kind === 'house') return 'occupied';
+    if (kind === 'shop' || kind === 'restaurant') return 'shop';
+    return 'public'; // office / school / hospital
+  }
+
+  private nearOwnParked(maxDist: number): boolean {
+    return !!this.parkedDrive && !!this.walkEye
+      && this.parkedDrive.title.ownership !== 'none'
+      && Math.hypot(this.parkedDrive.x - this.walkEye.x,
+        this.parkedDrive.z - this.walkEye.z) < maxDist;
+  }
+
+  private trunkContentsLine(): string {
+    return this.loot.trunk.length
+      ? this.loot.trunk.map((i) => `${i.label}${i.qty > 1 ? ` ×${i.qty}` : ''}`).join(', ')
+      : 'empty';
+  }
+
+  private syncTrunkKg() {
+    const kg = itemsWeightKg(this.loot.trunk);
+    this.title.trunkKgUsed = kg;
+    if (this.parkedDrive) this.parkedDrive.title.trunkKgUsed = kg;
+  }
+
+  /** Nearest searchable container in reach, or null. Interior
+   *  furniture first, then outdoor crates, then a parked
+   *  vehicle's glovebox (own = legal, others = stealing). */
+  private searchCandidate(): { id: string; kind: ContainerKind;
+    ownership: ContainerOwnership; x: number; z: number; witnessed: boolean } | null {
+    if (!this.walkEye || this.seatedAt) return null;
+    const px = this.walkEye.x, pz = this.walkEye.z;
+    const act = this.activeInterior;
+    if (act && this.insideInterior) {
+      const l = toLocal(act.eb, px, pz);
+      const floor = Math.max(0, Math.min(act.eb.floors - 1, Math.round(this.interiorGround / FLOOR_H)));
+      let best: { d: number; id: string; kind: ContainerKind; x: number; z: number } | null = null;
+      for (const it of act.layout.items) {
+        const kind = containerForInteriorType(it.type);
+        if (!kind || it.floor !== floor) continue;
+        const d = Math.hypot(it.x - l.x, it.z - l.z);
+        if (d < 2.1 && (!best || d < best.d)) {
+          const w = toWorld(act.eb, it.x, it.z);
+          best = { d, id: `${act.eb.id}:${it.id}`, kind, x: w.x, z: w.z };
+        }
+      }
+      if (best) {
+        const witnessed = act.layout.occupants.some((o) => o.floor === floor
+          && Math.hypot(o.x - l.x, o.z - l.z) < 7);
+        return { ...best, ownership: this.containerOwnership(act.eb.kind), witnessed };
+      }
+      return null;
+    }
+    // Outdoor crates beside real market/shop places: public.
+    let bestProp: { d: number; x: number; z: number } | null = null;
+    for (const prop of this.props) {
+      if (prop.kind !== 'crate' || prop.broken > 0) continue;
+      const d = Math.hypot(prop.x - px, prop.z - pz);
+      if (d < 2.4 && (!bestProp || d < bestProp.d)) bestProp = { d, x: prop.x, z: prop.z };
+    }
+    if (bestProp) {
+      return { id: `crate:${Math.round(bestProp.x)}:${Math.round(bestProp.z)}`,
+        kind: 'crate', ownership: 'public', x: bestProp.x, z: bestProp.z,
+        witnessed: false };
+    }
+    // Parked vehicle glovebox.
+    const vehicle = this.nearestVehicle();
+    if (vehicle && vehicle.parked && vehicle.distance < 3.2) {
+      if (vehicle.id === -1 && this.parkedDrive) {
+        const own = this.parkedDrive.title.ownership !== 'none' && this.hasKey(this.parkedDrive.title);
+        if (!own && this.parkedDrive.title.locked) return null;
+        return { id: `glovebox:own:${this.parkedDrive.kind}`, kind: 'glovebox',
+          ownership: own ? 'own' : 'occupied', x: vehicle.x, z: vehicle.z,
+          witnessed: !!this.talkPromptText };
+      }
+      if (vehicle.locked) return null; // forcing = F, with alarm
+      return { id: `glovebox:${vehicle.id}`, kind: 'glovebox',
+        ownership: 'occupied', x: vehicle.x, z: vehicle.z,
+        witnessed: !!this.talkPromptText || vehicle.occupied };
+    }
+    return null;
+  }
+
+  private refreshLootPrompt() {
+    if (this.worldItemMesh) this.worldItemMesh.visible = this.mode === 'walk';
+    if (this.mode !== 'walk' || !this.walkEye) { this.lootPromptText = ''; return; }
+    if (this.loot.carried) {
+      this.lootPromptText = `Carrying ${this.loot.carried.item.label} — P drop · Z throw`;
+      return;
+    }
+    const candidate = this.searchCandidate();
+    if (candidate) {
+      this.lootPromptText = searchPrompt(candidate.kind, candidate.ownership,
+        this.loot.isLooted(candidate.id));
+      return;
+    }
+    const nearItem = [...this.dropped.map((d) => ({ item: d.item, x: d.x, z: d.z })),
+      ...this.worldItems.filter((w) => !w.taken)]
+      .find((d) => Math.hypot(d.x - this.walkEye!.x, d.z - this.walkEye!.z) < 3);
+    this.lootPromptText = nearItem ? `P — pick up the ${nearItem.item.label.toLowerCase()}` : '';
+  }
+
+  /** E pressed near a container: start the hold-to-search.
+   *  Already-looted containers fall through to the tap action. */
+  private beginSearch(): boolean {
+    const candidate = this.searchCandidate();
+    if (!candidate) return false;
+    if (this.loot.isLooted(candidate.id)) {
+      this.showNotice(searchPrompt(candidate.kind, candidate.ownership, true), 2.5);
+      return true;
+    }
+    this.search = { ...candidate, session: new SearchSession(candidate.kind), heldFor: 0 };
+    return true;
+  }
+
+  /** E released: a quick tap (<0.35 s) does the old interact;
+   *  a longer hold cancels the search, nothing taken. */
+  private releaseSearch() {
+    const search = this.search;
+    if (!search) return;
+    this.search = null;
+    if (search.session.done) return;
+    search.session.cancel();
+    if (search.heldFor < 0.35) {
+      const line = this.tryInteriorInteract() ?? this.onInteract?.();
+      if (line) { this.talkMessage = line; this.talkMessageT = 4.5; }
+    } else {
+      this.showNotice('Search cancelled — nothing taken.', 2.5);
+    }
+  }
+
+  private tickSearch(dt: number) {
+    const search = this.search;
+    if (!search || !this.walkEye) return;
+    search.heldFor += dt;
+    if (Math.hypot(search.x - this.walkEye.x, search.z - this.walkEye.z) > 3.4) {
+      search.session.cancel();
+      this.search = null;
+      this.showNotice('Search cancelled — you walked away.', 2.5);
+      return;
+    }
+    if (!search.session.tick(dt)) return;
+    this.search = null;
+    this.completeSearch(search);
+  }
+
+  private completeSearch(search: NonNullable<Explore['search']>) {
+    const contents = containerContents(search.id, search.kind);
+    this.loot.markLooted(search.id);
+    this.loot.stats.searched++;
+    const stealing = !isPermitted(search.ownership);
+    if (stealing) this.loot.stats.stolen++;
+    let line = contentsLine(search.kind, contents);
+    if (contents.money > 0) {
+      const { wallet, added } = earn(this.interiorStore.wallet, contents.money);
+      this.interiorStore.wallet = wallet;
+      this.loot.stats.earnedRs += added;
+      line += ` Wallet: Rs ${wallet.toLocaleString('en-IN')}.`;
+    }
+    for (const item of contents.items) {
+      const added = this.inventory.add(item);
+      if (added.startsWith('Too heavy')) {
+        // No room: it goes on the ground beside you, never lost.
+        this.spawnDropped(item, search.x + 0.7, search.z + 0.7);
+        line += ` ${item.label} left beside it (pack full, P picks up).`;
+      }
+    }
+    if (stealing && search.witnessed) {
+      addOffense(this.wanted, 'theft');
+      line += ' Someone saw you — police have been alerted!';
+    } else if (stealing) {
+      line += ' Nobody saw you.';
+    }
+    this.showNotice(line, 6);
+  }
+
+  private spawnDropped(item: InventoryItem, x: number, z: number,
+    vel?: { vx: number; vy: number; vz: number }) {
+    const size = Math.min(0.7, 0.3 + item.weight * 0.06);
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(size, size * 0.75, size),
+      new THREE.MeshStandardMaterial({
+        color: item.kind === 'food' ? '#b45309' : item.kind === 'drink' ? '#2563eb' : '#a4763a',
+        roughness: 0.9 }));
+    mesh.position.set(x, vel ? 1.2 : size * 0.4, z);
+    mesh.castShadow = true;
+    this.fx.group.add(mesh);
+    this.dropped.push({ item, mesh, x, z,
+      ...(vel ? { vx: vel.vx, vy: vel.vy, vz: vel.vz, y: 1.2 } : {}) });
+    while (this.dropped.length > 24) {
+      const old = this.dropped.shift()!;
+      this.fx.group.remove(old.mesh);
+      old.mesh.geometry.dispose();
+      (old.mesh.material as THREE.Material).dispose();
+    }
+  }
+
+  dropCarried(x: number, z: number): boolean {
+    if (!this.loot.carried) return false;
+    const item = this.loot.carried.item;
+    this.loot.carried = null;
+    this.spawnDropped(item, x, z);
+    this.showNotice(`Dropped the ${item.label.toLowerCase()}. P picks it up again.`);
+    return true;
+  }
+
+  /** Z: throw a light carried item ahead; heavy loads refuse. */
+  throwCarried(): boolean {
+    if (this.mode !== 'walk' || !this.walkEye) return false;
+    if (!this.loot.carried) { this.showNotice('Nothing in your hands to throw — pick something up (P).'); return false; }
+    const item = this.loot.carried.item;
+    if (item.weight * item.qty > 2) {
+      this.showNotice(`The ${item.label.toLowerCase()} is too heavy to throw — P puts it down.`);
+      return false;
+    }
+    this.loot.carried = null;
+    this.spawnDropped(item, this.walkEye.x, this.walkEye.z, throwVelocity(this.yaw));
+    this.showNotice(`Threw the ${item.label.toLowerCase()}.`);
+    return true;
+  }
+
+  private syncCarriedMesh(eye: THREE.Vector3) {
+    if (!this.loot.carried) {
+      if (this.carriedMesh) this.carriedMesh.visible = false;
+      return;
+    }
+    if (!this.carriedMesh) {
+      this.carriedMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.52, 0.42, 0.52),
+        new THREE.MeshStandardMaterial({ color: '#9a743f', roughness: 0.92 }));
+      this.carriedMesh.name = 'carried-item';
+      this.carriedMesh.castShadow = true;
+      this.objects.add(this.carriedMesh);
+    }
+    const item = this.loot.carried.item;
+    const scale = Math.min(1.5, 0.7 + item.weight * 0.12);
+    this.carriedMesh.scale.setScalar(scale);
+    (this.carriedMesh.material as THREE.MeshStandardMaterial).color.set(
+      item.kind === 'food' ? '#b45309' : item.kind === 'parcel' ? '#c9b18c' : '#9a743f');
+    const fwd = { x: -Math.sin(this.yaw), z: -Math.cos(this.yaw) };
+    const right = { x: Math.cos(this.yaw), z: -Math.sin(this.yaw) };
+    if (this.walkView === 'third') {
+      this.carriedMesh.position.set(
+        eye.x + fwd.x * 0.45, this.walkGround.y + 1.02, eye.z + fwd.z * 0.45);
+    } else {
+      this.carriedMesh.position.set(
+        eye.x + fwd.x * 0.55 + right.x * 0.22, eye.y - 0.42,
+        eye.z + fwd.z * 0.55 + right.z * 0.22);
+    }
+    this.carriedMesh.rotation.y = this.yaw;
+    this.carriedMesh.visible = true;
+  }
+
+  /** Where trading is possible right now: shop/restaurant
+   *  counter inside, or a real workshop/garage POI nearby. */
+  private tradeVenue(): { venue: VenueKind; placeName: string } | null {
+    const act = this.activeInterior;
+    if (act && this.insideInterior
+      && (act.eb.kind === 'shop' || act.eb.kind === 'restaurant')) {
+      const venue: VenueKind = act.eb.kind === 'restaurant' ? 'restaurant' : 'shop';
+      return { venue, placeName: act.eb.name ?? (venue === 'restaurant' ? 'Restaurant' : 'Shop') };
+    }
+    if (this.walkEye) {
+      const workshop = this.findPlace?.('workshop', this.walkEye.x, this.walkEye.z) ?? null;
+      if (workshop && Math.hypot(workshop.x - this.walkEye.x, workshop.z - this.walkEye.z) <= 70) {
+        return { venue: 'workshop', placeName: workshop.name };
+      }
+    }
+    return null;
+  }
+
+  /** J cycles the buy catalogue at a counter/workshop;
+   *  Shift+J cycles what you can sell. Enter confirms. */
+  cycleCatalogue(sellMode: boolean): boolean {
+    if (this.mode !== 'walk') return false;
+    const trade = this.tradeVenue();
+    if (!trade) {
+      this.showNotice('Trading happens at a shop counter or a workshop — walk to one first.');
+      this.catalogue = null;
+      return false;
+    }
+    if (!venueOpen(trade.venue, this.worldHour)) {
+      this.showNotice(venueHoursLine(trade.venue, trade.placeName), 6);
+      this.catalogue = null;
+      return false;
+    }
+    const mode = sellMode ? 'sell' : 'buy';
+    const index = this.catalogue && this.catalogue.mode === mode
+      && this.catalogue.placeName === trade.placeName
+      ? this.catalogue.index + 1 : 0;
+    this.catalogue = { ...trade, mode, index };
+    if (mode === 'buy') {
+      const goods = goodsFor(trade.venue);
+      const good = goods[index % goods.length];
+      this.showNotice(
+        `${trade.placeName}: buy ${good.label} — Rs ${good.price} (Enter) · ` +
+        `wallet Rs ${this.interiorStore.wallet.toLocaleString('en-IN')} · J next · Shift+J sell`, 8);
+    } else {
+      const sellable = this.inventory.items.filter(isSellable);
+      if (!sellable.length) {
+        this.showNotice('Nothing to sell — food, drink and tools sell; keys, phone and documents do not.');
+        this.catalogue = null;
+        return false;
+      }
+      const item = sellable[index % sellable.length];
+      this.showNotice(
+        `${trade.placeName}: sell ${item.label} — Rs ${sellValue(item)} (Enter) · ` +
+        `wallet Rs ${this.interiorStore.wallet.toLocaleString('en-IN')} · Shift+J next`, 8);
+    }
+    return true;
+  }
+
+  confirmCatalogue(): boolean {
+    if (this.mode !== 'walk' || !this.catalogue) return false;
+    const trade = this.tradeVenue();
+    if (!trade || trade.placeName !== this.catalogue.placeName) {
+      this.showNotice('Walk back to the counter to finish trading.');
+      this.catalogue = null;
+      return false;
+    }
+    if (!venueOpen(trade.venue, this.worldHour)) {
+      this.showNotice(venueHoursLine(trade.venue, trade.placeName), 6);
+      this.catalogue = null;
+      return false;
+    }
+    if (this.catalogue.mode === 'buy') {
+      const goods = goodsFor(trade.venue);
+      const good = goods[this.catalogue.index % goods.length];
+      if (this.inventory.weightKg + good.weight > INVENTORY_CAPACITY_KG) {
+        this.showNotice(`Too heavy to carry ${good.label} (${this.inventory.weightKg.toFixed(1)}/${INVENTORY_CAPACITY_KG} kg) — sell or drop something first.`);
+        return false;
+      }
+      const paid = spend(this.interiorStore.wallet, good.price);
+      if (!paid.ok) { this.showNotice(paid.line, 6); return false; }
+      this.interiorStore.wallet = paid.wallet;
+      this.loot.stats.bought++;
+      this.loot.stats.spentRs += good.price;
+      this.inventory.add({ id: good.id, kind: good.kind, label: good.label, qty: 1, weight: good.weight });
+      this.showNotice(`Bought ${good.label} at ${trade.placeName} — Rs ${good.price}. Wallet: Rs ${paid.wallet.toLocaleString('en-IN')}.`, 6);
+      return true;
+    }
+    const sellable = this.inventory.items.filter(isSellable);
+    if (!sellable.length) { this.catalogue = null; return false; }
+    const item = sellable[this.catalogue.index % sellable.length];
+    const value = sellValue(item);
+    const removed = this.inventory.remove(item.id, 1);
+    if (!removed) return false;
+    const { wallet, added } = earn(this.interiorStore.wallet, value);
+    this.interiorStore.wallet = wallet;
+    this.loot.stats.sold++;
+    this.loot.stats.earnedRs += added;
+    this.showNotice(`Sold ${item.label} at ${trade.placeName} — Rs ${added}. Wallet: Rs ${wallet.toLocaleString('en-IN')}.`, 6);
+    return true;
+  }
+
+  /** M gives food/drink/a found parcel to the nearest person;
+   *  Shift+M gives Rs 50. Nobody nearby = nothing given. */
+  giveToNpc(money: boolean): boolean {
+    if (this.mode !== 'walk') return false;
+    const act = this.activeInterior;
+    const occupantNear = !!(act && this.insideInterior && act.layout.occupants.length);
+    if (!occupantNear && !this.talkPromptText) {
+      this.showNotice('Nobody close enough to give to — walk up to someone first.');
+      return false;
+    }
+    if (money) {
+      const paid = spend(this.interiorStore.wallet, GIVE_MONEY_RS);
+      if (!paid.ok) { this.showNotice(paid.line, 6); return false; }
+      this.interiorStore.wallet = paid.wallet;
+      this.loot.stats.given++;
+      this.loot.stats.spentRs += GIVE_MONEY_RS;
+      this.talkMessage = giveMoneyReaction();
+      this.talkMessageT = 4.5;
+      this.showNotice(`You give Rs ${GIVE_MONEY_RS}. Wallet: Rs ${paid.wallet.toLocaleString('en-IN')}.`);
+      return true;
+    }
+    const item = this.inventory.items.find(isGiveable);
+    if (!item) {
+      this.showNotice('Nothing to give — food, drink or a wrapped parcel works (Shift+M gives Rs 50).');
+      return false;
+    }
+    this.inventory.remove(item.id, 1);
+    this.loot.stats.given++;
+    this.talkMessage = giveReaction(item);
+    this.talkMessageT = 4.5;
+    this.showNotice(`You give the ${item.label.toLowerCase()}.`);
+    return true;
+  }
+
+  /** Shift+P stores the first storable item in your open trunk. */
+  storeToTrunk(): boolean {
+    if (!this.nearOwnParked(9) || !this.parkedDrive) {
+      this.showNotice('Walk up to your parked vehicle to use its trunk.');
+      return false;
+    }
+    if (!this.parkedDrive.title.trunkOpen) {
+      this.showNotice('Open the trunk first (U).');
+      return false;
+    }
+    const item = this.inventory.items.find((i) =>
+      !['wallet', 'document', 'phone'].includes(i.kind) && i.id !== 'parcel'
+      && i.id !== this.parkedDrive!.title.keyId);
+    if (!item) { this.showNotice('Nothing storable in your pack.'); return false; }
+    const result = transferItem(this.inventory.items, this.loot.trunk, item.id, 1,
+      trunkCapFor(this.parkedDrive.kind), 'Trunk');
+    this.syncTrunkKg();
+    this.showNotice(result.ok ? `${result.line} Trunk: ${this.trunkContentsLine()}` : result.line);
+    return result.ok;
+  }
+
+  /** J in drive mode: take from the glovebox; Shift+J stores. */
+  gloveboxTransfer(store: boolean): boolean {
+    if (this.mode !== 'drive' || !this.entry) return false;
+    if (this.car && Math.abs(this.car.speed) > 0.5) {
+      this.showNotice('Stop before opening the glovebox.');
+      return false;
+    }
+    if (store) {
+      const item = this.inventory.items.find((i) =>
+        !['wallet', 'document', 'phone'].includes(i.kind) && i.id !== 'parcel');
+      if (!item) { this.showNotice('Nothing storable in your pack.'); return false; }
+      const result = transferItem(this.inventory.items, this.loot.glovebox,
+        item.id, 1, { ...GLOVEBOX_CAP }, 'Glovebox');
+      this.showNotice(result.ok
+        ? `${result.line} Glovebox: ${this.loot.glovebox.map((i) => i.label).join(', ')}`
+        : result.line);
+      return result.ok;
+    }
+    if (!this.loot.glovebox.length) {
+      this.showNotice('Glovebox is empty — Shift+J stores something in it.');
+      return false;
+    }
+    const result = transferItem(this.loot.glovebox, this.inventory.items,
+      this.loot.glovebox[0].id, 1, { kg: INVENTORY_CAPACITY_KG }, 'Inventory');
+    this.showNotice(result.line);
+    return result.ok;
+  }
+
+  private syncWorldItemMesh() {
+    if (!this.worldItemMesh) return;
+    const m = new THREE.Matrix4();
+    const colour = new THREE.Color();
+    this.worldItems.forEach((w, i) => {
+      const scale = w.taken ? 0 : Math.min(1.4, 0.7 + w.item.weight * 0.12);
+      m.makeRotationY(i * 0.7).scale(new THREE.Vector3(scale, scale, scale))
+        .setPosition(w.x, 0.26 * scale, w.z);
+      this.worldItemMesh!.setMatrixAt(i, m);
+      colour.set(w.item.kind === 'food' ? '#b45309'
+        : w.item.kind === 'parcel' ? '#c9b18c' : '#8a6a4a');
+      this.worldItemMesh!.setColorAt(i, colour);
+    });
+    this.worldItemMesh.instanceMatrix.needsUpdate = true;
+    if (this.worldItemMesh.instanceColor) this.worldItemMesh.instanceColor.needsUpdate = true;
+    this.worldItemMesh.visible = this.mode === 'walk';
+  }
+
+  /** Round 79 test/QC + inventory-overlay view. */
+  debugLoot() {
+    return {
+      looted: this.loot.looted.size,
+      trunk: this.loot.trunk.map((i) => `${i.id}×${i.qty}`),
+      glovebox: this.loot.glovebox.map((i) => `${i.id}×${i.qty}`),
+      carried: this.loot.carried?.item.id ?? null,
+      searching: !!this.search,
+      searchProgress: this.search?.session.progress ?? 0,
+      worldItems: this.worldItems.filter((w) => !w.taken).length,
+      stats: { ...this.loot.stats },
+    };
   }
 
   /** Destructible props at real market/shop places (parametric
@@ -3021,6 +3605,41 @@ export class Explore {
       crate: new THREE.MeshStandardMaterial({ color: '#9a743f', roughness: 0.92 }),
       barrier: new THREE.MeshStandardMaterial({ color: '#c8cdd2', roughness: 0.7 }),
     };
+    // Round 79: pick-up world items beside the same real market/
+    // shop places (parametric kerbside offsets like the props,
+    // QC-flagged). One instanced mesh, visible only in walk mode
+    // so the map bench pays nothing.
+    if (this.worldItemMesh) {
+      this.propGroup.remove(this.worldItemMesh);
+      this.worldItemMesh.geometry.dispose();
+      (this.worldItemMesh.material as THREE.Material).dispose();
+      this.worldItemMesh.dispose();
+      this.worldItemMesh = null;
+    }
+    const worldKinds: InventoryItem[] = [
+      { id: 'goods-crate', kind: 'tool', label: 'Goods crate', qty: 1, weight: 6 },
+      { id: 'travel-bag', kind: 'tool', label: 'Travel bag', qty: 1, weight: 3 },
+      { id: 'rope-coil', kind: 'tool', label: 'Rope coil', qty: 1, weight: 1.1 },
+      { id: 'found-parcel', kind: 'parcel', label: 'Wrapped parcel', qty: 1, weight: 1.2 },
+      { id: 'rice-sack', kind: 'food', label: 'Rice sack', qty: 1, weight: 5 },
+      { id: 'water-bottle', kind: 'drink', label: 'Water bottle', qty: 1, weight: 0.6 },
+    ];
+    this.worldItems = spots.slice(0, 12).map((spot, i) => ({
+      item: { ...worldKinds[i % worldKinds.length] },
+      x: spot.x + ((i * 41) % 11) - 5,
+      z: spot.z + ((i * 59) % 11) - 5,
+      taken: false,
+    }));
+    if (this.worldItems.length) {
+      this.worldItemMesh = new THREE.InstancedMesh(
+        new THREE.BoxGeometry(0.55, 0.52, 0.55),
+        new THREE.MeshStandardMaterial({ roughness: 0.92 }),
+        this.worldItems.length);
+      this.worldItemMesh.castShadow = true;
+      this.worldItemMesh.name = 'round79-world-items';
+      this.propGroup.add(this.worldItemMesh);
+      this.syncWorldItemMesh();
+    }
     for (const kind of ['crate', 'barrier'] as PropKind[]) {
       const mine = placed.filter((p) => p.kind === kind);
       if (!mine.length) { geos[kind]?.dispose(); mats[kind]?.dispose(); continue; }
@@ -3147,6 +3766,7 @@ export class Explore {
       hour,
       greetings,
       errand: this.errand,
+      loot: this.loot.serialize(),
       stats: { ...this.stats },
     };
   }
@@ -3191,6 +3811,16 @@ export class Explore {
     this.wanted.heat = save.wantedHeat;
     this.wanted.sinceOffense = 999;
     this.errand = save.errand && save.errand.state !== 'done' ? save.errand : null;
+    const restoredLoot = LootState.restore(save.loot);
+    this.loot.reset();
+    restoredLoot.looted.forEach((id) => this.loot.looted.add(id));
+    this.loot.trunk = restoredLoot.trunk;
+    this.loot.glovebox = restoredLoot.glovebox;
+    this.loot.carried = restoredLoot.carried;
+    this.loot.stats = restoredLoot.stats;
+    this.search = null;
+    this.catalogue = null;
+    this.syncTrunkKg();
     this.stats.errandsDone = save.stats.errandsDone;
     this.stats.repairs = save.stats.repairs;
     this.stats.explosions = save.stats.explosions;
@@ -3246,6 +3876,9 @@ export class Explore {
   /** New game: reset every Phase 6 + Phase 4 persistent state. */
   newGame(): void {
     this.interiorStore.reset();
+    this.loot.reset();
+    this.search = null;
+    this.catalogue = null;
     this.inventory.items = new Inventory().items;
     clearWanted(this.wanted);
     this.wanted.offenses = 0;
@@ -3298,7 +3931,10 @@ export class Explore {
     const geometries=new Set<THREE.BufferGeometry>(),materials=new Set<THREE.Material>();
     this.objects.traverse(o=>{const m=o as THREE.Mesh;if(m.geometry)geometries.add(m.geometry);if(m.material){if(Array.isArray(m.material))m.material.forEach(x=>materials.add(x));else materials.add(m.material);}});
     this.cockpit?.userData.dispose?.();geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());this.objects.clear();
-    this.errandPin.hide();this.talkPromptText='';this.talkMessage='';this.talkMessageT=0;this.jumpY=0;this.jumpVy=0;this.crouched=false;
+    this.errandPin.hide();this.search=null;this.lootPromptText='';
+    if(this.carriedMesh)this.carriedMesh.visible=false;
+    if(this.worldItemMesh)this.worldItemMesh.visible=false;
+    this.talkPromptText='';this.talkMessage='';this.talkMessageT=0;this.jumpY=0;this.jumpVy=0;this.crouched=false;
     this.resetSwimClimb();
     if(this.activeInterior){this.activeInterior.view.dispose();this.activeInterior=null;}
     if(this.doorView){this.doorView.view.dispose();this.doorView=null;}

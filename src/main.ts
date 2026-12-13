@@ -1214,13 +1214,18 @@ invOverlay.innerHTML = `<div style="background:#141a22;color:#e8edf2;border:1px 
   <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
     <button id="p6-new" class="ghost">New game (reset all)</button>
   </div>
-  <div style="opacity:.7;margin-top:10px;font-size:12.5px">R repair vehicle · T errand · P pick up dropped item · F get in/out · Drive carefully — police respond to reckless driving and takeovers.</div>
+  <div style="opacity:.7;margin-top:10px;font-size:12.5px">Hold E search containers · J buy / Shift+J sell at counters & workshops, Enter confirm · P pick up/drop · Shift+P store in trunk · Z throw · M give to a person · R repair · T errand · F get in/out · Drive carefully — police respond to reckless driving and takeovers.</div>
 </div>`;
 document.body.appendChild(invOverlay);
 function renderPhase6Overlay() {
   if (!city) return;
   const ex = city.exploration;
-  $('p6-wallet').textContent = `Wallet: Rs ${ex.interiorStore.wallet} · Carrying ${ex.inventory.weightKg.toFixed(1)} kg · Errands done: ${ex.stats.errandsDone} · Repairs: ${ex.stats.repairs}`;
+  const loot = ex.debugLoot();
+  $('p6-wallet').textContent = `Wallet: Rs ${ex.interiorStore.wallet} · Pack ${ex.inventory.weightKg.toFixed(1)}/18 kg${loot.carried ? ` · Carrying ${loot.carried}` : ''} · Errands done: ${ex.stats.errandsDone} · Repairs: ${ex.stats.repairs}`;
+  const lootLine = document.createElement('div');
+  lootLine.style.cssText = 'opacity:.85;margin:2px 0 6px';
+  lootLine.textContent = `Trunk: ${loot.trunk.join(', ') || 'empty'} · Glovebox: ${loot.glovebox.join(', ') || 'empty'} · Searched ${loot.stats.searched} · Bought ${loot.stats.bought} · Sold ${loot.stats.sold} · Given ${loot.stats.given}`;
+  $('p6-wallet').appendChild(lootLine);
   const items = $('p6-items');
   items.innerHTML = '';
   for (const item of ex.inventory.items) {
@@ -1318,7 +1323,7 @@ function tick(t: number) {
         const label=(mode==='jet'?jetLabels:mode==='helicopter'?heliLabels:defaultLabels)[code];
         if(label && b.dataset.controlLabel!==`${mode}:${label}`){b.dataset.controlLabel=`${mode}:${label}`;b.innerHTML=mode==='helicopter'?icon(heliIcons[code],16)+`<span>${label}</span>`:label;b.setAttribute('aria-label',label);}
       });
-      $('explore-help').textContent = riding?'Drag the circle: forward accelerates, back brakes/reverses, sideways steers · Space brake · WASD also works · Scroll zooms camera · Exit to walk':mode === 'race' ? 'W / ↑ accelerate · S / ↓ brake/reverse · A/D steer · Space handbrake · Scroll zooms camera · Drive through gates in order · Esc exit' : mode === 'drive' ? 'W accelerate · S brake/reverse · A/D steer · Space handbrake · G engine · B gear selector P-R-N-D-M · [ ] manual shift · Q/E indicators · Y hazard · U trunk · K lock · L light bar (emergency) · C cockpit/chase camera · V switch seat · F get out · R repair (stopped) · T errand · I inventory/save · Drag to look around the interior' : mode === 'walk' ? 'Drag the circle to walk · Release to stop · Drag the scene to look · Scroll/pinch zooms (pace slows up close) · WASD also works · Shift run · C switch view · F get in a parked/stopped vehicle · K lock your vehicle · U trunk · O hire/buy at a workshop · E greet/interact · R repair · T errand · I inventory/save' : mode === 'jet' ? 'G engine · W/S throttle · Q/E steer/rudder · A/D bank · ↑/↓ nose up/down · L gear · Space brake/airbrake · Shift full throttle · Hold R to level · C cockpit/chase/outside · F get out when stopped · Esc exit' : 'C camera (cockpit/passenger/outside) · Drag to look around · G engine start/stop · Lift first · W accelerate / S brake and reverse · A/D strafe · Q/E turn · ↑/↓ collective · Release to coast and descend gently · Shift boost · Land on open ground, F get out · Esc exit';
+      $('explore-help').textContent = riding?'Drag the circle: forward accelerates, back brakes/reverses, sideways steers · Space brake · WASD also works · Scroll zooms camera · Exit to walk':mode === 'race' ? 'W / ↑ accelerate · S / ↓ brake/reverse · A/D steer · Space handbrake · Scroll zooms camera · Drive through gates in order · Esc exit' : mode === 'drive' ? 'W accelerate · S brake/reverse · A/D steer · Space handbrake · G engine · B gear selector P-R-N-D-M · [ ] manual shift · Q/E indicators · Y hazard · U trunk · J glovebox · K lock · L light bar (emergency) · C cockpit/chase camera · V switch seat · F get out · R repair (stopped) · T errand · I inventory/save · Drag to look around the interior' : mode === 'walk' ? 'Drag the circle to walk · Release to stop · Drag the scene to look · Scroll/pinch zooms (pace slows up close) · WASD also works · Shift run · C switch view · F get in a parked/stopped vehicle · K lock your vehicle · U trunk · O hire/buy at a workshop · E greet/interact · Hold E search · J buy/sell · P pick up/drop · Z throw · M give · R repair · T errand · I inventory/save' : mode === 'jet' ? 'G engine · W/S throttle · Q/E steer/rudder · A/D bank · ↑/↓ nose up/down · L gear · Space brake/airbrake · Shift full throttle · Hold R to level · C cockpit/chase/outside · F get out when stopped · Esc exit' : 'C camera (cockpit/passenger/outside) · Drag to look around · G engine start/stop · Lift first · W accelerate / S brake and reverse · A/D strafe · Q/E turn · ↑/↓ collective · Release to coast and descend gently · Shift boost · Land on open ground, F get out · Esc exit';
     }
     document.querySelectorAll<HTMLButtonElement>('[data-explore]').forEach(b => {
       const on = b.dataset.explore === city?.exploration.mode;

@@ -1686,7 +1686,7 @@ export class CityScene {
     this.timer.update();
     const dt = Math.min(this.timer.getDelta(), 0.1);
     if (this.exploration.mode === 'map') this.controls.update();
-    else { this.exploration.setNightFactor(this.night); this.exploration.update(dt); }
+    else { this.exploration.setNightFactor(this.night); this.exploration.setHour(this.localHour); this.exploration.update(dt); }
     // Central Park gates: swing for whoever is near, and keep the gate
     // colliders in step with the leaves.
     if (this.parkGateWatch.length) {

@@ -661,6 +661,8 @@ export interface SaveGame {
   /** NPC greeting memory counts (rigged cast + crowd). */
   greetings: number[];
   errand: Errand | null;
+  /** Round 79 loot/economy snapshot (validated by LootState). */
+  loot?: unknown;
   stats: { errandsDone: number; repairs: number; explosions: number };
 }
 
@@ -738,6 +740,7 @@ export function parseSave(text: string | null | undefined): SaveGame | null {
       ? raw.greetings.slice(0, 4000).map((g) => Math.max(0, Math.floor(num(g, 0, 0, 1e6))))
       : [],
     errand: restoreErrand(raw.errand),
+    loot: raw.loot ?? null,
     stats: {
       errandsDone: Math.max(0, Math.floor(num(raw.stats?.errandsDone, 0, 0, 1e6))),
       repairs: Math.max(0, Math.floor(num(raw.stats?.repairs, 0, 0, 1e6))),

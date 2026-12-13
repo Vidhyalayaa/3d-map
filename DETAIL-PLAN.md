@@ -2740,3 +2740,41 @@ snapshot 167c4fb, pins unmoved.
 QC: hidden_files/MASTER-R78-VEHICLES-QC.md.
 Agent clone only, NOT pushed — queued after rounds 61-77;
 snapshot tar hidden_files/round78-vehicles-sync.tar.
+
+## Round 79 — Looting / interaction / economy (2026-12-12, Master Directive)
+Audit first: inventory (phone/wallet/citizenship/keys/food/
+parcel, 18 kg, I overlay), interior buy/sit/TV/fan/lamp/
+cupboard/tap, delivery errand + money hooks (R69), vehicle
+trunk capacity hook (R78), buy/rent vehicles at workshop POIs,
+wanted/fines and 3 save slots all existed and were reused, not
+rebuilt. Gaps were container search, trunk/glovebox contents,
+pick up/drop/carry/throw/give, sell, shop hours and one
+exploit-proof economy. Pure src/scene/lootEconomy.ts:
+deterministic seeded container contents (food/money NPR/
+tools/keys/parcel by container id, looted state persists in
+save, never farmable), permission classes (own/abandoned/
+public permitted; occupied homes/shops = stealing, wanted
+heat only when witnessed, clear prompt text), hold-to-search
+with progress/cancel (tap E keeps interact/greet), atomic
+item transfers (inventory/trunk/glovebox, kg+litre caps, no
+duplication), carry (visible in hands, slower pace, heavy
+>=4 kg blocks drive/swim/climb), throw light items, give
+food/drink/found parcel/Rs 50 to NPCs with reactions, buy/
+sell catalogue at real shop/restaurant counters and workshop
+POIs (real names only, generic goods, sell value always below
+buy price, insufficient-funds and pack-weight checks, shop
+hours tied to the world clock), wallet earn/spend caps,
+unified prompt priority. Explore wiring: hold E search
+(interior cupboard/wardrobe/fridge/drawer/shelf/crate, outdoor
+public crates, parked-vehicle glovebox), J/Shift+J catalogue +
+Enter confirm, P pick up/drop/take-from-trunk, Shift+P store
+in trunk, Z throw, M/Shift+M give, J glovebox while driving,
+world pick-up items beside real market/shop places (one
+instanced mesh, walk mode only), loot state in save slots,
+inventory overlay shows trunk/glovebox/stats.
+1214/1214 tests (+16 lootEconomy), bench 37/283,854 (budget
+40/300k), GLSL 0 errors color/mono/real, snapshot 167c4fb,
+pins unmoved.
+QC: hidden_files/MASTER-R79-LOOT-ECONOMY-QC.md.
+Agent clone only, NOT pushed — queued after rounds 61-78;
+snapshot tar hidden_files/round79-loot-economy-sync.tar.
