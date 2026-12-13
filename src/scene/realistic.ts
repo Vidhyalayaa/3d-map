@@ -6,6 +6,7 @@ import { applyLimbMotion, applyTint, applyVehicleDetail, BICYCLE_LIMBS, WALKER_L
 import type { VehicleKind } from './trafficModel';
 import { lin3, patchCrownSway } from './visualPatches';
 import { ENV_PATCH, patchEnvDetail } from './envRealism';
+import { patchTextureDetail, type TexKindName } from './texturePipeline';
 import { GROUND_AO_DECLS, groundAOSampleGLSL, type GroundAOUniforms, WATER_DAMP_DECLS, waterDampSampleGLSL, waterDampRoughGLSL, type WaterDampUniforms } from './groundAO';
 
 /**
@@ -582,6 +583,7 @@ export function surfaceMaterial(orig: THREE.Material, surface: Surface, o: Surfa
   // ROUND 87: same for the detail-mesh close-up patch (re-applied by
   // replacementFor over this fresh material).
   delete mat.userData.envDetailPatched;
+  delete mat.userData.texPatched; // ROUND 89: re-applied below
   // Bazaar-core band (centre rides in the source material's userData from
   // the stylised patches): asphalt gets cracks/potholes, soil gets the
   // micro-detail treatment, inside the band only.
@@ -668,6 +670,12 @@ export function surfaceMaterial(orig: THREE.Material, surface: Surface, o: Surfa
       addFade(shader);
     };
     mat.customProgramCacheKey = () => `real-${surface}${bz ? 'Bz' : ''}${ml ? 'Ml' : ''}${bs ? 'Bs' : ''}${mu ? 'Mu' : ''}${da ? 'Da' : ''}${aoU ? 'AOS' : ''}${dampU ? 'WDWR' : ''}${surface === 'greens' ? 'DW' : ''}`;
+  // ROUND 89: real textures under the procedural real-mode surface.
+  const texKind: Partial<Record<Surface, TexKindName>> = {
+    asphalt: 'asphalt', pavers: 'plaster', greens: 'dirt', soil: 'soil',
+    concrete: 'plaster', foliage: 'leaf', bark: 'bark',
+  };
+  if (texKind[surface]) patchTextureDetail(mat, texKind[surface]);
   }
   return mat;
 }
@@ -1214,6 +1222,7 @@ export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMateri
     addFade(shader);
   };
   mat.customProgramCacheKey = () => 'real-buildingsI11';
+  patchTextureDetail(mat, 'plaster', { roof: 'rooftile', wall: 'brick' }); // ROUND 89
   return mat;
 }
 

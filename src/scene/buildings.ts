@@ -12,6 +12,7 @@ import { inMunicipal, type MunicipalZone } from './municipal';
 import { inDistrictAdmin, type DistrictAdminZone } from './districtAdmin';
 import { DetailCollector } from './details';
 import { visualUniforms } from './colorMode';
+import { patchTextureDetail } from './texturePipeline';
 import { MeshBuilder, type XZ } from './geometry';
 import { PrototypeCollector } from './prototypes';
 import { buildRoof, flatCap, minAreaRect } from './roofs';
@@ -865,6 +866,9 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
         totalEmissiveRadiance += vec3(0.55, 0.14, 0.0) * vSelected;`,
       );
   };
+  // ROUND 89: plaster grain + clay-tile (pitched reddish roofs) +
+  // brick (vertical reddish walls) textures under the facade paint.
+  patchTextureDetail(mat, 'plaster', { roof: 'rooftile', wall: 'brick' });
   return mat;
 }
 

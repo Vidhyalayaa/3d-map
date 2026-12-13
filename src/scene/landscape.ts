@@ -11,6 +11,7 @@ import { minAreaRect } from './roofs';
 import { segmentCrossing, type RoadPath } from './roads';
 import type { SpatialGrid } from './spatial';
 import { patchBarkTone, patchCrownSway, patchFoliageTone, patchGroundTone, patchWaterGlint } from './visualPatches';
+import { patchTextureDetail } from './texturePipeline';
 import { bazaarCentre, BAZAAR_RADIUS } from './bazaar';
 import { busParkCentre, BUS_PARK_RADIUS } from './busPark';
 import { busStationZone } from './busStation';
@@ -472,6 +473,7 @@ export function buildLandscape(
   // (top at y −0.01, base at −6.01), four fewer draw calls in every mode.
   const slabTop = new THREE.MeshLambertMaterial({ color: GROUND_COLOR, depthWrite: false });
   patchGroundTone(slabTop, bazaar, busPark, hospital, temple, campus, lanes, station, municipal, districtAdmin);
+  patchTextureDetail(slabTop, 'soil'); // ROUND 89
   const slab = new THREE.Mesh(slabGeometry(width, depth), [
     slabTop,
     new THREE.MeshLambertMaterial({ color: '#b9a98a' }),
@@ -614,6 +616,7 @@ export function buildLandscape(
   if (greenGeo) {
     const greenMat = new THREE.MeshLambertMaterial({ vertexColors: true, depthWrite: false });
     patchGroundTone(greenMat, bazaar, busPark, hospital, temple, campus, lanes, station, municipal, districtAdmin);
+    patchTextureDetail(greenMat, 'dirt'); // ROUND 89 earthy grain under field/grass tints
     const m = new THREE.Mesh(greenGeo, greenMat);
     m.renderOrder = -9;
     m.receiveShadow = true;
@@ -1372,6 +1375,7 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
   const trunkMat = new THREE.MeshLambertMaterial({ color: '#7a5a3c' });
   // Vegetation Round 1: bark fissures + per-trunk tint (shader only).
   patchBarkTone(trunkMat);
+  patchTextureDetail(trunkMat, 'bark'); // ROUND 89
   const trunks = new THREE.InstancedMesh(trunk, trunkMat, spots.length);
   // Bark tone variation for bazaar-band trees (instance-colour multipliers
   // around 1.0; white elsewhere so nothing outside the band changes).
@@ -1403,6 +1407,7 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
   // sun-top warmth (shader only; crowns keep their baked vertex
   // gradient, so the shader gradient dose is gentle).
   patchFoliageTone(crownMat, 2.2, 3.5, 1, 0.35);
+  patchTextureDetail(crownMat, 'leaf'); // ROUND 89
   const crowns = new THREE.InstancedMesh(crown, crownMat, Math.max(1, spots.length));
   // One shared transform per tree so trunk and crown stay aligned; mango crowns only
   // widen/squash horizontally, keeping the same height scale as their trunk. A slight

@@ -1,0 +1,187 @@
+{
+ "round": 89,
+ "note": "RGB albedo + height in alpha (bump/roughness in shader). Generated kinds: built-in media generation; Runway asphalt candidate rejected (visible 2x2 repeat). Procedural kinds: periodic fbm, seamless by construction. No Higgsfield/Claude/Anthropic connector exists; none claimed.",
+ "textures": {
+  "asphalt": {
+   "file": "textures/asphalt.webp",
+   "size": 768,
+   "tileMetres": [
+    7.0,
+    7.0
+   ],
+   "strength": 0.85,
+   "source": "built-in media generation 1600x1600, seam-fixed/resized/height-packed + Blender 4.5.3 Cycles AO bake",
+   "bytes": 277596,
+   "mean": [
+    0.3787,
+    0.352,
+    0.3252
+   ],
+   "seamBefore": 1.57,
+   "seamAfter": 1.11,
+   "normalGradMean": 0.0562,
+   "sha256": "2345048f42236f42"
+  },
+  "plaster": {
+   "file": "textures/plaster.webp",
+   "size": 512,
+   "tileMetres": [
+    4.0,
+    4.0
+   ],
+   "strength": 0.55,
+   "source": "procedural periodic fbm (tools/make-textures.py)",
+   "bytes": 48834,
+   "mean": [
+    0.8131,
+    0.7675,
+    0.6915
+   ],
+   "seamBefore": 0.29,
+   "seamAfter": 0.29,
+   "normalGradMean": 0.0217,
+   "sha256": "066bec3c8c8b24b5"
+  },
+  "brick": {
+   "file": "textures/brick.webp",
+   "size": 768,
+   "tileMetres": [
+    1.3,
+    1.1
+   ],
+   "strength": 0.8,
+   "source": "built-in media generation 1600x1600, seam-fixed/resized/height-packed",
+   "bytes": 177578,
+   "mean": [
+    0.5737,
+    0.4021,
+    0.2919
+   ],
+   "seamBefore": 3.16,
+   "seamAfter": 0.84,
+   "normalGradMean": 0.0417,
+   "sha256": "93bff6a500d9b3bb"
+  },
+  "soil": {
+   "file": "textures/soil.webp",
+   "size": 512,
+   "tileMetres": [
+    6.0,
+    6.0
+   ],
+   "strength": 0.7,
+   "source": "procedural periodic fbm (tools/make-textures.py)",
+   "bytes": 44120,
+   "mean": [
+    0.4746,
+    0.3735,
+    0.2568
+   ],
+   "seamBefore": 1.0,
+   "seamAfter": 1.0,
+   "normalGradMean": 0.0174,
+   "sha256": "1703f33a760c8ab4"
+  },
+  "rooftile": {
+   "file": "textures/rooftile.webp",
+   "size": 768,
+   "tileMetres": [
+    1.5,
+    1.9
+   ],
+   "strength": 0.75,
+   "source": "built-in media generation 1600x1600, seam-fixed/resized/height-packed",
+   "bytes": 154360,
+   "mean": [
+    0.6393,
+    0.4109,
+    0.2601
+   ],
+   "seamBefore": 4.1,
+   "seamAfter": 0.94,
+   "normalGradMean": 0.0241,
+   "sha256": "d2ec23bfe059e595"
+  },
+  "dirt": {
+   "file": "textures/dirt.webp",
+   "size": 512,
+   "tileMetres": [
+    5.0,
+    5.0
+   ],
+   "strength": 0.7,
+   "source": "procedural periodic fbm (tools/make-textures.py)",
+   "bytes": 35106,
+   "mean": [
+    0.645,
+    0.544,
+    0.4041
+   ],
+   "seamBefore": 1.3,
+   "seamAfter": 1.3,
+   "normalGradMean": 0.0101,
+   "sha256": "c94adea1ca755cca"
+  },
+  "fabric": {
+   "file": "textures/fabric.webp",
+   "size": 512,
+   "tileMetres": [
+    1.2,
+    1.2
+   ],
+   "strength": 0.5,
+   "source": "procedural periodic fbm (tools/make-textures.py)",
+   "bytes": 35560,
+   "mean": [
+    0.7275,
+    0.6979,
+    0.6385
+   ],
+   "seamBefore": 0.58,
+   "seamAfter": 0.58,
+   "normalGradMean": 0.0152,
+   "sha256": "882cd032300f746b"
+  },
+  "bark": {
+   "file": "textures/bark.webp",
+   "size": 512,
+   "tileMetres": [
+    1.6,
+    3.2
+   ],
+   "strength": 0.8,
+   "source": "procedural periodic fbm (tools/make-textures.py)",
+   "bytes": 57248,
+   "mean": [
+    0.3064,
+    0.2372,
+    0.1661
+   ],
+   "seamBefore": 0.27,
+   "seamAfter": 0.27,
+   "normalGradMean": 0.036,
+   "sha256": "a0a18a7f74207ba1"
+  },
+  "leaf": {
+   "file": "textures/leaf.webp",
+   "size": 768,
+   "tileMetres": [
+    5.0,
+    5.0
+   ],
+   "strength": 0.65,
+   "source": "built-in media generation 1600x1600, seam-fixed/resized/height-packed",
+   "bytes": 268276,
+   "mean": [
+    0.2158,
+    0.3304,
+    0.1407
+   ],
+   "seamBefore": 1.97,
+   "seamAfter": 0.99,
+   "normalGradMean": 0.0533,
+   "sha256": "4654f114841557c9"
+  }
+ },
+ "totalBytes": 1098678
+}

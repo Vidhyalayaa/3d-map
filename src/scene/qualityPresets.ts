@@ -18,14 +18,18 @@ export interface PresetSpec {
   trafficScale: number;
   /** GTAO allowed (real mode). */
   ao: boolean;
+  /** ROUND 89: texture anisotropy cap (sharp grazing-angle detail). */
+  anisotropy: number;
+  /** ROUND 89: texture detail strength scale (0 = procedural only). */
+  texDetail: number;
 }
 
 export const QUALITY_PRESETS: Record<QualityPreset, PresetSpec> = {
-  low:    { pixelCap: 1,   pixelFloor: 0.75, shadowSize: 1024, scatterScale: 0.35, trafficScale: 0.55, ao: false },
-  medium: { pixelCap: 1.5, pixelFloor: 1,    shadowSize: 2048, scatterScale: 0.65, trafficScale: 0.8,  ao: false },
-  high:   { pixelCap: 2,   pixelFloor: 1.5,  shadowSize: 4096, scatterScale: 1,    trafficScale: 1,    ao: true },
-  ultra:  { pixelCap: 2,   pixelFloor: 2,    shadowSize: 4096, scatterScale: 1,    trafficScale: 1,    ao: true },
-  auto:   { pixelCap: 2,   pixelFloor: 1,    shadowSize: 4096, scatterScale: 1,    trafficScale: 1,    ao: true },
+  low:    { pixelCap: 1,   pixelFloor: 0.75, shadowSize: 1024, scatterScale: 0.35, trafficScale: 0.55, ao: false, anisotropy: 2, texDetail: 0.6 },
+  medium: { pixelCap: 1.5, pixelFloor: 1,    shadowSize: 2048, scatterScale: 0.65, trafficScale: 0.8,  ao: false, anisotropy: 4, texDetail: 0.85 },
+  high:   { pixelCap: 2,   pixelFloor: 1.5,  shadowSize: 4096, scatterScale: 1,    trafficScale: 1,    ao: true, anisotropy: 8, texDetail: 1 },
+  ultra:  { pixelCap: 2,   pixelFloor: 2,    shadowSize: 4096, scatterScale: 1,    trafficScale: 1,    ao: true, anisotropy: 16, texDetail: 1.15 },
+  auto:   { pixelCap: 2,   pixelFloor: 1,    shadowSize: 4096, scatterScale: 1,    trafficScale: 1,    ao: true, anisotropy: 8, texDetail: 1 },
 };
 
 export function presetFor(q: QualityPreset): PresetSpec {

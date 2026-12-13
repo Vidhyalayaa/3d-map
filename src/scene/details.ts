@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { pick, rng } from '../data/rand';
 import type { XZ } from './geometry';
 import { DETAIL_KIND, ENV_PATCH, patchEnvDetail } from './envRealism';
+import { patchTextureDetail } from './texturePipeline';
 
 /** Bright shopfront colours, like painted bazaar signboards. */
 const SHOP_COLORS = ['#e53935', '#fb8c00', '#1e88e5', '#43a047', '#fdd835', '#8e24aa', '#00acc1', '#ef6c00'] as const;
@@ -511,6 +512,7 @@ export class DetailCollector {
       box.setAttribute('aDetailKind', new THREE.InstancedBufferAttribute(new Float32Array(boxes.map((b) => b.k)), 1));
       const boxMat = new THREE.MeshLambertMaterial();
       patchEnvDetail(boxMat, ENV_PATCH.boxes);
+      patchTextureDetail(boxMat, 'plaster'); // ROUND 89
       const inst = new THREE.InstancedMesh(box, boxMat, boxes.length);
       boxes.forEach((b, i) => { inst.setMatrixAt(i, b.m); inst.setColorAt(i, b.c); });
       inst.castShadow = true;
@@ -562,7 +564,9 @@ export class DetailCollector {
     // the same from any normal viewing distance).
     const dish = new THREE.SphereGeometry(0.45, 5, 2, 0, Math.PI * 2, 0, 1.0).rotateX(Math.PI * 0.85);
     add('detail-dishes', dish, patchEnvDetailMat(new THREE.MeshLambertMaterial({ color: '#e5e7eb', side: THREE.DoubleSide }), ENV_PATCH.dish), this.dishes);
-    add('detail-clotheslines', clotheslineGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), this.clotheslines, this.clotheslineColors);
+    const clothMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    patchTextureDetail(clothMat, 'fabric'); // ROUND 89 weave
+    add('detail-clotheslines', clotheslineGeometry(), clothMat, this.clotheslines, this.clotheslineColors);
     return g;
   }
 }

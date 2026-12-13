@@ -3,6 +3,7 @@ import { type BuildingUniforms, createBuildingMaterial } from './buildings';
 import { patchKerbStripes, patchMarkingWear, patchRoadWear } from './roads';
 import { patchBarkTone, patchCloseUpSurface, patchCrownSway, patchFoliageTone, patchGroundTone, patchParkStone, patchWaterGlint } from './visualPatches';
 import { patchEnvDetail } from './envRealism';
+import { patchTextureByCode } from './texturePipeline';
 
 /**
  * Plain-data description of the meshes built in the worker. Typed arrays are transferred,
@@ -168,7 +169,14 @@ function createMaterial(d: MaterialDesc, shared: { buildings?: BuildingUniforms 
   if (d.userData.barkTone) patchBarkTone(m);
   if (d.userData.closeUpSurface) patchCloseUpSurface(m);
   // ROUND 87 detail-mesh close-up shader (envRealism.ts) — same treatment.
+  // R89: envDetailPatched is numeric, so it rode across the worker
+  // boundary and made patchEnvDetail no-op here (detail shader lost
+  // after deserialize); clear the guard before re-applying.
+  delete m.userData.envDetailPatched;
   if (d.userData.envDetail) patchEnvDetail(m, d.userData.envDetail);
+  // ROUND 89 texture detail (texturePipeline.ts) — applied last so it
+  // executes first in the fragment (under windows/detail paint/mono).
+  if (d.userData.texKind) patchTextureByCode(m, d.userData.texKind, d.userData.texExtra ?? 0);
   // Exact and prototype buildings share one set of uniforms (night, selection…).
   if (d.kind === 'buildings') shared.buildings = m.userData.uniforms;
   return m;

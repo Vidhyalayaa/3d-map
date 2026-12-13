@@ -3212,3 +3212,55 @@ budgets = pre-existing SwiftShader/VM artefact), snapshot hash
 167c4fb intact. QC: hidden_files/REALISM-R88-FINAL-QA-QC.md —
 QUALITY INSPECTION complete. FULLY COMPLETED not claimed.
 Agent clone, NOT pushed — queued after rounds 61–87.
+
+## Round 89 — Textures/materials pipeline + capability sweep (2026-12-12)
+
+User order: everything more realistic, try every available feature/tool,
+no cartoon/plastic look. Audit: city was 100% procedural GLSL
+(visualPatches/realistic/envRealism hash-noise, vertex colours,
+world-space patterns, no UVs, no image textures). Genuine gap = real
+surface grain/structure at close zoom. Built src/scene/texturePipeline.ts:
+9 seamless tileable textures (public/textures/*.webp + manifest.json
+provenance/sizes/seam ratios), RGB albedo + derived height in alpha
+(shader bump + roughness variation), sampled triplanar in world space
+(no UVs, zero geometry/draw calls added), modulating diffuse by ratio
+to texture mean (mostly luminance, chroma 0.35 and mono-safe via uMono)
+so vertex colours/mono/real-mode paint keep authored look. Integrated:
+roads asphalt, sidewalks/detail-boxes/bazaar walls plaster, ground soil,
+greens dirt, crowns/bushes leaf, trunks bark, compound walls brick,
+clotheslines fabric, buildings plaster + rooftile (pitched reddish
+roofs only) + brick (vertical reddish walls only), real-mode surfaces
+mapped the same; serialize re-apply via numeric texKind/texExtra.
+Defect found+fixed: numeric envDetailPatched rode the worker boundary
+and made patchEnvDetail no-op after deserialize (R87 detail shader lost
+in worker-built city) — guard cleared before re-apply; texPatched is
+boolean for the same reason. Quality presets gain anisotropy
+(2/4/8/16/8) + texDetail; ultra pixelCap/floor 2 x renderScale to 1.5
+(backing cap 2.5x) is the 4K-output path — textures are 512-768px,
+NOT 4K assets, recorded honestly.
+Capability sweep (tried/kept/rejected in QC): built-in media generation
+KEPT (asphalt/brick/rooftile/leaf 1600px, seam-fixed); Runway connected
+free plan, 1 asphalt candidate generated (20 credits, 480->460) and
+REJECTED (visible 2x2 repeat, less aggregate); Blender 4.5.3 LTS
+installed ~/workspace/tools/blender (360MB tarball, 1.5GB disk) KEPT —
+Cycles AO bake from asphalt height displacement blended into asphalt;
+procedural PIL/numpy periodic-fbm KEPT (plaster/soil/dirt/fabric/bark);
+image search tried, REJECTED for integration (licence unclear);
+Krea/FLUX/MeltFlex/WebCAD/ElevenLabs not_connected; Mixamo no
+connector (Adobe account needed); Anthropic/Higgsfield custom
+connectors exist but keys test 401 invalid — NOT used, never claimed;
+Meshy/Tripo/Rodin/Convai/Substance/Houdini/SpeedTree/ZBrush/
+MetaHuman/Wwise/Cascadeur/Rokoko/Cloudy: no connector, unavailable.
+Ground truth unchanged: no invented buildings/businesses/names/signs/
+lettering, plain signs, hand pumps untouched, no snow/skyscrapers.
+Verify: typecheck clean, 1373/1373 tests (124 files, +8
+realismR89Textures), build clean (dist 37,133,548 -> 38,258,743 B,
++1,125,195 = textures 1,098,678 + manifest + code, ~3.0%), bench
+color 36 calls / 251,220 tris (gate <=40/300k; mono 36/251,220,
+real 36/638,263 — GLSL 0 shader/page errors color/mono/real, only
+pre-existing PCFSoftShadowMap warning + external tunnel resource
+error; timing budgets over = pre-existing SwiftShader artefact),
+snapshot hash 167c4fb intact (mapCompletion green).
+QC: hidden_files/REALISM-R89-TEXTURES-QC.md — QUALITY INSPECTION
+complete. FULLY COMPLETED not claimed.
+Agent clone, NOT pushed — queued after rounds 61-88.

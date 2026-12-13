@@ -32,6 +32,7 @@ import type { AmbientAudio } from './ambientAudio';
 import type { WorldAudio } from './worldAudio';
 import { WeatherSystem, cloudDrift, lampFlickerFactor, type WeatherState } from './weather';
 import { presetFor, type QualityPreset } from './qualityPresets';
+import { setTextureQuality } from './texturePipeline';
 import { lighting, sunState, type SunState } from './sun';
 import { Traffic } from './traffic';
 import { classifyLifePlace, type LifePlace } from './cityLife';
@@ -1598,6 +1599,11 @@ export class CityScene {
       this.sun.shadow.map = null;
       this.renderer.shadowMap.needsUpdate = true;
     }
+    // ROUND 89: texture anisotropy/detail follow the preset. Ultra
+    // (pixelCap 2 × renderScale up to 1.5, backing store capped 2.5×)
+    // is the 4K-output path on a 1080p-class display; textures
+    // themselves are 512–768² (honest, see R89 QC).
+    setTextureQuality(Math.min(preset.anisotropy, this.renderer.capabilities.getMaxAnisotropy()), preset.texDetail);
     this.trafficScale = preset.trafficScale;
     this.traffic?.setDensityScale(this.trafficScale);
     if (!preset.ao) this.gtao.enabled = false;

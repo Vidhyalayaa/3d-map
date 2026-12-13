@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { hashString, pick, rng } from '../data/rand';
+import { patchTextureDetail } from './texturePipeline';
 import type { CityData } from '../data/types';
 import { pointInRing, type LocalProjection } from '../geo/projection';
 import { inBazaar } from './bazaar';
@@ -935,12 +936,16 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
   // they stop reading as plain green diamonds. Shared by
   // detail-bushes and detail-plot-shrubs (same material).
   patchFoliageTone(bushMat, -0.55, 1.1, 1, 1);
+  patchTextureDetail(bushMat, 'leaf'); // ROUND 89
   add('detail-bushes', bush, bushMat, bushes, bushColors);
   const wallBox = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
-  add('detail-walls', wallBox, new THREE.MeshLambertMaterial(), walls, wallColors);
+  const wallMat = new THREE.MeshLambertMaterial();
+  patchTextureDetail(wallMat, 'brick'); // ROUND 89 compound-wall brick courses
+  add('detail-walls', wallBox, wallMat, walls, wallColors);
   // Bazaar walls share the park stone weathering (plaster grain, base grime).
   const bazaarWallMat = new THREE.MeshLambertMaterial();
   patchParkStone(bazaarWallMat);
+  patchTextureDetail(bazaarWallMat, 'plaster'); // ROUND 89
   add('detail-walls-bazaar', wallBox, bazaarWallMat, bazaarWalls, bazaarWallColors);
   add('detail-walls-lanes', wallBox, bazaarWallMat, lanesWalls, lanesWallColors);
   add('detail-leaf-litter', new THREE.CircleGeometry(1, 10).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ depthWrite: false }), litter, litterColors, -8);
@@ -958,7 +963,9 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
   add('detail-gates-bazaar', bazaarGateGeometry(), new THREE.MeshLambertMaterial(), bazaarGates, bazaarGateColors);
   // Round 3 plot greenery (see the appended pass above): soil slabs
   // ride the flat patch box, shrubs the bush geometry/material.
-  add('detail-plot-soil', patchBox, new THREE.MeshLambertMaterial({ depthWrite: false }), plotSoil, plotSoilColors, -8);
+  const plotSoilMat = new THREE.MeshLambertMaterial({ depthWrite: false });
+  patchTextureDetail(plotSoilMat, 'soil'); // ROUND 89
+  add('detail-plot-soil', patchBox, plotSoilMat, plotSoil, plotSoilColors, -8);
   add('detail-plot-shrubs', bush, bushMat, plotShrubs, plotShrubColors);
   add('detail-plot-pots', plotPotGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true }), plotPots, plotPotColors);
   // Round 5 house meter boxes ride the unit wall box (see the appended pass).
