@@ -521,6 +521,8 @@ export class CityScene {
     // Stage 7 (A5): errand cues — synthesized, conservative,
     // silent unless the user enabled sound (worldAudio gate).
     this.exploration.onErrandCue = (kind) => this.worldAudio?.oneShot(kind, 1.5);
+    // Round 76: swim/wade splash cue (same sound gate as above).
+    this.exploration.onSplash = () => this.worldAudio?.oneShot('splash', 1.2);
     // OVERHAUL PHASE 2: vehicles always solid; NPC bodies solid on
     // foot only (a rider/driver must not be trapped by a pedestrian).
     this.exploration.setDynamicCollision((x,z,radius)=>{

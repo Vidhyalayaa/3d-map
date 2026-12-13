@@ -39,6 +39,11 @@ import {
 import { DamageFx, addPoliceLightBar, applyDamageVisual } from './damageFx';
 import { LocationPin } from './locationPin';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import {
+  WaterIndex, SwimState, SplashPool, LadderClimb, findMantle, mantlePose,
+  waterPace, currentPush, swimEyeY, swimBodyPose,
+  type LadderVolume, type MantlePlan, type WaterMode,
+} from './swimClimb';
 
 export type ExploreMode = 'map' | 'walk' | 'fly' | 'helicopter' | 'jet' | 'race' | 'tuktuk' | 'bike' | 'drive';
 
@@ -234,6 +239,41 @@ export class Explore {
   private jumpVy = 0;
   private crouched = false;
   private walkTime = 0;
+  /** Round 76 swim/climb: water index over the data geometry
+   *  landscape.ts already draws (ponds + waterways), swim state,
+   *  pooled splash points (hidden unless splashing — zero bench
+   *  draw calls), mantle traversal and generic ladder volumes
+   *  (none placed: no ladder is evidenced in the data). */
+  private waterIndex: WaterIndex | null = null;
+  private swim = new SwimState();
+  private splashPool = new SplashPool();
+  private splashPoints: THREE.Points | null = null;
+  private mantle: { plan: MantlePlan; t: number } | null = null;
+  private mantlePromptText = '';
+  private spaceWasDown = false;
+  private ladders: LadderVolume[] = [];
+  private ladder = new LadderClimb();
+  /** Splash cue hook (CityScene -> worldAudio 'splash'). */
+  onSplash?: (strength: number) => void;
+  get waterMode(): WaterMode { return this.swim.mode; }
+  get isSwimming(): boolean { return this.swim.mode === 'swim'; }
+  /** Register evidenced ladder volumes (none exist in current data). */
+  setLadders(list: LadderVolume[]) { this.ladders = list; }
+  debugSwimClimb() {
+    return {
+      mode: this.swim.mode, depth: this.swim.depth, wet: this.swim.wet,
+      waterBodies: this.waterIndex?.size ?? 0,
+      mantling: !!this.mantle, ladderActive: this.ladder.active,
+      laddersPlaced: this.ladders.length, splashAlive: this.splashPool.alive,
+    };
+  }
+  private resetSwimClimb() {
+    this.swim.reset(); this.mantle = null; this.ladder.reset();
+    this.mantlePromptText = ''; this.spaceWasDown = false;
+    this.splashPool.clear();
+    if (this.splashPoints) this.splashPoints.visible = false;
+    if (this.walker) { this.walker.rotation.x = 0; this.walker.rotation.z = 0; }
+  }
   /** Contextual prompt shown only while an NPC is in talking range. */
   setTalkPrompt(text: string) { this.talkPromptText = text; }
   get isCrouched() { return this.crouched; }
@@ -323,6 +363,17 @@ export class Explore {
       ax:seg.a.x,az:seg.a.z,bx:seg.b.x,bz:seg.b.z,ay:seg.a.y,by:seg.b.y,
       width:seg.width,surface:seg.surface,
     })));
+    // Round 76: swim water = exactly what landscape.ts draws —
+    // kind:'water' polygons + non-intermittent waterway ribbons.
+    // No new water body is invented; intermittent beds stay dry.
+    this.waterIndex=new WaterIndex(
+      (data.areas??[]).filter(a=>a.kind==='water').map(a=>({
+        rings:a.polygon.map(r=>r.map(p=>proj.project(p))),
+      })),
+      (data.waterways??[]).map(w=>({
+        pts:w.line.map(p=>proj.project(p)),width:w.width,intermittent:w.intermittent,
+      })),
+    );
   }
 
   /**
@@ -344,6 +395,97 @@ export class Explore {
       }
     }
     return target;
+  }
+
+  /** Round 76: nearby existing colliders in swimClimb shape. Only
+   *  the footprint grid cells around the player are converted. */
+  private nearbyClimbColliders(x:number,z:number){
+    const indices=new Set<number>();
+    for(let cx=Math.floor((x-2)/40);cx<=Math.floor((x+2)/40);cx++)
+      for(let cz=Math.floor((z-2)/40);cz<=Math.floor((z+2)/40);cz++)
+        for(const index of this.footprintCells.get(`${cx}:${cz}`)??[])indices.add(index);
+    return [...indices].map(i=>({
+      ring:this.footprints[i].ring.map(p=>[p.x,p.y] as [number,number]),
+      height:this.footprints[i].height,
+    }));
+  }
+
+  /** Mantle/vault candidate ahead of the player, or null. Works
+   *  from dry ground, wading and swimming (climb-out over a low
+   *  bank fence/railing); never inside an interior or seated. */
+  private mantleCandidate(running:boolean):MantlePlan|null{
+    if(!this.walkEye||this.insideInterior||this.seatedAt||this.crouched)return null;
+    const dirX=-Math.sin(this.yaw),dirZ=-Math.cos(this.yaw);
+    const fromY=this.swim.mode==='swim'?0:this.walkGround.y;
+    return findMantle(this.walkEye.x,this.walkEye.z,dirX,dirZ,
+      this.nearbyClimbColliders(this.walkEye.x,this.walkEye.z),
+      (x,z,radius)=>this.blocked(x,z,1.7,radius),
+      {running,fromY,landY:0});
+  }
+
+  private tryLadderAttach():boolean{
+    if(!this.walkEye||!this.ladders.length||this.ladder.active)return false;
+    return this.ladder.tryAttach(this.walkEye.x,this.walkEye.z,this.yaw,this.ladders);
+  }
+
+  /** Shared camera/walker placement for mantle + ladder frames. */
+  private placeTraversalEye(x:number,feetY:number,z:number,pitch:number,crouch:number,dt:number){
+    const eye=new THREE.Vector3(x,feetY+EYE_HEIGHT,z);
+    (this.walkEye??(this.walkEye=new THREE.Vector3())).copy(eye);
+    this.walkGround.snap(feetY);
+    if(this.walker){
+      this.walker.position.set(x,feetY,z);
+      this.walker.rotation.order='YXZ';
+      this.walker.rotation.y=this.yaw;
+      this.walker.rotation.x=pitch;
+      this.walker.rotation.z=0;
+      this.walker.scale.y=crouch;
+      this.walker.visible=this.walkView==='third';
+      if(this.walkerBody)this.walkerBody.update(dt,0.6);
+      else animateWalker(this.walker,this.walkPhase,0.6,0);
+    }
+    if(this.walkView==='third'&&this.walker){
+      this.chase(eye.clone().add(new THREE.Vector3(0,-0.5,0)),this.yaw,4.2,
+        THREE.MathUtils.clamp(2.0-this.pitch*1.4,.5,4.2),dt,false);
+    }else{
+      this.camera.position.copy(eye);
+      this.controls.target.copy(eye).add(new THREE.Vector3(-Math.sin(this.yaw)*Math.cos(this.pitch),Math.sin(this.pitch),-Math.cos(this.yaw)*Math.cos(this.pitch)));
+      this.camera.lookAt(this.controls.target);
+    }
+  }
+
+  private updateMantle(dt:number){
+    const m=this.mantle;if(!m)return;
+    const seconds=THREE.MathUtils.clamp(dt,0,.25);
+    m.t+=seconds/m.plan.duration;
+    const pose=mantlePose(m.plan,Math.min(1,m.t));
+    this.walkPhase+=dt*9;
+    this.placeTraversalEye(pose.x,pose.y,pose.z,pose.pitch,pose.crouch,dt);
+    this.status=m.plan.kind==='vault'?'Vaulting over':'Climbing over';
+    if(m.t>=1){
+      this.mantle=null;
+      this.walkMove.set(0,0,0);
+      this.walkGround.snap(m.plan.landY);
+      if(this.walker){this.walker.rotation.x=0;this.walker.scale.y=1;}
+      // Landing in water on the far side splashes next frame via
+      // the normal swim transition; landing dry stays dry.
+    }
+  }
+
+  private updateLadder(dt:number){
+    const k=(...codes:string[])=>codes.some(c=>this.keys.has(c))?1:0;
+    const up=!!k('KeyW','ArrowUp'),down=!!k('KeyS','ArrowDown');
+    const r=this.ladder.update(dt,up,down);
+    const stand=this.ladder.standPoint();
+    this.walkPhase+=dt*(up||down?7:0);
+    if(r.exited){
+      this.placeTraversalEye(r.exitX,r.exitY,r.exitZ,0,1,dt);
+      this.walkGround.snap(r.exitY);
+      this.status=r.exited==='top'?'Climbed up':'Climbed down';
+      return;
+    }
+    if(stand)this.placeTraversalEye(stand.x,r.y,stand.z,-0.12,1,dt);
+    this.status='Climbing · W up · S down';
   }
 
   private indexFootprints() {
@@ -401,7 +543,7 @@ export class Explore {
       if(e.code==='KeyG'&&this.mode==='helicopter'){e.preventDefault();if(!e.repeat&&this.helicopter){this.helicopter.setEngine(!this.helicopter.engineOn);this.status=this.helicopter.engineFailed?'Engine failed — autorotate down, flare with collective near the ground':this.helicopter.engineOn?'Engine started — rotor spooling up':'Engine off — rotor spooling down';}return;}
       if(e.code==='KeyG'&&this.mode==='drive'){e.preventDefault();if(!e.repeat&&this.entry?.toggleEngine())this.status=this.entry.engineOn?'Engine started':'Engine off';return;}
       if(e.code==='KeyV'&&this.mode==='drive'){e.preventDefault();if(!e.repeat)this.entry?.switchSeat();return;}
-      if(e.code==='KeyE'&&this.mode==='walk'){e.preventDefault();if(!e.repeat){const line=this.tryInteriorInteract()??this.onInteract?.();if(line){this.talkMessage=line;this.talkMessageT=4.5;}}return;}
+      if(e.code==='KeyE'&&this.mode==='walk'){e.preventDefault();if(!e.repeat){const line=(this.tryLadderAttach()?null:this.tryInteriorInteract()??this.onInteract?.());if(line){this.talkMessage=line;this.talkMessageT=4.5;}}return;}
       if(e.code==='KeyX'&&this.mode==='walk'){e.preventDefault();if(!e.repeat)this.crouched=!this.crouched;return;}
       if(e.code==='KeyR'&&(this.mode==='walk'||this.mode==='drive')){e.preventDefault();if(!e.repeat)this.tryRepair();return;}
       if(e.code==='KeyT'&&(this.mode==='walk'||this.mode==='drive')){e.preventDefault();if(!e.repeat)this.toggleErrand();return;}
@@ -481,6 +623,18 @@ export class Explore {
       try { const request = canvas.requestPointerLock?.(); request?.catch(() => {}); } catch { /* Drag-look remains available. */ }
     }, options);
     this.scene.add(this.objects);
+    // Round 76 splash pool: one Points draw call, visible only
+    // while particles are alive in walk mode (bench-safe).
+    {
+      const geo=new THREE.BufferGeometry();
+      geo.setAttribute('position',new THREE.BufferAttribute(this.splashPool.positions,3));
+      const mat=new THREE.PointsMaterial({color:'#cfe8f5',size:.09,transparent:true,opacity:.85,depthWrite:false});
+      this.splashPoints=new THREE.Points(geo,mat);
+      this.splashPoints.name='swim-splash';
+      this.splashPoints.frustumCulled=false;
+      this.splashPoints.visible=false;
+      this.scene.add(this.splashPoints);
+    }
     this.scene.add(this.errandPin.group);
     this.scene.add(this.fx.group);
     this.propGroup.name = 'phase6-destructible-props';
@@ -1051,8 +1205,18 @@ export class Explore {
     // OVERHAUL PHASE 3: entry transition runs inside walk mode —
     // door opens, player arcs to the seat, then mode flips to drive.
     if(this.entry?.transitioning){this.updateEntryTransition(dt);return;}
+    // Round 76: mantle/vault and ladder traversals own the frame
+    // (like the vehicle-entry transition) until they land.
+    if(this.mantle){this.updateMantle(dt);return;}
+    if(this.ladder.active){this.updateLadder(dt);return;}
     this.promptTimer-=dt;
-    if(this.promptTimer<=0){this.promptTimer=.25;this.refreshVehiclePrompt();}
+    if(this.promptTimer<=0){this.promptTimer=.25;this.refreshVehiclePrompt();
+      // Round 76 climb prompt only when a low obstacle is ahead.
+      const plan=this.swim.mode==='dry'?this.mantleCandidate(false):null;
+      const nearLadder=this.ladders.length&&this.walkEye
+        ?this.ladders.some(l=>Math.hypot(l.x-this.walkEye!.x,l.z-this.walkEye!.z)<=0.85):false;
+      this.mantlePromptText=nearLadder?'E climb ladder':plan?'Space climb over':'';
+    }
     this.updateInterior(dt);
     this.lookYaw+=(k('ArrowLeft')-k('ArrowRight'))*dt*1.3;
     this.lookPitch=clampPitch(this.lookPitch+(k('ArrowUp')-k('ArrowDown'))*dt*.8);
@@ -1083,11 +1247,17 @@ export class Explore {
       const grad=this.groundSampler.gradient(previous.x,previous.z);
       if(Math.abs(grad.x)<2&&Math.abs(grad.z)<2)slide=slopeSlide(grad.x,grad.z);
     }
+    // Round 76: water pace replaces land pace (wade slows with
+    // depth, swim is slower than walk/run); no slope slide in water.
+    if(this.swim.mode!=='dry'){pace=waterPace(this.swim.mode,this.swim.depth,running);slide={x:0,z:0};}
     this.walkMove.x=THREE.MathUtils.damp(this.walkMove.x,move.x*pace,10,seconds);
     this.walkMove.z=THREE.MathUtils.damp(this.walkMove.z,move.z*pace,10,seconds);
+    // Gentle river current push (through the same collision sweep,
+    // so banks/buildings still stop the player; always escapable).
+    const push=currentPush(this.swim.sample,this.swim.mode);
     const result=this.seatedAt?{x:previous.x,z:previous.z,blocked:false}
     :moveWalking({x:previous.x,z:previous.z},
-      {x:(this.walkMove.x+slide.x)*seconds,z:(this.walkMove.z+slide.z)*seconds},(x,z,radius)=>{
+      {x:(this.walkMove.x+slide.x+push.x)*seconds,z:(this.walkMove.z+slide.z+push.z)*seconds},(x,z,radius)=>{
       // Stage 5 step-up limit: a rise beyond STEP_UP_MAX (but
       // below overhead-deck height) is a wall, not a step.
       if(!this.insideInterior&&this.jumpY===0){
@@ -1113,7 +1283,17 @@ export class Explore {
     // eye height with breathing/stride bob. Head movement is a
     // visual offset; never integrate it into ground movement.
     this.walkTime+=seconds;
-    if(k('Space')&&this.jumpY===0&&!this.crouched)this.jumpVy=JUMP_VELOCITY;
+    // Round 76: Space at a low fence/railing/bench mantles/vaults
+    // over it instead of jumping (edge-triggered, so holding Space
+    // cannot chain traversals). Everywhere else Space still jumps;
+    // in deep water Space does nothing (no jump out of a swim).
+    const spaceDown=!!k('Space');
+    if(spaceDown&&!this.spaceWasDown&&this.jumpY===0){
+      const plan=this.mantleCandidate(running);
+      if(plan){this.spaceWasDown=true;this.mantle={plan,t:0};this.updateMantle(dt);return;}
+    }
+    this.spaceWasDown=spaceDown;
+    if(k('Space')&&this.jumpY===0&&!this.crouched&&this.swim.mode!=='swim')this.jumpVy=JUMP_VELOCITY;
     [this.jumpY,this.jumpVy]=jumpStep(this.jumpY,this.jumpVy,seconds);
     // Stage 5 foot contact: feet track the sampled ground
     // (road/kerb/step/interior floor/stair) with step-up,
@@ -1123,7 +1303,24 @@ export class Explore {
     const groundTarget=this.seatedAt?this.interiorGround:this.walkGroundTarget(result.x,result.z);
     if(this.walkSnap||this.seatedAt)this.walkGround.snap(groundTarget);
     else this.walkGround.update(groundTarget,seconds);
+    // Round 76 swim/wade: sample the data water under the player.
+    // A bridge/causeway deck (ground well above the surface),
+    // an interior, a seat or mid-jump all stay dry; landing in
+    // water splashes through the entered transition. No drowning:
+    // depth shallows to every bank, so exit is always walkable,
+    // and a low bank obstacle can be mantled out of the water.
+    const waterSample=(!this.insideInterior&&!this.seatedAt&&this.jumpY===0&&groundTarget<=0.3)
+      ?this.waterIndex?.sample(result.x,result.z)??null:null;
+    const swimSpeed=Math.hypot(this.walkMove.x,this.walkMove.z);
+    const transition=this.swim.update(waterSample,seconds,swimSpeed);
+    if(transition.entered||transition.exited||transition.stroke){
+      const strength=transition.stroke?0.55:0.9;
+      this.splashPool.spawn(result.x,0,result.z,strength,this.walkTime*7);
+      this.onSplash?.(strength);
+    }
     const eyeY=this.seatedAt?this.interiorGround+1.18
+      :this.swim.mode==='swim'?swimEyeY(0,this.swim.bobPhase)
+      :this.swim.mode==='wade'?Math.max(-this.swim.depth+EYE_HEIGHT,0.28)
       :this.walkGround.y+eyeHeightFor({time:this.walkTime,speed:Math.hypot(this.walkMove.x,this.walkMove.z),phase:this.walkPhase,crouched:this.crouched,jumpY:this.jumpY});
     const next=new THREE.Vector3(result.x,eyeY,result.z);
     this.walkVelocity.copy(next).sub(previous).divideScalar(dt>0?dt:1);this.walkVelocity.y=0;
@@ -1143,7 +1340,41 @@ export class Explore {
         for(const name of ['leg-l','leg-r']){const leg=this.walker.getObjectByName(name);if(leg)leg.rotation.x=-1.45;}
         for(const name of ['shin-l','shin-r']){const shin=this.walker.getObjectByName(name);if(shin)shin.rotation.x=1.45;}
       }
+      // Round 76 body pose in water: prone swim with surface bob
+      // and stroke roll (root shifted back so the body centres on
+      // the player), wading feet on the bed with a forward lean.
+      // Rigged bodies keep their gait cycle under the root pose
+      // (no swim clip exists — recorded limit); the procedural
+      // walker gets an alternating arm stroke + leg flutter.
+      this.walker.rotation.order='YXZ';
+      if(this.swim.mode!=='dry'){
+        const pose=swimBodyPose(this.swim.mode,this.swim.depth,this.swim.bobPhase,speedNow);
+        const fx=-Math.sin(this.yaw),fz=-Math.cos(this.yaw);
+        this.walker.position.set(eye.x-fx*pose.backShift,pose.rootY,eye.z-fz*pose.backShift);
+        this.walker.rotation.x=pose.pitch;
+        this.walker.rotation.z=pose.roll;
+        if(this.swim.mode==='swim'&&!this.walkerBody){
+          const stroke=Math.sin(this.swim.bobPhase*2);
+          const armL=this.walker.getObjectByName('arm-l'),armR=this.walker.getObjectByName('arm-r');
+          if(armL)armL.rotation.x=stroke*1.9-0.6;
+          if(armR)armR.rotation.x=-stroke*1.9-0.6;
+          const legL=this.walker.getObjectByName('leg-l'),legR=this.walker.getObjectByName('leg-r');
+          if(legL)legL.rotation.x=stroke*0.45;
+          if(legR)legR.rotation.x=-stroke*0.45;
+        }
+      }else{
+        this.walker.rotation.x=0;
+        this.walker.rotation.z=0;
+      }
       this.walker.visible=this.walkView==='third';
+    }
+    // Splash particles: pooled, one draw call while alive only.
+    this.splashPool.update(seconds);
+    if(this.splashPoints){
+      this.splashPoints.visible=this.splashPool.alive>0;
+      if(this.splashPoints.visible){
+        (this.splashPoints.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate=true;
+      }
     }
     const snap=this.walkSnap;this.walkSnap=false;
     if(this.walkView==='third'&&this.walker){
@@ -1161,14 +1392,20 @@ export class Explore {
       this.controls.target.copy(eye).add(new THREE.Vector3(-Math.sin(this.yaw)*Math.cos(this.pitch),Math.sin(this.pitch),-Math.cos(this.yaw)*Math.cos(this.pitch)));
       this.camera.lookAt(this.controls.target);
     }
+    // Round 76 camera guard: never dip the chase camera under the
+    // surface while swimming (simple handling, no underwater view).
+    if(this.swim.mode==='swim'&&this.camera.position.y<0.18)this.camera.position.y=0.18;
     this.talkMessageT=Math.max(0,this.talkMessageT-dt);
     this.status=this.waitingForWorld?'Loading nearby streets…'
       :this.noticeT>0?this.notice
       :this.talkMessageT>0?this.talkMessage
+      :this.swim.mode==='swim'?`Swimming · WASD swim · Shift faster · Space climb out at a low bank · C ${this.walkView==='third'?'first':'third'} person · Esc exit`
+      :this.swim.mode==='wade'?'Wading · WASD move · deeper water swims · Esc exit'
       :this.interiorPromptText?this.interiorPromptText
       :this.vehiclePromptText?this.vehiclePromptText
       :this.talkPromptText?this.talkPromptText
-      :`Walking · WASD move · Shift run · Space jump · X crouch · E greet · C ${this.walkView==='third'?'first':'third'} person · Esc exit${this.errandStatus()}`;
+      :this.mantlePromptText?this.mantlePromptText
+      :`Walking · WASD move · Shift run · Space jump/climb · X crouch · E greet · C ${this.walkView==='third'?'first':'third'} person · Esc exit${this.errandStatus()}`;
   }
 
 
@@ -2209,6 +2446,7 @@ export class Explore {
     this.disposeObject(this.vehicle); this.vehicle = null;
     this.disposeObject(this.parkedMesh); this.parkedMesh = null;
     this.disposeObject(this.occupantFigure); this.occupantFigure = null;
+    this.resetSwimClimb();
     this.keys.clear();
     if (!this.walker) {
       if (charactersReady()) { this.walkerBody = this.makePlayerBody(); this.walker = this.walkerBody.root; }
@@ -2318,6 +2556,7 @@ export class Explore {
     this.objects.traverse(o=>{const m=o as THREE.Mesh;if(m.geometry)geometries.add(m.geometry);if(m.material){if(Array.isArray(m.material))m.material.forEach(x=>materials.add(x));else materials.add(m.material);}});
     this.cockpit?.userData.dispose?.();geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());this.objects.clear();
     this.errandPin.hide();this.talkPromptText='';this.talkMessage='';this.talkMessageT=0;this.jumpY=0;this.jumpVy=0;this.crouched=false;
+    this.resetSwimClimb();
     if(this.activeInterior){this.activeInterior.view.dispose();this.activeInterior=null;}
     if(this.doorView){this.doorView.view.dispose();this.doorView=null;}
     this.interiorPromptText='';this.insideInterior=false;this.interiorGround=0;this.seatedAt=null;
@@ -2331,6 +2570,7 @@ export class Explore {
   dispose(){
     this.stop();this.abort.abort();
     this.scene.remove(this.objects);this.scene.remove(this.errandPin.group);
+    if(this.splashPoints){this.scene.remove(this.splashPoints);this.splashPoints.geometry.dispose();(this.splashPoints.material as THREE.Material).dispose();this.splashPoints=null;}
     this.scene.remove(this.fx.group);this.scene.remove(this.propGroup);
     this.fx.dispose();
     // Stage 8: pin + prop instanced meshes own GPU resources too.

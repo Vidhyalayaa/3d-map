@@ -2636,3 +2636,36 @@ Agent clone only, NOT pushed — queued after rounds
 Stages 4-9 (rounds 66-75) now built in agent clone;
 pushes queued 61-75; merge conflicts 11; audio
 listen-check pending (roadmap status updated).
+
+## Round 76 — Swim + climb/mantle/vault (2026-12-12, Master Directive)
+Audit first (KANCHANPUR-WORLD-MASTER-DIRECTIVE-AUDIT.md): no
+swim/climb existed (grep-verified). Pure module
+src/scene/swimClimb.ts + append-last wiring in explore.ts,
+worldAudio 'splash' cue, CityScene hook. Swim only in water the
+scene already draws: kind:'water' polygons (ponds, depth by
+mapped area) + non-intermittent waterway ribbons (Mahakali
+river/canal/stream, depth by mapped width, flow = data line
+direction, same speed rule as landscape shader); intermittent
+dry beds excluded; no new water invented. Walk->wade->swim by
+depth with hysteresis, swim 1.55/2.15 m/s (slower than walk/run),
+surface bob, prone body pose + procedural arm stroke, gentle
+current push (always escapable, no drowning), exit by shallowing
+banks or mantle over a low bank fence/railing, pooled splash
+particles (1 draw call only while alive, hidden in bench) +
+synth splash cue, chase camera never under surface, bridge
+decks/interiors stay dry, NPCs/vehicles untouched. Mantle/vault
+(Space, edge-triggered, prompt shown) only over existing low
+colliders 0.35-1.25 m (park fence 0.9, railing 0.95, benches/
+bollards): thin + landing-clear proven via full collision query;
+1.7 m park wall/buildings/trees refuse; running vault <=0.8 m.
+Ladder volumes generic + tested, NONE placed (no ladder
+evidenced/modelled in data — UNVERIFIED); tree climb not
+registered (tall trunk colliders, canopy, no platform data —
+would float); mapped barrier walls/fences have no collision
+(pre-existing, not changed this round). 1160/1160 tests (+17
+swimClimb), bench 37/286,630 (budget 40/300k; was 37/268,014,
+tri delta = hour traffic variance, no new geometry), GLSL 0
+errors color/mono/real, snapshot 167c4fb, pins unmoved.
+QC: hidden_files/MASTER-R76-SWIM-CLIMB-QC.md.
+Agent clone only, NOT pushed — queued after rounds 61-75;
+snapshot tar hidden_files/round76-swim-climb-sync.tar.

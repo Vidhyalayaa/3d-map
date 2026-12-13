@@ -74,7 +74,7 @@ export function worldGains(s: WorldAudioState) {
 
 export type OneShotKind =
   | 'horn' | 'door' | 'step-asphalt' | 'step-dirt' | 'collision' | 'bird' | 'dog'
-  | 'greet' | 'errand-pickup' | 'errand-done' | 'errand-fail';
+  | 'greet' | 'errand-pickup' | 'errand-done' | 'errand-fail' | 'splash';
 
 /**
  * Stage 7 (A5, round 69): conservative one-shot peak factors.
@@ -89,6 +89,8 @@ export const ONE_SHOT_PEAK: Record<OneShotKind, number> = {
   horn: 0.22, door: 0.22, 'step-asphalt': 0.22, 'step-dirt': 0.22,
   collision: 0.5, bird: 0.22, dog: 0.22,
   greet: 0.10, 'errand-pickup': 0.12, 'errand-done': 0.14, 'errand-fail': 0.10,
+  // Round 76 swim splash: filtered-noise burst below one-shot level.
+  splash: 0.12,
 };
 
 /** Two-note synthesized cue shapes (Hz, seconds) — soft sine
@@ -299,8 +301,8 @@ export class WorldAudio {
         const src = ctx.createBufferSource(); src.buffer = this.nodes.noise;
         const f = ctx.createBiquadFilter();
         f.type = kind === 'collision' ? 'lowpass' : 'bandpass';
-        f.frequency.value = kind === 'collision' ? 160 : kind === 'door' ? 500 : kind === 'step-dirt' ? 700 : 1400;
-        const dur = kind === 'collision' ? 0.35 : kind === 'door' ? 0.16 : 0.09;
+        f.frequency.value = kind === 'collision' ? 160 : kind === 'door' ? 500 : kind === 'splash' ? 850 : kind === 'step-dirt' ? 700 : 1400;
+        const dur = kind === 'collision' ? 0.35 : kind === 'splash' ? 0.28 : kind === 'door' ? 0.16 : 0.09;
         env(1, dur);
         src.connect(f); f.connect(out);
         src.start(t, Math.random()); src.stop(t + dur + 0.05);
