@@ -2600,3 +2600,39 @@ layout empty), GLSL 0 errors color/mono/real, snapshot
 167c4fb, pins unmoved. QC: hidden_files/AREA-012-QC.md.
 Agent clone only, NOT pushed — queued after rounds 61-73;
 snapshot tar hidden_files/round74-area012-sync.tar.
+
+## Round 75 — AREA-006 campus/maidan (2026-12-12, final Stage 9)
+Geographic reference first (AREA-006-GEOGRAPHIC-REFERENCE.md;
+no live Google Earth used — catalogue/MAH-012 study +
+bundled snapshot/tiles, UNVERIFIED labelled). MAH-012
+correction: huge maidan is FWU/Multiple Campus, NOT
+Science Campus; catalogue dirt cricket pitch not observed;
+Pradip's FWU on main not duplicated/invented. Already
+covered unmodified: campus.ts band, MAH-012 corridors/
+football markings/frontages. Missing slice only:
+campus/maidan edge micro-detail at the
+Science-Campus-named data anchor (Multiple/FWU excluded;
+200 m gate keeps FWU pitch out) — plain kerbs/benches/
+signboards (no lettering), goalposts only on data
+sub:'pitch' maidan, wall stubs + plain gates only at data
+barrier endpoints, edge stones/shrubs/grass/trees along
+data campus paths (path/service <=9 m, <=140 m) and a
+qualifying grass maidan ring (>=4,000 m2, <=200 m) — pure
+layout src/scene/campusMaidan.ts, merged into
+detail-residential-blocks (no new draw call). No poles or
+hand pumps added (none evidenced; existing kept).
+Snapshot + FWU south tile empty; SE tile anchor
+"Siddanath Science Campus" [sic]: 7 path samples/1 road,
+7 kerbs/4 benches/2 signs/14 stones/7 shrubs/7 grass/
+3 trees, 0 goals/walls/gates, no maidan in-tile; demo:
+anchor + 8,100 m2 grass maidan, 12 kerbs/8 benches/
+2 walls+gates (demo barriers)/24 stones/12 shrubs/
+12 grass/4 trees. 1143/1143 tests (+7), bench
+37/268,014 (budget 40/300k; was 37/264,118), unculled
+pins re-baselined +2,512 (443,937 colour / 711,779 real),
+snapshot 167c4fb. QC: hidden_files/AREA-006-QC.md.
+Agent clone only, NOT pushed — queued after rounds
+61-74; snapshot tar hidden_files/round75-area006-sync.tar.
+Stages 4-9 (rounds 66-75) now built in agent clone;
+pushes queued 61-75; merge conflicts 11; audio
+listen-check pending (roadmap status updated).

@@ -32,6 +32,7 @@ import { buildPoiDetails, type PoiSpot } from './poiDetails';
 import { fieldsPondsLayout } from './fieldsPonds';
 import { airstripLayout } from './airstrip';
 import { outskirtsLayout } from './outskirts';
+import { campusMaidanLayout } from './campusMaidan';
 import { centralParkRing } from './park';
 import { buildRoads, type RailPath, type RoadPath } from './roads';
 import { buildStreetDetails, type VendorSpot } from './streetDetails';
@@ -197,7 +198,7 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
   group.add(roads.group);
   const roadDist = roadDistanceField(roads.paths);
   group.add(buildStreetDetails(roads.paths, vendorAnchors(data, proj, roadDist, bazaar, lanes), centralParkRing(data, proj), bazaar, busPark, hospital, temple, campus, lanes, station, muZone, daZone, mahParksZone, chowkZone, eyeZone, hwZone, arZone, hrZone, urZone, rbZone, wfZone, mdZone, rfZone));
-  group.add(buildPoiDetails(poiSpots(data, proj), temple, campus, station, busPark, muZone, municipal, daZone, districtAdmin, mahParksZone, mahParks, chowkZone, chowk, eyeZone, eye, hwZone, arZone, hrZone, urZone, rbZone, wfZone, mdZone, rfZone, fieldsPondsLayout(data, proj), airstripLayout(data, proj), outskirtsLayout(data, proj)));
+  group.add(buildPoiDetails(poiSpots(data, proj), temple, campus, station, busPark, muZone, municipal, daZone, districtAdmin, mahParksZone, mahParks, chowkZone, chowk, eyeZone, eye, hwZone, arZone, hrZone, urZone, rbZone, wfZone, mdZone, rfZone, fieldsPondsLayout(data, proj), airstripLayout(data, proj), outskirtsLayout(data, proj), campusMaidanLayout(data, proj)));
   // Detail Round 5: house anchors for pole service drops (projected
   // footprint rings + heights, real buildings only, capped).
   const houseAnchors: { ring: [number, number][]; height: number }[] = [];

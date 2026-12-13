@@ -12,6 +12,7 @@ import { nh01CorridorLayout } from './nh01Corridor';
 import type { FieldsPondsLayout } from './fieldsPonds';
 import type { AirstripLayout } from './airstrip';
 import type { OutskirtsLayout } from './outskirts';
+import type { CampusMaidanLayout } from './campusMaidan';
 import { airportRoadLayout, type AirportRoadZone } from './airportRoad';
 import { hospitalRoadLayout, type HospitalRoadZone } from './hospitalRoad';
 import { universityRoadLayout, type UniversityRoadZone } from './universityRoad';
@@ -1558,6 +1559,31 @@ function outskirtsGateGeometry(): THREE.BufferGeometry {
 }
 
 /**
+ * AREA-006 plain campus bench (campusMaidan.ts, Round 75):
+ * concrete ends + timber slats, facing the maidan/path.
+ */
+function campusBenchGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(0.18, 0.45, 0.5).translate(-0.8, 0.22, 0), '#9a9486'),
+    tintGeo(new THREE.BoxGeometry(0.18, 0.45, 0.5).translate(0.8, 0.22, 0), '#9a9486'),
+    tintGeo(new THREE.BoxGeometry(1.9, 0.08, 0.5).translate(0, 0.48, 0), '#8a6a48'),
+    tintGeo(new THREE.BoxGeometry(1.9, 0.3, 0.07).translate(0, 0.78, -0.24), '#8a6a48'),
+  ])!;
+}
+
+/**
+ * AREA-006 plain goalpost frame — built ONLY on a data
+ * sub:'pitch' maidan (never plain grass, never FWU pitch).
+ */
+function campusGoalGeometry(): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.CylinderGeometry(0.06, 0.06, 2.4, 6).translate(-3.6, 1.2, 0), '#e8e4da'),
+    tintGeo(new THREE.CylinderGeometry(0.06, 0.06, 2.4, 6).translate(3.6, 1.2, 0), '#e8e4da'),
+    tintGeo(new THREE.CylinderGeometry(0.06, 0.06, 7.3, 6).rotateZ(Math.PI / 2).translate(0, 2.4, 0), '#e8e4da'),
+  ])!;
+}
+
+/**
  * MAH-016 motorable/barrage pier row: concrete wall pier
  * across the deck with a cap beam and footing, under the
  * data bridge line (Banbasa Barrage / four-lane bridge
@@ -2347,7 +2373,7 @@ function eyeWallGeometry(len: number): THREE.BufferGeometry {
  * campus.ts), never at every place of worship or school.
  * Everything is instanced ('detail-' names), deterministic per POI seed, and capped.
  */
-export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null, chowkZone: MadannChowkZone | null = null, chowkAnchors: MadannChowkAnchors | null = null, eyeZone: EyeHospitalZone | null = null, eyeAnchors: EyeHospitalAnchors | null = null, highwayZone: HighwayZone | null = null, airportZone: AirportRoadZone | null = null, hospitalRoadZone: HospitalRoadZone | null = null, universityZone: UniversityRoadZone | null = null, residentialZone: ResidentialBlockZone | null = null, westernZone: WesternFrontageZone | null = null, madanZone: MadanZone | null = null, riverfrontZone: RiverfrontZone | null = null, fieldsPonds: FieldsPondsLayout | null = null, airstrip: AirstripLayout | null = null, outskirts: OutskirtsLayout | null = null): THREE.Group {
+export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null, chowkZone: MadannChowkZone | null = null, chowkAnchors: MadannChowkAnchors | null = null, eyeZone: EyeHospitalZone | null = null, eyeAnchors: EyeHospitalAnchors | null = null, highwayZone: HighwayZone | null = null, airportZone: AirportRoadZone | null = null, hospitalRoadZone: HospitalRoadZone | null = null, universityZone: UniversityRoadZone | null = null, residentialZone: ResidentialBlockZone | null = null, westernZone: WesternFrontageZone | null = null, madanZone: MadanZone | null = null, riverfrontZone: RiverfrontZone | null = null, fieldsPonds: FieldsPondsLayout | null = null, airstrip: AirstripLayout | null = null, outskirts: OutskirtsLayout | null = null, campusMaidan: CampusMaidanLayout | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'poiDetails';
   const fuel: THREE.Matrix4[] = [];
@@ -3106,6 +3132,27 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
     for (const sh of outskirts.shrubs) rbGeos.push(xform(madanShrubGeometry(sh.s, sh.tone), sh.x, sh.z, sh.tone * Math.PI * 2));
     for (const g of outskirts.grass) rbGeos.push(xform(madanGrassGeometry(g.s, g.tone), g.x, g.z, g.tone * Math.PI * 2));
     for (const tr of outskirts.trees) rbGeos.push(xform(madanTreeGeometry(tr.s, tr.tone), tr.x, tr.z, tr.tone * Math.PI * 2));
+  }
+
+  // AREA-006 campus/maidan edge (campusMaidan.ts, Round
+  // 75): plain kerbs/benches/signboards, goalposts only on
+  // a data pitch, wall/gate only at data barrier endpoints,
+  // edge stones/shrubs/grass/trees at the Science Campus
+  // anchor — merged into detail-residential-blocks
+  // (rbGeos), no new draw call. FWU/Multiple Campus and
+  // MAH-012 markings/frontages are never duplicated; no
+  // poles or hand pumps invented.
+  if (campusMaidan) {
+    for (const k of campusMaidan.kerbs) rbGeos.push(xform(outskirtsKerbGeometry(), k.x, k.z, k.yaw));
+    for (const b of campusMaidan.benches) rbGeos.push(xform(campusBenchGeometry(), b.x, b.z, b.yaw));
+    for (const s of campusMaidan.signboards) rbGeos.push(xform(outskirtsSignGeometry(), s.x, s.z, s.yaw));
+    for (const g of campusMaidan.goals) rbGeos.push(xform(campusGoalGeometry(), g.x, g.z, g.yaw));
+    for (const w of campusMaidan.walls) rbGeos.push(xform(outskirtsWallGeometry(w.len), w.x, w.z, w.yaw));
+    for (const g of campusMaidan.gates) rbGeos.push(xform(outskirtsGateGeometry(), g.x, g.z, g.yaw));
+    for (const st of campusMaidan.stones) rbGeos.push(xform(madanBankStoneGeometry().scale(st.s, st.s, st.s), st.x, st.z, st.yaw));
+    for (const sh of campusMaidan.shrubs) rbGeos.push(xform(madanShrubGeometry(sh.s, sh.tone), sh.x, sh.z, sh.tone * Math.PI * 2));
+    for (const g of campusMaidan.grass) rbGeos.push(xform(madanGrassGeometry(g.s, g.tone), g.x, g.z, g.tone * Math.PI * 2));
+    for (const tr of campusMaidan.trees) rbGeos.push(xform(madanTreeGeometry(tr.s, tr.tone), tr.x, tr.z, tr.tone * Math.PI * 2));
   }
 
   const add = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[], colors?: THREE.Color[]) => {
