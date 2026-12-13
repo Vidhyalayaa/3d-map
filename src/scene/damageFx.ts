@@ -1,0 +1,375 @@
+import * as THREE from 'three';
+import type { VehicleDamage } from './damage';
+
+/**
+ * OVERHAUL PHASE 6 — damage visuals + pooled effects (§12).
+ * One detailed player vehicle exists at a time, so dents are
+ * real geometry offsets on its panels; smoke/fire/debris share
+ * ONE pooled Points system (one draw call, visible only while
+ * particles live), the explosion is a single reused flash +
+ * shockwave ring + persistent scorch disc. Nothing here runs
+ * per-frame when idle — update() early-outs with no live
+ * particles, keeping the Smoothness Round guarantees.
+ */
+
+interface PanelBase { pos: THREE.Vector3; scale: THREE.Vector3; rotX: number; rotZ: number }
+
+const DENT_PANELS: Record<string, { zone: keyof VehicleDamage['zones']; axis: 'x' | 'z'; dir: number }> = {
+  hood: { zone: 'front', axis: 'z', dir: 1 },
+  'bumper-front': { zone: 'front', axis: 'z', dir: 1 },
+  grille: { zone: 'front', axis: 'z', dir: 1 },
+  trunk: { zone: 'rear', axis: 'z', dir: -1 },
+  'bumper-rear': { zone: 'rear', axis: 'z', dir: -1 },
+  roof: { zone: 'roof', axis: 'z', dir: 0 },
+};
+
+/**
+ * Apply a damage state to a detailed drive vehicle: dented
+ * panels pushed in, paint scuffed darker/rougher, cracked glass
+ * whitened, broken lamps dark, mirrors knocked askew, flat
+ * tyres squashed, burnt wreck charred. Idempotent — safe to call
+ * after every impact and on save-load restore. Original
+ * transforms/materials are remembered on first call.
+ */
+export function applyDamageVisual(root: THREE.Group, d: VehicleDamage): void {
+  const paintMats = new Set<THREE.MeshPhysicalMaterial>();
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    if (!mesh.userData.p6base) {
+      mesh.userData.p6base = {
+        pos: mesh.position.clone(),
+        scale: mesh.scale.clone(),
+        rotX: mesh.rotation.x,
+        rotZ: mesh.rotation.z,
+      } as PanelBase;
+      const mat = mesh.material as THREE.Material;
+      if (mat instanceof THREE.MeshPhysicalMaterial && mat.clearcoat > 0) {
+        // Clone paint once so scuffing never leaks to other vehicles.
+        const clone = mat.clone();
+        clone.userData.p6paint = (mat.color as THREE.Color).getHex();
+        mesh.material = clone;
+      }
+    }
+    const base = mesh.userData.p6base as PanelBase;
+    mesh.position.copy(base.pos);
+    mesh.scale.copy(base.scale);
+    mesh.rotation.x = base.rotX;
+    mesh.rotation.z = base.rotZ;
+
+    const mat = mesh.material as THREE.Material & { userData: Record<string, unknown> };
+    if (mat instanceof THREE.MeshPhysicalMaterial && mat.userData.p6paint != null) {
+      paintMats.add(mat);
+    }
+
+    const dent = DENT_PANELS[mesh.name];
+    if (dent) {
+      const depth = d.zones[dent.zone];
+      if (dent.zone === 'roof') {
+        mesh.position.y -= depth * 0.09;
+        mesh.rotation.z = base.rotZ + depth * 0.03;
+      } else {
+        mesh.position[dent.axis] += dent.dir * depth * 0.16;
+        mesh.scale.z = base.scale.z * (1 - depth * 0.18);
+        mesh.rotation.x = base.rotX + depth * 0.05 * dent.dir;
+      }
+    }
+    if (mesh.name === 'body-lower') {
+      // Side dents pinch the shell inward.
+      const pinch = Math.max(d.zones.left, d.zones.right);
+      mesh.scale.x = base.scale.x * (1 - pinch * 0.05);
+      mesh.position.x += (d.zones.left - d.zones.right) * 0.05;
+    }
+    if (mesh.name === 'mirror-left' || mesh.name === 'mirror-right') {
+      const broken = mesh.name === 'mirror-left' ? d.mirrorLeft : d.mirrorRight;
+      mesh.rotation.z = base.rotZ + broken * 0.9;
+      mesh.visible = broken < 0.92;
+    }
+    if (mesh.name === 'tyre') {
+      // Flat tyre: squash toward the rim. Wheel order in the
+      // group tree is left/right × front/rear; use world-ish
+      // local offsets of the parent steer group to pick the tyre.
+      const parent = mesh.parent?.parent;
+      const px = parent?.position.x ?? 0;
+      const pz = parent?.position.z ?? 0;
+      const idx = (pz > 0 ? 2 : 0) + (px > 0 ? 1 : 0);
+      const flat = d.tires[idx];
+      mesh.scale.y = base.scale.y * (1 - flat * 0.34);
+      mesh.position.y = base.pos.y - flat * 0.05;
+    }
+  });
+
+  // Paint: scuffs darken + roughen; burnt is charred black.
+  const worst = Math.max(d.zones.front, d.zones.rear, d.zones.left, d.zones.right, d.zones.roof);
+  for (const mat of paintMats) {
+    const original = new THREE.Color(mat.userData.p6paint as number);
+    if (d.burnt) {
+      mat.color.set('#171513');
+      mat.roughness = 0.95;
+      mat.clearcoat = 0;
+    } else {
+      mat.color.copy(original).multiplyScalar(1 - worst * 0.38);
+      mat.roughness = 0.32 + worst * 0.45;
+      mat.clearcoat = 0.7 * (1 - worst * 0.8);
+    }
+  }
+
+  // Glass: cracks whiten and roughen the glazing.
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    if (mesh.name.includes('glass') || mesh.name === 'windscreen') {
+      const mat = mesh.material as THREE.MeshPhysicalMaterial;
+      if (!mat.userData.p6glass) {
+        const clone = mat.clone();
+        clone.userData.p6glass = true;
+        mesh.material = clone;
+      }
+      const g = mesh.material as THREE.MeshPhysicalMaterial;
+      g.opacity = 0.38 + d.glass * 0.34;
+      g.roughness = 0.08 + d.glass * 0.55;
+      g.color.set(d.burnt ? '#2a2622' : '#7fa8bc').lerp(new THREE.Color('#dfe8ea'), d.glass * 0.55);
+    }
+  });
+
+  // Lamps: broken units go dark (updateDriveVehicle keeps
+  // driving emissive intensity; colour carries the breakage).
+  const lamps = root.userData.lamps as Record<string, THREE.MeshStandardMaterial> | undefined;
+  if (lamps) {
+    lamps.headlamp.color.set(d.headlamp > 0.65 ? '#4c4638' : '#f4ecd2');
+    lamps.tailLamp.color.set(d.taillamp > 0.65 ? '#3d2124' : '#8e1f24');
+    lamps.brakeLamp.color.set(d.taillamp > 0.65 ? '#3d2124' : '#a3242c');
+  }
+}
+
+/** Red/blue light bar for the police pursuit vehicle (fictional,
+ *  no invented text/markings beyond the lights themselves). */
+export function addPoliceLightBar(root: THREE.Group): { red: THREE.MeshStandardMaterial; blue: THREE.MeshStandardMaterial } {
+  const red = new THREE.MeshStandardMaterial({ color: '#7a1016', emissive: '#ff2020', emissiveIntensity: 0.4 });
+  const blue = new THREE.MeshStandardMaterial({ color: '#102a7a', emissive: '#2040ff', emissiveIntensity: 0.4 });
+  const dark = new THREE.MeshStandardMaterial({ color: '#1c1f24', roughness: 0.8 });
+  const bar = new THREE.Group();
+  bar.name = 'police-lightbar';
+  const base = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.07, 0.3), dark);
+  bar.add(base);
+  const r = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.13, 0.26), red);
+  r.position.set(-0.29, 0.09, 0);
+  const b = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.13, 0.26), blue);
+  b.position.set(0.29, 0.09, 0);
+  bar.add(r, b);
+  bar.position.set(0, 1.58, 0.1);
+  root.add(bar);
+  return { red, blue };
+}
+
+const MAX_PARTICLES = 700;
+
+interface Particle {
+  alive: boolean;
+  x: number; y: number; z: number;
+  vx: number; vy: number; vz: number;
+  life: number; maxLife: number;
+  r: number; g: number; b: number;
+  gravity: number; drag: number; grow: number;
+}
+
+/**
+ * Pooled particle + explosion effects. One Points draw call for
+ * smoke/fire/debris, one ring + one scorch disc + one point
+ * light for explosions. All reused; zero allocation per frame.
+ */
+export class DamageFx {
+  readonly group = new THREE.Group();
+  private points: THREE.Points;
+  private positions = new Float32Array(MAX_PARTICLES * 3);
+  private colors = new Float32Array(MAX_PARTICLES * 3);
+  private particles: Particle[] = [];
+  private cursor = 0;
+  private ring: THREE.Mesh;
+  private ringT = 1e9;
+  private scorch: THREE.Mesh;
+  private flash: THREE.PointLight;
+  private flashT = 1e9;
+  private smokeAcc = 0;
+
+  constructor() {
+    this.group.name = 'phase6-damage-fx';
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      this.particles.push({
+        alive: false, x: 0, y: -100, z: 0, vx: 0, vy: 0, vz: 0,
+        life: 0, maxLife: 1, r: 1, g: 1, b: 1, gravity: 0, drag: 0, grow: 0,
+      });
+      this.positions[i * 3 + 1] = -100;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(this.colors, 3));
+    const mat = new THREE.PointsMaterial({
+      size: 0.55, vertexColors: true, transparent: true, opacity: 0.75,
+      depthWrite: false, sizeAttenuation: true,
+    });
+    this.points = new THREE.Points(geo, mat);
+    this.points.frustumCulled = false;
+    this.points.visible = false;
+    this.group.add(this.points);
+
+    this.ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.85, 1, 40),
+      new THREE.MeshBasicMaterial({ color: '#ffd9a0', transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false }),
+    );
+    this.ring.rotation.x = -Math.PI / 2;
+    this.ring.visible = false;
+    this.group.add(this.ring);
+
+    this.scorch = new THREE.Mesh(
+      new THREE.CircleGeometry(3.4, 28),
+      new THREE.MeshBasicMaterial({ color: '#141210', transparent: true, opacity: 0.55, depthWrite: false }),
+    );
+    this.scorch.rotation.x = -Math.PI / 2;
+    this.scorch.position.y = 0.03;
+    this.scorch.visible = false;
+    this.group.add(this.scorch);
+
+    this.flash = new THREE.PointLight('#ffb060', 0, 60, 1.6);
+    this.group.add(this.flash);
+  }
+
+  private spawn(p: Partial<Particle> & { x: number; y: number; z: number }): void {
+    const slot = this.particles[this.cursor];
+    this.cursor = (this.cursor + 1) % MAX_PARTICLES;
+    Object.assign(slot, {
+      alive: true, vx: 0, vy: 1, vz: 0, life: 0, maxLife: 1.4,
+      r: 0.4, g: 0.4, b: 0.4, gravity: 0, drag: 0.6, grow: 0,
+    }, p);
+  }
+
+  /** Continuous engine smoke / fire at a world position. Call
+   *  every frame while smoke > 0; emission is rate-limited. */
+  emitSmoke(x: number, y: number, z: number, smoke: number, fire: number, dt: number): void {
+    if (smoke <= 0.02 && fire <= 0) return;
+    this.smokeAcc += dt * (6 + smoke * 26 + fire * 40);
+    while (this.smokeAcc >= 1) {
+      this.smokeAcc -= 1;
+      const j = () => (Math.random() - 0.5) * 0.5;
+      if (fire > 0 && Math.random() < 0.55) {
+        this.spawn({
+          x: x + j(), y, z: z + j(),
+          vx: j() * 1.4, vy: 2.2 + Math.random() * 2.4, vz: j() * 1.4,
+          maxLife: 0.5 + Math.random() * 0.5,
+          r: 1, g: 0.42 + Math.random() * 0.25, b: 0.1, drag: 1.2,
+        });
+      } else {
+        const grey = 0.16 + Math.random() * 0.22;
+        this.spawn({
+          x: x + j(), y, z: z + j(),
+          vx: j(), vy: 1.1 + smoke * 1.6 + Math.random(), vz: j(),
+          maxLife: 1.4 + Math.random() * 1.6,
+          r: grey, g: grey, b: grey, drag: 0.5,
+        });
+      }
+    }
+  }
+
+  /** Impact debris burst (paint chips, glass, dust). */
+  burst(x: number, y: number, z: number, strength: number): void {
+    const n = Math.min(60, Math.round(8 + strength * 40));
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = (0.6 + Math.random() * 2.6) * (0.5 + strength);
+      this.spawn({
+        x, y, z,
+        vx: Math.cos(a) * sp, vy: 1 + Math.random() * 2.6 * strength, vz: Math.sin(a) * sp,
+        maxLife: 0.6 + Math.random() * 0.9,
+        r: 0.55, g: 0.52, b: 0.48, gravity: -7.5, drag: 0.4,
+      });
+    }
+  }
+
+  /** Cinematic fictional vehicle explosion: flash, fireball,
+   *  debris, shockwave ring, persistent scorch aftermath. */
+  explode(x: number, y: number, z: number): void {
+    for (let i = 0; i < 220; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 1 + Math.random() * 7;
+      const fire = Math.random() < 0.62;
+      this.spawn({
+        x: x + (Math.random() - 0.5), y: y + Math.random() * 0.8, z: z + (Math.random() - 0.5),
+        vx: Math.cos(a) * sp, vy: 2 + Math.random() * 6.5, vz: Math.sin(a) * sp,
+        maxLife: fire ? 0.7 + Math.random() : 1.8 + Math.random() * 2,
+        r: fire ? 1 : 0.14, g: fire ? 0.38 + Math.random() * 0.3 : 0.13, b: fire ? 0.08 : 0.12,
+        gravity: fire ? 1.5 : -2.5, drag: 0.9,
+      });
+    }
+    this.ring.position.set(x, 0.25, z);
+    this.ring.scale.setScalar(1);
+    this.ring.visible = true;
+    this.ringT = 0;
+    this.scorch.position.set(x, 0.03, z);
+    this.scorch.visible = true;
+    this.flash.position.set(x, y + 1.6, z);
+    this.flash.intensity = 900;
+    this.flashT = 0;
+  }
+
+  clearScorch(): void {
+    this.scorch.visible = false;
+  }
+
+  get scorchAt(): { x: number; z: number } | null {
+    return this.scorch.visible ? { x: this.scorch.position.x, z: this.scorch.position.z } : null;
+  }
+
+  update(dt: number): void {
+    let anyAlive = false;
+    for (let i = 0; i < MAX_PARTICLES; i++) {
+      const p = this.particles[i];
+      if (!p.alive) continue;
+      p.life += dt;
+      if (p.life >= p.maxLife) {
+        p.alive = false;
+        this.positions[i * 3 + 1] = -100;
+        continue;
+      }
+      anyAlive = true;
+      const dragF = Math.max(0, 1 - p.drag * dt);
+      p.vx *= dragF; p.vz *= dragF;
+      p.vy = p.vy * dragF + p.gravity * dt;
+      p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+      if (p.y < 0.06) { p.y = 0.06; p.vy = Math.abs(p.vy) * 0.3; }
+      const fade = 1 - p.life / p.maxLife;
+      this.positions[i * 3] = p.x;
+      this.positions[i * 3 + 1] = p.y;
+      this.positions[i * 3 + 2] = p.z;
+      this.colors[i * 3] = p.r * fade;
+      this.colors[i * 3 + 1] = p.g * fade;
+      this.colors[i * 3 + 2] = p.b * fade;
+    }
+    this.points.visible = anyAlive;
+    if (anyAlive) {
+      (this.points.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+      (this.points.geometry.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
+    }
+    if (this.ringT < 1.1) {
+      this.ringT += dt;
+      const t = Math.min(1, this.ringT / 1.1);
+      this.ring.scale.setScalar(1 + t * 17);
+      (this.ring.material as THREE.MeshBasicMaterial).opacity = 0.65 * (1 - t);
+      if (t >= 1) this.ring.visible = false;
+    }
+    if (this.flashT < 0.5) {
+      this.flashT += dt;
+      this.flash.intensity = 900 * Math.max(0, 1 - this.flashT / 0.5);
+    } else if (this.flash.intensity !== 0) {
+      this.flash.intensity = 0;
+    }
+  }
+
+  dispose(): void {
+    this.group.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (mesh.geometry) mesh.geometry.dispose();
+      const mat = mesh.material as THREE.Material | undefined;
+      if (mat) mat.dispose();
+    });
+  }
+}

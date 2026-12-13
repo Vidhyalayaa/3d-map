@@ -151,6 +151,9 @@ interface Vehicle {
   stopT: number;
   nextStopAfter: number;
   passengers: number[];
+  /** OVERHAUL PHASE 6 (§12): light damage state 0..1 from player
+   *  collisions — paint darkens and the driver slows, carefully. */
+  damage?: number;
 }
 
 interface Walker {
@@ -232,6 +235,12 @@ interface Walker {
   lastGreetAt: number;
   reactT: number;
   aboard: number;
+  /** OVERHAUL PHASE 6 (§12): safe-fall timer after a near-miss —
+   *  the walker goes down, then gets up unhurt; flee timer after
+   *  danger (fire/explosion) — hurry away from the spot. People
+   *  are never injured in this world. */
+  fallT: number;
+  fleeT: number;
 }
 
 /** Skin tones across the local range; walkers are split across one mesh per tone. */
@@ -2497,6 +2506,54 @@ export class Traffic {
     v.claimed=true;v.shown=false;v.speed=0;v.parkState=2;v.parkT=1e9;v.ind=0;v.door=0;v.stopState=0;
     return true;
   }
+  /** OVERHAUL PHASE 6 (§12): a player collision scuffs the
+   *  nearest traffic vehicle — paint darkens toward grey and the
+   *  driver proceeds carefully. Light states only; traffic
+   *  vehicles are never destroyed. Returns true if one was hit. */
+  damageVehicleNear(x: number, z: number, severity: number): boolean {
+    let best: Vehicle | null = null, bestD = 7;
+    const pos = new THREE.Vector3(), dir = new THREE.Vector3();
+    for (const v of this.vehicles) {
+      if (v.claimed || !v.shown) continue;
+      const p = this.paths[v.path];
+      pointAt(p, v.d, vehiclePathOffset(v.latCur, v.dir, this.drivingSide), pos, dir);
+      pos.applyMatrix4(this.group.matrixWorld);
+      const d = Math.hypot(pos.x - x, pos.z - z);
+      if (d < bestD) { bestD = d; best = v; }
+    }
+    if (!best) return false;
+    best.damage = Math.min(1, (best.damage ?? 0) + 0.25 + severity * 0.6);
+    best.color.lerp(new THREE.Color('#3a3a3a'), 0.35 + severity * 0.4);
+    best.speed = Math.min(best.speed, 2.5);
+    return true;
+  }
+
+  /** OVERHAUL PHASE 6 (§12): danger nearby (fire/explosion) —
+   *  pedestrians hurry away, drivers slow. Nobody is harmed. */
+  fleeFrom(x: number, z: number, radius = 45): number {
+    let reacted = 0;
+    for (const w of this.people) {
+      if (w.aboard >= 0 || Number.isNaN(w.wx)) continue;
+      if (Math.hypot(w.wx - x, w.wz - z) < radius) {
+        w.fleeT = Math.max(w.fleeT, 4);
+        w.reactT = Math.max(w.reactT, 1.5);
+        reacted++;
+      }
+    }
+    return reacted;
+  }
+
+  /** OVERHAUL PHASE 6 (§27): greeting-memory persistence. */
+  greetingsSnapshot(): number[] {
+    return this.people.map((w) => w.greetCount);
+  }
+  restoreGreetings(counts: readonly number[]): void {
+    const n = Math.min(counts.length, this.people.length);
+    for (let i = 0; i < n; i++) {
+      if (counts[i] > 0) this.people[i].greetCount = counts[i];
+    }
+  }
+
   /** Animation Round 3: additive debug views for behaviour tests
    *  (precedent: PeopleManager.debugPositions). Read-only snapshots. */
   debugVehicles() {
@@ -3036,7 +3093,7 @@ export class Traffic {
         // Detail Round 4: backpack carriers (~25%) from the spawn-index
         // hash, not the shared RNG stream — spawn sequence unchanged.
         const bag = (((this.people.length + 1) * 2246822519) >>> 9) % 4 === 0;
-        this.people.push({ path: i, d: r() * p.length, dir: r() < 0.5 ? 1 : -1, lateral, speed: 1.1 + r() * 0.5, threshold: r(), color: new THREE.Color(palette[Math.floor(r() * palette.length)]), skin: r() < 0.5 ? 0 : 1, bag, hScale: 0.92 + r() * 0.16, wScale: 0.9 + r() * 0.22, phase: (((this.people.length + 1) * 2246822519) >>> 10) % 628 / 100, yaw: NaN, curSpeed: -1, headYaw: 0, armVar: 0.75 + ((((this.people.length + 1) * 3266489917) >>> 8) % 51) / 100, latOff: 0, cross: 0, crossT: 0, waitTotal: 0, crossKey: '', crossFrom: 0, crossTo: 0, crossings: 0, pauseT: 0, sincePause: 0, pauseCount: 0, mate: -1, mateSide: 1, archetype: 0, greetT: 0, wx: NaN, wz: NaN, activity: 'stroll', destName: null, destX: NaN, destZ: NaN, dwellT: 0, insideT: 0, visit: 0, greetCount: 0, lastGreetAt: -1e9, reactT: 0, aboard: -1 });
+        this.people.push({ path: i, d: r() * p.length, dir: r() < 0.5 ? 1 : -1, lateral, speed: 1.1 + r() * 0.5, threshold: r(), color: new THREE.Color(palette[Math.floor(r() * palette.length)]), skin: r() < 0.5 ? 0 : 1, bag, hScale: 0.92 + r() * 0.16, wScale: 0.9 + r() * 0.22, phase: (((this.people.length + 1) * 2246822519) >>> 10) % 628 / 100, yaw: NaN, curSpeed: -1, headYaw: 0, armVar: 0.75 + ((((this.people.length + 1) * 3266489917) >>> 8) % 51) / 100, latOff: 0, cross: 0, crossT: 0, waitTotal: 0, crossKey: '', crossFrom: 0, crossTo: 0, crossings: 0, pauseT: 0, sincePause: 0, pauseCount: 0, mate: -1, mateSide: 1, archetype: 0, greetT: 0, wx: NaN, wz: NaN, activity: 'stroll', destName: null, destX: NaN, destZ: NaN, dwellT: 0, insideT: 0, visit: 0, greetCount: 0, lastGreetAt: -1e9, reactT: 0, aboard: -1, fallT: 0, fleeT: 0 });
         // Phase 2 dressing override (after every RNG draw, so the
         // spawn stream/positions/counts are unchanged): archetype
         // height/build/pace/clothing colour/bag from the cast sheet.
@@ -4053,13 +4110,20 @@ export class Traffic {
         w.curSpeed = 0;
       } else {
         if (w.reactT > 0) w.reactT = Math.max(0, w.reactT - dt);
+        if (w.fallT > 0) w.fallT = Math.max(0, w.fallT - dt);
+        if (w.fleeT > 0) w.fleeT = Math.max(0, w.fleeT - dt);
         if (focus && playerSpeed >= 4 && !Number.isNaN(w.wx)) {
           const local = this.group.worldToLocal(this.scratchWorld.set(w.wx, 0, w.wz));
           const pd = Math.hypot(focus.x - local.x, focus.z - local.z);
           if (vehicleReaction(pd, playerSpeed) === 'stepBack') w.reactT = Math.max(w.reactT, 1.2);
           else if (vehicleReaction(pd, playerSpeed) === 'look') w.reactT = Math.max(w.reactT, 0.7);
+          // Phase 6: a vehicle brushing past knocks the walker
+          // down safely — they get up unhurt a moment later.
+          if (pd < 1.7 && playerSpeed >= 5 && w.fallT <= 0 && w.aboard < 0) w.fallT = 1.8;
         }
-        if (w.insideT > 0) {
+        if (w.fallT > 0) {
+          target = 0;
+        } else if (w.insideT > 0) {
           w.insideT -= dt;
           target = 0;
           if (w.insideT <= 0) { w.visit++; this.assignLife(w, wi); }
@@ -4090,6 +4154,7 @@ export class Traffic {
         }
         if (w.reactT > 0 && w.cross === 0) target = Math.min(target, 0.15);
       }
+      if (w.fleeT > 0 && w.fallT <= 0 && w.cross === 0 && w.aboard < 0) target = Math.max(target, w.speed * 2.3);
       if (w.cross === 1) {
         // Waiting at the kerb: stand, look both ways (head scan below),
         // step out when no vehicle is bearing down on the junction — or
@@ -4283,8 +4348,11 @@ export class Traffic {
       const sway = Math.sin(swayPh) * 0.02 * idleAmt;
       t.position.x += Math.cos(w.yaw) * sway;
       t.position.z -= Math.sin(w.yaw) * sway;
+      const fallAmt = w.fallT > 0
+        ? (w.fallT > 1.4 ? (1.8 - w.fallT) / 0.4 : w.fallT < 0.5 ? w.fallT / 0.5 : 1)
+        : 0;
       t.rotation.set(
-        0.045 * gait,
+        0.045 * gait + fallAmt * 1.3,
         w.yaw + Math.sin(w.phase) * 0.04 * gait,
         Math.sin(w.phase) * 0.05 * gait + Math.sin(swayPh) * 0.015 * idleAmt,
       );

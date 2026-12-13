@@ -508,6 +508,64 @@ export class InteriorStore {
       ? `Ordered ${good.name} — Rs ${good.price}. Wallet: Rs ${this.wallet}.`
       : `Bought ${good.name} — Rs ${good.price}. Wallet: Rs ${this.wallet}.`;
   }
+
+  /** OVERHAUL PHASE 6 (§27): persistent snapshot — door/lock
+   *  states, keys, object toggles, visited flags and wallet
+   *  survive save/load and never reset on area/camera change. */
+  serialize(): unknown {
+    return {
+      wallet: this.wallet,
+      buyCount: this.buyCount,
+      keys: [...this.keys],
+      buildings: [...this.states.entries()].map(([id, s]) => ({
+        id, door: s.door, visited: s.visited,
+        objects: [...s.objects.entries()],
+      })),
+    };
+  }
+
+  restore(data: unknown): void {
+    if (!data || typeof data !== 'object') return;
+    const r = data as {
+      wallet?: unknown; buyCount?: unknown; keys?: unknown;
+      buildings?: { id?: unknown; door?: unknown; visited?: unknown; objects?: unknown }[];
+    };
+    if (typeof r.wallet === 'number' && Number.isFinite(r.wallet)) {
+      this.wallet = Math.min(1e9, Math.max(0, r.wallet));
+    }
+    if (typeof r.buyCount === 'number') this.buyCount = Math.max(0, Math.floor(r.buyCount));
+    this.keys.clear();
+    if (Array.isArray(r.keys)) {
+      for (const k of r.keys.slice(0, 500)) if (typeof k === 'string') this.keys.add(k.slice(0, 120));
+    }
+    this.states.clear();
+    if (Array.isArray(r.buildings)) {
+      for (const b of r.buildings.slice(0, 2000)) {
+        if (typeof b.id !== 'string') continue;
+        const objects = new Map<string, boolean>();
+        if (Array.isArray(b.objects)) {
+          for (const pair of b.objects.slice(0, 200)) {
+            if (Array.isArray(pair) && typeof pair[0] === 'string') {
+              objects.set(pair[0].slice(0, 80), pair[1] === true);
+            }
+          }
+        }
+        this.states.set(b.id.slice(0, 160), {
+          door: b.door === 'open' || b.door === 'locked' ? b.door : 'closed',
+          visited: b.visited === true,
+          objects,
+        });
+      }
+    }
+  }
+
+  /** New game: forget doors/keys/objects, reset the wallet. */
+  reset(): void {
+    this.states.clear();
+    this.keys.clear();
+    this.wallet = 500;
+    this.buyCount = 0;
+  }
 }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);

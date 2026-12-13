@@ -373,6 +373,25 @@ export class PeopleManager {
     }
     return reacted;
   }
+  /** OVERHAUL PHASE 6 (§12): danger nearby — cast members react
+   *  and step back; nobody is harmed. Returns how many reacted. */
+  fleeFrom(x: number, z: number, radius = 45): number {
+    let reacted = 0;
+    for (const person of this.people) {
+      if (Math.hypot(person.pos.x - x, person.pos.z - z) < radius) {
+        person.reactT = Math.max(person.reactT, 2.2);
+        reacted++;
+      }
+    }
+    return reacted;
+  }
+  /** OVERHAUL PHASE 6 (§27): greeting-memory persistence. */
+  greetingsSnapshot(): number[] { return this.people.map((p) => p.greetCount); }
+  restoreGreetings(counts: readonly number[]): void {
+    const n = Math.min(counts.length, this.people.length);
+    for (let i = 0; i < n; i++) if (counts[i] > 0) this.people[i].greetCount = counts[i];
+  }
+
   /** Phase 5 test/QC view: identity + activity per cast member. */
   debugLife() {
     return this.people.map((person, i) => ({

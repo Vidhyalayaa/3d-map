@@ -218,6 +218,25 @@ export class CityScene {
   private detailNearState = false;
   private detailSmallState = false;
   private localHour = 12;
+  /** OVERHAUL PHASE 6: real named places for respawn/repair/
+   *  errands/props, refreshed on each world build. */
+  private lifePlaces: LifePlace[] = [];
+  private repairPlaces: { name: string; x: number; z: number }[] = [];
+  get hour(): number { return this.localHour; }
+  /** Phase 6 save bridge: snapshot with hour + greeting memory. */
+  snapshotSave() {
+    const greetings = [
+      ...(this.people?.greetingsSnapshot() ?? []),
+      ...(this.traffic?.greetingsSnapshot() ?? []),
+    ];
+    return this.exploration.snapshotSave(this.localHour, greetings);
+  }
+  applySave(save: Parameters<Explore['applySave']>[0]): void {
+    this.exploration.applySave(save);
+    const castCount = this.people?.greetingsSnapshot().length ?? 0;
+    this.people?.restoreGreetings(save.greetings.slice(0, castCount));
+    this.traffic?.restoreGreetings(save.greetings.slice(castCount));
+  }
   private composer: EffectComposer;
   private bloom: UnrealBloomPass;
   /** Ambient occlusion, only in the realistic view (#19). */
@@ -496,6 +515,30 @@ export class CityScene {
     // and press F to get in (Shift+F passenger seat).
     this.exploration.findVehicle = (x, z) => this.traffic?.nearestEnterable(x, z) ?? null;
     this.exploration.claimVehicle = (id) => this.traffic?.claimVehicle(id) ?? false;
+    // OVERHAUL PHASE 6 (§12/§25/§27): real-place hooks only —
+    // hospital respawn, workshop repair, errand endpoints from
+    // named POIs; danger makes NPCs flee; collisions scuff the
+    // nearest traffic vehicle. Nothing invented.
+    this.exploration.findPlace = (kind, x, z) => {
+      const pool = kind === 'hospital'
+        ? this.lifePlaces.filter((p) => p.kind === 'hospital')
+        : this.repairPlaces;
+      let best: { name: string; x: number; z: number } | null = null;
+      let bestD = Infinity;
+      for (const place of pool) {
+        const d = Math.hypot(place.x - x, place.z - z);
+        if (d < bestD) { bestD = d; best = place; }
+      }
+      return best;
+    };
+    this.exploration.errandPlaces = () =>
+      this.lifePlaces.filter((p) => p.kind !== 'home' && p.kind !== 'other');
+    this.exploration.onDanger = (x, z) => {
+      this.traffic?.fleeFrom(x, z);
+      this.people?.fleeFrom(x, z);
+    };
+    this.exploration.scuffTraffic = (x, z, severity) =>
+      this.traffic?.damageVehicleNear(x, z, severity) ?? false;
     this.exploration.onInteract = () => {
       const player = this.exploration.position;
       if (!player || this.exploration.mode !== 'walk') return null;
@@ -739,6 +782,19 @@ export class CityScene {
         const [x, z] = proj.project(p.pos);
         return { name: p.name, kind: classifyLifePlace(p.kind, p.name), x, z };
       });
+    this.lifePlaces = lifePlaces;
+    // Phase 6: real workshop/garage/fuel places for repairs.
+    this.repairPlaces = data.pois
+      .filter((p) => p.name && /workshop|garage|fuel|petrol|service|repair|auto/i.test(`${p.kind} ${p.name}`))
+      .map((p) => {
+        const [x, z] = proj.project(p.pos);
+        return { name: p.name, x, z };
+      });
+    // Phase 6: destructible crates/barriers beside real market
+    // and shop places (parametric kerbside offsets, QC-flagged).
+    this.exploration.setPropSpots(
+      lifePlaces.filter((p) => p.kind === 'market' || p.kind === 'shop')
+        .slice(0, 28).map((p) => ({ x: p.x, z: p.z })));
     this.roadPaths = built.paths;
     const bzCentre = bazaarCentre(data, proj);
     this.traffic = new Traffic(built.paths, built.railPaths, attractors, MOBILE ? 1100 : 2400, MOBILE ? 300 : 700, ACTIVE_REGION.drivingSide, bzCentre, marketLanesZone(data, proj, bzCentre), busStationZone(data, proj, busParkCentre(data, proj)), municipalZone(data, proj, municipalAnchors(data, proj)), districtAdminZone(data, proj, districtAdminAnchors(data, proj)), mahendraParksZone(data, proj, mahendraParkAnchors(data, proj)), madannChowkZone(data, proj, madannChowkAnchors(data, proj)), eyeHospitalZone(data, proj, eyeHospitalAnchors(data, proj)), highwayZone(data, proj, highwayAnchors(data, proj)), airportRoadZone(data, proj, airportRoadAnchors(data, proj)), hospitalRoadZone(data, proj, hospitalRoadAnchors(data, proj)), universityRoadZone(data, proj, universityRoadAnchors(data, proj)), residentialBlockZone(data, proj, residentialBlockAnchors(data, proj)), westernFrontageZone(data, proj, westernFrontageAnchors(data, proj)), madanChowkZone(data, proj, madanChowkAnchors(data, proj)), mahakaliRiverfrontZone(data, proj, mahakaliRiverfrontAnchors(data, proj)), lifePlaces);

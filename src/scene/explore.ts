@@ -27,6 +27,15 @@ import {
   interiorCollides, interiorGroundY, layoutInterior, playDoorSound, toLocal, toWorld,
   FLOOR_H, type EnterableBuilding, type InteriorGroup, type InteriorItem, type InteriorLayout,
 } from './interiors';
+import {
+  Inventory, addOffense, applyImpact, clearWanted, damageLabel, errandProgress,
+  freshDamage, freshWanted, generateErrand, performanceFactors, propBreaks,
+  repairCost, repairDamage, tickDamage, tickWanted, wantedFine, wantedLevel,
+  type Errand, type ErrandPlace, type InventoryItem, type PropKind,
+  type SaveGame, type VehicleDamage, type WantedState,
+} from './damage';
+import { DamageFx, addPoliceLightBar, applyDamageVisual } from './damageFx';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 export type ExploreMode = 'map' | 'walk' | 'fly' | 'helicopter' | 'jet' | 'race' | 'tuktuk' | 'bike' | 'drive';
 
@@ -127,7 +136,38 @@ export class Explore {
   private occupantFigure: THREE.Group | null = null;
   /** The detailed vehicle left parked in the world after exit —
    *  re-enterable; never teleports or vanishes. */
-  private parkedDrive: { kind: DriveKind; x: number; z: number; yaw: number } | null = null;
+  private parkedDrive: { kind: DriveKind; x: number; z: number; yaw: number; damage: VehicleDamage; owned: boolean } | null = null;
+  /** OVERHAUL PHASE 6 (§12/§19/§25/§27): damage, wanted state,
+   *  inventory, errands and persistence. These survive stop()/
+   *  start() and camera/area changes; save/load serializes them. */
+  readonly inventory = new Inventory();
+  readonly wanted: WantedState = freshWanted();
+  private damageState: VehicleDamage = freshDamage();
+  private vehicleOwned = false;
+  private fx = new DamageFx();
+  private prevCollided = false;
+  private recklessT = 0;
+  private offenseCooldown = 0;
+  private notice = '';
+  private noticeT = 0;
+  private errand: Errand | null = null;
+  private errandSeed = 1;
+  readonly stats = { errandsDone: 0, repairs: 0, explosions: 0 };
+  private police: {
+    group: THREE.Group; x: number; z: number; yaw: number; speed: number;
+    red: THREE.MeshStandardMaterial; blue: THREE.MeshStandardMaterial; stopT: number;
+  } | null = null;
+  private dropped: { item: InventoryItem; mesh: THREE.Mesh; x: number; z: number }[] = [];
+  private props: { kind: PropKind; slot: number; x: number; z: number; yaw: number; broken: number }[] = [];
+  private propMeshes: Partial<Record<PropKind, THREE.InstancedMesh>> = {};
+  private propGroup = new THREE.Group();
+  /** CityScene hooks: real named places (hospital respawn,
+   *  workshop repair, errand endpoints, prop spots), danger
+   *  reactions and traffic scuffing. */
+  findPlace?: (kind: 'hospital' | 'workshop', x: number, z: number) => ErrandPlace | null;
+  errandPlaces?: () => ErrandPlace[];
+  onDanger?: (x: number, z: number) => void;
+  scuffTraffic?: (x: number, z: number, severity: number) => boolean;
   private driveTime = 0;
   private talkMessage = '';
   private talkMessageT = 0;
@@ -264,6 +304,9 @@ export class Explore {
       if(e.code==='KeyV'&&this.mode==='drive'){e.preventDefault();if(!e.repeat)this.entry?.switchSeat();return;}
       if(e.code==='KeyE'&&this.mode==='walk'){e.preventDefault();if(!e.repeat){const line=this.tryInteriorInteract()??this.onInteract?.();if(line){this.talkMessage=line;this.talkMessageT=4.5;}}return;}
       if(e.code==='KeyX'&&this.mode==='walk'){e.preventDefault();if(!e.repeat)this.crouched=!this.crouched;return;}
+      if(e.code==='KeyR'&&(this.mode==='walk'||this.mode==='drive')){e.preventDefault();if(!e.repeat)this.tryRepair();return;}
+      if(e.code==='KeyT'&&(this.mode==='walk'||this.mode==='drive')){e.preventDefault();if(!e.repeat)this.toggleErrand();return;}
+      if(e.code==='KeyP'&&this.mode==='walk'){e.preventDefault();if(!e.repeat)this.pickupDropped();return;}
       if (['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyR','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','Space'].includes(e.code)) { e.preventDefault(); this.keys.add(e.code); }
     }, options);
     window.addEventListener('keyup', e => this.keys.delete(e.code), options);
@@ -332,6 +375,9 @@ export class Explore {
       try { const request = canvas.requestPointerLock?.(); request?.catch(() => {}); } catch { /* Drag-look remains available. */ }
     }, options);
     this.scene.add(this.objects);
+    this.scene.add(this.fx.group);
+    this.propGroup.name = 'phase6-destructible-props';
+    this.scene.add(this.propGroup);
   }
 
   hold(code: string, pressed: boolean) { if (pressed) this.keys.add(code); else this.keys.delete(code); }
@@ -401,8 +447,18 @@ export class Explore {
       else this.walker=createWalker();
       this.objects.add(this.walker);
       this.walkView='first'; this.walkSnap=true; this.walkerBlend=0;
+      if (this.parkedDrive && !this.vehicle) {
+        this.vehicle = createDriveVehicle(this.parkedDrive.kind);
+        this.vehicle.position.set(this.parkedDrive.x,
+          this.roadSurface(new THREE.Vector3(this.parkedDrive.x, 0, this.parkedDrive.z)).height,
+          this.parkedDrive.z);
+        this.vehicle.rotation.set(0, this.parkedDrive.yaw, 0);
+        applyDamageVisual(this.vehicle, this.parkedDrive.damage);
+        this.objects.add(this.vehicle);
+      }
     }
     if (this.mode === 'race') {
+      this.damageState = freshDamage();
       let startIndex:number|undefined;
       if(this.worldInside){
         let best=Infinity;
@@ -623,6 +679,7 @@ export class Explore {
     if(!this.vehicle || !this.car || this.route.length<2) return;
     const car=this.car, previous=car.position.clone();
     const surface=this.roadSurface(car.position);
+    const preVel=car.velocity.clone(), preSpeed=car.speed;
     if(!this.finished) {
       if(throttle>0 || car.velocity.lengthSq()>.1)this.raceStarted=true;
       if(this.raceStarted)this.elapsed+=dt;
@@ -633,6 +690,7 @@ export class Explore {
         return this.blocked(x,z,y,1) || this.blocked(x+1,z,y) || this.blocked(x-1,z,y) || this.blocked(x,z+1,y) || this.blocked(x,z-1,y);
       });
       car.position.y=THREE.MathUtils.damp(car.position.y,this.roadSurface(car.position).height+.25,12,dt);
+      this.handleCollisionEdge(car,preVel,preSpeed,'car');
       const nextCheckpoint=Math.min((this.checkpointIndex+1)*80,this.routeLength);
       const target=this.routePoint(nextCheckpoint).position;
       const span=car.position.clone().sub(previous);
@@ -687,6 +745,7 @@ export class Explore {
     if(document.querySelector('dialog[open]')||document.hidden){this.keys.clear();this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);this.walkMove.set(0,0,0);return;}
     this.zoomScale=THREE.MathUtils.damp(this.zoomScale,this.zoomTarget,ZOOM_DAMPING,dt);
     const k=(...codes:string[])=>codes.some(c=>this.keys.has(c))?1:0;
+    this.updatePhase6(dt);
     if(this.mode==='drive'){this.updateDrive(dt);return;}
     if(this.ride){this.updateRide(dt);return;}
     if(this.mode==='race'){this.updateCar(dt,k('KeyW','ArrowUp')-k('KeyS','ArrowDown'),k('KeyD','ArrowRight')-k('KeyA','ArrowLeft'),!!k('Space'));if(this.waitingForWorld)this.status+=' · Loading nearby streets…';return;}
@@ -780,6 +839,7 @@ export class Explore {
     }
     this.talkMessageT=Math.max(0,this.talkMessageT-dt);
     this.status=this.waitingForWorld?'Loading nearby streets…'
+      :this.noticeT>0?this.notice
       :this.talkMessageT>0?this.talkMessage
       :this.interiorPromptText?this.interiorPromptText
       :this.vehiclePromptText?this.vehiclePromptText
@@ -1011,6 +1071,20 @@ export class Explore {
     // Claim first: the instanced traffic copy fades out while the
     // detailed model takes its place at the same pose.
     if (found.id >= 0) this.claimVehicle?.(found.id);
+    // Phase 6: re-entering your parked vehicle restores its exact
+    // damage; a fresh claim starts undamaged. Taking an occupied
+    // vehicle as driver draws police attention (wanted foundation).
+    if (found.id === -1 && this.parkedDrive) {
+      this.damageState = this.parkedDrive.damage;
+      this.vehicleOwned = this.parkedDrive.owned;
+    } else {
+      this.damageState = freshDamage();
+      this.vehicleOwned = false;
+      if (found.occupied && seat === 'driver') {
+        addOffense(this.wanted, 'takeover');
+        this.showNotice('You took the vehicle — police have been alerted!');
+      }
+    }
     if (this.parkedDrive && found.id === -1) this.parkedDrive = null;
     else if (this.vehicle) { /* previous detailed vehicle stays parked in the world */ }
     if (!this.vehicle || found.id >= 0) {
@@ -1020,6 +1094,7 @@ export class Explore {
     }
     this.vehicle.position.set(found.x, this.roadSurface(new THREE.Vector3(found.x, 0, found.z)).height, found.z);
     this.vehicle.rotation.set(0, found.yaw, 0);
+    applyDamageVisual(this.vehicle, this.damageState);
     this.entry = entry;
     this.vehiclePromptText = '';
     if (entry.occupantOut && entry.occupantAt) {
@@ -1132,7 +1207,7 @@ export class Explore {
       this.camera.position.set(entry.playerAt.x, eyeY, entry.playerAt.z);
       this.camera.lookAt(car.position.x, 1, car.position.z);
       if (done && entry.phase === 'onFoot') {
-        this.parkedDrive = { kind: entry.vehicle.kind, x: car.position.x, z: car.position.z, yaw: car.yaw };
+        this.parkedDrive = { kind: entry.vehicle.kind, x: car.position.x, z: car.position.z, yaw: car.yaw, damage: this.damageState, owned: this.vehicleOwned };
         this.mode = 'walk';
         this.walkEye = new THREE.Vector3(entry.playerAt.x, EYE_HEIGHT, entry.playerAt.z);
         this.yaw = Math.atan2(-(car.position.x - entry.playerAt.x), -(car.position.z - entry.playerAt.z));
@@ -1144,10 +1219,18 @@ export class Explore {
       return;
     }
     const k = (...codes: string[]) => codes.some(c => this.keys.has(c)) ? 1 : 0;
-    const driving = entry.seat === 'driver' && entry.engineOn;
-    const throttle = driving ? k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown') : 0;
-    const steer = entry.seat === 'driver' ? k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft') : 0;
+    const driving = entry.seat === 'driver' && entry.engineOn && performanceFactors(this.damageState).canDrive;
+    const perf = performanceFactors(this.damageState);
+    let throttle = driving ? k('KeyW', 'ArrowUp') - k('KeyS', 'ArrowDown') : 0;
+    // Phase 6: engine damage cuts power and top speed; uneven
+    // tyre damage pulls the steering.
+    if (throttle > 0) throttle *= perf.accelMul;
+    if (throttle > 0 && Math.abs(car.speed) > DRIVE_PROFILES[entry.vehicle.kind].topSpeed * perf.topMul) throttle = 0;
+    const steer = (entry.seat === 'driver' ? k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft') : 0)
+      + (Math.abs(car.speed) > 2 ? perf.steerPull * 0.35 : 0);
     const surface = this.roadSurface(car.position);
+    const preVel = car.velocity.clone();
+    const preSpeed = car.speed;
     car.update(dt, { throttle, steer, handbrake: !!k('Space') }, surface.surface, (x, z) => {
       if (this.worldInside ? !this.worldInside(x, z) : Math.abs(x) > this.halfX - 2 || Math.abs(z) > this.halfZ - 2) return true;
       if (this.worldReady && !this.worldReady(x, z)) { this.waitingForWorld = true; return true; }
@@ -1156,6 +1239,7 @@ export class Explore {
       return this.blocked(x, z, y, r) || this.blocked(x + r, z, y) || this.blocked(x - r, z, y) || this.blocked(x, z + r, y) || this.blocked(x, z - r, y);
     });
     car.position.y = THREE.MathUtils.damp(car.position.y, this.roadSurface(car.position).height + .02, 12, dt);
+    this.handleCollisionEdge(car, preVel, preSpeed, entry.vehicle.kind);
     this.syncEntryVehicle();
     vehicle.position.copy(car.position);
     vehicle.rotation.set(car.pitch, car.yaw, car.roll, 'YXZ');
@@ -1179,11 +1263,18 @@ export class Explore {
       this.chase(car.position, car.yaw, Math.max(6, P.length * 1.5), Math.max(2.6, P.height + 1.2), dt);
     }
     const label = P.label;
-    this.status = entry.seat === 'passenger'
+    if (this.noticeT > 0) { this.status = this.notice; if (this.waitingForWorld) this.status += ' · Loading nearby streets…'; return; }
+    const dmg = this.damageState.health < 97 || this.damageState.fire > 0
+      ? ` · ${damageLabel(this.damageState)}${Math.abs(car.speed) < 0.5 && repairCost(this.damageState) > 0 ? ` · R repair Rs ${repairCost(this.damageState)}` : ''}`
+      : '';
+    const want = wantedLevel(this.wanted) > 0 ? ` · Police ${'★'.repeat(wantedLevel(this.wanted))}` : '';
+    const err = this.errand && this.errand.state !== 'done'
+      ? ` · ${this.errand.kind === 'delivery' ? 'Deliver' : 'Taxi'}: ${this.errand.state === 'pickup' ? this.errand.fromName : this.errand.toName}` : '';
+    this.status = (entry.seat === 'passenger'
       ? `${label} passenger seat · V switch to driver seat · C camera · F get out`
       : !entry.engineOn
         ? `${label} · G start engine · C camera · V switch seat · F get out`
-        : `${label} · ${Math.round(Math.abs(car.speed) * 3.6)} km/h${car.speed < -.1 ? ' · Reverse' : ''}${surface.onRoad ? ` · ${surface.surface}` : ' · Off-road'}${car.collided ? ' · Barrier: brake or reverse' : ''} · C camera · F get out`;
+        : `${label} · ${Math.round(Math.abs(car.speed) * 3.6)} km/h${car.speed < -.1 ? ' · Reverse' : ''}${surface.onRoad ? ` · ${surface.surface}` : ' · Off-road'}${car.collided ? ' · Barrier: brake or reverse' : ''} · C camera · F get out`) + dmg + want + err;
     if (this.waitingForWorld) this.status += ' · Loading nearby streets…';
   }
 
@@ -1262,6 +1353,514 @@ export class Explore {
     this.walkerBody?.setTint(part, colour);
   }
 
+
+  // ---------- OVERHAUL PHASE 6: damage / wanted / inventory / persistence ----------
+
+  private showNotice(line: string, seconds = 4.5) {
+    this.notice = line;
+    this.noticeT = seconds;
+    this.status = line;
+  }
+
+  /** Collision rising edge while driving: speed/mass/zone-based
+   *  damage (§12), debris, traffic scuffing, wanted heat. */
+  private handleCollisionEdge(car: CarPhysics, preVel: THREE.Vector3, preSpeed: number, kind: DriveKind) {
+    const hit = car.collided && !this.prevCollided;
+    this.prevCollided = car.collided;
+    if (!hit) return;
+    const closing = preVel.length();
+    if (closing < 1.2) return;
+    const lx = preVel.x * Math.cos(car.yaw) - preVel.z * Math.sin(car.yaw);
+    const lz = preVel.x * Math.sin(car.yaw) + preVel.z * Math.cos(car.yaw);
+    const hitVehicle = this.scuffTraffic?.(car.position.x, car.position.z, Math.min(1, closing / 14)) ?? false;
+    const ownMass = DRIVE_PROFILES[kind].mass;
+    const result = applyImpact(this.damageState, {
+      closingSpeed: closing,
+      massRatio: hitVehicle ? 1 : 4,
+      localX: lx, localZ: lz,
+    });
+    void ownMass; void preSpeed;
+    if (result.severity === 'none') return;
+    const fwd = { x: -Math.sin(car.yaw), z: -Math.cos(car.yaw) };
+    const px = car.position.x + fwd.x * (result.zone === 'rear' ? -2 : 2);
+    const pz = car.position.z + fwd.z * (result.zone === 'rear' ? -2 : 2);
+    this.fx.burst(px, 0.7, pz, Math.min(1, closing / 12));
+    if (this.vehicle) applyDamageVisual(this.vehicle, this.damageState);
+    if ((result.severity === 'dent' || result.severity === 'heavy' || result.severity === 'severe')
+      && this.offenseCooldown <= 0 && this.mode === 'drive') {
+      addOffense(this.wanted, 'collision');
+      this.offenseCooldown = 8;
+    }
+    if (result.caughtFire) {
+      this.showNotice('The vehicle is on fire — get out, quickly!');
+      this.onDanger?.(car.position.x, car.position.z);
+    } else if (result.broke.length) {
+      this.showNotice(`Impact! Broken: ${result.broke.join(', ')}. ${damageLabel(this.damageState)}.`);
+    } else if (result.severity === 'heavy' || result.severity === 'severe') {
+      this.showNotice(`Heavy impact — ${damageLabel(this.damageState)}.`);
+    }
+  }
+
+  private updatePhase6(dt: number) {
+    this.fx.update(dt);
+    this.noticeT = Math.max(0, this.noticeT - dt);
+    this.offenseCooldown = Math.max(0, this.offenseCooldown - dt);
+    const player = this.position;
+    const speed = this.mode === 'drive' || this.mode === 'race'
+      ? Math.abs(this.car?.speed ?? 0) : 0;
+    tickWanted(this.wanted, dt, {
+      policeNear: !!this.police && !!player
+        && Math.hypot(this.police.x - player.x, this.police.z - player.z) < 60,
+      lyingLow: this.mode === 'walk' || speed < 3,
+    });
+    // Reckless driving: sustained very high speed in town.
+    if (this.mode === 'drive' && speed > 15) {
+      this.recklessT += dt;
+      if (this.recklessT > 3 && this.offenseCooldown <= 0) {
+        addOffense(this.wanted, 'reckless');
+        this.offenseCooldown = 20;
+        this.recklessT = 0;
+        this.showNotice('Reckless driving — police attention rising.');
+      }
+    } else this.recklessT = 0;
+    this.updatePolice(dt);
+    // Fire / smoke on the current or parked vehicle.
+    const burning = this.mode === 'drive' || this.mode === 'race'
+      ? { d: this.damageState, x: this.car?.position.x, z: this.car?.position.z, yaw: this.car?.yaw }
+      : this.parkedDrive
+        ? { d: this.parkedDrive.damage, x: this.parkedDrive.x, z: this.parkedDrive.z, yaw: this.parkedDrive.yaw }
+        : null;
+    if (burning && burning.x != null && burning.z != null) {
+      const perf = performanceFactors(burning.d);
+      if (perf.smoke > 0.03 || burning.d.fire > 0) {
+        const yaw = burning.yaw ?? 0;
+        this.fx.emitSmoke(
+          burning.x - Math.sin(yaw) * 1.6, 0.85, burning.z - Math.cos(yaw) * 1.6,
+          perf.smoke, burning.d.fire, dt);
+      }
+      if (tickDamage(burning.d, dt) === 'explosion') {
+        this.handleExplosion(burning.x, burning.z);
+      } else if (burning.d.fire > 0 && this.vehicle) {
+        applyDamageVisual(this.vehicle, burning.d);
+      }
+    }
+    // Destructible props: topple/break under the player vehicle.
+    if ((this.mode === 'drive' || this.mode === 'race') && this.car) {
+      for (const prop of this.props) {
+        if (prop.broken > 0) continue;
+        const d = Math.hypot(prop.x - this.car.position.x, prop.z - this.car.position.z);
+        if (d < 1.6 && propBreaks(prop.kind, Math.abs(this.car.speed))) {
+          prop.broken = 120;
+          this.setPropMatrix(prop, true);
+          this.fx.burst(prop.x, 0.5, prop.z, 0.5);
+          if (this.offenseCooldown <= 0) {
+            addOffense(this.wanted, 'property');
+            this.offenseCooldown = 8;
+          }
+          this.showNotice(`You knocked over a ${prop.kind === 'signPole' ? 'sign pole' : prop.kind}.`);
+        }
+      }
+    }
+    for (const prop of this.props) {
+      if (prop.broken > 0) {
+        prop.broken -= dt;
+        if (prop.broken <= 0) this.setPropMatrix(prop, false);
+      }
+    }
+    // Errand progress (cheap distance checks).
+    if (this.errand && this.errand.state !== 'done' && player) {
+      const before = this.errand.state;
+      const line = errandProgress(this.errand, { x: player.x, z: player.z });
+      if (line) {
+        if (before === 'pickup' && this.errand.kind === 'delivery') {
+          this.inventory.add({ id: 'parcel', kind: 'parcel', label: `Parcel for ${this.errand.toName}`, qty: 1, weight: 1.2 });
+        }
+        if ((this.errand.state as string) === 'done') {
+          this.inventory.remove('parcel', 1);
+          this.interiorStore.wallet += this.errand.reward;
+          this.stats.errandsDone++;
+          this.errand = null;
+        }
+        this.showNotice(line, 6);
+      }
+    }
+  }
+
+  /** Cinematic fictional explosion at extreme damage: flash,
+   *  debris, shockwave, scorch aftermath; NPCs flee; the player
+   *  wakes at the nearest real hospital place (or clear ground). */
+  private handleExplosion(x: number, z: number) {
+    this.fx.explode(x, 0.6, z);
+    this.onDanger?.(x, z);
+    addOffense(this.wanted, 'explosion');
+    this.stats.explosions++;
+    const kind = this.entry?.vehicle.kind ?? this.parkedDrive?.kind ?? 'car';
+    const yaw = this.car?.yaw ?? this.parkedDrive?.yaw ?? 0;
+    this.parkedDrive = { kind, x, z, yaw, damage: this.damageState, owned: this.vehicleOwned };
+    if (this.vehicle) {
+      this.vehicle.position.set(x, this.vehicle.position.y, z);
+      this.vehicle.rotation.set(0, yaw, 0);
+      applyDamageVisual(this.vehicle, this.damageState);
+    }
+    const player = this.position;
+    const nearBlast = this.mode === 'drive' || this.mode === 'race'
+      || (!!player && Math.hypot(player.x - x, player.z - z) < 10);
+    this.entry = null;
+    this.car = null;
+    if (nearBlast) {
+      const hospital = this.findPlace?.('hospital', x, z) ?? null;
+      const rx = hospital ? hospital.x : x + 14;
+      const rz = hospital ? hospital.z : z + 14;
+      this.mode = 'walk';
+      this.walkEye = new THREE.Vector3(rx, EYE_HEIGHT, rz);
+      this.camera.position.copy(this.walkEye);
+      this.yaw = Math.atan2(-(x - rx), -(z - rz));
+      this.lookYaw = this.yaw; this.lookPitch = -0.06; this.pitch = -0.06;
+      this.walkView = 'first'; this.walkSnap = true;
+      if (this.walker) this.walker.visible = false;
+      this.showNotice(hospital
+        ? `The vehicle exploded. You wake up at ${hospital.name}, unhurt. The wreck remains where it burned — R repairs it.`
+        : 'The vehicle exploded. You scramble clear, unhurt. The wreck remains where it burned — R repairs it.', 8);
+    } else {
+      this.showNotice('A vehicle exploded nearby — people are running clear.', 6);
+    }
+  }
+
+  /** R: repair at a real workshop/garage place when near one,
+   *  otherwise call a mechanic (surcharge). Pay from wallet. */
+  tryRepair(): boolean {
+    const inDrive = this.mode === 'drive';
+    const d = inDrive ? this.damageState : this.parkedDrive?.damage;
+    const at = inDrive ? this.car?.position
+      : this.parkedDrive ? { x: this.parkedDrive.x, z: this.parkedDrive.z } : null;
+    if (!d || !at) { this.showNotice('No vehicle to repair here.'); return false; }
+    if (inDrive && Math.abs(this.car?.speed ?? 0) > 0.5) {
+      this.showNotice('Stop the vehicle before repairing.'); return false;
+    }
+    if (!inDrive && this.walkEye
+      && Math.hypot(this.walkEye.x - at.x, this.walkEye.z - at.z) > 7) {
+      this.showNotice('Walk up to your vehicle to repair it.'); return false;
+    }
+    const base = repairCost(d);
+    if (base <= 0) { this.showNotice('Vehicle is undamaged — nothing to repair.'); return false; }
+    const workshop = this.findPlace?.('workshop', at.x, at.z) ?? null;
+    const nearWorkshop = !!workshop
+      && Math.hypot(workshop.x - at.x, workshop.z - at.z) < 70;
+    const cost = nearWorkshop ? base : Math.round(base * 1.5 / 10) * 10;
+    if (this.interiorStore.wallet < cost) {
+      this.showNotice(`Repair costs Rs ${cost} — wallet has Rs ${this.interiorStore.wallet}. Earn with errands (T).`);
+      return false;
+    }
+    this.interiorStore.wallet -= cost;
+    repairDamage(d);
+    this.stats.repairs++;
+    this.vehicleOwned = true;
+    if (this.parkedDrive && !inDrive) this.parkedDrive.owned = true;
+    this.fx.clearScorch();
+    if (this.vehicle) applyDamageVisual(this.vehicle, d);
+    this.showNotice(nearWorkshop
+      ? `Repaired at ${workshop!.name} for Rs ${cost}. Wallet: Rs ${this.interiorStore.wallet}.`
+      : `Mechanic repaired the vehicle for Rs ${cost}. Wallet: Rs ${this.interiorStore.wallet}.`, 6);
+    return true;
+  }
+
+  /** T: take or cancel an optional errand between real places. */
+  toggleErrand(): boolean {
+    if (this.errand) {
+      this.inventory.remove('parcel', 1);
+      this.errand = null;
+      this.showNotice('Errand cancelled. Free roam as you like.');
+      return true;
+    }
+    const places = this.errandPlaces?.() ?? [];
+    const player = this.position;
+    if (!player) return false;
+    const errand = generateErrand(places, { x: player.x, z: player.z }, this.errandSeed++);
+    if (!errand) { this.showNotice('No errands available in this area right now.'); return false; }
+    this.errand = errand;
+    this.showNotice(errand.kind === 'delivery'
+      ? `Delivery: collect a parcel at ${errand.fromName}, take it to ${errand.toName}. Reward Rs ${errand.reward}.`
+      : `Taxi: pick up a passenger at ${errand.fromName}, drive to ${errand.toName}. Reward Rs ${errand.reward}.`, 7);
+    return true;
+  }
+
+  /** Inventory actions for the UI overlay. */
+  useItem(id: string): string {
+    const line = this.inventory.use(id);
+    this.showNotice(line);
+    return line;
+  }
+  dropItem(id: string): string {
+    const result = this.inventory.drop(id);
+    if (!result) return 'Nothing to drop.';
+    if (result.item.qty > 0) {
+      const player = this.position;
+      const x = (player?.x ?? 0) + 0.8, z = (player?.z ?? 0) + 0.8;
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.34, 0.24, 0.34),
+        new THREE.MeshStandardMaterial({ color: '#a4763a', roughness: 0.9 }));
+      mesh.position.set(x, 0.14, z);
+      mesh.castShadow = true;
+      this.fx.group.add(mesh);
+      this.dropped.push({ item: result.item, mesh, x, z });
+    }
+    this.showNotice(result.line);
+    return result.line;
+  }
+  pickupDropped(): boolean {
+    if (!this.walkEye) return false;
+    let best = -1, bestD = 3;
+    this.dropped.forEach((d, i) => {
+      const dist = Math.hypot(d.x - this.walkEye!.x, d.z - this.walkEye!.z);
+      if (dist < bestD) { bestD = dist; best = i; }
+    });
+    if (best < 0) { this.showNotice('Nothing to pick up here.'); return false; }
+    const [d] = this.dropped.splice(best, 1);
+    this.fx.group.remove(d.mesh);
+    d.mesh.geometry.dispose();
+    (d.mesh.material as THREE.Material).dispose();
+    this.showNotice(this.inventory.add(d.item));
+    return true;
+  }
+
+  /** Destructible props at real market/shop places (parametric
+   *  kerbside placement, flagged in QC). Buildings never break. */
+  setPropSpots(spots: { x: number; z: number }[]) {
+    for (const mesh of Object.values(this.propMeshes)) {
+      if (mesh) { this.propGroup.remove(mesh); mesh.geometry.dispose(); }
+    }
+    this.propMeshes = {};
+    this.props = [];
+    const placed = spots.slice(0, 28).map((spot, i) => ({
+      kind: (i % 3 === 2 ? 'barrier' : 'crate') as PropKind,
+      x: spot.x + ((i * 37) % 13) - 6,
+      z: spot.z + ((i * 53) % 13) - 6,
+      yaw: (i * 0.7) % Math.PI,
+    }));
+    const crateGeo = mergeGeometries([
+      new THREE.BoxGeometry(0.62, 0.62, 0.62).translate(0, 0.31, 0),
+      new THREE.BoxGeometry(0.5, 0.5, 0.5).rotateY(0.4).translate(0, 0.87, 0),
+    ])!;
+    const barrierGeo = mergeGeometries([
+      new THREE.BoxGeometry(1.7, 0.32, 0.08).translate(0, 0.72, 0),
+      new THREE.BoxGeometry(0.08, 0.72, 0.08).translate(-0.72, 0.36, 0),
+      new THREE.BoxGeometry(0.08, 0.72, 0.08).translate(0.72, 0.36, 0),
+    ])!;
+    const geos: Partial<Record<PropKind, THREE.BufferGeometry>> = { crate: crateGeo, barrier: barrierGeo };
+    const mats: Partial<Record<PropKind, THREE.Material>> = {
+      crate: new THREE.MeshStandardMaterial({ color: '#9a743f', roughness: 0.92 }),
+      barrier: new THREE.MeshStandardMaterial({ color: '#c8cdd2', roughness: 0.7 }),
+    };
+    for (const kind of ['crate', 'barrier'] as PropKind[]) {
+      const mine = placed.filter((p) => p.kind === kind);
+      if (!mine.length) continue;
+      const mesh = new THREE.InstancedMesh(geos[kind]!, mats[kind]!, mine.length);
+      mesh.castShadow = true;
+      mesh.name = `phase6-props-${kind}`;
+      this.propGroup.add(mesh);
+      this.propMeshes[kind] = mesh;
+      mine.forEach((p, slot) => {
+        const prop = { kind, slot, x: p.x, z: p.z, yaw: p.yaw, broken: 0 };
+        this.props.push(prop);
+        this.setPropMatrix(prop, false);
+      });
+    }
+  }
+
+  /** One instanced matrix per prop — toppled props lie on their
+   *  side until they are set right again (respawn timer). */
+  private setPropMatrix(prop: { kind: PropKind; slot: number; x: number; z: number; yaw: number }, toppled: boolean) {
+    const mesh = this.propMeshes[prop.kind];
+    if (!mesh) return;
+    const m = new THREE.Matrix4()
+      .makeRotationFromEuler(new THREE.Euler(0, prop.yaw, toppled ? 1.5 : 0))
+      .setPosition(prop.x, toppled ? 0.12 : 0, prop.z);
+    mesh.setMatrixAt(prop.slot, m);
+    mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  private removePolice() {
+    if (!this.police) return;
+    this.scene.remove(this.police.group);
+    this.police.group.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (mesh.geometry) mesh.geometry.dispose();
+    });
+    this.police = null;
+  }
+
+  /** Wanted-state police pursuit: one patrol car closes in,
+   *  light bar flashing; stopping for them pays the fine and
+   *  clears the heat. They never ram or harm anyone. */
+  private updatePolice(dt: number) {
+    const level = wantedLevel(this.wanted);
+    const player = this.position;
+    if (level <= 0 || !player || !['walk', 'drive', 'race', 'bike', 'tuktuk'].includes(this.mode)) {
+      if (level <= 0) this.removePolice();
+      return;
+    }
+    if (!this.police) {
+      const group = createDriveVehicle('car', '#e8ecf0');
+      const lamps = addPoliceLightBar(group);
+      const angle = Math.random() * Math.PI * 2;
+      const x = player.x + Math.cos(angle) * 42;
+      const z = player.z + Math.sin(angle) * 42;
+      group.position.set(x, 0, z);
+      this.scene.add(group);
+      this.police = { group, x, z, yaw: 0, speed: 0, red: lamps.red, blue: lamps.blue, stopT: 0 };
+      this.showNotice('Police are coming — stop to pay the fine, or lose them.', 5);
+    }
+    const p = this.police;
+    const dx = player.x - p.x, dz = player.z - p.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 240) {
+      // Lost sight: reposition far behind rather than teleporting in.
+      const angle = Math.atan2(dz, dx) + Math.PI;
+      p.x = player.x + Math.cos(angle) * 90;
+      p.z = player.z + Math.sin(angle) * 90;
+    }
+    const targetYaw = Math.atan2(-dx, -dz);
+    let turn = targetYaw - p.yaw;
+    while (turn > Math.PI) turn -= Math.PI * 2;
+    while (turn < -Math.PI) turn += Math.PI * 2;
+    p.yaw += THREE.MathUtils.clamp(turn, -1.7 * dt, 1.7 * dt);
+    const topSpeed = 13 + level * 3.5;
+    const desired = dist > 9 ? topSpeed : dist > 5 ? 4 : 0;
+    p.speed = THREE.MathUtils.damp(p.speed, desired, 1.6, dt);
+    p.x += -Math.sin(p.yaw) * p.speed * dt;
+    p.z += -Math.cos(p.yaw) * p.speed * dt;
+    p.group.position.set(p.x, this.roadSurface(new THREE.Vector3(p.x, 0, p.z)).height, p.z);
+    p.group.rotation.set(0, p.yaw, 0);
+    const flash = Math.sin(performance.now() / 130) > 0;
+    p.red.emissiveIntensity = flash ? 3.2 : 0.25;
+    p.blue.emissiveIntensity = flash ? 0.25 : 3.2;
+    const playerSpeed = this.mode === 'drive' || this.mode === 'race'
+      ? Math.abs(this.car?.speed ?? 0) : this.mode === 'walk' ? 1 : 6;
+    if (dist < 8 && playerSpeed < 1.2) {
+      p.stopT += dt;
+      if (p.stopT > 1.6) {
+        const fine = wantedFine(this.wanted);
+        const paid = Math.min(fine, this.interiorStore.wallet);
+        this.interiorStore.wallet -= paid;
+        clearWanted(this.wanted);
+        this.removePolice();
+        this.showNotice(`Police stopped you. Fine Rs ${paid}${paid < fine ? ' (all you had)' : ''}. Wallet: Rs ${this.interiorStore.wallet}. Drive carefully.`, 7);
+      }
+    } else p.stopT = 0;
+  }
+
+  /** §27 save snapshot (hour + greetings supplied by CityScene). */
+  snapshotSave(hour: number, greetings: number[]): SaveGame {
+    const player = this.position;
+    const vehicle = this.mode === 'drive' && this.entry && this.car
+      ? { kind: this.entry.vehicle.kind, x: this.car.position.x, z: this.car.position.z, yaw: this.car.yaw, damage: this.damageState, owned: this.vehicleOwned }
+      : this.parkedDrive
+        ? { kind: this.parkedDrive.kind, x: this.parkedDrive.x, z: this.parkedDrive.z, yaw: this.parkedDrive.yaw, damage: this.parkedDrive.damage, owned: this.parkedDrive.owned }
+        : null;
+    return {
+      version: 1,
+      savedAt: Date.now(),
+      player: {
+        x: player?.x ?? 0, z: player?.z ?? 0,
+        yaw: this.mode === 'walk' ? this.yaw : this.car?.yaw ?? 0,
+        mode: this.mode,
+      },
+      vehicle,
+      interiors: this.interiorStore.serialize(),
+      inventory: this.inventory.serialize(),
+      wallet: this.interiorStore.wallet,
+      wantedHeat: this.wanted.heat,
+      hour,
+      greetings,
+      errand: this.errand,
+      stats: { ...this.stats },
+    };
+  }
+
+  /** Restore a save consistently: doors/keys/wallet, inventory,
+   *  wanted heat, errand, parked vehicle with its damage, and
+   *  the player on foot at the saved spot (beside the vehicle
+   *  when they saved while driving — never mid-transition). */
+  applySave(save: SaveGame): void {
+    this.interiorStore.restore(save.interiors);
+    this.interiorStore.wallet = save.wallet;
+    this.inventory.items = Inventory.restore(save.inventory).items;
+    this.wanted.heat = save.wantedHeat;
+    this.wanted.sinceOffense = 999;
+    this.errand = save.errand && save.errand.state !== 'done' ? save.errand : null;
+    this.stats.errandsDone = save.stats.errandsDone;
+    this.stats.repairs = save.stats.repairs;
+    this.stats.explosions = save.stats.explosions;
+    this.removePolice();
+    if (save.vehicle) {
+      this.parkedDrive = { ...save.vehicle };
+      this.damageState = save.vehicle.damage;
+      this.vehicleOwned = save.vehicle.owned;
+      if (this.vehicle) { this.objects.remove(this.vehicle); this.vehicle = null; }
+      this.vehicle = createDriveVehicle(save.vehicle.kind);
+      this.vehicle.position.set(save.vehicle.x,
+        this.roadSurface(new THREE.Vector3(save.vehicle.x, 0, save.vehicle.z)).height,
+        save.vehicle.z);
+      this.vehicle.rotation.set(0, save.vehicle.yaw, 0);
+      applyDamageVisual(this.vehicle, save.vehicle.damage);
+      this.objects.add(this.vehicle);
+    } else {
+      this.parkedDrive = null;
+    }
+    this.entry = null;
+    this.car = null;
+    this.mode = 'walk';
+    const px = save.vehicle && save.player.mode === 'drive'
+      ? save.vehicle.x + 2.4 : save.player.x;
+    const pz = save.vehicle && save.player.mode === 'drive'
+      ? save.vehicle.z + 2.4 : save.player.z;
+    this.walkEye = new THREE.Vector3(px, EYE_HEIGHT, pz);
+    this.camera.position.copy(this.walkEye);
+    this.yaw = save.player.yaw;
+    this.lookYaw = this.yaw; this.lookPitch = -0.06; this.pitch = -0.06;
+    this.walkView = 'first'; this.walkSnap = true;
+    if (this.walker) this.walker.visible = false;
+    this.showNotice('Game loaded. Your vehicle, keys, wallet and errands are as you left them.', 6);
+  }
+
+  /** New game: reset every Phase 6 + Phase 4 persistent state. */
+  newGame(): void {
+    this.interiorStore.reset();
+    this.inventory.items = new Inventory().items;
+    clearWanted(this.wanted);
+    this.wanted.offenses = 0;
+    this.damageState = freshDamage();
+    this.vehicleOwned = false;
+    this.parkedDrive = null;
+    this.errand = null;
+    this.stats.errandsDone = 0;
+    this.stats.repairs = 0;
+    this.stats.explosions = 0;
+    this.removePolice();
+    this.fx.clearScorch();
+    if (this.vehicle && this.mode === 'walk') {
+      this.objects.remove(this.vehicle);
+      this.vehicle = null;
+    }
+    this.showNotice('New game started. Wallet Rs 500 — good luck in Mahendranagar.', 6);
+  }
+
+  /** Phase 6 test/QC view. */
+  debugPhase6() {
+    return {
+      health: this.damageState.health,
+      burnt: this.damageState.burnt,
+      wantedLevel: wantedLevel(this.wanted),
+      heat: this.wanted.heat,
+      police: !!this.police,
+      errand: this.errand ? `${this.errand.kind}:${this.errand.state}` : null,
+      inventory: this.inventory.items.map((i) => i.id),
+      wallet: this.interiorStore.wallet,
+      props: this.props.length,
+      propsBroken: this.props.filter((p) => p.broken > 0).length,
+    };
+  }
+
   stop() {
     if(document.pointerLockElement === this.canvas) document.exitPointerLock?.();
     this.keys.clear();this.cyclic={forward:0,lateral:0};this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);this.mode='map';
@@ -1274,9 +1873,12 @@ export class Explore {
     if(this.activeInterior){this.activeInterior.view.dispose();this.activeInterior=null;}
     if(this.doorView){this.doorView.view.dispose();this.doorView=null;}
     this.interiorPromptText='';this.insideInterior=false;this.interiorGround=0;this.seatedAt=null;
-    this.vehicle=null;this.cockpit=null;this.helicopter=null;this.flight=null;this.car=null;this.ride=null;this.walker=null;this.walkEye=null;this.route=[];this.distances=[];this.roadSegments=[];this.footprintCells.clear();this.entry=null;this.occupantFigure=null;this.parkedDrive=null;this.vehiclePromptText='';
+    this.vehicle=null;this.cockpit=null;this.helicopter=null;this.flight=null;this.car=null;this.ride=null;this.walker=null;this.walkEye=null;this.route=[];this.distances=[];this.roadSegments=[];this.footprintCells.clear();this.entry=null;this.occupantFigure=null;this.vehiclePromptText='';
+    // Phase 6: parked vehicle + damage/wanted/inventory/errand
+    // persist across modes (the model is rebuilt on walk start).
+    this.removePolice();
     if(this.saved){this.camera.position.copy(this.saved.position);this.controls.target.copy(this.saved.target);this.camera.near=this.saved.near;this.camera.fov=this.saved.fov;this.camera.updateProjectionMatrix();this.saved=null;}
     this.controls.enabled=true;this.controls.update();
   }
-  dispose(){this.stop();this.abort.abort();this.scene.remove(this.objects);}
+  dispose(){this.stop();this.abort.abort();this.scene.remove(this.objects);this.scene.remove(this.fx.group);this.scene.remove(this.propGroup);this.fx.dispose();}
 }

@@ -25,6 +25,7 @@ import { WorldStreamer } from './world/WorldStreamer';
 import { computeStats } from './data/enrich';
 import { icon, type IconName } from './ui/icons';
 import { AmbientAudio, clampVolume } from './scene/ambientAudio';
+import { SAVE_SLOTS, browserSaveStorage, deleteSave, readSave, slotSummary, writeSave } from './scene/damage';
 import { searchWorldPlaces } from './world/placeSearch';
 import { WORLD_NAME, WORLD_SPAWN, WORLD_TILE_METRES, WORLD_BBOX, START_BBOX, districtContains, filterDistrictData, type DistrictFeature } from './world/kanchanpur';
 
@@ -1178,6 +1179,93 @@ function applyTime() {
 slider.addEventListener('input', applyTime);
 dateInput.addEventListener('change', applyTime);
 
+// OVERHAUL PHASE 6 (§19/§27): inventory + save/load overlay.
+// I opens it in any explore mode; slots persist in localStorage
+// (player, vehicle + damage, doors/keys, wallet, wanted heat,
+// time of day, greeting memory, errand). New game resets all.
+const saveStorage = browserSaveStorage();
+const invOverlay = document.createElement('div');
+invOverlay.id = 'phase6-overlay';
+invOverlay.hidden = true;
+invOverlay.style.cssText = 'position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:rgba(10,14,20,.55)';
+invOverlay.innerHTML = `<div style="background:#141a22;color:#e8edf2;border:1px solid #33404f;border-radius:14px;padding:18px 20px;max-width:460px;width:92vw;max-height:86vh;overflow:auto;font:14px/1.5 system-ui">
+  <div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:17px">Inventory &amp; Save</b><button id="p6-close" class="ghost">Close (I)</button></div>
+  <div id="p6-wallet" style="opacity:.85;margin:6px 0"></div>
+  <div id="p6-items"></div>
+  <hr style="border-color:#33404f">
+  <b>Save slots</b>
+  <div id="p6-slots" style="margin-top:8px;display:grid;gap:8px"></div>
+  <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
+    <button id="p6-new" class="ghost">New game (reset all)</button>
+  </div>
+  <div style="opacity:.7;margin-top:10px;font-size:12.5px">R repair vehicle · T errand · P pick up dropped item · F get in/out · Drive carefully — police respond to reckless driving and takeovers.</div>
+</div>`;
+document.body.appendChild(invOverlay);
+function renderPhase6Overlay() {
+  if (!city) return;
+  const ex = city.exploration;
+  $('p6-wallet').textContent = `Wallet: Rs ${ex.interiorStore.wallet} · Carrying ${ex.inventory.weightKg.toFixed(1)} kg · Errands done: ${ex.stats.errandsDone} · Repairs: ${ex.stats.repairs}`;
+  const items = $('p6-items');
+  items.innerHTML = '';
+  for (const item of ex.inventory.items) {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:8px;align-items:center;padding:4px 0';
+    const label = document.createElement('span');
+    label.style.flex = '1';
+    label.textContent = `${item.label}${item.qty > 1 ? ` ×${item.qty}` : ''} (${(item.qty * item.weight).toFixed(2)} kg)`;
+    const use = document.createElement('button');
+    use.className = 'ghost'; use.textContent = 'Use';
+    use.onclick = () => { ex.useItem(item.id); renderPhase6Overlay(); };
+    const drop = document.createElement('button');
+    drop.className = 'ghost'; drop.textContent = 'Drop';
+    drop.onclick = () => { ex.dropItem(item.id); renderPhase6Overlay(); };
+    row.append(label, use, drop);
+    items.appendChild(row);
+  }
+  const slots = $('p6-slots');
+  slots.innerHTML = '';
+  for (const slot of SAVE_SLOTS) {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:8px;align-items:center';
+    const label = document.createElement('span');
+    label.style.flex = '1';
+    label.textContent = slotSummary(saveStorage, slot);
+    const save = document.createElement('button');
+    save.className = 'ghost'; save.textContent = 'Save';
+    save.onclick = () => {
+      if (city && writeSave(saveStorage, slot, city.snapshotSave())) renderPhase6Overlay();
+    };
+    const load = document.createElement('button');
+    load.className = 'ghost'; load.textContent = 'Load';
+    load.onclick = () => {
+      const data = readSave(saveStorage, slot);
+      if (!city || !data) return;
+      city.applySave(data);
+      slider.value = String(Math.round(data.hour * 60));
+      applyTime();
+      invOverlay.hidden = true;
+    };
+    const del = document.createElement('button');
+    del.className = 'ghost'; del.textContent = 'Delete';
+    del.onclick = () => { deleteSave(saveStorage, slot); renderPhase6Overlay(); };
+    row.append(label, save, load, del);
+    slots.appendChild(row);
+  }
+}
+$('p6-close').addEventListener('click', () => { invOverlay.hidden = true; });
+$('p6-new').addEventListener('click', () => {
+  city?.exploration.newGame();
+  renderPhase6Overlay();
+});
+window.addEventListener('keydown', (e) => {
+  if (e.code !== 'KeyI' || e.repeat) return;
+  if ((e.target as HTMLElement | null)?.closest('input, textarea, [contenteditable]')) return;
+  if (!city || city.exploration.mode === 'map') return;
+  e.preventDefault();
+  invOverlay.hidden = !invOverlay.hidden;
+  if (!invOverlay.hidden) renderPhase6Overlay();
+});
+
 $('btn-play').addEventListener('click', () => {
   playing = !playing;
   $('btn-play').innerHTML = icon(playing?'pause':'play');
@@ -1214,7 +1302,7 @@ function tick(t: number) {
         const label=(mode==='jet'?jetLabels:mode==='helicopter'?heliLabels:defaultLabels)[code];
         if(label && b.dataset.controlLabel!==`${mode}:${label}`){b.dataset.controlLabel=`${mode}:${label}`;b.innerHTML=mode==='helicopter'?icon(heliIcons[code],16)+`<span>${label}</span>`:label;b.setAttribute('aria-label',label);}
       });
-      $('explore-help').textContent = riding?'Drag the circle: forward accelerates, back brakes/reverses, sideways steers · Space brake · WASD also works · Scroll zooms camera · Exit to walk':mode === 'race' ? 'W / ↑ accelerate · S / ↓ brake/reverse · A/D steer · Space handbrake · Scroll zooms camera · Drive through gates in order · Esc exit' : mode === 'drive' ? 'W accelerate · S brake/reverse · A/D steer · Space handbrake · G engine · C cockpit/chase camera · V switch seat · F get out · Drag to look around the interior' : mode === 'walk' ? 'Drag the circle to walk · Release to stop · Drag the scene to look · Scroll/pinch zooms (pace slows up close) · WASD also works · Shift run · C switch view · F get in a parked/stopped vehicle' : mode === 'jet' ? 'W/S set throttle · A/D bank · ↑/↓ nose up/down · Q/E rudder · Space airbrake · Shift afterburner · Hold R to level · Scroll zooms camera · Esc exit' : 'C / Helicopter switches camera · Lift first · W accelerate / S brake and reverse · A/D strafe · Q/E turn · ↑/↓ lift up/down · Release to coast and descend gently · Shift boost · Exit walks here · Land slowly and level · Esc exit';
+      $('explore-help').textContent = riding?'Drag the circle: forward accelerates, back brakes/reverses, sideways steers · Space brake · WASD also works · Scroll zooms camera · Exit to walk':mode === 'race' ? 'W / ↑ accelerate · S / ↓ brake/reverse · A/D steer · Space handbrake · Scroll zooms camera · Drive through gates in order · Esc exit' : mode === 'drive' ? 'W accelerate · S brake/reverse · A/D steer · Space handbrake · G engine · C cockpit/chase camera · V switch seat · F get out · R repair (stopped) · T errand · I inventory/save · Drag to look around the interior' : mode === 'walk' ? 'Drag the circle to walk · Release to stop · Drag the scene to look · Scroll/pinch zooms (pace slows up close) · WASD also works · Shift run · C switch view · F get in a parked/stopped vehicle · E greet/interact · R repair · T errand · I inventory/save' : mode === 'jet' ? 'W/S set throttle · A/D bank · ↑/↓ nose up/down · Q/E rudder · Space airbrake · Shift afterburner · Hold R to level · Scroll zooms camera · Esc exit' : 'C / Helicopter switches camera · Lift first · W accelerate / S brake and reverse · A/D strafe · Q/E turn · ↑/↓ lift up/down · Release to coast and descend gently · Shift boost · Exit walks here · Land slowly and level · Esc exit';
     }
     document.querySelectorAll<HTMLButtonElement>('[data-explore]').forEach(b => {
       const on = b.dataset.explore === city?.exploration.mode;

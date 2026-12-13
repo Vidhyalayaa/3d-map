@@ -2143,3 +2143,48 @@ destination arrival at POI point not Phase 4 door,
 passengers hidden not seated-visible, no rigid-body/
 damage (Phase 6), GTA not claimed.
 QC: hidden_files/OVERHAUL-P5-QC.md.
+
+OVERHAUL PHASE 6 (2026-12-09; Kanchanpur World overhaul
+spec §12/§19/§25/§27: damage, destruction, explosions,
+emergency responses, persistent world states). Built:
+pure damage module (collision speed/mass/zone-based
+vehicle damage — scuffs, dented panels pushed in,
+cracked whitened glass, broken lamps/mirrors, flat
+tyres with grip loss + steering pull, engine damage
+cutting power/top speed with smoke, fire only at
+extreme damage, minor bump never destruction);
+cinematic fictional explosion at zero health (flash,
+fireball + debris pooled particles, shockwave ring,
+persistent scorch + burnt wreck, NPCs flee, player
+wakes unhurt at nearest real hospital place, wreck
+repairable); traffic vehicles take light scuff states;
+pedestrians dodge, fall safely and get up — people are
+never injured; destructible crates/barriers (instanced,
+2 draw calls) beside real market/shop places topple
+with debris and respawn, buildings never destructible;
+repair at real workshop/garage/fuel POIs or mechanic
+surcharge, paid from wallet, ownership on repair;
+wanted-state foundation (takeover/reckless/collision/
+property/explosion heat, decay lying low, police patrol
+car with flashing light bar pursues, stop = fine +
+clear); inventory (phone/wallet/citizenship seeded,
+keys/food/parcel, weight capacity, use/drop/pick up,
+I overlay); optional delivery/taxi errands between
+real named places (T, reward to wallet, free-roam
+first); save/load 3 localStorage slots + new-game
+reset (player, vehicle + exact damage + ownership,
+doors/locks/keys/objects, inventory, wallet, wanted
+heat, time of day, NPC greeting memory, errand, stats;
+corrupt saves rejected; no reset on camera/area/mode
+change). Parametric damage prices/heat/prop kerbside
+offsets flagged; hand pumps/signboards/planting/
+MAH-001..016/Phase 1-5/snapshot untouched; no pin
+re-baselines (dispose test kept green by removing new
+scene groups). Verification: typecheck/build clean
+(dist rebuilt); 1008/1008 tests (+18 overhaulPhase6
+guards); bench same-session 37/251,334 -> 39/251,442
+(+2 instanced prop meshes, budget 40/300k); no shader
+changes. Limits: one police car, no rigid-body debris
+physics, traffic damage is tint+slow only, dropped
+items/props session-only, GTA not claimed.
+QC: hidden_files/OVERHAUL-P6-QC.md.
