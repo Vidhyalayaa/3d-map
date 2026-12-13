@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { hashString, pick, rng } from '../data/rand';
+import { treeCharacter } from './envRealism';
 import type { AreaFeature, CityData } from '../data/types';
 import { bboxSizeMeters, pointInRing, type LocalProjection } from '../geo/projection';
 import { flatPolygon, foamForCrossing, merge, MeshBuilder, ribbon, sampleAlong, type XZ } from './geometry';
@@ -1434,7 +1435,11 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
       barkTint.setRGB(0.8 + lanesBarkR() * 0.4, 0.76 + lanesBarkR() * 0.32, 0.7 + lanesBarkR() * 0.3);
       trunks.setColorAt(i, barkTint);
     } else {
-      trunks.setColorAt(i, barkTint.setRGB(1, 1, 1));
+      // ROUND 87: seeded bark character city-wide (was flat white
+      // outside the MAH bands) — position hash, no rng draws, so
+      // every established draw/pinned total is preserved.
+      const bk = treeCharacter(x, z).bark;
+      trunks.setColorAt(i, barkTint.setRGB(bk[0], bk[1], bk[2]));
     }
     if (isMango[i]) {
       // The old mango crown was a radius-2.1 sphere centred at y 4.0 vs the plain
@@ -1466,6 +1471,10 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
       const tc = greens[Math.floor(r() * greens.length)].clone();
       // Round crowns read denser/darker than the spreading canopy.
       if (arch === 'round') tc.multiplyScalar(0.85);
+      // ROUND 87: seeded tree-character tint (mango/peepal/neem/sal
+      // generic profiles, position hash — neighbours differ).
+      const ct = treeCharacter(x, z).tint;
+      tc.multiply(new THREE.Color(ct[0], ct[1], ct[2]));
       crowns.setColorAt(i, tc);
     }
   });

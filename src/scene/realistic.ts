@@ -5,6 +5,7 @@ import { BAZAAR_RADIUS } from './bazaar';
 import { applyLimbMotion, applyTint, applyVehicleDetail, BICYCLE_LIMBS, WALKER_LIMBS } from './traffic';
 import type { VehicleKind } from './trafficModel';
 import { lin3, patchCrownSway } from './visualPatches';
+import { ENV_PATCH, patchEnvDetail } from './envRealism';
 import { GROUND_AO_DECLS, groundAOSampleGLSL, type GroundAOUniforms, WATER_DAMP_DECLS, waterDampSampleGLSL, waterDampRoughGLSL, type WaterDampUniforms } from './groundAO';
 
 /**
@@ -367,6 +368,24 @@ const SURFACES = {
     float tarSeam = (1.0 - smoothstep(0.0, 0.028, tarN)) * smoothstep(0.45, 0.75, rFbm(p * 0.04 + 421.0)) * (1.0 - dirtM);
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03, 0.03, 0.03), tarSeam * 0.7 * rAA(p.x * 0.55));
     rRough = mix(rRough, 0.3, tarSeam * 0.6);
+    // ROUND 87: straight-edged rectangular repair patches (mirrors
+    // stylised roads) with tar borders + fresher, glossier fill.
+    vec2 patchCell = floor(p / 7.0);
+    float patchOn = step(0.82, rHash(patchCell + 461.0)) * (1.0 - dirtM) * (1.0 - concM);
+    if (patchOn > 0.001) {
+      vec2 pf2 = fract(p / 7.0);
+      vec2 pOrg = vec2(0.15 + 0.3 * rHash(patchCell + 463.0), 0.15 + 0.3 * rHash(patchCell + 467.0));
+      vec2 pSize = vec2(0.35 + 0.3 * rHash(patchCell + 479.0), 0.3 + 0.3 * rHash(patchCell + 487.0));
+      vec2 pIn = smoothstep(pOrg - 0.012, pOrg + 0.012, pf2) * (1.0 - smoothstep(pOrg + pSize - 0.012, pOrg + pSize + 0.012, pf2));
+      float patchRect = pIn.x * pIn.y * patchOn;
+      vec2 pEdge = smoothstep(pOrg - 0.035, pOrg - 0.012, pf2) * (1.0 - smoothstep(pOrg + pSize + 0.012, pOrg + pSize + 0.035, pf2));
+      float patchBorder = max(pEdge.x * pEdge.y - patchRect, 0.0) * patchOn;
+      diffuseColor.rgb *= 1.0 - 0.16 * patchRect;
+      rRough = mix(rRough, 0.55, patchRect * 0.6);
+      rH -= patchRect * 0.008;
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.03, 0.03, 0.03), patchBorder * 0.8);
+      rRough = mix(rRough, 0.3, patchBorder * 0.6);
+    }
   `,
   pavers: /* glsl */ `
     vec2 p = vWPos.xz / 0.42;
@@ -458,6 +477,18 @@ const SURFACES = {
     float dustDrift = smoothstep(0.55, 0.85, rFbm(p * 0.06 + 47.0));
     diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.10, 1.05, 0.94), dustDrift * 0.35);
     rRough = 0.97;
+    // ROUND 87: dry mud polygon cracks + litter/stone clusters
+    // (mirrors stylised ground).
+    float mudDry = smoothstep(0.5, 0.8, rFbm(p * 0.04 + 211.0));
+    float mudCrackN = abs(rFbm(p * 1.5 + 223.0) - 0.5);
+    float mudCrack = (1.0 - smoothstep(0.0, 0.03, mudCrackN)) * mudDry * rAA(p.x * 1.5);
+    diffuseColor.rgb *= 1.0 - 0.20 * mudCrack;
+    rH -= mudCrack * 0.012;
+    float litterC = step(0.90, rHash(floor(p * 5.0) + 227.0)) * smoothstep(0.45, 0.75, rFbm(p * 0.07 + 229.0));
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.20, 0.15, 0.08), litterC * 0.5 * rAA(p.x * 5.0));
+    float stoneC = step(0.92, rHash(floor(p * 8.0) + 233.0)) * smoothstep(0.5, 0.8, rFbm(p * 0.09 + 239.0));
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.29, 0.26), stoneC * 0.55 * rAA(p.x * 8.0));
+    rH += stoneC * 0.01;
     rH = rNoise(p * 5.0) * 0.03;
   `,
   concrete: /* glsl */ `
@@ -497,6 +528,10 @@ const SURFACES = {
     float rBack = pow(max(dot(normalize(vWPos - cameraPosition), uGlitterDir), 0.0), 3.0) * uGlitterAmt;
     diffuseColor.rgb *= 1.0 + rBack * 0.38;
     diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.12, 1.10, 0.82), rBack * 0.5);
+    // ROUND 87: dry-leaf speckle + deep underside (mirrors stylised).
+    float folSpeck = step(0.94, rHash(floor(vWPos.xz * 7.0) + floor(vWPos.y * 7.0))) * rAA(vWPos.x * 7.0);
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.35, 1.15, 0.55), folSpeck * 0.55);
+    diffuseColor.rgb *= mix(0.88, 1.0, smoothstep(-0.9, 0.1, vWNormal.y));
     rRough = 0.85;
     rH = leaf * 0.35 + sparkle * 0.12;
   `,
@@ -544,6 +579,9 @@ export function surfaceMaterial(orig: THREE.Material, surface: Surface, o: Surfa
   // The copied boolean would make patchCrownSway no-op on this fresh
   // material (the numeric sway params ride along for re-application).
   delete mat.userData.crownSwayPatched;
+  // ROUND 87: same for the detail-mesh close-up patch (re-applied by
+  // replacementFor over this fresh material).
+  delete mat.userData.envDetailPatched;
   // Bazaar-core band (centre rides in the source material's userData from
   // the stylised patches): asphalt gets cracks/potholes, soil gets the
   // micro-detail treatment, inside the band only.
@@ -714,6 +752,10 @@ export function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial 
           // ripple facets, distance-faded (mirrors the stylised water).
           float sparkle = smoothstep(0.8, 0.96, rNoise(p * 5.0 + vec2(uTime * 0.6, -uTime * 0.45))) * clamp(1.0 - length(vViewPosition) / 600.0, 0.0, 1.0);
           diffuseColor.rgb += vec3(0.4, 0.5, 0.55) * sparkle * 0.18;
+          // ROUND 87: floating leaf litter flecks (mirrors stylised).
+          vec2 leafP = p * 1.7 + vec2(uTime * 0.03, uTime * 0.017);
+          float leafFleck = step(0.965, rHash(floor(leafP) + 241.0)) * rAA(leafP.x);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.10, 0.13, 0.05), leafFleck * clamp(1.0 - length(vViewPosition) / 500.0, 0.0, 1.0) * 0.6);
           // REALISM COMPLETION: reflected sky gradient + broad
           // sun/moon sheen path (mirrors the stylised water). The
           // env-map reflection stays; this adds the view-dependent
@@ -1036,6 +1078,15 @@ export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMateri
             base = mix(base, frameCol * 0.92, mull * 0.9);
             rH += mull * 0.012;
             winBright *= 1.0 - 0.25 * mull;
+            // ROUND 87: open louvre shutters (mirrors stylised).
+            float louvreOn = step(0.70, rHash(vec2(rnd * 53.0, 4.7))) * hasWin * (1.0 - doorCell);
+            float louv = max(box(f, vec2(a0.x - 0.20, a0.y), vec2(a0.x - 0.06, a1.y), aa),
+                             box(f, vec2(a1.x + 0.06, a0.y), vec2(a1.x + 0.20, a1.y), aa)) * louvreOn;
+            float louvSlat = mix(0.5, fract(f.y * 16.0), rAA(f.y * 16.0));
+            vec3 louvCol = mix(vec3(0.16, 0.32, 0.24), vec3(0.14, 0.26, 0.42), step(0.5, rHash(vec2(rnd * 59.0, 2.1))));
+            louvCol = mix(louvCol, vec3(0.30, 0.20, 0.12), step(0.8, rHash(vec2(rnd * 59.0, 2.1))));
+            base = mix(base, louvCol * (0.72 + 0.45 * louvSlat), louv * 0.92);
+            rH += louv * 0.02;
             // Air-conditioner boxes beside some windows.
             float ac = box(f, vec2(0.84, 0.32), vec2(0.97, 0.5), aa) * step(0.7, rHash(cell + 11.0));
             base = mix(base, vec3(0.82, 0.82, 0.8), ac);
@@ -1077,6 +1128,12 @@ export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMateri
               rRough = mix(rRough, 0.98, algae * 0.5);
               float effl = smoothstep(0.68, 0.85, rFbm(vec2(u, y) * 0.28 + rnd * 91.0));
               base = mix(base, vec3(0.55, 0.54, 0.50), effl * 0.3 * (1.0 - winMask));
+              // ROUND 87: painted floor band (mirrors stylised).
+              float bandOn = step(0.74, rHash(vec2(rnd * 67.0, 6.3)));
+              float band = smoothstep(0.80, 0.83, f.y) * (1.0 - smoothstep(0.90, 0.93, f.y)) * bandOn;
+              vec3 bandCol = mix(vec3(0.08, 0.38, 0.40), vec3(0.42, 0.12, 0.14), step(0.45, rHash(vec2(rnd * 71.0, 3.9))));
+              bandCol = mix(bandCol, vec3(0.62, 0.42, 0.14), step(0.8, rHash(vec2(rnd * 71.0, 3.9))));
+              base = mix(base, bandCol * (0.85 + 0.3 * rFbm(vec2(u, y) * 0.4 + rnd * 50.0)), band * 0.75 * (1.0 - winMask));
             }
           }
         } else if (bN.y > 0.97) {
@@ -1415,8 +1472,44 @@ export class Realism {
           return surfaceMaterial(m, 'greens');
         case 'detail-plot-soil':
           return surfaceMaterial(m, 'soil');
-        case 'detail-tanks':
-          return surfaceMaterial(m, 'plain', { roughness: 0.18, metalness: 0.9 });
+        case 'detail-tanks': {
+          const t = surfaceMaterial(m, 'plain', { roughness: 0.18, metalness: 0.9 });
+          patchEnvDetail(t, ENV_PATCH.steelTank);
+          return t;
+        }
+        // ROUND 87: detail meshes keep their close-up kind shader
+        // (shutter slats / plain signs / awning stripes / AC grille /
+        // tank ribs) over the real-mode surface material.
+        case 'detail-boxes': {
+          const b = surfaceMaterial(m, 'concrete');
+          patchEnvDetail(b, ENV_PATCH.boxes);
+          return b;
+        }
+        case 'detail-ac-units': {
+          const a = surfaceMaterial(m, 'plain', { roughness: 0.55, metalness: 0.25 });
+          patchEnvDetail(a, ENV_PATCH.ac);
+          return a;
+        }
+        case 'detail-black-tanks': {
+          const bt = surfaceMaterial(m, 'plain', { roughness: 0.42, metalness: 0.05 });
+          patchEnvDetail(bt, ENV_PATCH.blackTank);
+          return bt;
+        }
+        case 'detail-solar-panels': {
+          const sp = surfaceMaterial(m, 'plain', { roughness: 0.22, metalness: 0.5 });
+          patchEnvDetail(sp, ENV_PATCH.solarPanel);
+          return sp;
+        }
+        case 'detail-dishes': {
+          const d = surfaceMaterial(m, 'plain', { roughness: 0.5, metalness: 0.3 });
+          patchEnvDetail(d, ENV_PATCH.dish);
+          return d;
+        }
+        case 'detail-solar-heaters': {
+          const sh = surfaceMaterial(m, 'plain', { roughness: 0.35, metalness: 0.4 });
+          patchEnvDetail(sh, ENV_PATCH.solarHeater);
+          return sh;
+        }
         case 'detail-railings':
           return surfaceMaterial(m, 'plain', { roughness: 0.4, metalness: 0.6 });
         default:

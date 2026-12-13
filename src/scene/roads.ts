@@ -137,10 +137,10 @@ export const KERB_SEED_MARK = 100000;
 export function patchKerbStripes(mat: THREE.Material) {
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aSeed;\nvarying float vKerbSeed;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvKerbSeed = aSeed;');
+      .replace('#include <common>', '#include <common>\nattribute float aSeed;\nvarying float vKerbSeed;\nvarying vec3 vKerbWPos;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvKerbSeed = aSeed;\nvKerbWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vKerbSeed;')
+      .replace('#include <common>', '#include <common>\nvarying float vKerbSeed;\nvarying vec3 vKerbWPos;\nfloat kerbHash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }')
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -151,6 +151,17 @@ export function patchKerbStripes(mat: THREE.Material) {
           // grey as a pixel starts covering a whole stone.
           float fade = clamp(fwidth(vKerbSeed) * 1.4, 0.0, 1.0);
           diffuseColor.rgb = mix(kerb, vec3(0.44, 0.44, 0.43), fade * 0.75);
+          // ROUND 87: stone joints every metre, per-stone grime and
+          // paint chips, dust film on top — kerbs stop reading as
+          // flat barcode paint at close range.
+          float kDist = vKerbSeed - ${KERB_SEED_MARK}.0;
+          float kJoint = 1.0 - smoothstep(0.0, 0.025, min(fract(kDist), 1.0 - fract(kDist)));
+          float kStone = kerbHash(vec2(floor(kDist), 7.7));
+          diffuseColor.rgb *= mix(1.0, (0.86 + 0.22 * kStone) * (1.0 - 0.35 * kJoint), 1.0 - fade);
+          float kChip = step(0.90, kerbHash(floor(vKerbWPos.xz * 9.0) + floor(kDist)));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.40, 0.37), kChip * (1.0 - fade) * 0.55);
+          float kGrime = 1.0 - smoothstep(0.0, 0.16, vKerbWPos.y);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.72, 0.68, 0.58), kGrime * 0.5 * (1.0 - fade));
         }`,
       );
   };
@@ -454,6 +465,23 @@ export function patchRoadWear(mat: THREE.Material, bazaarCentre: XZ | null = nul
           float tarN = abs(roadFbm(rp * 0.55 + 419.0) - 0.5);
           float tarSeam = (1.0 - smoothstep(0.0, 0.028, tarN)) * smoothstep(0.45, 0.75, roadFbm(rp * 0.04 + 421.0));
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.035, 0.033, 0.032), tarSeam * pavedDark * crackFade * 0.75);
+          // ROUND 87: straight-edged rectangular repair patches
+          // (sawn-out-and-refilled asphalt) with tar borders, on a
+          // seeded subset of ~7 m cells — distinct from the organic
+          // repair blotches above.
+          vec2 patchCell = floor(rp / 7.0);
+          float patchOn = step(0.82, roadHash(patchCell + 461.0)) * pavedDark * crackFade;
+          if (patchOn > 0.001) {
+            vec2 pf2 = fract(rp / 7.0);
+            vec2 pOrg = vec2(0.15 + 0.3 * roadHash(patchCell + 463.0), 0.15 + 0.3 * roadHash(patchCell + 467.0));
+            vec2 pSize = vec2(0.35 + 0.3 * roadHash(patchCell + 479.0), 0.3 + 0.3 * roadHash(patchCell + 487.0));
+            vec2 pIn = smoothstep(pOrg - 0.012, pOrg + 0.012, pf2) * (1.0 - smoothstep(pOrg + pSize - 0.012, pOrg + pSize + 0.012, pf2));
+            float patchRect = pIn.x * pIn.y * patchOn;
+            vec2 pEdge = smoothstep(pOrg - 0.035, pOrg - 0.012, pf2) * (1.0 - smoothstep(pOrg + pSize + 0.012, pOrg + pSize + 0.035, pf2));
+            float patchBorder = max(pEdge.x * pEdge.y - patchRect, 0.0) * patchOn;
+            diffuseColor.rgb *= 1.0 - 0.16 * patchRect;
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.035, 0.033, 0.032), patchBorder * 0.8);
+          }
           float oilCity = smoothstep(0.62, 0.85, roadFbm(rp * 0.16 + 431.0)) * (1.0 - smoothstep(0.35, 0.75, abs(vRoadLat)));
           diffuseColor.rgb *= 1.0 - 0.17 * oilCity * pavedDark;
           // AAA Stage 6 (A4): puddles grow as the ground soaks

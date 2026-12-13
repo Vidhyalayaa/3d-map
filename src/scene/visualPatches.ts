@@ -342,6 +342,23 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
           vec2 pd2 = vec2(dot(gp, vec2(0.55, -0.83)), dot(gp, vec2(0.83, 0.55)));
           float pathStreak = max(smoothstep(0.62, 0.86, vpNoise(vec2(pd1.x * 0.05, pd1.y * 0.9) + 103.0)), smoothstep(0.62, 0.86, vpNoise(vec2(pd2.x * 0.05, pd2.y * 0.9) + 107.0)));
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.14, 1.05, 0.80), pathStreak * greenish * 0.30);
+          // ROUND 87: bare-earth close-up — dry mud polygon cracks in
+          // sun-baked patches, leaf-litter clusters and stone clusters
+          // (seeded cells, AA/distance faded). Non-green ground only,
+          // so lawns/fields keep their established reads.
+          float bareM = 1.0 - greenish;
+          if (bareM > 0.001) {
+            float mudDry = smoothstep(0.5, 0.8, vpFbm(gp * 0.04 + 211.0));
+            float mudCrackN = abs(vpFbm(gp * 1.5 + 223.0) - 0.5);
+            float mudCrack = (1.0 - smoothstep(0.0, 0.03, mudCrackN)) * mudDry;
+            diffuseColor.rgb *= 1.0 - 0.20 * mudCrack * bareM * vegFade * vpCellAA(gp * 1.5);
+            float litterC = mix(0.06, step(0.90, vpHash(floor(gp * 5.0) + 227.0)), vpCellAA(gp * 5.0))
+              * smoothstep(0.45, 0.75, vpFbm(gp * 0.07 + 229.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.34, 0.26, 0.15), litterC * bareM * vegFade * 0.5);
+            float stoneC = mix(0.05, step(0.92, vpHash(floor(gp * 8.0) + 233.0)), vpCellAA(gp * 8.0))
+              * smoothstep(0.5, 0.8, vpFbm(gp * 0.09 + 239.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.52, 0.50, 0.46), stoneC * bareM * vegFade * 0.55);
+          }
           ${bazaarCentre ? `
           // Bazaar core ground micro-detail: damp soil patches, dry dust
           // drift, gravel speckle and weed flecks, fading at the band edge.
@@ -687,6 +704,12 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
           float sparkleFade = clamp(1.0 - length(vViewPosition) / 500.0, 0.0, 1.0) * clamp(1.0 - max(fwidth(vVpWPos.x), fwidth(vVpWPos.z)) * 6.0 * 1.4, 0.0, 1.0);
           float sparkle = smoothstep(0.78, 0.95, sparkleN) * (0.25 + 0.75 * fres) * sparkleFade;
           diffuseColor.rgb += vec3(0.55, 0.62, 0.68) * sparkle * 0.35;
+          // ROUND 87: sparse floating leaf litter drifting on the
+          // surface (slow scroll, distance-faded) — still ponds and
+          // river margins stop reading as clean glass.
+          vec2 leafP = vVpWPos.xz * 1.7 + vec2(uTime * 0.03, uTime * 0.017);
+          float leafFleck = mix(0.02, step(0.965, vpHash(floor(leafP) + 241.0)), vpCellAA(leafP));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.34, 0.16), leafFleck * sparkleFade * 0.6);
           ${flow ? `
           // REALISM ROUND 6: shallow wet margin — the water darkens
           // toward the banks where it runs thin over wet earth (the foam
@@ -923,6 +946,12 @@ export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, st
           float folBack = pow(max(dot(vFolView, uGlitterDir), 0.0), 3.0) * uGlitterAmt;
           diffuseColor.rgb *= 1.0 + folBack * 0.38;
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.12, 1.10, 0.82), folBack * 0.5);
+          // ROUND 87: individual dry/yellow leaves speckled through
+          // the crown + deeper cool underside, so close crowns read
+          // as leaf mass, not one green surface.
+          float folSpeck = mix(0.04, step(0.94, folHash2(floor(vFolWorld.xz * 7.0) + floor(vFolWorld.y * 7.0))), clamp(1.0 - max(fwidth(vFolWorld.x), fwidth(vFolWorld.z)) * 7.0 * 1.4, 0.0, 1.0));
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.35, 1.15, 0.55), folSpeck * folFade * 0.55 * ${f(strength)});
+          diffuseColor.rgb *= mix(0.88, 1.0, smoothstep(-0.9, 0.1, vFolUp));
           float folHgt = clamp((vFolLocal.y - ${f(base)}) / ${f(span)}, 0.0, 1.0);
           diffuseColor.rgb *= mix(1.0 - 0.24 * ${f(grad)}, 1.0 + 0.13 * ${f(grad)}, folHgt);
         }`,
@@ -1125,6 +1154,15 @@ export function patchCloseUpSurface(mat: THREE.Material) {
               diffuseColor.rgb *= 1.0 + (cuWoodGrain - 0.5) * 0.22 * cuWoodM * cuClose;
               diffuseColor.rgb *= 1.0 + (vpNoise(cuP.xz * 2.2 + cuP.y * 0.8) - 0.5) * 0.12 * cuWoodM * cuClose;
             }
+            // ROUND 87: boundary walls / gates — block course lines
+            // + vertical joints on low vertical plain faces and a
+            // pale coping read on their tops, so compound walls stop
+            // reading as flat slabs at close range.
+            float cuLowWall = cuVert * (1.0 - smoothstep(2.6, 3.4, cuP.y)) * step(0.05, cuP.y);
+            float cuCourse = 1.0 - smoothstep(0.0, 0.018, min(fract(cuP.y / 0.24), 1.0 - fract(cuP.y / 0.24)) * 0.24);
+            float cuJointW = 1.0 - smoothstep(0.0, 0.018, min(fract(cuWall.x / 0.48 + mod(floor(cuP.y / 0.24), 2.0) * 0.5), 1.0 - fract(cuWall.x / 0.48 + mod(floor(cuP.y / 0.24), 2.0) * 0.5)) * 0.48);
+            diffuseColor.rgb *= 1.0 - 0.13 * max(cuCourse, cuJointW * 0.7) * cuLowWall * cuClose * cuPlainM * vpCellAA(vec2(cuWall.x / 0.48, cuP.y / 0.24));
+            diffuseColor.rgb *= 1.0 + 0.10 * cuUp * (1.0 - smoothstep(2.6, 3.4, cuP.y)) * cuClose * cuPlainM;
             // Concrete aggregate speckle on up-facing grey.
             float cuGreyM = cuPlainM * (1.0 - cuBrickM) * (1.0 - cuWoodM);
             float cuAggAA = clamp(1.0 - max(fwidth(cuP.x), fwidth(cuP.z)) * 14.0 * 1.4, 0.0, 1.0);

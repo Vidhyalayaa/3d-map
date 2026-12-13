@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { pick, rng } from '../data/rand';
 import type { XZ } from './geometry';
+import { DETAIL_KIND, ENV_PATCH, patchEnvDetail } from './envRealism';
 
 /** Bright shopfront colours, like painted bazaar signboards. */
 const SHOP_COLORS = ['#e53935', '#fb8c00', '#1e88e5', '#43a047', '#fdd835', '#8e24aa', '#00acc1', '#ef6c00'] as const;
@@ -61,6 +62,8 @@ function clotheslineGeometry(): THREE.BufferGeometry {
  * parapets, solar panels, TV antennas and satellite dishes.
  * Everything is instanced (a handful of draw calls) and hidden when the camera is far away.
  */
+function patchEnvDetailMat<T extends THREE.Material>(m: T, variant: number): T { patchEnvDetail(m, variant); return m; }
+
 export class DetailCollector {
   private slabs: THREE.Matrix4[] = [];
   private rails: THREE.Matrix4[] = [];
@@ -477,32 +480,38 @@ export class DetailCollector {
     // and one material: merge them into a single InstancedMesh with per-instance
     // colours. Fixed-colour groups fold their colour into the instance colour.
     // AC units stay separate (they belong to the 250 m SMALL_DETAILS tier).
-    const boxes: { m: THREE.Matrix4; c: THREE.Color }[] = [];
-    const pushBoxes = (list: THREE.Matrix4[], colors?: THREE.Color[], fixed?: string) => {
+    const boxes: { m: THREE.Matrix4; c: THREE.Color; k: number }[] = [];
+    const pushBoxes = (list: THREE.Matrix4[], colors?: THREE.Color[], fixed?: string, kind: number = DETAIL_KIND.generic) => {
       const fc = fixed ? new THREE.Color(fixed) : null;
-      list.forEach((m, i) => boxes.push({ m, c: colors?.[i] ?? fc! }));
+      list.forEach((m, i) => boxes.push({ m, c: colors?.[i] ?? fc!, k: kind }));
     };
-    pushBoxes(this.slabs, undefined, '#c9c4ba');
-    pushBoxes(this.rails, this.railColors);
-    pushBoxes(this.huts, this.hutColors);
-    pushBoxes(this.awnings, this.awningColors);
-    pushBoxes(this.signs, this.signColors);
-    pushBoxes(this.canopies, undefined, '#b8b2a6');
-    pushBoxes(this.parapets, this.parapetColors);
-    pushBoxes(this.antennas, undefined, '#6b7280');
-    pushBoxes(this.verticalSigns, this.verticalSignColors);
-    pushBoxes(this.steps, undefined, '#a89f92');
-    pushBoxes(this.shutters, this.shutterColors);
-    pushBoxes(this.utilityBoxes, undefined, '#6e747c');
-    pushBoxes(this.downpipes, undefined, '#5d6167');
-    pushBoxes(this.displayWindows, this.displayColors);
-    pushBoxes(this.thresholds, undefined, '#4a4238');
-    pushBoxes(this.lightFixtures, undefined, '#e8e0c8');
-    pushBoxes(this.pillars, undefined, '#cfc8b8');
-    pushBoxes(this.stairs, undefined, '#b5aea0');
-    pushBoxes(this.pots, this.potColors);
+    pushBoxes(this.slabs, undefined, '#c9c4ba', DETAIL_KIND.slab);
+    pushBoxes(this.rails, this.railColors, undefined, DETAIL_KIND.rail);
+    pushBoxes(this.huts, this.hutColors, undefined, DETAIL_KIND.hut);
+    pushBoxes(this.awnings, this.awningColors, undefined, DETAIL_KIND.awning);
+    pushBoxes(this.signs, this.signColors, undefined, DETAIL_KIND.sign);
+    pushBoxes(this.canopies, undefined, '#b8b2a6', DETAIL_KIND.canopy);
+    pushBoxes(this.parapets, this.parapetColors, undefined, DETAIL_KIND.parapet);
+    pushBoxes(this.antennas, undefined, '#6b7280', DETAIL_KIND.antenna);
+    pushBoxes(this.verticalSigns, this.verticalSignColors, undefined, DETAIL_KIND.vsign);
+    pushBoxes(this.steps, undefined, '#a89f92', DETAIL_KIND.steps);
+    pushBoxes(this.shutters, this.shutterColors, undefined, DETAIL_KIND.shutter);
+    pushBoxes(this.utilityBoxes, undefined, '#6e747c', DETAIL_KIND.utility);
+    pushBoxes(this.downpipes, undefined, '#5d6167', DETAIL_KIND.downpipe);
+    pushBoxes(this.displayWindows, this.displayColors, undefined, DETAIL_KIND.display);
+    pushBoxes(this.thresholds, undefined, '#4a4238', DETAIL_KIND.threshold);
+    pushBoxes(this.lightFixtures, undefined, '#e8e0c8', DETAIL_KIND.light);
+    pushBoxes(this.pillars, undefined, '#cfc8b8', DETAIL_KIND.pillar);
+    pushBoxes(this.stairs, undefined, '#b5aea0', DETAIL_KIND.stair);
+    pushBoxes(this.pots, this.potColors, undefined, DETAIL_KIND.pot);
     if (boxes.length) {
-      const inst = new THREE.InstancedMesh(box, new THREE.MeshLambertMaterial(), boxes.length);
+      // ROUND 87: per-instance kind attribute drives the close-up
+      // detail shader (shutter slats, plain sign border, awning
+      // stripes, parapet coping…) — zero extra tris/draw calls.
+      box.setAttribute('aDetailKind', new THREE.InstancedBufferAttribute(new Float32Array(boxes.map((b) => b.k)), 1));
+      const boxMat = new THREE.MeshLambertMaterial();
+      patchEnvDetail(boxMat, ENV_PATCH.boxes);
+      const inst = new THREE.InstancedMesh(box, boxMat, boxes.length);
       boxes.forEach((b, i) => { inst.setMatrixAt(i, b.m); inst.setColorAt(i, b.c); });
       inst.castShadow = true;
       inst.receiveShadow = true;
@@ -522,10 +531,10 @@ export class DetailCollector {
     // the silhouette is unchanged) — funds the house-frontage geometry.
     // QUALITY ROUND 2 trim: 6 → 5 radial segments (24 → 20 tris).
     const tank = new THREE.CylinderGeometry(0.55, 0.55, 1.7, 5).rotateZ(Math.PI / 2);
-    add('detail-tanks', tank, new THREE.MeshStandardMaterial({ color: '#dfe3e8', metalness: 0.6, roughness: 0.3 }), this.tanks);
+    add('detail-tanks', tank, patchEnvDetailMat(new THREE.MeshStandardMaterial({ color: '#dfe3e8', metalness: 0.6, roughness: 0.3 }), ENV_PATCH.steelTank), this.tanks);
     // Black plastic water tank (Sintex-style): short wide cylinder, base at y=0.
     const blackTank = new THREE.CylinderGeometry(0.55, 0.58, 1.05, 5).translate(0, 0.525, 0);
-    add('detail-black-tanks', blackTank, new THREE.MeshLambertMaterial({ color: '#1d1f24' }), this.blackTanks);
+    add('detail-black-tanks', blackTank, patchEnvDetailMat(new THREE.MeshLambertMaterial({ color: '#1d1f24' }), ENV_PATCH.blackTank), this.blackTanks);
     // Solar water heater: tilted collector panel with a horizontal tank along its top edge.
     const heater = mergeGeometries([
       new THREE.BoxGeometry(1.3, 0.06, 1.0).rotateX(-0.5).translate(0, 0.42, 0),
@@ -533,7 +542,7 @@ export class DetailCollector {
       new THREE.BoxGeometry(0.07, 0.4, 0.07).translate(-0.55, 0.2, 0.38),
       new THREE.BoxGeometry(0.07, 0.4, 0.07).translate(0.55, 0.2, 0.38),
     ])!;
-    add('detail-solar-heaters', heater, new THREE.MeshStandardMaterial({ color: '#2c3e50', metalness: 0.35, roughness: 0.4 }), this.solarHeaters);
+    add('detail-solar-heaters', heater, patchEnvDetailMat(new THREE.MeshStandardMaterial({ color: '#2c3e50', metalness: 0.35, roughness: 0.4 }), ENV_PATCH.solarHeater), this.solarHeaters);
     // AC units sit flat against the wall: the back (-z) and bottom (-y) faces are
     // never seen, so drop them (8 tris instead of 12). BoxGeometry non-indexed face
     // order is +x, -x, +y, -y, +z, -z (6 verts each).
@@ -545,14 +554,14 @@ export class DetailCollector {
       g.setAttribute('normal', new THREE.BufferAttribute(keep(full.getAttribute('normal').array as Float32Array), 3));
       return g;
     })();
-    add('detail-ac-units', acBox, new THREE.MeshLambertMaterial({ color: '#d9d9d3' }), this.acBoxes);
-    add('detail-solar-panels', box.clone(), new THREE.MeshStandardMaterial({ color: '#16283f', metalness: 0.4, roughness: 0.35 }), this.panels);
+    add('detail-ac-units', acBox, patchEnvDetailMat(new THREE.MeshLambertMaterial({ color: '#d9d9d3' }), ENV_PATCH.ac), this.acBoxes);
+    add('detail-solar-panels', new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0), patchEnvDetailMat(new THREE.MeshStandardMaterial({ color: '#16283f', metalness: 0.4, roughness: 0.35 }), ENV_PATCH.solarPanel), this.panels);
     // Satellite dish: shallow spherical cap opening upwards, tilted by the instance matrix.
     // DETAIL ROUND 1: 6×3 segments instead of 8×4 (56→30 tris).
     // QUALITY ROUND 2 trim: 5×2 segments (30→15 tris; a 0.9 m dish reads
     // the same from any normal viewing distance).
     const dish = new THREE.SphereGeometry(0.45, 5, 2, 0, Math.PI * 2, 0, 1.0).rotateX(Math.PI * 0.85);
-    add('detail-dishes', dish, new THREE.MeshLambertMaterial({ color: '#e5e7eb', side: THREE.DoubleSide }), this.dishes);
+    add('detail-dishes', dish, patchEnvDetailMat(new THREE.MeshLambertMaterial({ color: '#e5e7eb', side: THREE.DoubleSide }), ENV_PATCH.dish), this.dishes);
     add('detail-clotheslines', clotheslineGeometry(), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }), this.clotheslines, this.clotheslineColors);
     return g;
   }

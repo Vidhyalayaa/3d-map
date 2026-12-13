@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { type BuildingUniforms, createBuildingMaterial } from './buildings';
 import { patchKerbStripes, patchMarkingWear, patchRoadWear } from './roads';
 import { patchBarkTone, patchCloseUpSurface, patchCrownSway, patchFoliageTone, patchGroundTone, patchParkStone, patchWaterGlint } from './visualPatches';
+import { patchEnvDetail } from './envRealism';
 
 /**
  * Plain-data description of the meshes built in the worker. Typed arrays are transferred,
@@ -166,6 +167,8 @@ function createMaterial(d: MaterialDesc, shared: { buildings?: BuildingUniforms 
   if (d.userData.foliageTone) patchFoliageTone(m, d.userData.foliageBase ?? 2.2, d.userData.foliageSpan ?? 3.5, d.userData.foliageStrength ?? 1, d.userData.foliageGrad ?? 0.35);
   if (d.userData.barkTone) patchBarkTone(m);
   if (d.userData.closeUpSurface) patchCloseUpSurface(m);
+  // ROUND 87 detail-mesh close-up shader (envRealism.ts) — same treatment.
+  if (d.userData.envDetail) patchEnvDetail(m, d.userData.envDetail);
   // Exact and prototype buildings share one set of uniforms (night, selection…).
   if (d.kind === 'buildings') shared.buildings = m.userData.uniforms;
   return m;

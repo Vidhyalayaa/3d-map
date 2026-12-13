@@ -3125,3 +3125,54 @@ pre-existing PCFSoftShadowMap warning), snapshot hash 167c4fb
 intact. QC: hidden_files/REALISM-R86-CHARACTERS-QC.md —
 QUALITY INSPECTION complete. FULLY COMPLETED not claimed.
 Agent clone, NOT pushed — queued after rounds 61–85.
+
+## Round 87 — Realism uplift: BUILDINGS/ENVIRONMENT/MATERIALS (2026-12-12)
+
+User order: everything more realistic. Higgsfield is NOT
+available (no connector/skill) — in-engine procedural uplift
+used instead; no Runway/Krea/FLUX asset used or claimed.
+
+Audit first: facades (windows/frames/grills/mullions/curtains/
+interior depth/open+shuttered panes/doors/plinth/algae/peel/
+brick/metal/glass, flat+pitched roofs, parapets, tanks, AC,
+balconies, shopfronts), roads (aggregate/cracks/tar/oil/
+puddles/kerb stripes/footpaths), ground (grass/scrub/fields/
+soil), vegetation (crown archetypes/mango/foliage+bark
+shaders), water (flow/foam/glitter/sky reflection), sky/
+lighting (sun/moon/stars/IBL) were already rich — not rebuilt.
+Genuine gaps closed, all shader/seeded, zero tris/calls:
+(1) new envRealism.ts — seeded profiles (facadeFinish,
+shopfrontProfile, treeCharacter mango/peepal/neem/sal/slim
+generic character, kerbWear, skyWarmth) + patchEnvDetail
+close-up shader. (2) Detail meshes stop being flat boxes:
+aDetailKind instanced attribute drives shutter slats/rust/
+lock bar, PLAIN signboard border/fade/sheen (never lettering),
+awning stripes/scallop/dust/underside, parapet coping/joints/
+streaks, balcony rail lattice + slab drip, stair-hut door/lip,
+steps/pillar/stair aggregate, display-window frame/sheen,
+pot rim/soil, AC fan grille/louvres, black-tank ribs/lid,
+steel-tank bands, solar-panel cell grid, dish ribs, heater
+lines; serialize re-apply + real-mode swap keep it.
+(3) Facades both modes: open louvre shutters subset, painted
+floor band subset; stylised pitched roofs get clay-tile rows
+where roof colour is reddish (mirrors real). (4) Roads: kerb
+stone joints/grime/paint chips; straight-edged rectangular
+repair patches with tar borders (stylised + real asphalt).
+(5) Ground both modes: dry mud polygon cracks, leaf-litter +
+stone clusters on bare earth; walls/gates block courses +
+coping (close-up surface patch). (6) Vegetation: seeded bark
+character city-wide (was flat outside MAH bands), crown
+character tint, dry-leaf speckle + deep underside both modes.
+(7) Water both modes: floating leaf-litter flecks. (8) Sky/
+lighting: skyWarmth horizon-warmth/zenith curve in lighting().
+No invented buildings/businesses/names/signs; hand pumps
+untouched; no RNG stream consumed (position/instance hashes).
+
+Verify: typecheck clean, 1354/1354 tests (+8 realismR87
+Environment), build clean (dist 37,132,366 B), bench 37 calls
+/ 262,826 tris color (gate ≤40/300k; GLSL color 37/262,826,
+mono 37/262,598, real 37/649,641 — 0 shader/page errors, only
+pre-existing PCFSoftShadowMap warning), snapshot hash 167c4fb
+intact. QC: hidden_files/REALISM-R87-ENVIRONMENT-QC.md —
+QUALITY INSPECTION complete. FULLY COMPLETED not claimed.
+Agent clone, NOT pushed — queued after rounds 61–86.

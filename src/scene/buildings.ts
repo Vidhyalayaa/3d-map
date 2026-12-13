@@ -671,6 +671,18 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
             mull *= 1.0 - 0.55 * smoothstep(0.06, 0.18, mfw);
             diffuseColor.rgb = mix(diffuseColor.rgb, frameCol * 0.92, mull * 0.9);
             winBright *= 1.0 - 0.25 * mull;
+            // ROUND 87: open louvre shutters flanking the window on a
+            // seeded subset of buildings (Terai house character) —
+            // slatted panels in faded green/blue/wood, never over glass.
+            float louvreOn = step(0.70, h21(vec2(rndB * 53.0, 4.7))) * hasWin * (1.0 - doorCell);
+            float louvL = smoothstep(wx0 - 0.20 - aa, wx0 - 0.20 + aa, f.x) * (1.0 - smoothstep(wx0 - 0.06 - aa, wx0 - 0.06 + aa, f.x));
+            float louvR = smoothstep(wx1 + 0.06 - aa, wx1 + 0.06 + aa, f.x) * (1.0 - smoothstep(wx1 + 0.20 - aa, wx1 + 0.20 + aa, f.x));
+            float louvY = smoothstep(wy0 - aay, wy0 + aay, f.y) * (1.0 - smoothstep(wy1 - aay, wy1 + aay, f.y));
+            float louv = max(louvL, louvR) * louvY * louvreOn;
+            float louvSlat = mix(0.5, fract(f.y * 16.0), clamp(1.0 - fwidth(f.y * 16.0) * 1.6, 0.0, 1.0));
+            vec3 louvCol = mix(vec3(0.16, 0.32, 0.24), vec3(0.14, 0.26, 0.42), step(0.5, h21(vec2(rndB * 59.0, 2.1))));
+            louvCol = mix(louvCol, vec3(0.30, 0.20, 0.12), step(0.8, h21(vec2(rndB * 59.0, 2.1))));
+            diffuseColor.rgb = mix(diffuseColor.rgb, louvCol * (0.72 + 0.45 * louvSlat), louv * 0.92);
           }
           // Some windows are shuttered / boarded (common in the bazaar): darker
           // brown-grey instead of glass, and never lit at night.
@@ -734,6 +746,15 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
             // DETAIL ROUND 6: shadow band just under each slab (the wall
             // strip the slab above shades), deepening the storey rhythm.
             diffuseColor.rgb *= 1.0 - 0.10 * smoothstep(0.86, 1.0, fy);
+            // ROUND 87: painted floor band under the slab on a seeded
+            // subset (the coloured stripe Terai houses carry between
+            // storeys) — teal/maroon/ochre by building hash, weathered
+            // with the wall, never over glass.
+            float bandOn = step(0.74, h21(vec2(rndB * 67.0, 6.3)));
+            float band = smoothstep(0.80, 0.83, fy) * (1.0 - smoothstep(0.90, 0.93, fy)) * bandOn;
+            vec3 bandCol = mix(vec3(0.08, 0.38, 0.40), vec3(0.42, 0.12, 0.14), step(0.45, h21(vec2(rndB * 71.0, 3.9))));
+            bandCol = mix(bandCol, vec3(0.62, 0.42, 0.14), step(0.8, h21(vec2(rndB * 71.0, 3.9))));
+            diffuseColor.rgb = mix(diffuseColor.rgb, bandCol * (0.85 + 0.3 * fbm3(vec2(u2, vWPos.y) * 0.4 + seedOff)), band * 0.75 * (1.0 - winMask));
             // Terai dust splash zone: warm tan grime near the ground.
             diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.03, 0.96, 0.86), (1.0 - smoothstep(0.0, 1.6, vWPos.y)) * 0.45);
             // DETAIL ROUND 6: plinth — the darker base band every Terai
@@ -799,9 +820,22 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
             vec2 ac = vec2(-d2.y, d2.x);
             float a2 = dot(vWPos.xz, ac);
             float s2 = dot(vWPos.xz, d2);
+            // ROUND 87: clay-tile rows where the roof colour is
+            // reddish (mirrors the real-mode tile branch) instead of
+            // tin corrugation on every pitched roof.
+            float tileM = smoothstep(0.10, 0.20, diffuseColor.r - diffuseColor.b) * smoothstep(0.18, 0.30, diffuseColor.r);
+            if (tileM > 0.001) {
+              vec2 tp = vec2(a2 / 0.22, s2 / 0.30);
+              tp.x += mod(floor(tp.y), 2.0) * 0.5;
+              vec2 tf = fract(tp);
+              float tileAA = clamp(1.0 - max(fwidth(tp.x), fwidth(tp.y)) * 1.6, 0.0, 1.0);
+              vec3 tileCol = diffuseColor.rgb * (0.78 + 0.40 * h21(floor(tp) + seedOff));
+              tileCol *= mix(0.86, mix(0.62, 1.05, tf.y) * mix(0.82, 1.0, smoothstep(0.0, 0.18, min(tf.x, 1.0 - tf.x))), tileAA);
+              diffuseColor.rgb = mix(diffuseColor.rgb, tileCol, tileM);
+            }
             float wave = 0.5 + 0.5 * sin(a2 * 6.2831 / 0.19);
             float aa2 = clamp(1.0 - fwidth(a2 / 0.19) * 3.0, 0.0, 1.0);
-            diffuseColor.rgb *= 0.85 + 0.15 * wave * aa2;
+            diffuseColor.rgb *= 1.0 + (0.85 + 0.15 * wave * aa2 - 1.0) * (1.0 - tileM);
             // DETAIL ROUND 1: sheet seams every ~0.9 m, each sheet weathering at
             // its own rate (the real-mode shader already had these).
             float sheet = h21(vec2(floor(a2 / 0.9), rndB * 31.0));
