@@ -72,6 +72,35 @@ export function worldGains(s: WorldAudioState) {
   };
 }
 
+export type OneShotKind =
+  | 'horn' | 'door' | 'step-asphalt' | 'step-dirt' | 'collision' | 'bird' | 'dog'
+  | 'greet' | 'errand-pickup' | 'errand-done' | 'errand-fail';
+
+/**
+ * Stage 7 (A5, round 69): conservative one-shot peak factors.
+ * Existing kinds keep their exact levels (collision 0.5, the
+ * rest 0.22 — ambient/layer levels untouched, no blind change);
+ * the new synthesized cues sit BELOW the existing one-shot
+ * level. Spatial falloff (spatialGain) and the master volume
+ * apply on top. Listen-check on the laptop is still pending —
+ * these are deliberately quiet until verified by ear.
+ */
+export const ONE_SHOT_PEAK: Record<OneShotKind, number> = {
+  horn: 0.22, door: 0.22, 'step-asphalt': 0.22, 'step-dirt': 0.22,
+  collision: 0.5, bird: 0.22, dog: 0.22,
+  greet: 0.10, 'errand-pickup': 0.12, 'errand-done': 0.14, 'errand-fail': 0.10,
+};
+
+/** Two-note synthesized cue shapes (Hz, seconds) — soft sine
+ *  blips, no voice, no files. Greet rises gently, pickup
+ *  confirms, done resolves up, fail falls softly. */
+export const CUE_NOTES: Partial<Record<OneShotKind, readonly (readonly [number, number])[]>> = {
+  greet: [[660, 0.09], [880, 0.12]],
+  'errand-pickup': [[587, 0.09], [880, 0.12]],
+  'errand-done': [[659, 0.10], [988, 0.16]],
+  'errand-fail': [[440, 0.12], [330, 0.16]],
+};
+
 export interface WorldAudioOptions {
   createContext?: () => AudioContext | null;
   volume?: number;
@@ -210,10 +239,12 @@ export class WorldAudio {
     this.nodes.muffle.frequency.setTargetAtTime(muffleHz(this.state.interior), t, 0.15);
   }
 
-  /** Pooled one-shot: horn / door / footstep / collision / bird / dog. */
-  oneShot(kind: 'horn' | 'door' | 'step-asphalt' | 'step-dirt' | 'collision' | 'bird' | 'dog', distance = 0, pan = 0): void {
+  /** Pooled one-shot: horn / door / footstep / collision / bird /
+   *  dog / Stage-7 greet + errand cues. No-op until start() —
+   *  nothing sounds without the user's sound toggle/gesture. */
+  oneShot(kind: OneShotKind, distance = 0, pan = 0): void {
     if (!this.ctx || !this.nodes || this.oneShots >= 8) return;
-    const gain = spatialGain(distance) * (kind === 'collision' ? 0.5 : 0.22);
+    const gain = spatialGain(distance) * ONE_SHOT_PEAK[kind];
     if (gain <= 0.001) return;
     try {
       const ctx = this.ctx;
@@ -232,7 +263,28 @@ export class WorldAudio {
         out.gain.linearRampToValueAtTime(peak * gain, t + 0.015);
         out.gain.exponentialRampToValueAtTime(0.0001, t + dur);
       };
-      if (kind === 'horn' || kind === 'bird' || kind === 'dog') {
+      const notes = CUE_NOTES[kind];
+      if (notes) {
+        // Sequential soft sine notes through the same envelope
+        // shape as the other one-shots (fast attack, exp decay).
+        let at = t;
+        let last: OscillatorNode | null = null;
+        for (const [hz, dur] of notes) {
+          const osc = ctx.createOscillator();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(hz, at);
+          const noteGain = ctx.createGain();
+          noteGain.gain.setValueAtTime(0, at);
+          noteGain.gain.linearRampToValueAtTime(gain, at + 0.015);
+          noteGain.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+          osc.connect(noteGain); noteGain.connect(out);
+          out.gain.value = 1;
+          osc.start(at); osc.stop(at + dur + 0.05);
+          last = osc;
+          at += dur * 0.85;
+        }
+        if (last) last.onended = done; else done();
+      } else if (kind === 'horn' || kind === 'bird' || kind === 'dog') {
         const osc = ctx.createOscillator();
         osc.type = kind === 'horn' ? 'square' : 'sine';
         const base = kind === 'horn' ? 370 : kind === 'bird' ? 2400 + Math.random() * 900 : 480;

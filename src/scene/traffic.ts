@@ -26,12 +26,12 @@ import { inWesternFrontage, type WesternFrontageZone } from './westernFrontage';
 import { inMadanChowk, type MadanZone } from './madanChowk';
 import { inRiverfront, type RiverfrontZone } from './mahakaliRiverfront';
 import {
-  NEPALI_CAST, archetypeColour, chooseArchetype, circlesCollide, greetingFor,
+  NEPALI_CAST, archetypeColour, chooseArchetype, circlesCollide, placeHintFor,
   playerAvoidOffset, talkPrompt, TALK_RANGE,
   type CastContext, type PlaceHint,
 } from './nepaliCast';
 import {
-  activityFor, chooseDestination, greetingWithMemory, identityFor,
+  activityFor, chooseDestination, contextualGreeting, identityFor,
   sanitizeLifePlaces, schedulePhase, spawnAllowed, stopDwellSeconds,
   stopLineCapSpeed, vehicleReaction, PASSENGER_CAPACITY,
   type LifePlace, type NpcActivity,
@@ -3361,9 +3361,14 @@ export class Traffic {
   /** OVERHAUL PHASE 8 (§20): rain pace for walkers, caution for vehicles. */
   private weatherPace = 1;
   private weatherSlow = 1;
-  setWeather(rain: number) {
+  /** Stage 7 (A6): weather channels for context-aware greetings. */
+  private dialogueWeather = { rain: 0, fog: 0, wind: 0 };
+  setWeather(rain: number, fog = 0, wind = 0) {
     this.weatherPace = 1 + Math.min(1, Math.max(0, rain)) * 0.35;
     this.weatherSlow = 1 - Math.min(1, Math.max(0, rain)) * 0.18;
+    this.dialogueWeather.rain = rain;
+    this.dialogueWeather.fog = fog;
+    this.dialogueWeather.wind = wind;
   }
 
   setHour(hour: number) {
@@ -4458,14 +4463,27 @@ export class Traffic {
       if (d < bestD) { best = w; bestD = d; }
     }
     if (!best || bestD > TALK_RANGE) return null;
+    // Stage 7: gesture window = round-66 GREET_DURATION (2.4 s),
+    // same frame as the line; context-aware composition with
+    // returning memory and their real destination/errand talk.
     best.greetT = 2.4;
     best.pauseT = Math.max(best.pauseT, 1.8);
-    // Phase 5: they remember you, and say where they are heading.
-    const base = greetingFor(NEPALI_CAST[best.archetype], best.phase * 10, { x: best.wx, z: best.wz }, places);
-    const line = greetingWithMemory(
-      base, { count: best.greetCount, lastAt: best.lastGreetAt }, this.time,
-      best.destName, best.activity,
-    );
+    const composed = contextualGreeting({
+      archetype: NEPALI_CAST[best.archetype].id,
+      hour: this.lastHour,
+      rain: this.dialogueWeather.rain,
+      fog: this.dialogueWeather.fog,
+      wind: this.dialogueWeather.wind,
+      activity: best.activity,
+      destinationName: best.destName,
+      memory: { count: best.greetCount, lastAt: best.lastGreetAt },
+      now: this.time,
+      seed: best.phase * 1000 + best.greetCount * 31,
+    });
+    // Direction hint only when they did not already name their
+    // destination — one place per line keeps it readable.
+    const hint = best.destName ? null : placeHintFor({ x: best.wx, z: best.wz }, places);
+    const line = hint ? `${composed} ${hint}` : composed;
     best.greetCount++;
     best.lastGreetAt = this.time;
     return line;

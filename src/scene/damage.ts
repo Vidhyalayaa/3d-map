@@ -430,6 +430,10 @@ export interface Errand {
   toX: number; toZ: number;
   reward: number;
   state: 'pickup' | 'dropoff' | 'done';
+  /** Stage 7 (round 69): generous time budget. Optional so
+   *  pre-Stage-7 saves restore (budget re-derived on load). */
+  timeLeft?: number;
+  totalTime?: number;
 }
 
 /**
@@ -457,6 +461,10 @@ export function generateErrand(
   if (!to || to.name === from.name) return null;
   const dist = Math.hypot(to.x - from.x, to.z - from.z);
   const kind = rand() < 0.5 ? 'delivery' : 'taxi';
+  // Stage 7: budget covers the walk/drive to pickup plus the
+  // leg itself at a stroll, with slack — failure is possible
+  // only if the player wanders off for a long while.
+  const totalTime = Math.round(300 + dist / 2.2);
   return {
     id: `errand-${seed}`,
     kind,
@@ -464,6 +472,8 @@ export function generateErrand(
     fromX: from.x, fromZ: from.z, toX: to.x, toZ: to.z,
     reward: Math.round((180 + dist * 0.55) / 10) * 10,
     state: 'pickup',
+    timeLeft: totalTime,
+    totalTime,
   };
 }
 
@@ -489,6 +499,118 @@ export function errandProgress(
       : `Passenger dropped at ${e.toName}. Earned Rs ${e.reward}.`;
   }
   return null;
+}
+
+/**
+ * AAA STAGE 7 (round 69) — one errand polished end-to-end
+ * (delivery is the reference flow; taxi shares the objective
+ * system): a clear current objective at a REAL named POI, live
+ * distance + compass, stage progress, a generous timer with an
+ * honest failure state, and validated save/load persistence.
+ */
+export interface ErrandObjective {
+  /** Real named place from the data (current stage target). */
+  name: string;
+  x: number;
+  z: number;
+  /** 1 = pickup, 2 = dropoff. */
+  stage: 1 | 2;
+  /** What to do there, plainly. */
+  action: string;
+  distance: number;
+  /** Compass word toward the objective (scene -Z is north). */
+  compass: string;
+  /** Stage progress 0..1 (pickup done = 0.5). */
+  progress: number;
+}
+
+const ERRAND_COMPASS = ['north', 'north-east', 'east', 'south-east', 'south', 'south-west', 'west', 'north-west'] as const;
+
+export function errandObjective(
+  e: Errand, player: { x: number; z: number },
+): ErrandObjective | null {
+  if (e.state === 'done') return null;
+  const pickup = e.state === 'pickup';
+  const x = pickup ? e.fromX : e.toX;
+  const z = pickup ? e.fromZ : e.toZ;
+  const dx = x - player.x, dz = z - player.z;
+  const ang = Math.atan2(dx, -dz);
+  const compass = ERRAND_COMPASS[Math.round(((ang * 180 / Math.PI) + 360) / 45) % 8];
+  return {
+    name: pickup ? e.fromName : e.toName,
+    x, z,
+    stage: pickup ? 1 : 2,
+    action: e.kind === 'delivery'
+      ? (pickup ? 'Collect the parcel at' : 'Deliver the parcel to')
+      : (pickup ? 'Pick up the passenger at' : 'Drop the passenger at'),
+    distance: Math.hypot(dx, dz),
+    compass,
+    progress: pickup ? 0 : 0.5,
+  };
+}
+
+/** One-line HUD/status for the active errand (distance, compass,
+ *  reward, time left, cancel key) — the objective is never
+ *  something the player has to remember from a toast. */
+export function errandHudLine(e: Errand, player: { x: number; z: number }): string | null {
+  const o = errandObjective(e, player);
+  if (!o) return null;
+  const dist = o.distance < 1000
+    ? `${Math.round(o.distance)} m`
+    : `${(o.distance / 1000).toFixed(1)} km`;
+  const mins = e.timeLeft !== undefined ? Math.max(0, Math.ceil(e.timeLeft / 60)) : null;
+  const time = mins !== null ? ` · ${mins} min left` : '';
+  return `${e.kind === 'delivery' ? 'Delivery' : 'Taxi'} ${o.stage}/2 · ${o.action} ${o.name} · ${dist} ${o.compass} · Rs ${e.reward}${time} · T cancel`;
+}
+
+/**
+ * Tick the errand timer. Returns 'failed' exactly once when the
+ * budget runs out (caller clears the errand + parcel, no reward,
+ * no penalty beyond that); null otherwise. Old saves without a
+ * budget get one re-derived from the remaining leg.
+ */
+export function tickErrand(e: Errand, dt: number): 'failed' | null {
+  if (e.state === 'done' || !Number.isFinite(dt) || dt <= 0) return null;
+  if (e.timeLeft === undefined || e.totalTime === undefined) {
+    const leg = Math.hypot(e.toX - e.fromX, e.toZ - e.fromZ);
+    e.totalTime = Math.round(300 + leg / 2.2);
+    e.timeLeft = e.totalTime;
+  }
+  e.timeLeft -= dt;
+  return e.timeLeft <= 0 ? 'failed' : null;
+}
+
+/** Validate a restored errand (save/load): finite coords, known
+ *  kind/state, sane reward/timer, real-looking names. Anything
+ *  else restores as no errand — a corrupt save never breaks
+ *  the world or invents a place. */
+export function restoreErrand(raw: unknown): Errand | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Partial<Errand>;
+  if (r.kind !== 'delivery' && r.kind !== 'taxi') return null;
+  if (r.state !== 'pickup' && r.state !== 'dropoff') return null;
+  if (typeof r.fromName !== 'string' || r.fromName.trim().length < 2) return null;
+  if (typeof r.toName !== 'string' || r.toName.trim().length < 2) return null;
+  for (const v of [r.fromX, r.fromZ, r.toX, r.toZ]) {
+    if (typeof v !== 'number' || !Number.isFinite(v)) return null;
+  }
+  const reward = typeof r.reward === 'number' && Number.isFinite(r.reward)
+    ? Math.min(100000, Math.max(0, Math.round(r.reward))) : 0;
+  const totalTime = typeof r.totalTime === 'number' && Number.isFinite(r.totalTime)
+    ? Math.min(86400, Math.max(30, r.totalTime)) : undefined;
+  const timeLeft = typeof r.timeLeft === 'number' && Number.isFinite(r.timeLeft)
+    ? Math.min(totalTime ?? 86400, Math.max(1, r.timeLeft)) : undefined;
+  return {
+    id: typeof r.id === 'string' ? r.id.slice(0, 60) : 'errand-restored',
+    kind: r.kind,
+    fromName: r.fromName.trim().slice(0, 80),
+    toName: r.toName.trim().slice(0, 80),
+    fromX: r.fromX!, fromZ: r.fromZ!, toX: r.toX!, toZ: r.toZ!,
+    reward,
+    state: r.state,
+    ...(timeLeft !== undefined ? { timeLeft } : {}),
+    ...(totalTime !== undefined ? { totalTime } : {}),
+  };
 }
 
 function mulberry(seed: number): () => number {
@@ -597,9 +719,7 @@ export function parseSave(text: string | null | undefined): SaveGame | null {
     greetings: Array.isArray(raw.greetings)
       ? raw.greetings.slice(0, 4000).map((g) => Math.max(0, Math.floor(num(g, 0, 0, 1e6))))
       : [],
-    errand: raw.errand && typeof raw.errand === 'object'
-      && typeof raw.errand.fromName === 'string' && typeof raw.errand.toName === 'string'
-      ? raw.errand : null,
+    errand: restoreErrand(raw.errand),
     stats: {
       errandsDone: Math.max(0, Math.floor(num(raw.stats?.errandsDone, 0, 0, 1e6))),
       repairs: Math.max(0, Math.floor(num(raw.stats?.repairs, 0, 0, 1e6))),

@@ -22,11 +22,11 @@ import { inWesternFrontage, westernFrontageAnchors, westernFrontageLayout, weste
 import { inMadanChowk, madanChowkAnchors, madanChowkLayout, madanChowkZone } from './madanChowk';
 import { inRiverfront, mahakaliRiverfrontAnchors, mahakaliRiverfrontLayout, mahakaliRiverfrontZone } from './mahakaliRiverfront';
 import {
-  archetypeColour, chooseArchetype, circlesCollide, greetingFor, noticeHeadYaw,
+  archetypeColour, chooseArchetype, circlesCollide, noticeHeadYaw, placeHintFor,
   playerAvoidOffset, talkPrompt, TALK_RANGE,
   type CastContext, type GestureKind, type NepaliArchetype, type PlaceHint,
 } from './nepaliCast';
-import { activityFor, greetingWithMemory, identityFor, vehicleReaction, type NpcActivity } from './cityLife';
+import { activityFor, ambientGreetAllowed, AMBIENT_GREET_COOLDOWN_S, contextualGreeting, identityFor, vehicleReaction, type NpcActivity } from './cityLife';
 import { canStepUp } from './groundContact';
 
 /**
@@ -149,6 +149,8 @@ interface Person {
   greetCount: number;
   lastGreetAt: number;
   reactT: number;
+  /** Stage 7: NPC-to-NPC ambient greeting cooldown (seconds). */
+  ambientT: number;
 }
 
 const PARK_CAST: CastSpec[] = [
@@ -389,9 +391,20 @@ export class PeopleManager {
   /** OVERHAUL PHASE 5 (§17): schedule activity per cast member for
    *  the world-clock hour (phase-driven; cheap, called on setTime). */
   setHour(hour: number): void {
+    this.dialogueHour = hour;
     this.people.forEach((person, i) => {
       person.activity = activityFor(person.archetype.id, hour, i + 1).activity;
     });
+  }
+  /** Stage 7 (A6): dialogue context — local hour + weather
+   *  channels for context-aware greetings. Cheap assignment,
+   *  called from CityScene's loop; no per-frame allocation. */
+  private dialogueHour = 12;
+  private dialogueWeather = { rain: 0, fog: 0, wind: 0 };
+  setDialogueWeather(rain: number, fog: number, wind: number): void {
+    this.dialogueWeather.rain = rain;
+    this.dialogueWeather.fog = fog;
+    this.dialogueWeather.wind = wind;
   }
   /** OVERHAUL PHASE 5 (§2): horn reaction — look and step aside. */
   reactToHorn(x: number, z: number): number {
@@ -840,7 +853,7 @@ export class PeopleManager {
         body, mode: 'walk', route, cum, total: cum[cum.length - 1], dist: 0, dir: rnd() > .5 ? 1 : -1,
         speed, curSpeed: speed, headYaw: 0, blend: 0, offset: (rnd() - .5) * 1.1, avoidOff: 0,
         yaw: 0, baseYaw: 0, seed: rnd() * 10, pos: new THREE.Vector3(), groundY: null,
-        archetype, context, greetT: 0, activity: 'stroll', greetCount: 0, lastGreetAt: -1e9, reactT: 0,
+        archetype, context, greetT: 0, activity: 'stroll', greetCount: 0, lastGreetAt: -1e9, reactT: 0, ambientT: 0,
       };
       person.dist = rnd() * person.total;
       const start = m.sample(person, person.dist); // place at the start spot
@@ -865,7 +878,7 @@ export class PeopleManager {
       const person: Person = {
         body, mode: 'idle', route: [], cum: [0], total: 0, dist: 0, dir: 1, speed: 0, curSpeed: 0, headYaw: 0, blend: 0, avoidOff: 0,
         offset: 0, yaw, baseYaw: yaw, seed: rnd() * 10, pos: new THREE.Vector3(at[0], 0, at[1]), groundY: null, seated,
-        archetype, context, greetT: 0, activity: 'stroll', greetCount: 0, lastGreetAt: -1e9, reactT: 0,
+        archetype, context, greetT: 0, activity: 'stroll', greetCount: 0, lastGreetAt: -1e9, reactT: 0, ambientT: 0,
       };
       m.people.push(person);
       dress(person);
@@ -1255,15 +1268,64 @@ export class PeopleManager {
       if (d < bestD) { best = person; bestD = d; }
     }
     if (!best || bestD > TALK_RANGE) return null;
+    // Stage 7: gesture window = round-66 GREET_DURATION (2.4 s),
+    // set in the same frame the line is composed so the wave/bow
+    // envelope and the greeting stay in sync.
     best.greetT = 2.4;
     const faceYaw = Math.atan2(-(player.x - best.pos.x), -(player.z - best.pos.z));
     if (best.mode === 'idle' && !best.seated) best.baseYaw = faceYaw;
-    const base = greetingFor(best.archetype, best.seed, best.pos, places);
     const now = performance.now() / 1000;
-    const line = greetingWithMemory(base, { count: best.greetCount, lastAt: best.lastGreetAt }, now, null, best.activity);
+    const composed = contextualGreeting({
+      archetype: best.archetype.id,
+      hour: this.dialogueHour,
+      rain: this.dialogueWeather.rain,
+      fog: this.dialogueWeather.fog,
+      wind: this.dialogueWeather.wind,
+      context: best.context,
+      activity: best.activity,
+      destinationName: null,
+      memory: { count: best.greetCount, lastAt: best.lastGreetAt },
+      now,
+      seed: best.seed * 1000 + best.greetCount * 31,
+    });
+    const hint = placeHintFor(best.pos, places);
+    const line = hint ? `${composed} ${hint}` : composed;
     best.greetCount++;
     best.lastGreetAt = now;
     return line;
+  }
+
+  /**
+   * Stage 7 (A6): two cast members standing close greet each
+   * other — both enter the same 2.4 s greeting-gesture window in
+   * the same frame (round-66 envelope), then cool down. Gesture
+   * only; no text, no dialogue tree. At most one pair per scan.
+   */
+  private ambientGreetings(camPos: THREE.Vector3): void {
+    for (let i = 0; i < this.people.length; i++) {
+      const a = this.people[i];
+      if (a.mode !== 'idle' || a.seated) continue;
+      for (let j = i + 1; j < this.people.length; j++) {
+        const b = this.people[j];
+        if (b.mode !== 'idle' || b.seated) continue;
+        const d = Math.hypot(a.pos.x - b.pos.x, a.pos.z - b.pos.z);
+        const camD = Math.min(
+          Math.hypot(camPos.x - a.pos.x, camPos.z - a.pos.z),
+          Math.hypot(camPos.x - b.pos.x, camPos.z - b.pos.z),
+        );
+        if (!ambientGreetAllowed(d,
+          { greetT: a.greetT, reactT: a.reactT, cooldownT: a.ambientT },
+          { greetT: b.greetT, reactT: b.reactT, cooldownT: b.ambientT },
+          camD)) continue;
+        a.greetT = 2.4;
+        b.greetT = 2.4;
+        a.ambientT = AMBIENT_GREET_COOLDOWN_S;
+        b.ambientT = AMBIENT_GREET_COOLDOWN_S;
+        a.baseYaw = Math.atan2(-(b.pos.x - a.pos.x), -(b.pos.z - a.pos.z));
+        b.baseYaw = Math.atan2(-(a.pos.x - b.pos.x), -(a.pos.z - b.pos.z));
+        return;
+      }
+    }
   }
 
   private gestureFor(person: Person): GestureKind {
@@ -1288,14 +1350,23 @@ export class PeopleManager {
     return false;
   }
 
+  private ambientScanT = 0;
   update(dt: number, camPos: THREE.Vector3): void {
     const step = Math.min(dt, .05);
+    // Stage 7: NPC-to-NPC ambient greetings on a throttled scan
+    // (every ~2.5 s, cast is small; never per frame per pair).
+    this.ambientScanT -= step;
+    if (this.ambientScanT <= 0) {
+      this.ambientScanT = 2.5;
+      this.ambientGreetings(camPos);
+    }
     const now = performance.now() / 1000;
     for (const person of this.people) {
       const root = person.body.root;
       const visible = camPos.distanceToSquared(person.pos) < 280 * 280;
       person.greetT = Math.max(0, person.greetT - step);
       person.reactT = Math.max(0, person.reactT - step);
+      person.ambientT = Math.max(0, person.ambientT - step);
       // OVERHAUL PHASE 2: notice the player — head (and, for
       // standing idlers, a slight body turn) toward them nearby.
       let noticeYaw = 0;

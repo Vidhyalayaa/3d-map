@@ -2427,3 +2427,45 @@ wet sheen not planar reflection, test plot data-gated.
 QC: hidden_files/AAA-STAGE6-ENVIRONMENT-QC.md. Agent clone
 only, NOT pushed — queued after rounds 61-67; snapshot tar
 hidden_files/round68-stage6-environment-sync.tar.
+
+### AAA Stage 7 / A5+A6 — sound, NPC, gameplay (round 69, 2026-12-12)
+
+(1) A6: context-aware greeting composer (cityLife
+`contextualGreeting`) — time-of-day/returning-memory head
+(Shubha bihani/din/sanjh/ratri, feri bhetda, familiar face) +
+one clause (weather rain/fog/wind beats place context beats
+archetype flavour, romanised Nepali + English generic lines)
++ destination/errand talk naming only caller-supplied real
+POIs (crowd schedule) or generic activity talk (rigged cast).
+Wired into people.ts + traffic.ts; place-hint rule extracted
+to nepaliCast `placeHintFor`; greetT=2.4 s gesture window set
+same frame as the line (round-66 envelope sync); prompt
+"E — greet the <label> · Namaste (they may share directions)".
+NPC-to-NPC ambient greetings: 2.5 s throttled scan, one pair,
+idle cast within 2.4 m turn to each other, same 2.4 s gesture,
+45 s cooldown, gesture only. No dialogue tree claimed, no NPC
+names/invented places. (2) Delivery errand polished end-to-end
+(taxi shares it): amber objective marker on current real-POI
+target (hidden/no draw call without errand), live HUD
+(stage, action, POI, distance+compass, reward, minutes, T
+cancel) in walk/drive/ride status, parcel in/out of inventory,
+completion notice with wallet + errands-done, generous timer
+(300+leg/2.2 s) with no-penalty failure, T cancel, validated
+save/load (`restoreErrand`, corrupt dropped, legacy timer
+re-derived). (3) A5: synthesized two-note cues only — greet
+0.10 / pickup 0.12 / done 0.14 / fail 0.10, all below existing
+0.22 one-shot level (collision 0.5 unchanged); ambient/layer
+gains byte-unchanged, spatial falloff + master volume on top,
+off-by-default/no-autoplay preserved. LISTEN-CHECK PENDING on
+laptop — levels conservative until verified by ear.
+1094/1094 tests (+16 aaaStage7Npc), bench 38/247,566 (2nd run
+247,680; budget 40/300k; draw calls unchanged, triangle delta
+vs round 68 is hour-dependent demo traffic; buildMs/
+mainThreadMaxMs SwiftShader artefacts as before), GLSL 0
+shader errors color/mono/real, snapshot hash 167c4fb intact,
+build clean. Limits: one composed line not a dialogue tree,
+ambient greetings gesture-only, marker is straight-line pin
+not routing, timer not route-aware ETA, audio balance
+unverified by ear. QC: hidden_files/AAA-STAGE7-NPC-QC.md.
+Agent clone only, NOT pushed — queued after rounds 61-68;
+snapshot tar hidden_files/round69-stage7-npc-sync.tar.

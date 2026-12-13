@@ -225,6 +225,20 @@ export function greetingFor(
   places: readonly PlaceHint[] = [],
 ): string {
   const line = a.greetings[Math.floor(hash01(Math.floor(seed * 1000) + a.id.length) * a.greetings.length) % a.greetings.length];
+  const hint = placeHintFor(from, places);
+  return hint ? `${line} ${hint}` : line;
+}
+
+/**
+ * Direction hint to the nearest real named place in the data
+ * (25–450 m), or null. Stage 7: shared by greetingFor and the
+ * context-aware greeting composer (cityLife) so the hint rule
+ * lives in exactly one place. Never an invented place.
+ */
+export function placeHintFor(
+  from: { x: number; z: number },
+  places: readonly PlaceHint[] = [],
+): string | null {
   let best: PlaceHint | null = null;
   let bestD = Infinity;
   for (const p of places) {
@@ -232,9 +246,9 @@ export function greetingFor(
     const d = Math.hypot(p.x - from.x, p.z - from.z);
     if (d >= 25 && d < bestD) { best = p; bestD = d; }
   }
-  if (!best || bestD > 450) return line;
+  if (!best || bestD > 450) return null;
   const dist = bestD < 100 ? `${Math.round(bestD / 10) * 10} metres` : `${Math.round(bestD / 50) * 50} metres`;
-  return `${line} ${best.name.trim()} is about ${dist} to the ${compassFor(best.x - from.x, best.z - from.z)}.`;
+  return `${best.name.trim()} is about ${dist} to the ${compassFor(best.x - from.x, best.z - from.z)}.`;
 }
 
 /** Interaction prompt is contextual: only inside talking range. */
@@ -242,7 +256,7 @@ export const TALK_RANGE = 3.2;
 export const NOTICE_RANGE = 6.5;
 export function talkPrompt(a: NepaliArchetype, distance: number): string | null {
   if (!Number.isFinite(distance) || distance > TALK_RANGE) return null;
-  return `E — greet the ${a.label}`;
+  return `E — greet the ${a.label} · Namaste (they may share directions)`;
 }
 
 /** Shortest signed angle from `from` to `to`, in (-π, π]. */

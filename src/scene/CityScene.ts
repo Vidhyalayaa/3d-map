@@ -518,6 +518,9 @@ export class CityScene {
     });
     this.exploration = new Explore(this.camera, this.controls, this.scene, this.renderer.domElement);
     this.exploration.onCollisionSound = (strength) => this.worldAudio?.oneShot('collision', 2 + (1 - strength) * 6);
+    // Stage 7 (A5): errand cues — synthesized, conservative,
+    // silent unless the user enabled sound (worldAudio gate).
+    this.exploration.onErrandCue = (kind) => this.worldAudio?.oneShot(kind, 1.5);
     // OVERHAUL PHASE 2: vehicles always solid; NPC bodies solid on
     // foot only (a rider/driver must not be trapped by a pedestrian).
     this.exploration.setDynamicCollision((x,z,radius)=>{
@@ -564,9 +567,17 @@ export class CityScene {
       const places = this.labels.map(l => ({ name: l.name, x: l.pos.x, z: l.pos.z }));
       const rigged = this.people?.nearestTalk(at);
       const crowd = this.traffic?.nearestWalkerTalk(at);
-      if (rigged && (!crowd || rigged.distance <= crowd.distance)) return this.people!.interact(at, places);
-      if (crowd) return this.traffic!.interactWalker(at, places);
-      return null;
+      const line = rigged && (!crowd || rigged.distance <= crowd.distance)
+        ? this.people!.interact(at, places)
+        : crowd ? this.traffic!.interactWalker(at, places) : null;
+      // Stage 7: soft greeting blip in the same frame the NPC's
+      // gesture window starts (distance-attenuated, off default).
+      if (line) {
+        const d = rigged && (!crowd || rigged.distance <= crowd.distance)
+          ? rigged.distance : crowd?.distance ?? 2;
+        this.worldAudio?.oneShot('greet', Math.max(1, d));
+      }
+      return line;
     };
 
     this.sun.castShadow = true;
@@ -1887,7 +1898,9 @@ export class CityScene {
       this.weatherLightAt = now;
       this.setTime(this.lastTimeDate, this.localHour);
     }
-    this.traffic?.setWeather(this.weather.rain);
+    this.traffic?.setWeather(this.weather.rain, this.weather.fog, this.weather.wind);
+    // Stage 7 (A6): rigged-cast dialogue weather context.
+    this.people?.setDialogueWeather(this.weather.rain, this.weather.fog, this.weather.wind);
     if (this.paused) return;
     this.composer.render();
     this.adaptPixelRatio();

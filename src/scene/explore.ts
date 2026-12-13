@@ -29,13 +29,15 @@ import {
   FLOOR_H, type EnterableBuilding, type InteriorGroup, type InteriorItem, type InteriorLayout,
 } from './interiors';
 import {
-  Inventory, addOffense, applyImpact, clearWanted, damageLabel, errandProgress,
-  freshDamage, freshWanted, generateErrand, performanceFactors, propBreaks,
+  Inventory, addOffense, applyImpact, clearWanted, damageLabel, errandHudLine,
+  errandObjective, errandProgress, freshDamage, freshWanted, generateErrand,
+  performanceFactors, propBreaks, tickErrand,
   repairCost, repairDamage, tickDamage, tickWanted, wantedFine, wantedLevel,
   type Errand, type ErrandPlace, type InventoryItem, type PropKind,
   type SaveGame, type VehicleDamage, type WantedState,
 } from './damage';
 import { DamageFx, addPoliceLightBar, applyDamageVisual } from './damageFx';
+import { LocationPin } from './locationPin';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 export type ExploreMode = 'map' | 'walk' | 'fly' | 'helicopter' | 'jet' | 'race' | 'tuktuk' | 'bike' | 'drive';
@@ -179,6 +181,13 @@ export class Explore {
   private noticeT = 0;
   private errand: Errand | null = null;
   private errandSeed = 1;
+  /** Stage 7: objective marker over the current errand target
+   *  (real named POI). Hidden unless an errand is active in an
+   *  explore mode — zero draw calls otherwise (bench-safe). */
+  private errandPin = new LocationPin('#f59e0b');
+  /** Stage 7: synthesized errand/greet cues (CityScene owns the
+   *  audio; off by default, user-gesture gated there). */
+  onErrandCue?: (kind: 'errand-pickup' | 'errand-done' | 'errand-fail') => void;
   readonly stats = { errandsDone: 0, repairs: 0, explosions: 0 };
   private police: {
     group: THREE.Group; x: number; z: number; yaw: number; speed: number;
@@ -449,6 +458,7 @@ export class Explore {
       try { const request = canvas.requestPointerLock?.(); request?.catch(() => {}); } catch { /* Drag-look remains available. */ }
     }, options);
     this.scene.add(this.objects);
+    this.scene.add(this.errandPin.group);
     this.scene.add(this.fx.group);
     this.propGroup.name = 'phase6-destructible-props';
     this.scene.add(this.propGroup);
@@ -993,7 +1003,7 @@ export class Explore {
     const steering=vehicle.getObjectByName('steering');if(steering)steering.rotation.y=-ride.steering;
     vehicle.traverse(o=>{if(o.type==='Group'&&o.name.startsWith('wheel-'))o.rotation.x-=ride.speed*dt/(Number(vehicle.userData.wheelRadius)||(kind==='bike'?.32:.29));});
     this.chase(ride.position,ride.yaw,kind==='bike'?5.5:7,kind==='bike'?2.7:3.7,dt,snap);
-    this.status=`${kind==='bike'?'Motorbike':'Tuk-tuk'} · ${Math.round(Math.abs(ride.speed)*3.6)} km/h${ride.speed<-.1?' · Reverse':''}${surface.onRoad?'':' · Off-road'}${ride.collided?' · Barrier: brake or reverse':''}${this.waitingForWorld?' · Loading nearby streets…':''}`;
+    this.status=`${kind==='bike'?'Motorbike':'Tuk-tuk'} · ${Math.round(Math.abs(ride.speed)*3.6)} km/h${ride.speed<-.1?' · Reverse':''}${surface.onRoad?'':' · Off-road'}${ride.collided?' · Barrier: brake or reverse':''}${this.errandStatus()}${this.waitingForWorld?' · Loading nearby streets…':''}`;
   }
 
   update(dt: number) {
@@ -1128,7 +1138,7 @@ export class Explore {
       :this.interiorPromptText?this.interiorPromptText
       :this.vehiclePromptText?this.vehiclePromptText
       :this.talkPromptText?this.talkPromptText
-      :`Walking · WASD move · Shift run · Space jump · X crouch · E greet · C ${this.walkView==='third'?'first':'third'} person · Esc exit`;
+      :`Walking · WASD move · Shift run · Space jump · X crouch · E greet · C ${this.walkView==='third'?'first':'third'} person · Esc exit${this.errandStatus()}`;
   }
 
 
@@ -1578,8 +1588,7 @@ export class Explore {
       ? ` · ${damageLabel(this.damageState)}${Math.abs(car.speed) < 0.5 && repairCost(this.damageState) > 0 ? ` · R repair Rs ${repairCost(this.damageState)}` : ''}`
       : '';
     const want = wantedLevel(this.wanted) > 0 ? ` · Police ${'★'.repeat(wantedLevel(this.wanted))}` : '';
-    const err = this.errand && this.errand.state !== 'done'
-      ? ` · ${this.errand.kind === 'delivery' ? 'Deliver' : 'Taxi'}: ${this.errand.state === 'pickup' ? this.errand.fromName : this.errand.toName}` : '';
+    const err = this.errandStatus();
     this.status = (entry.seat === 'passenger'
       ? `${label} passenger seat · V switch to driver seat · C camera · F get out`
       : !entry.engineOn
@@ -1778,7 +1787,8 @@ export class Explore {
         if (prop.broken <= 0) this.setPropMatrix(prop, false);
       }
     }
-    // Errand progress (cheap distance checks).
+    // Errand progress (cheap distance checks) + Stage 7 timer,
+    // objective marker and completion/failure feedback.
     if (this.errand && this.errand.state !== 'done' && player) {
       const before = this.errand.state;
       const line = errandProgress(this.errand, { x: player.x, z: player.z });
@@ -1791,10 +1801,24 @@ export class Explore {
           this.interiorStore.wallet += this.errand.reward;
           this.stats.errandsDone++;
           this.errand = null;
+          this.onErrandCue?.('errand-done');
+          this.showNotice(`${line} Wallet: Rs ${this.interiorStore.wallet} · Errands done: ${this.stats.errandsDone}. Press T for another.`, 7);
+        } else {
+          this.onErrandCue?.('errand-pickup');
+          const hud = errandHudLine(this.errand, { x: player.x, z: player.z });
+          this.showNotice(hud ? `${line} ${hud}.` : line, 7);
         }
-        this.showNotice(line, 6);
+      } else if (tickErrand(this.errand, Math.min(dt, 0.25)) === 'failed') {
+        const failed = this.errand;
+        this.inventory.remove('parcel', 1);
+        this.errand = null;
+        this.onErrandCue?.('errand-fail');
+        this.showNotice(failed.kind === 'delivery'
+          ? `Delivery to ${failed.toName} ran out of time — no reward, no penalty. Press T to try another.`
+          : `Taxi to ${failed.toName} ran out of time — no reward, no penalty. Press T to try another.`, 7);
       }
     }
+    this.syncErrandPin(dt);
   }
 
   /** Cinematic fictional explosion at extreme damage: flash,
@@ -1875,11 +1899,32 @@ export class Explore {
     return true;
   }
 
+  /** Stage 7: keep the objective marker on the current errand
+   *  target (pickup, then dropoff); hidden with no errand. */
+  private syncErrandPin(dt: number) {
+    const player = this.position;
+    const objective = this.errand && player
+      ? errandObjective(this.errand, { x: player.x, z: player.z }) : null;
+    if (!objective || this.mode === 'map') { this.errandPin.hide(); return; }
+    this.errandPin.set(objective.x, objective.z);
+    this.errandPin.update(dt, this.camera);
+  }
+
+  /** Stage 7: live errand HUD segment for status lines. */
+  private errandStatus(): string {
+    const player = this.position;
+    if (!this.errand || !player) return '';
+    const line = errandHudLine(this.errand, { x: player.x, z: player.z });
+    return line ? ` · ${line}` : '';
+  }
+
   /** T: take or cancel an optional errand between real places. */
   toggleErrand(): boolean {
     if (this.errand) {
       this.inventory.remove('parcel', 1);
       this.errand = null;
+      this.errandPin.hide();
+      this.onErrandCue?.('errand-fail');
       this.showNotice('Errand cancelled. Free roam as you like.');
       return true;
     }
@@ -1889,9 +1934,10 @@ export class Explore {
     const errand = generateErrand(places, { x: player.x, z: player.z }, this.errandSeed++);
     if (!errand) { this.showNotice('No errands available in this area right now.'); return false; }
     this.errand = errand;
+    const hud = errandHudLine(errand, { x: player.x, z: player.z });
     this.showNotice(errand.kind === 'delivery'
-      ? `Delivery: collect a parcel at ${errand.fromName}, take it to ${errand.toName}. Reward Rs ${errand.reward}.`
-      : `Taxi: pick up a passenger at ${errand.fromName}, drive to ${errand.toName}. Reward Rs ${errand.reward}.`, 7);
+      ? `Delivery accepted: collect a parcel at ${errand.fromName}, take it to ${errand.toName}. Follow the amber marker. ${hud ?? ''}`
+      : `Taxi accepted: pick up a passenger at ${errand.fromName}, drive to ${errand.toName}. Follow the amber marker. ${hud ?? ''}`, 8);
     return true;
   }
 
@@ -2131,7 +2177,9 @@ export class Explore {
     this.lookYaw = this.yaw; this.lookPitch = -0.06; this.pitch = -0.06;
     this.walkView = 'first'; this.walkSnap = true;
     if (this.walker) this.walker.visible = false;
-    this.showNotice('Game loaded. Your vehicle, keys, wallet and errands are as you left them.', 6);
+    this.showNotice(this.errand
+      ? `Game loaded. Errand restored: ${this.errand.kind === 'delivery' ? 'deliver to' : 'taxi to'} ${this.errand.state === 'pickup' ? this.errand.fromName : this.errand.toName} — follow the amber marker.`
+      : 'Game loaded. Your vehicle, keys, wallet and errands are as you left them.', 6);
   }
 
   /** New game: reset every Phase 6 + Phase 4 persistent state. */
@@ -2180,7 +2228,7 @@ export class Explore {
     const geometries=new Set<THREE.BufferGeometry>(),materials=new Set<THREE.Material>();
     this.objects.traverse(o=>{const m=o as THREE.Mesh;if(m.geometry)geometries.add(m.geometry);if(m.material){if(Array.isArray(m.material))m.material.forEach(x=>materials.add(x));else materials.add(m.material);}});
     this.cockpit?.userData.dispose?.();geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());this.objects.clear();
-    this.talkPromptText='';this.talkMessage='';this.talkMessageT=0;this.jumpY=0;this.jumpVy=0;this.crouched=false;
+    this.errandPin.hide();this.talkPromptText='';this.talkMessage='';this.talkMessageT=0;this.jumpY=0;this.jumpVy=0;this.crouched=false;
     if(this.activeInterior){this.activeInterior.view.dispose();this.activeInterior=null;}
     if(this.doorView){this.doorView.view.dispose();this.doorView=null;}
     this.interiorPromptText='';this.insideInterior=false;this.interiorGround=0;this.seatedAt=null;
@@ -2191,5 +2239,5 @@ export class Explore {
     if(this.saved){this.camera.position.copy(this.saved.position);this.controls.target.copy(this.saved.target);this.camera.near=this.saved.near;this.camera.fov=this.saved.fov;this.camera.updateProjectionMatrix();this.saved=null;}
     this.controls.enabled=true;this.controls.update();
   }
-  dispose(){this.stop();this.abort.abort();this.scene.remove(this.objects);this.scene.remove(this.fx.group);this.scene.remove(this.propGroup);this.fx.dispose();}
+  dispose(){this.stop();this.abort.abort();this.scene.remove(this.objects);this.scene.remove(this.errandPin.group);this.scene.remove(this.fx.group);this.scene.remove(this.propGroup);this.fx.dispose();}
 }

@@ -17,7 +17,7 @@
  * lights are invented anywhere (no signal data exists).
  */
 
-import type { NepaliArchetypeId } from './nepaliCast';
+import type { CastContext, NepaliArchetypeId } from './nepaliCast';
 
 const hash01 = (n: number) => {
   let x = Math.imul(Math.floor(n) + 1, 2654435761) >>> 0;
@@ -332,4 +332,171 @@ export const SCHEDULE_TICK = 'phase-change' as const;
 export const SPAWN_KEEP_OUT_M = 20;
 export function spawnAllowed(distanceToPlayer: number): boolean {
   return !Number.isFinite(distanceToPlayer) || distanceToPlayer >= SPAWN_KEEP_OUT_M;
+}
+
+/**
+ * AAA STAGE 7 / A6 (round 69) — context-aware greeting depth.
+ * One composed line (no dialogue tree is claimed): a time-of-day
+ * or returning-memory head, ONE context clause (weather beats
+ * place beats archetype flavour), and — when the NPC has a real
+ * destination from the data — where they are heading and why
+ * (their schedule activity / errand talk). All lines are generic
+ * fictional greetings in romanised Nepali + English; no real
+ * person, name or business is ever put in an NPC's mouth, and
+ * destination names only ever come from the caller's data.
+ */
+export interface GreetingContext {
+  archetype: NepaliArchetypeId;
+  /** Local clock hour 0..24. */
+  hour: number;
+  /** Weather channels 0..1 (WeatherSystem smoothed values). */
+  rain?: number;
+  fog?: number;
+  wind?: number;
+  /** Where they are standing (spawn context), when known. */
+  context?: CastContext;
+  activity?: NpcActivity;
+  /** Real named destination from the data, when they have one. */
+  destinationName?: string | null;
+  memory: GreetMemory;
+  now: number;
+  /** Deterministic variation seed (person seed + greet count). */
+  seed: number;
+}
+
+/** Time-of-day greeting head (romanised Nepali, generic). */
+export function timeGreeting(hour: number): string {
+  const h = ((hour % 24) + 24) % 24;
+  if (h >= 4.5 && h < 11) return 'Shubha bihani! Namaste.';
+  if (h >= 11 && h < 16.5) return 'Namaste! Shubha din.';
+  if (h >= 16.5 && h < 20.5) return 'Shubha sanjh! Namaste.';
+  return 'Shubha ratri. Namaste.';
+}
+
+const WEATHER_CLAUSES = {
+  heavyRain: [
+    'Pani dherai pariraheko chha — bistarai hidnus hai. (Heavy rain — walk carefully.)',
+    'Such a downpour! Mind the puddles on the footpath.',
+  ],
+  rain: [
+    'Pani pariraheko chha. (It is raining — take care.)',
+    'A wet day in Mahendranagar. Watch your step.',
+  ],
+  fog: [
+    'Kuhiro lageko chha — bato ramrari hernus. (Foggy — watch the road.)',
+    'The fog is thick today; the chowk appears out of nowhere.',
+  ],
+  wind: [
+    'Hawa chaliraheko chha aja. (Quite windy today.)',
+    'Hold on to your topi in this wind!',
+  ],
+} as const;
+
+const PLACE_CLAUSES: Partial<Record<CastContext, readonly string[]>> = {
+  park: ['Ramro hawa chha park ma. (Nice air in the park.)', 'A good spot to sit and watch the town go by.'],
+  station: ['Bus park is busy as always.', 'Waiting for a bus too? They come when they come.'],
+  shopfront: ['Bazaar ma bhid chha aja. (The bazaar is crowded today.)', 'Everything you need is somewhere along this street.'],
+  education: ['Students everywhere at this hour.', 'Class time soon — the gate gets busy.'],
+  residential: ['Quiet lane, this one. Ramro chha.', 'Our neighbourhood is peaceful today.'],
+  office: ['Office hours — everyone is in a hurry.', 'Paperwork day, it seems.'],
+  group: ['We were just chatting here.', 'Good company makes the day short.'],
+  seated: ['Basnus, ek chhin aaram garnus. (Sit, rest a moment.)', 'A fine bench for watching the street.'],
+  travel: ['Travelling today? Safe journey.', 'The road is clear ahead, mostly.'],
+  street: ['Mind the motorbikes at the chowk.', 'The streets are lively today.'],
+};
+
+const ARCHETYPE_CLAUSES: Partial<Record<NepaliArchetypeId, readonly string[]>> = {
+  elderTopi: ['Walk slowly and enjoy the town, babu.', 'Mahendranagar has grown so much.'],
+  elderShawl: ['Take care on the road, nani.', 'It is a good day for a slow walk.'],
+  police: ['Please cross carefully.', 'Keep to the footpath where you can.'],
+  vendor: ['Fresh things here today — hernus! (Have a look!)', 'The market is lively today.'],
+  shopkeeper: ['Welcome! Looking for something in town?', 'The bazaar has everything nearby.'],
+  studentBoy: ['I am heading to class.', 'Do you need directions?'],
+  schoolgirl: ['I am on my way home.', 'Please walk safely.'],
+  jerseyBoy: ['Are you going to the ground?', 'I am going to play!'],
+  floralGirl: ['I am walking with my family.', 'The flowers are pretty today.'],
+  kurtaWoman: ['Welcome to Mahendranagar.', 'Take care crossing the road.'],
+  worker: ['Busy day in town.', 'Need a hand finding the way?'],
+  hoodieYouth: ['Nice day for a walk.', 'Heading through town?'],
+};
+
+const ACTIVITY_TALK: Partial<Record<NpcActivity, string>> = {
+  school: 'I am heading to class now.',
+  work: 'I am on my way to work.',
+  vendor: 'I am setting up for the day.',
+  patrol: 'I am on patrol around here.',
+  shop: 'I am out for some shopping.',
+  waitBus: 'I am waiting for a bus.',
+  rideBus: 'My bus should come soon.',
+  park: 'I am out for a walk in the park.',
+  temple: 'I am going for a quiet visit.',
+  socialize: 'I am meeting friends nearby.',
+  eat: 'I am going to get something to eat.',
+  hospital: 'I have an errand at the hospital side.',
+  stroll: 'Just out for a stroll.',
+};
+
+const pick = (pool: readonly string[], seed: number) =>
+  pool[Math.floor(hash01(seed) * pool.length) % pool.length];
+
+/** Compose the context-aware greeting line (see header note). */
+export function contextualGreeting(ctx: GreetingContext): string {
+  const { memory, now } = ctx;
+  let head: string;
+  if (memory.count >= 3) head = 'Namaste again! You are becoming a familiar face here.';
+  else if (memory.count >= 1 && now - memory.lastAt < 600) head = 'Namaste again! We just met a little while ago.';
+  else if (memory.count >= 1) head = 'Namaste! Ramro lagyo feri bhetda. (Good to see you again.)';
+  else head = timeGreeting(ctx.hour);
+
+  const rain = ctx.rain ?? 0, fog = ctx.fog ?? 0, wind = ctx.wind ?? 0;
+  let clause: string | null = null;
+  if (rain > 0.65) clause = pick(WEATHER_CLAUSES.heavyRain, ctx.seed * 7 + 1);
+  else if (rain > 0.25) clause = pick(WEATHER_CLAUSES.rain, ctx.seed * 7 + 2);
+  else if (fog > 0.45) clause = pick(WEATHER_CLAUSES.fog, ctx.seed * 7 + 3);
+  else if (wind > 0.65) clause = pick(WEATHER_CLAUSES.wind, ctx.seed * 7 + 4);
+  else if (ctx.context && PLACE_CLAUSES[ctx.context]) clause = pick(PLACE_CLAUSES[ctx.context]!, ctx.seed * 11 + 5);
+  else if (ARCHETYPE_CLAUSES[ctx.archetype]) clause = pick(ARCHETYPE_CLAUSES[ctx.archetype]!, ctx.seed * 13 + 6);
+
+  let tail: string | null = null;
+  if (ctx.destinationName && ctx.activity && ctx.activity !== 'home') {
+    const verb = ctx.activity === 'school' ? 'I am heading to'
+      : ctx.activity === 'waitBus' || ctx.activity === 'rideBus' ? 'I am waiting for a bus near'
+      : ctx.activity === 'work' || ctx.activity === 'vendor' || ctx.activity === 'patrol' ? 'I am on my way to work near'
+      : ctx.activity === 'shop' ? 'I am going shopping near'
+      : 'I am heading to';
+    tail = `${verb} ${ctx.destinationName}.`;
+  } else if (ctx.activity && ACTIVITY_TALK[ctx.activity]) {
+    // Their own errand/activity talk, generic — no invented place.
+    tail = ACTIVITY_TALK[ctx.activity]!;
+  }
+  return [head, clause, tail].filter(Boolean).join(' ');
+}
+
+/**
+ * NPC-to-NPC ambient greeting gate (Stage 7): two cast members
+ * standing close, neither already greeting/reacting, both off
+ * cooldown, near enough to the camera to be seen. Pure rule so
+ * the per-scan cost stays bounded and testable; the caller runs
+ * it on a throttled scan, never per frame per pair.
+ */
+export const AMBIENT_GREET_RANGE_M = 2.4;
+export const AMBIENT_GREET_COOLDOWN_S = 45;
+export function ambientGreetAllowed(
+  distance: number,
+  a: { greetT: number; reactT: number; cooldownT: number },
+  b: { greetT: number; reactT: number; cooldownT: number },
+  cameraDistance: number,
+): boolean {
+  if (!Number.isFinite(distance) || distance > AMBIENT_GREET_RANGE_M || distance < 0.5) return false;
+  if (cameraDistance > 70) return false;
+  return a.greetT <= 0 && b.greetT <= 0 && a.reactT <= 0 && b.reactT <= 0
+    && a.cooldownT <= 0 && b.cooldownT <= 0;
+}
+
+/** The pair of generic lines an ambient greeting stands for
+ *  (gesture-only in world; kept for QC/tests, never shown as a
+ *  dialogue tree). */
+export function ambientGreetingPair(seed: number, hour: number): [string, string] {
+  const replies = ['Namaste! Sanchai hunuhunchha? (How are you?)', 'Namaste! Ramro chha. (All good.)', 'Namaste, namaste!'];
+  return [timeGreeting(hour), pick(replies, seed * 17 + 9)];
 }
