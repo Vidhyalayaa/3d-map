@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { type BuildingUniforms, createBuildingMaterial } from './buildings';
 import { patchKerbStripes, patchMarkingWear, patchRoadWear } from './roads';
-import { patchBarkTone, patchCrownSway, patchFoliageTone, patchGroundTone, patchParkStone, patchWaterGlint } from './visualPatches';
+import { patchBarkTone, patchCloseUpSurface, patchCrownSway, patchFoliageTone, patchGroundTone, patchParkStone, patchWaterGlint } from './visualPatches';
 
 /**
  * Plain-data description of the meshes built in the worker. Typed arrays are transferred,
@@ -165,6 +165,7 @@ function createMaterial(d: MaterialDesc, shared: { buildings?: BuildingUniforms 
   if (d.userData.crownSway) patchCrownSway(m, d.userData.crownSwayBase ?? 2.2, d.userData.crownSwaySpan ?? 3.5, d.userData.crownSwayAmp ?? 0.07);
   if (d.userData.foliageTone) patchFoliageTone(m, d.userData.foliageBase ?? 2.2, d.userData.foliageSpan ?? 3.5, d.userData.foliageStrength ?? 1, d.userData.foliageGrad ?? 0.35);
   if (d.userData.barkTone) patchBarkTone(m);
+  if (d.userData.closeUpSurface) patchCloseUpSurface(m);
   // Exact and prototype buildings share one set of uniforms (night, selection…).
   if (d.kind === 'buildings') shared.buildings = m.userData.uniforms;
   return m;

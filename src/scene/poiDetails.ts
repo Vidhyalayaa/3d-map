@@ -12,7 +12,8 @@ import { airportRoadLayout, type AirportRoadZone } from './airportRoad';
 import { hospitalRoadLayout, type HospitalRoadZone } from './hospitalRoad';
 import { universityRoadLayout, type UniversityRoadZone } from './universityRoad';
 import { residentialBlockLayout, type ResidentialBlockZone } from './residentialBlocks';
-import { residentialSouthTestAnchor } from './residentialSouthTest';
+import { residentialSouthTestAnchor, type MangoVariation } from './residentialSouthTest';
+import { patchCloseUpSurface } from './visualPatches';
 import { westernFrontageLayout, type WesternFrontageZone } from './westernFrontage';
 import { madanChowkLayout, type MadanZone } from './madanChowk';
 import { mahakaliRiverfrontLayout, type RiverfrontZone } from './mahakaliRiverfront';
@@ -945,6 +946,64 @@ function gateHingeGeometry(): THREE.BufferGeometry {
     tintGeo(new THREE.BoxGeometry(0.06, 0.18, 0.12).translate(0, 0, 0), '#2e2e30'),
     tintGeo(new THREE.CylinderGeometry(0.03, 0.03, 0.2, 6).translate(0, 0, 0.06), '#5a5e63'),
   ])!;
+}
+
+/* Stage 6 mango leaf tones (same family as landscape's
+ * mangoGreens, darker/denser than generic canopy). */
+const MANGO_GREENS = ['#2f7a33', '#357f3a', '#2a6e30', '#3d8a42', '#27632b'];
+const MANGO_FRUIT = ['#7fae3f', '#a8b83e', '#d9a83c', '#c98a2e'];
+
+/**
+ * AAA Stage 6 (A3) individual mango tree for the
+ * AREA-009 test plot: seeded crown width/height/
+ * asymmetry, trunk lean, leaf tone and hanging fruit
+ * (mangoVariation) so it never reads as a copy of the
+ * pooled crowns or of another seeded mango. Fruit is
+ * parametric dressing (per-plot fruiting UNVERIFIED).
+ */
+function mangoTreeGeometry(s: number, v: MangoVariation, seed: number): THREE.BufferGeometry {
+  const r = rng(seed ^ 0x66727569);
+  const base = Math.floor(v.tone * MANGO_GREENS.length) % MANGO_GREENS.length;
+  const pick = (k: number) => MANGO_GREENS[(base + k) % MANGO_GREENS.length];
+  const crown = (rad: number, x: number, y: number, z: number, hex: string) =>
+    tintGeo(new THREE.IcosahedronGeometry(rad, 0)
+      .scale(v.crownW, 0.82 * v.crownH, v.crownW * (0.9 + v.asym * 0.3))
+      .translate(x, y, z), hex);
+  const parts: THREE.BufferGeometry[] = [
+    tintGeo(new THREE.CylinderGeometry(0.16 * s, 0.3 * s, 3.2 * s, 6).toNonIndexed()
+      .rotateZ(v.lean).translate(Math.sin(v.lean) * 1.6 * s, 1.6 * s, 0), '#5d4630'),
+    tintGeo(new THREE.CylinderGeometry(0.06 * s, 0.11 * s, 1.9 * s, 5).toNonIndexed()
+      .rotateZ(0.7 + v.asym * 0.5).translate((0.55 + v.asym * 0.4) * s, 3.5 * s, 0), '#5d4630'),
+    crown(2.15 * s, v.asym * 0.5 * s, 5.1 * s, 0, pick(0)),
+    crown(1.5 * s, (1.35 + v.asym) * s, 4.35 * s, 0.5 * s, pick(2)),
+    crown(1.35 * s, (-1.25 + v.asym * 0.6) * s, 4.55 * s, -0.45 * s, pick(4)),
+    crown(1.1 * s, 0.2 * s, 6.2 * s * v.crownH, -0.3 * s, pick(1)),
+  ];
+  // Hanging fruit at the crown underside rim.
+  for (let i = 0; i < v.fruit; i++) {
+    const ang = r() * Math.PI * 2;
+    const rad = (1.1 + r() * 1.3) * s * v.crownW;
+    const fx = Math.cos(ang) * rad + v.asym * 0.5 * s;
+    const fz = Math.sin(ang) * rad * 0.9;
+    const fy = (3.7 + r() * 0.9) * s;
+    parts.push(tintGeo(
+      new THREE.IcosahedronGeometry(0.09 * s, 0).scale(1, 1.25, 1).translate(fx, fy, fz),
+      MANGO_FRUIT[Math.floor(r() * MANGO_FRUIT.length)],
+    ));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/** Stage 6 leaf-litter patch: flat irregular disc, dry-leaf tones. */
+function leafLitterGeometry(s: number, tone: number): THREE.BufferGeometry {
+  const hex = ['#8a6b35', '#7a5c2e', '#96793c', '#6e5a33'][Math.floor(tone * 4) % 4];
+  return tintGeo(new THREE.CircleGeometry(0.5 * s, 7).rotateX(-Math.PI / 2).scale(1, 1, 0.72).translate(0, 0.02, 0), hex);
+}
+
+/** Stage 6 bare-soil patch: flat disc, damp/dry earth tones. */
+function soilPatchGeometry(s: number, tone: number): THREE.BufferGeometry {
+  const hex = ['#6b543a', '#7d6444', '#5d4a33', '#8a7050'][Math.floor(tone * 4) % 4];
+  return tintGeo(new THREE.CircleGeometry(0.55 * s, 8).rotateX(-Math.PI / 2).scale(1, 1, 0.8).translate(0, 0.015, 0), hex);
 }
 
 function waterTankGeometry(): THREE.BufferGeometry {
@@ -2712,7 +2771,18 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
       for (const h of testAnchor.hinges) {
         rbGeos.push(xform(gateHingeGeometry().translate(0, h.y, 0), h.x, h.z, testAnchor.gate.yaw));
       }
-      rbGeos.push(xform(madanTreeGeometry(testAnchor.mango.s, 0.35), testAnchor.mango.x, testAnchor.mango.z, 0));
+      // Stage 6 (A3 + terrain): seeded individual mango
+      // (crown/lean/tone/fruit variation), wall shrubs,
+      // grass tufts, leaf litter under the canopy and
+      // bare-soil courtyard patches — same merged mesh.
+      rbGeos.push(xform(
+        mangoTreeGeometry(testAnchor.mango.s, testAnchor.mangoVar, testAnchor.plot.seed),
+        testAnchor.mango.x, testAnchor.mango.z, testAnchor.mangoVar.yaw,
+      ));
+      for (const s of testAnchor.shrubs) rbGeos.push(xform(madanShrubGeometry(s.s, s.tone), s.x, s.z, s.yaw));
+      for (const gtuft of testAnchor.grass) rbGeos.push(xform(madanGrassGeometry(gtuft.s, gtuft.tone), gtuft.x, gtuft.z, gtuft.yaw));
+      for (const l of testAnchor.litter) rbGeos.push(xform(leafLitterGeometry(l.s, l.tone), l.x, l.z, l.yaw));
+      for (const sp of testAnchor.soil) rbGeos.push(xform(soilPatchGeometry(sp.s, sp.tone), sp.x, sp.z, sp.yaw));
     }
   }
 
@@ -2854,6 +2924,10 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
   // double-sided material (open shell + gable caps).
   const addMerged = (name: string, geos: THREE.BufferGeometry[], mat: THREE.Material) => {
     if (!geos.length) return;
+    // AAA Stage 6 (A1/A3/A4): close-up surface variation,
+    // merged-planting sway and wet sheen on every merged
+    // detail mesh (shader only, no new draw call).
+    patchCloseUpSurface(mat);
     const mesh = new THREE.Mesh(mergeGeometries(geos)!, mat);
     mesh.castShadow = true;
     mesh.receiveShadow = true;

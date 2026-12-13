@@ -1440,11 +1440,23 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
       // The old mango crown was a radius-2.1 sphere centred at y 4.0 vs the plain
       // icosahedron at 1.9 / y 4.2; fold the radius ratio into the scale and nudge
       // the centre down so the silhouette stays where it was.
-      s.set(k * 1.25 * (2.1 / 1.9), ky * 0.8, k * 1.25 * (2.1 / 1.9) * (0.88 + r() * 0.24));
-      p.set(x, -0.2 * ky * 0.8, z);
+      // AAA Stage 6 (A3): wider mango variance so no two
+      // pooled mangoes in view match — crown width, squash
+      // and a continuous leaf-tone jitter on top of the five
+      // base greens. Position-hash derived (no extra rng
+      // draws, so every established draw and pinned total is
+      // preserved); same geometry/triangle count, snapshot
+      // tree data untouched.
+      const mangoH = hashString(`mango:${Math.round(x * 2)},${Math.round(z * 2)}`);
+      const mangoW = 1.25 * (0.92 + ((mangoH % 1000) / 1000) * 0.36);
+      const mangoSquash = 0.8 * (0.85 + (((mangoH >> 10) % 1000) / 1000) * 0.3);
+      s.set(k * mangoW * (2.1 / 1.9), ky * mangoSquash, k * mangoW * (2.1 / 1.9) * (0.82 + r() * 0.36));
+      p.set(x, -0.2 * ky * mangoSquash, z);
       m.compose(p, q, s);
       crowns.setMatrixAt(i, m);
-      crowns.setColorAt(i, mangoGreens[Math.floor(r() * mangoGreens.length)]);
+      const mangoTint = mangoGreens[Math.floor(r() * mangoGreens.length)].clone();
+      mangoTint.multiplyScalar(0.88 + (((mangoH >> 20) % 1000) / 1000) * 0.24);
+      crowns.setColorAt(i, mangoTint);
     } else {
       // Crown slightly wider/narrower across one axis so no two trees match,
       // scaled by the Round 3 archetype profile (same two rng draws as before).

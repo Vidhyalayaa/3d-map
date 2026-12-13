@@ -23,6 +23,11 @@ export const visualUniforms = {
    * 0.7+2*uWind, so the clear-day default 0.15 reproduces the
    * pre-Phase-8 sway exactly and storms lean trees harder. */
   uWind: { value: 0.15 },
+  /** AAA Stage 6 (A4): ground wetness 0..1 for the colour/mono
+   *  modes (real mode has realUniforms.uWet) — drives road
+   *  puddle growth and merged-detail wet darkening/sheen.
+   *  Driven smoothed from WeatherSystem.wet by CityScene. */
+  uWet: { value: 0 },
 };
 
 const LUMA = new THREE.Vector3(0.299, 0.587, 0.114);

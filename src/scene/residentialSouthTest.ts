@@ -38,6 +38,52 @@ import type {
 export const AREA009_STONE_COUNT = 24;
 /** Clay pots at the wall base. */
 export const AREA009_POT_COUNT = 3;
+/** Stage 6 (A3): shrubs along the plot walls. */
+export const AREA009_SHRUB_COUNT = 6;
+/** Stage 6 (A3): grass tufts in the courtyard corners. */
+export const AREA009_GRASS_COUNT = 10;
+/** Stage 6: fallen-leaf litter patches under the mango. */
+export const AREA009_LITTER_COUNT = 14;
+/** Stage 6: bare-soil / damp-earth patches in the courtyard. */
+export const AREA009_SOIL_COUNT = 8;
+
+/**
+ * Stage 6 (A3) seeded mango variation: every mango reads
+ * as its own tree — crown width/height/asymmetry, trunk
+ * lean + direction, leaf tone and hanging-fruit count all
+ * derive from the seed, so no two seeded mangoes match.
+ * Parametric character only (fruit presence per plot is
+ * UNVERIFIED in the reference; counts stay modest).
+ */
+export interface MangoVariation {
+  /** Crown width factor (0.92–1.28). */
+  crownW: number;
+  /** Crown height factor (0.82–1.08). */
+  crownH: number;
+  /** Crown asymmetry: side-lobe offset factor (−0.35–0.35). */
+  asym: number;
+  /** Trunk lean, radians (0–0.07, ~4° max). */
+  lean: number;
+  /** Lean / yaw direction, radians. */
+  yaw: number;
+  /** Leaf tone 0..1 across the mango greens. */
+  tone: number;
+  /** Hanging fruit count (6–18). */
+  fruit: number;
+}
+
+export function mangoVariation(seed: number): MangoVariation {
+  const r = rng(seed ^ 0x6d616e67);
+  return {
+    crownW: 0.92 + r() * 0.36,
+    crownH: 0.82 + r() * 0.26,
+    asym: (r() - 0.5) * 0.7,
+    lean: r() * 0.07,
+    yaw: r() * Math.PI * 2,
+    tone: r(),
+    fruit: 6 + Math.floor(r() * 13),
+  };
+}
 
 export interface ResidentialSouthTestAnchor {
   /** The anchor plot (MAH-013 south block). */
@@ -67,6 +113,16 @@ export interface ResidentialSouthTestAnchor {
   hinges: { x: number; z: number; y: number }[];
   /** One individual mango tree, plot corner farthest from the gate. */
   mango: { x: number; z: number; s: number };
+  /** Stage 6 seeded variation for that mango. */
+  mangoVar: MangoVariation;
+  /** Stage 6 shrubs along the non-gate plot walls. */
+  shrubs: { x: number; z: number; s: number; yaw: number; tone: number }[];
+  /** Stage 6 grass tufts in courtyard corners / wall bases. */
+  grass: { x: number; z: number; s: number; yaw: number; tone: number }[];
+  /** Stage 6 leaf-litter patches under the mango canopy. */
+  litter: { x: number; z: number; s: number; yaw: number; tone: number }[];
+  /** Stage 6 bare-soil patches in the courtyard. */
+  soil: { x: number; z: number; s: number; yaw: number; tone: number }[];
   /** Resident spot (existing MAH-013 idler, nearest to the plot). */
   resident: { at: XZ; face: XZ } | null;
 }
@@ -218,6 +274,66 @@ export function residentialSouthTestAnchor(
     if (du < u0 || du > u1 || dv < v0 || dv > v1) continue;
     stones.push({ x, z, s: 0.08 + r() * 0.14, yaw: r() * Math.PI * 2 });
   }
+  // Stage 6 (A3 + terrain): seeded planting + ground
+  // micro-detail inside the same plot frame. Separate rng
+  // stream so the Stage 3 stone draws are untouched.
+  // Shrubs hug the non-gate walls, grass tufts sit in
+  // courtyard corners/wall bases, leaf litter gathers
+  // under the mango canopy, soil patches break up the
+  // courtyard earth. All clear of the footprint and the
+  // gate path (same guards as the stones).
+  const r6 = rng(plot.seed ^ 0x5706);
+  const clearOfHouseAndPath = (x: number, z: number): boolean => {
+    const du = (x - plot.cx) * ux + (z - plot.cz) * uz;
+    const dv = (x - plot.cx) * nx + (z - plot.cz) * nz;
+    if (du > minU - 0.5 && du < maxU + 0.5 && dv > minV - 0.5 && dv < maxV + 0.5) return false;
+    const along = (x - plot.cx) * gux + (z - plot.cz) * guz;
+    const across = Math.abs((x - plot.cx) * -guz + (z - plot.cz) * gux);
+    if (along > 0 && across < 0.9) return false;
+    return du >= u0 + 0.4 && du <= u1 - 0.4 && dv >= v0 + 0.4 && dv <= v1 - 0.4;
+  };
+  const shrubs: ResidentialSouthTestAnchor['shrubs'] = [];
+  for (let i = 0; i < AREA009_SHRUB_COUNT * 40 && shrubs.length < AREA009_SHRUB_COUNT; i++) {
+    // Along a random wall, inset 0.8 m, skipping the gate side.
+    const side = Math.floor(r6() * 4);
+    const t = 0.12 + r6() * 0.76;
+    const a = u0 + (u1 - u0) * t;
+    const b = v0 + (v1 - v0) * t;
+    const [x, z] = side === 0 ? at(a, v0 + 0.8)
+      : side === 1 ? at(a, v1 - 0.8)
+      : side === 2 ? at(u0 + 0.8, b)
+      : at(u1 - 0.8, b);
+    if (Math.hypot(x - gx, z - gz) < 3) continue;
+    if (!clearOfHouseAndPath(x, z)) continue;
+    if (shrubs.some((s) => Math.hypot(s.x - x, s.z - z) < 1.6)) continue;
+    shrubs.push({ x, z, s: 0.7 + r6() * 0.7, yaw: r6() * Math.PI * 2, tone: r6() });
+  }
+  const grass: ResidentialSouthTestAnchor['grass'] = [];
+  for (let i = 0; i < AREA009_GRASS_COUNT * 40 && grass.length < AREA009_GRASS_COUNT; i++) {
+    const x = cu0 + r6() * (cu1 - cu0);
+    const z = cv0 + r6() * (cv1 - cv0);
+    if (!clearOfHouseAndPath(x, z)) continue;
+    grass.push({ x, z, s: 0.6 + r6() * 0.8, yaw: r6() * Math.PI * 2, tone: r6() });
+  }
+  const litter: ResidentialSouthTestAnchor['litter'] = [];
+  for (let i = 0; i < AREA009_LITTER_COUNT; i++) {
+    const ang = r6() * Math.PI * 2;
+    const rad = 0.5 + r6() * 2.4;
+    litter.push({
+      x: mango.x + Math.cos(ang) * rad,
+      z: mango.z + Math.sin(ang) * rad,
+      s: 0.35 + r6() * 0.55,
+      yaw: r6() * Math.PI * 2,
+      tone: r6(),
+    });
+  }
+  const soil: ResidentialSouthTestAnchor['soil'] = [];
+  for (let i = 0; i < AREA009_SOIL_COUNT * 40 && soil.length < AREA009_SOIL_COUNT; i++) {
+    const x = cu0 + r6() * (cu1 - cu0);
+    const z = cv0 + r6() * (cv1 - cv0);
+    if (!clearOfHouseAndPath(x, z)) continue;
+    soil.push({ x, z, s: 0.6 + r6() * 1.1, yaw: r6() * Math.PI * 2, tone: r6() });
+  }
   // Resident: the existing MAH-013 south idler nearest
   // the plot (people.ts) — no new person is added here.
   // The caller (tests) asserts one exists near the plot;
@@ -233,6 +349,11 @@ export function residentialSouthTestAnchor(
     bucket,
     hinges,
     mango,
+    mangoVar: mangoVariation(plot.seed),
+    shrubs,
+    grass,
+    litter,
+    soil,
     resident: null,
   };
 }

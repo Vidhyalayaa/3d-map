@@ -2386,3 +2386,44 @@ soft-body, rotor strike is disc-probe based not per-blade.
 QC: hidden_files/AAA-STAGE5-MOVEMENT-QC.md. Agent clone only,
 NOT pushed — queued after rounds 61-66; snapshot tar
 hidden_files/round67-stage5-movement-sync.tar.
+
+### AAA Stage 6 / A1+A3+A4 — vegetation, terrain, weather, lighting + close-up materials (round 68, 2026-12-12)
+
+(1) A1: new `patchCloseUpSurface` (visualPatches.ts) on every
+merged detail mesh via poiDetails `addMerged` + serialize
+re-apply — the flat-vertex-colour family (plot walls/gates,
+shopfronts, courtyard props) now gets plaster/concrete grain,
+blotch, hairline cracks, rain streaks, base grime; brick
+mortar courses + per-brick tone; wood grain streaks; concrete
+aggregate speckle. Vertex-colour classification only, no
+invented signs/text; AA + 70 m distance faded, shader only.
+(2) A3: seeded `mangoVariation` (crown/lean/tone/fruit 6-18)
+for the AREA-009 mango, 60 seeds pairwise distinct; pooled
+landscape mangoes get wider hash-derived width/squash/tone
+variance with no extra rng draws (pinned totals preserved;
+first rng-draw attempt shifted scatter -216 tris, reworked).
+Test plot gains 6 wall shrubs, 10 grass tufts, 14 leaf-litter
+patches under the canopy, 8 bare-soil courtyard patches
+(separate rng stream, Stage 3 placement untouched); merged
+planting now wind-sways (green vertices, uWind-scaled) like
+instanced crowns already did. Signboards checked: none
+evidenced at the test plot, none invented; corner shops and
+plain junction boards unchanged; hand pumps untouched.
+(3) A4: shared `visualUniforms.uWet` driven smoothed from
+weather — colour/mono road puddles grow/shrink with wetness
+(dry strength 0.8 -> 0.45 recorded), wet road/dirt darkening,
+merged-detail wet darkening + grazing sheen; park lamp pools
+now get the street pools' wet boost. Weather easing, wet
+build/dry, umbrellas/NPC pace/lamp boost, fog/wind/auto
+transitions, wet grip and dusk/night lighting balance all
+test-verified. 1078/1078 tests (+8 aaaStage6Environment),
+bench 38/244,810 (budget 40/300k; +920 wider mango crowns at
+frustum edge; buildMs/mainThreadMaxMs SwiftShader artefacts
+as before), GLSL 0 shader errors color/mono/real, pinned
+433,125/700,967 unchanged, snapshot hash 167c4fb intact,
+build clean. Limits: procedural tonal materials not photo
+textures, parametric planting/fruit (UNVERIFIED per plot),
+wet sheen not planar reflection, test plot data-gated.
+QC: hidden_files/AAA-STAGE6-ENVIRONMENT-QC.md. Agent clone
+only, NOT pushed — queued after rounds 61-67; snapshot tar
+hidden_files/round68-stage6-environment-sync.tar.

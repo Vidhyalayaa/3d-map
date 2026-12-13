@@ -13,6 +13,7 @@ import type { DistrictAdminZone } from './districtAdmin';
 import { TEMPLE_RADIUS } from './temple';
 import { MeshBuilder, ribbon, sampleAlong, type XZ } from './geometry';
 import { lin3 } from './visualPatches';
+import { visualUniforms } from './colorMode';
 import { createGroundAOUniforms, GROUND_AO_DECLS, groundAOSampleGLSL } from './groundAO';
 
 export interface RoadPath {
@@ -274,6 +275,8 @@ export function patchRoadWear(mat: THREE.Material, bazaarCentre: XZ | null = nul
   mat.userData.groundAOUniforms = aoUniforms;
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, aoUniforms);
+    // AAA Stage 6 (A4): shared wetness for puddle growth.
+    shader.uniforms.uWet = visualUniforms.uWet;
     if (bazaarCentre) {
       shader.uniforms.uBazaarCentre = { value: new THREE.Vector2(bazaarCentre[0], bazaarCentre[1]) };
       shader.uniforms.uBazaarRadius = { value: BAZAAR_RADIUS };
@@ -321,6 +324,7 @@ export function patchRoadWear(mat: THREE.Material, bazaarCentre: XZ | null = nul
         `#include <common>
         varying vec3 vRoadWPos;
         varying float vRoadLat;
+        uniform float uWet;
         ${GROUND_AO_DECLS}${bazaarCentre ? '\nvarying vec2 vBzLocal;\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;\nuniform vec2 uBusParkCentre;\nuniform float uBusParkRadius;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;\nuniform vec2 uHospitalCentre;\nuniform float uHospitalRadius;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;\nuniform vec2 uTempleCentre;\nuniform float uTempleRadius;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;\nuniform vec2 uCampusCentre;\nuniform float uCampusRadius;' : ''}${lanes ? '\nvarying vec2 vMlLocal;\nuniform vec2 uLanesMin;\nuniform vec2 uLanesMax;' : ''}${busStationZone ? '\nvarying vec2 vBsLocal;\nuniform vec2 uBsMin;\nuniform vec2 uBsMax;' : ''}${municipalZone ? '\nvarying vec2 vMuLocal;\nuniform vec2 uMuMin;\nuniform vec2 uMuMax;\nuniform vec3 uMuCity;\nuniform vec3 uMuMulti;' : ''}${districtAdminZone ? '\nvarying vec2 vDaLocal;\nuniform vec2 uDaMin;\nuniform vec2 uDaMax;' : ''}
         float roadHash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
         float roadNoise(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
@@ -452,9 +456,15 @@ export function patchRoadWear(mat: THREE.Material, bazaarCentre: XZ | null = nul
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.035, 0.033, 0.032), tarSeam * pavedDark * crackFade * 0.75);
           float oilCity = smoothstep(0.62, 0.85, roadFbm(rp * 0.16 + 431.0)) * (1.0 - smoothstep(0.35, 0.75, abs(vRoadLat)));
           diffuseColor.rgb *= 1.0 - 0.17 * oilCity * pavedDark;
-          float puddle = smoothstep(0.70, 0.80, roadFbm(rp * 0.10 + 439.0)) * smoothstep(0.45, 0.72, roadFbm(rp * 0.03 + 443.0)) * (1.0 - smoothstep(0.75, 0.98, abs(vRoadLat)));
+          // AAA Stage 6 (A4): puddles grow as the ground soaks
+          // (threshold drops with uWet, mirroring real mode) and
+          // shrink back as it dries; dry baseline unchanged.
+          float puddle = smoothstep(0.70 - uWet * 0.12, 0.80 - uWet * 0.12, roadFbm(rp * 0.10 + 439.0)) * smoothstep(0.45, 0.72, roadFbm(rp * 0.03 + 443.0)) * (1.0 - smoothstep(0.75, 0.98, abs(vRoadLat)));
           float pudGraze = pow(1.0 - abs(normalize(vViewPosition).y), 2.0);
-          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.55 + vec3(0.16, 0.20, 0.26) * pudGraze, puddle * pavedDark * 0.8);
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.55 + vec3(0.16, 0.20, 0.26) * pudGraze, puddle * pavedDark * (0.45 + uWet * 0.5));
+          // Wet carriageway/dirt darkening (soaked asphalt and
+          // mud read darker; markings keep their contrast).
+          diffuseColor.rgb *= 1.0 - uWet * (0.20 * pavedDark + 0.26 * dirt);
           float kerbWeed = mix(0.06, step(0.94, roadHash(floor(rp * 8.0) + 449.0)), clamp(1.0 - max(fwidth(rp.x), fwidth(rp.y)) * 8.0 * 1.4, 0.0, 1.0)) * smoothstep(0.86, 0.99, abs(vRoadLat));
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.28, 0.40, 0.19), kerbWeed * (1.0 - pathMask) * crackFade * 0.55);
           float walkSpeck = mix(0.5, roadHash(floor(rp * 12.0) + 457.0), clamp(1.0 - max(fwidth(rp.x), fwidth(rp.y)) * 12.0 * 1.4, 0.0, 1.0));

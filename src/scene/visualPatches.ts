@@ -978,3 +978,153 @@ export function patchBarkTone(mat: THREE.Material) {
   mat.customProgramCacheKey = () => `${prevKey}|barkTone`;
   mat.needsUpdate = true;
 }
+
+/**
+ * AAA Stage 6 (A1 close-up materials + A3/A4): procedural
+ * surface variation for the merged detail meshes (plot
+ * walls/gates, shopfronts, courtyard props, planting) —
+ * the one material family that was still flat vertex
+ * colour at inspection distance. Classification is by
+ * vertex colour only (no invented signs/text, no new
+ * data): plaster/concrete get grain, blotch, hairline
+ * cracks, rain streaks and base grime; red-brick tones
+ * get mortar courses + per-brick tone; wood browns get
+ * anisotropic grain streaks; grey concrete gets aggregate
+ * speckle + formwork lines. Saturated paint/metal and
+ * vegetation greens are left alone tonally. Everything is
+ * AA-faded (fwidth) and distance-faded past ~70 m, so
+ * aerial views and the bench framing are unchanged and
+ * nothing shimmers (no-blur bar).
+ *
+ * Two riders on the same patch: (1) wet darkening +
+ * grazing sheen on up-facing surfaces driven by the
+ * shared uWet uniform (colour-mode counterpart of the
+ * real-mode wet pass; puddle growth lives in roads.ts);
+ * (2) gentle wind sway for green vertices in merged
+ * planting (shrubs/grass/mango crowns that live in merged
+ * meshes and never had the instanced crown sway), scaled
+ * by uWind like patchCrownSway, phased by position so
+ * nothing moves in lockstep. Tonal/vertex only: zero
+ * triangles, zero new draw calls.
+ */
+export function patchCloseUpSurface(mat: THREE.Material) {
+  if (mat.userData.closeUpSurfacePatched) return;
+  mat.userData.closeUpSurfacePatched = true;
+  mat.userData.closeUpSurface = 1;
+  const prev = mat.onBeforeCompile.bind(mat);
+  const prevKey = mat.customProgramCacheKey();
+  mat.onBeforeCompile = (shader, renderer) => {
+    prev(shader, renderer);
+    shader.uniforms.uTime = visualUniforms.uTime;
+    shader.uniforms.uWind = visualUniforms.uWind;
+    shader.uniforms.uWet = visualUniforms.uWet;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uWind;\nvarying vec3 vCuWPos;\nvarying vec3 vCuWNormal;\nvarying vec3 vCuBase;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        {
+          // Merged-planting sway: green vertices only, weight
+          // grows with height (grass tips flutter, crowns lean).
+          #ifdef USE_COLOR
+            vec3 cuCol = color;
+          #else
+            vec3 cuCol = vec3(0.0);
+          #endif
+          float cuGreen = smoothstep(0.02, 0.10, cuCol.g - max(cuCol.r, cuCol.b));
+          float cuH = clamp(transformed.y / 5.0, 0.0, 1.0);
+          float cuW = cuGreen * (0.25 + 0.75 * cuH * cuH) * smoothstep(0.05, 0.4, transformed.y);
+          float cuPhase = dot(transformed.xz, vec2(0.37, 0.53));
+          float cuGust = 0.72 + 0.28 * sin(uTime * 0.11 + cuPhase * 0.35) * sin(uTime * 0.047 + cuPhase);
+          float cuSway = (sin(uTime * 1.25 + cuPhase) + 0.5 * sin(uTime * 2.3 + cuPhase * 1.7)) * cuGust * (0.7 + 2.0 * uWind);
+          transformed.x += cuSway * 0.035 * cuW;
+          transformed.z += cuSway * 0.021 * cuW;
+        }`,
+      )
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+        vCuWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vCuWNormal = normalize(mat3(modelMatrix) * objectNormal);
+        #ifdef USE_COLOR
+          vCuBase = color;
+        #else
+          vCuBase = vec3(1.0);
+        #endif`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vCuWPos;\nvarying vec3 vCuWNormal;\nvarying vec3 vCuBase;\nuniform float uWet;\n${NOISE}`)
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        {
+          vec3 cuP = vCuWPos;
+          vec3 cuBase = vCuBase;
+          float cuDist = length(vViewPosition);
+          float cuClose = clamp(1.0 - cuDist / 70.0, 0.0, 1.0);
+          cuClose *= cuClose;
+          float cuVert = 1.0 - smoothstep(0.3, 0.7, abs(vCuWNormal.y));
+          float cuUp = smoothstep(0.6, 0.95, vCuWNormal.y);
+          // Colour-family masks (vertex colour is linear).
+          float cuGreenM = smoothstep(0.02, 0.10, cuBase.g - max(cuBase.r, cuBase.b));
+          float cuBrickM = smoothstep(0.05, 0.14, cuBase.r - cuBase.g) * smoothstep(0.02, 0.08, cuBase.g - cuBase.b);
+          float cuWoodM = smoothstep(0.03, 0.09, cuBase.r - cuBase.g) * (1.0 - smoothstep(0.05, 0.14, cuBase.r - cuBase.g)) * step(0.02, cuBase.b);
+          float cuSat = max(cuBase.r, max(cuBase.g, cuBase.b)) - min(cuBase.r, min(cuBase.g, cuBase.b));
+          float cuPlainM = (1.0 - cuGreenM) * (1.0 - smoothstep(0.16, 0.30, cuSat));
+          vec2 cuWall = vec2(dot(cuP.xz, vec2(-vCuWNormal.z, vCuWNormal.x)), cuP.y);
+          if (cuClose > 0.001 && cuPlainM > 0.001) {
+            // Plaster/concrete: two-scale grain + blotch.
+            float cuGrainAA = clamp(1.0 - max(fwidth(cuP.x), fwidth(cuP.z)) * 22.0 * 1.4, 0.0, 1.0);
+            float cuGrain = mix(0.5, vpHash(floor(cuP.xz * 22.0) + floor(cuP.y * 22.0)), cuGrainAA);
+            diffuseColor.rgb *= 1.0 + (cuGrain - 0.5) * 0.09 * cuClose * cuPlainM;
+            diffuseColor.rgb *= 1.0 + (vpFbm(cuP.xz * 0.55 + cuP.y * 0.4) - 0.5) * 0.14 * cuClose * cuPlainM;
+            // Hairline cracks + rain streaks on vertical faces.
+            float cuCrackN = abs(vpFbm(vec2(cuWall.x * 0.9, cuWall.y * 0.4) + 701.0) - 0.5);
+            float cuCrack = (1.0 - smoothstep(0.0, 0.02, cuCrackN)) * smoothstep(0.45, 0.75, vpFbm(cuWall * 0.14 + 709.0));
+            diffuseColor.rgb *= 1.0 - 0.18 * cuCrack * cuVert * cuClose * cuPlainM * (1.0 - cuBrickM);
+            float cuStreak = smoothstep(0.55, 0.92, vpNoise(vec2(cuWall.x * 2.4, cuP.y * 0.10)));
+            diffuseColor.rgb *= 1.0 - 0.10 * cuStreak * cuVert * cuClose * cuPlainM * smoothstep(0.4, 1.4, cuP.y);
+            // Base grime near the soil line.
+            float cuGrime = (1.0 - smoothstep(0.0, 0.7, cuP.y)) * (0.45 + 0.55 * vpNoise(cuP.xz * 1.9));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.74, 0.68, 0.56), cuGrime * 0.5 * cuClose * cuPlainM);
+            // Brick: mortar courses + per-brick tone (AA-faded).
+            if (cuBrickM > 0.001 && cuVert > 0.001) {
+              vec2 cuBp = vec2(cuWall.x / 0.25, cuP.y / 0.075);
+              cuBp.x += mod(floor(cuBp.y), 2.0) * 0.5;
+              vec2 cuBf = fract(cuBp);
+              float cuBFw = max(fwidth(cuBp.x), fwidth(cuBp.y));
+              float cuBFade = clamp(1.0 - cuBFw * 1.8, 0.0, 1.0);
+              float cuMortar = smoothstep(0.0, 0.10 + cuBFw, min(min(cuBf.x, 1.0 - cuBf.x), min(cuBf.y, 1.0 - cuBf.y) * 3.0));
+              float cuBrickTone = 0.86 + 0.28 * vpHash(floor(cuBp));
+              diffuseColor.rgb *= mix(1.0, mix(1.18, cuBrickTone, cuMortar), cuBrickM * cuVert * cuClose * cuBFade);
+            }
+            // Wood: anisotropic grain streaks along the long axis.
+            if (cuWoodM > 0.001) {
+              float cuWoodAA = clamp(1.0 - max(fwidth(cuP.x), fwidth(cuP.z)) * 16.0 * 1.4, 0.0, 1.0);
+              float cuWoodGrain = mix(0.5, vpNoise(vec2(dot(cuP.xz, vec2(0.8, 0.6)) * 16.0, cuP.y * 1.6)), cuWoodAA);
+              diffuseColor.rgb *= 1.0 + (cuWoodGrain - 0.5) * 0.22 * cuWoodM * cuClose;
+              diffuseColor.rgb *= 1.0 + (vpNoise(cuP.xz * 2.2 + cuP.y * 0.8) - 0.5) * 0.12 * cuWoodM * cuClose;
+            }
+            // Concrete aggregate speckle on up-facing grey.
+            float cuGreyM = cuPlainM * (1.0 - cuBrickM) * (1.0 - cuWoodM);
+            float cuAggAA = clamp(1.0 - max(fwidth(cuP.x), fwidth(cuP.z)) * 14.0 * 1.4, 0.0, 1.0);
+            float cuAgg = mix(0.5, vpHash(floor(cuP.xz * 14.0) + 401.0), cuAggAA);
+            diffuseColor.rgb *= 1.0 + (cuAgg - 0.5) * 0.14 * cuUp * cuGreyM * cuClose;
+          }
+          // Wet surfaces (A4): rain darkens everything a
+          // little, up-facing plain surfaces darken more and
+          // catch a grazing sky sheen; vegetation deepens.
+          if (uWet > 0.001) {
+            diffuseColor.rgb *= 1.0 - 0.16 * uWet * (0.4 + 0.6 * cuUp) * (1.0 - cuGreenM * 0.5);
+            float cuGraze = pow(1.0 - abs(normalize(vViewPosition).y), 2.0);
+            float cuPuddle = smoothstep(0.70 - uWet * 0.12, 0.80 - uWet * 0.12, vpFbm(cuP.xz * 0.10 + 439.0))
+              * smoothstep(0.45, 0.72, vpFbm(cuP.xz * 0.03 + 443.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.55 + vec3(0.14, 0.18, 0.24) * cuGraze,
+              cuPuddle * cuUp * cuPlainM * uWet * 0.75);
+          }
+        }`,
+      );
+  };
+  mat.customProgramCacheKey = () => `${prevKey}|closeUpSurface`;
+  mat.needsUpdate = true;
+}

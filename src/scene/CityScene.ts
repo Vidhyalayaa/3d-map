@@ -1272,7 +1272,7 @@ export class CityScene {
     this.parkLampPools = this.parkLampPools.filter((p) => this.inScene(p));
     for (const p of this.parkLampPools) {
       p.visible = s.night > 0.3;
-      (p.userData.material as THREE.ShaderMaterial).uniforms.uIntensity.value = THREE.MathUtils.smoothstep(s.night, 0.3, 0.8) * (this.colorMode === 'real' ? 0.75 : 0.45);
+      (p.userData.material as THREE.ShaderMaterial).uniforms.uIntensity.value = THREE.MathUtils.smoothstep(s.night, 0.3, 0.8) * (this.colorMode === 'real' ? 0.75 : 0.45) * (1 + this.weather.wet * 0.7);
     }
     if (this.buildingUniforms) this.buildingUniforms.uLit.value = litShare(localHour);
     this.traffic?.setHour(localHour);
@@ -1756,6 +1756,9 @@ export class CityScene {
       visualUniforms.uGlitterAmt.value = this.moonIllum * 0.4 * THREE.MathUtils.smoothstep(this.moonDir.y, -0.02, 0.08) * (1 - this.cloud * 0.8);
     }
     realUniforms.uWet.value += (this.wet - realUniforms.uWet.value) * Math.min(1, dt * 0.5);
+    // AAA Stage 6 (A4): same smoothed wetness for colour/mono
+    // road puddles + merged-detail wet sheen.
+    visualUniforms.uWet.value = realUniforms.uWet.value;
     // REALISM ROUND 7: ambient-audio environment feed (~2 Hz, only
     // while the sound runs — a single boolean check when off, so the
     // bench is unaffected). Water proximity from the camera XZ to the
