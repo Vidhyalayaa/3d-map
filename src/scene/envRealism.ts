@@ -183,6 +183,30 @@ export function shrubGeometry(): THREE.BufferGeometry {
   return g;
 }
 
+/**
+ * ROUND 94 — shopfront/street close-up character. Seeded per-instance
+ * dressing ranges the detail shader mirrors by hash (same convention
+ * as shopfrontProfile): display-window shelf depth (generic dark
+ * shelving silhouettes behind glass — never invented goods/text),
+ * signboard mounting-strap count, awning sag, shutter hasp side.
+ * Deterministic; neighbours decorrelate; non-finite seed is safe.
+ */
+export function streetfrontProfile(seed: number): {
+  shelfRows: number; shelfDepth: number; signStraps: number;
+  awningSag: number; haspSide: 1 | -1; pipeJoints: number;
+} {
+  const s = Number.isFinite(seed) ? Math.floor(Math.abs(seed)) : 0;
+  const h = hashString(`r94street:${s}`);
+  return {
+    shelfRows: 2 + Math.floor(frac01(h, 0) * 3),
+    shelfDepth: 0.35 + frac01(h, 8) * 0.45,
+    signStraps: 2 + Math.floor(frac01(h, 16) * 2),
+    awningSag: 0.3 + frac01(h, 24) * 0.7,
+    haspSide: frac01(h, 32) < 0.5 ? -1 : 1,
+    pipeJoints: 2 + Math.floor(frac01(h, 40) * 3),
+  };
+}
+
 /** Seeded kerb-stone wear (joint grime / paint chips) for a distance along the kerb. */
 export function kerbWear(distM: number): { grime: number; chip: number } {
   const h = hashString(`r87kerb:${Math.floor(distM)}`);
@@ -287,6 +311,15 @@ export function patchEnvDetail(mat: THREE.Material, variant: number) {
             diffuseColor.rgb *= 1.0 + (envFbm(eWall * 0.8 + eSeed * 37.0) - 0.5) * 0.12 * envClose;
             float eGrime = (1.0 - smoothstep(0.0, 0.55, eP.y)) * (0.4 + 0.6 * envNoise(eP.xz * 2.1 + eSeed * 13.0));
             diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.76, 0.70, 0.58), eGrime * 0.45 * envClose * eVert);
+            // ROUND 94: contact grounding at the LOCAL base of
+            // standing kinds (utility/threshold/pot/pillar/steps/
+            // shutter/display/hut/downpipe) — the world-y grime above
+            // misses roof/balcony bases, so props floated there.
+            float eStand = step(2.5, vEnvKind) * step(vEnvKind, 3.5)
+              + step(9.5, vEnvKind) * step(vEnvKind, 15.5)
+              + step(16.5, vEnvKind) * step(vEnvKind, 19.5);
+            float eContact = (1.0 - smoothstep(0.0, 0.07, vEnvLocal.y)) * clamp(eStand, 0.0, 1.0);
+            diffuseColor.rgb *= 1.0 - 0.26 * eContact * eVert * envClose;
             float k = vEnvKind;
             if (k > 10.5 && k < 11.5) {
               // Roller shutter: horizontal slats with shadow gaps,
@@ -301,6 +334,18 @@ export function patchEnvDetail(mat: THREE.Material, variant: number) {
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.36, 0.20, 0.11), rust * 0.5 * eVert * envClose);
               float lockBar = 1.0 - smoothstep(0.0, 0.03, abs(eP.y - 0.95));
               diffuseColor.rgb *= 1.0 - 0.22 * lockBar * eVert * envClose;
+              // ROUND 94: centre hasp + padlock plate and pull handle
+              // on the lock bar, rubber bottom seal, slat dents.
+              float hasp = (1.0 - smoothstep(0.02, 0.045, abs(vEnvLocal.x)))
+                * (1.0 - smoothstep(0.0, 0.09, abs(eP.y - 0.95)));
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.15, 0.14), hasp * eVert * envClose * 0.85);
+              float handle = (1.0 - smoothstep(0.0, 0.02, abs(abs(vEnvLocal.x) - 0.30)))
+                * (1.0 - smoothstep(0.0, 0.05, abs(eP.y - 1.08)));
+              diffuseColor.rgb *= 1.0 - 0.3 * handle * eVert * envClose;
+              float seal = 1.0 - smoothstep(0.0, 0.06, eP.y);
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.08, 0.08, 0.08), seal * eVert * envClose * 0.7);
+              float dent = smoothstep(0.7, 0.95, envFbm(eWall * vec2(2.2, 1.1) + eSeed * 61.0));
+              diffuseColor.rgb *= 1.0 - 0.10 * dent * eVert * envClose;
             } else if ((k > 4.5 && k < 5.5) || (k > 8.5 && k < 9.5)) {
               // PLAIN signboard (never lettering): inset border frame,
               // sun-fade streaks, flex sheen gradient, edge shadow.
@@ -312,6 +357,16 @@ export function patchEnvDetail(mat: THREE.Material, variant: number) {
               diffuseColor.rgb *= 1.0 + (bUv.y - 0.5) * 0.10 * eVert * envClose;
               float screw = step(0.985, envHash(floor(bUv * vec2(9.0, 3.0)) + eSeed * 17.0));
               diffuseColor.rgb *= 1.0 - screw * 0.3 * eVert * envClose * envCellAA(bUv * 9.0);
+              // ROUND 94: mounting straps + top-edge highlight + rain
+              // drips below the frame (board stays PLAIN, no lettering).
+              float straps = 2.0 + floor(eSeed * 2.0);
+              float strap = 1.0 - smoothstep(0.0, 0.018, abs(fract(bUv.x * straps) - 0.5) / straps);
+              diffuseColor.rgb *= 1.0 - 0.20 * strap * eVert * envClose * envCellAA(vec2(bUv.x * straps, 0.0));
+              float topEdge = smoothstep(0.94, 1.0, bUv.y);
+              diffuseColor.rgb *= 1.0 + 0.16 * topEdge * eVert * envClose;
+              float drip = smoothstep(0.6, 0.95, envNoise(vec2(eWall.x * 3.4, eSeed * 23.0)))
+                * (1.0 - smoothstep(0.0, 0.35, bUv.y));
+              diffuseColor.rgb *= 1.0 - 0.14 * drip * eVert * envClose;
             } else if ((k > 3.5 && k < 4.5) || (k > 5.5 && k < 6.5)) {
               // Awning / canopy: canvas stripes along the frontage,
               // scalloped front-edge shading, fade + dust on top,
@@ -325,6 +380,18 @@ export function patchEnvDetail(mat: THREE.Material, variant: number) {
               float dustTop = smoothstep(0.5, 0.85, envFbm(eP.xz * 0.9 + eSeed * 29.0));
               diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.08, 1.03, 0.92), dustTop * eUp * 0.4 * envClose);
               diffuseColor.rgb *= 1.0 - 0.34 * eDown * envClose;
+              // ROUND 94: canvas sag between support arms (shading
+              // troughs), stitched seams along the stripes, valance
+              // hem line at the front edge, arm shadows underneath.
+              float sagPhase = fract((vEnvLocal.x + 0.5) * 3.0 + eSeed);
+              float sag = sin(sagPhase * 3.1416);
+              diffuseColor.rgb *= 1.0 - 0.13 * sag * sag * (0.3 + 0.7 * eSeed) * envClose * (1.0 - eDown);
+              float seam = 1.0 - smoothstep(0.0, 0.02, abs(fract((vEnvLocal.x + 0.5) * stripes) - 0.5) / stripes);
+              diffuseColor.rgb *= 1.0 - 0.12 * seam * envClose * envCellAA(vec2((vEnvLocal.x + 0.5) * stripes, 0.0));
+              float valance = smoothstep(0.38, 0.46, vEnvLocal.z) * (1.0 - smoothstep(0.46, 0.5, vEnvLocal.z));
+              diffuseColor.rgb *= 1.0 - 0.18 * valance * eVert * envClose;
+              float arm = 1.0 - smoothstep(0.0, 0.03, abs(fract((vEnvLocal.x + 0.5) * 3.0 + eSeed) - 0.5) / 3.0);
+              diffuseColor.rgb *= 1.0 - 0.22 * arm * eDown * envClose;
             } else if (k > 6.5 && k < 7.5) {
               // Parapet: pale coping on top, block joints + rain
               // streaks on the faces, damp foot.
@@ -333,6 +400,15 @@ export function patchEnvDetail(mat: THREE.Material, variant: number) {
               diffuseColor.rgb *= 1.0 - 0.16 * joint * eVert * envClose * envCellAA(vec2(eWall.x / 0.9, 0.0));
               float streak = smoothstep(0.55, 0.92, envNoise(vec2(eWall.x * 2.6, eP.y * 0.12) + eSeed * 19.0));
               diffuseColor.rgb *= 1.0 - 0.13 * streak * eVert * envClose;
+              // ROUND 94: coping segment joints on top, drip groove
+              // under the coping lip, moss at the damp foot.
+              float copeJoint = 1.0 - smoothstep(0.0, 0.02, abs(fract(eWall.x / 0.9) - 0.5) * 0.9);
+              diffuseColor.rgb *= 1.0 - 0.22 * copeJoint * eUp * envClose * envCellAA(vec2(eWall.x / 0.9, 0.0));
+              float dripGroove = smoothstep(0.82, 0.88, vEnvLocal.y) * (1.0 - smoothstep(0.88, 0.94, vEnvLocal.y));
+              diffuseColor.rgb *= 1.0 - 0.18 * dripGroove * eVert * envClose;
+              float mossFoot = (1.0 - smoothstep(0.0, 0.3, vEnvLocal.y))
+                * smoothstep(0.55, 0.85, envFbm(eWall * vec2(1.6, 2.4) + eSeed * 43.0));
+              diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.7, 0.88, 0.62), mossFoot * 0.45 * eVert * envClose);
             } else if (k > 1.5 && k < 2.5) {
               // Balcony rail: lattice bars read through the slab —
               // verticals + two horizontals darkened, paint chips.
@@ -345,6 +421,11 @@ export function patchEnvDetail(mat: THREE.Material, variant: number) {
               // Balcony slab: worn top, grime drip line underneath.
               diffuseColor.rgb *= 1.0 + (envFbm(eP.xz * 1.6 + eSeed * 23.0) - 0.5) * 0.14 * eUp * envClose;
               diffuseColor.rgb *= 1.0 - 0.30 * eDown * envClose;
+              // ROUND 94: fascia band + drip groove on the slab edge.
+              float fascia = smoothstep(0.55, 0.75, vEnvLocal.y) * eVert;
+              diffuseColor.rgb *= 1.0 + 0.08 * fascia * envClose;
+              float slabGroove = smoothstep(0.2, 0.3, vEnvLocal.y) * (1.0 - smoothstep(0.3, 0.42, vEnvLocal.y));
+              diffuseColor.rgb *= 1.0 - 0.16 * slabGroove * eVert * envClose;
             } else if (k > 2.5 && k < 3.5) {
               // Stair hut: plaster grain, plain door outline on the
               // front face, roof-lip shadow line.
@@ -352,12 +433,30 @@ export function patchEnvDetail(mat: THREE.Material, variant: number) {
               diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.42, 0.38, 0.34), door * eVert * envClose * 0.85);
               float lip = smoothstep(0.9, 0.97, vEnvLocal.y);
               diffuseColor.rgb *= 1.0 - 0.18 * lip * eVert * envClose;
+              // ROUND 94: hut door handle + hinges + vent louvre.
+              float hutFront = step(0.45, vEnvLocal.z) * eVert;
+              float hutHandle = (1.0 - smoothstep(0.0, 0.025, abs(vEnvLocal.x - 0.11)))
+                * (1.0 - smoothstep(0.0, 0.05, abs(vEnvLocal.y - 0.38)));
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.19, 0.18), hutHandle * hutFront * envClose * 0.9);
+              float hinge = (1.0 - smoothstep(0.0, 0.02, abs(vEnvLocal.x + 0.16)))
+                * min(1.0, (1.0 - smoothstep(0.0, 0.04, abs(vEnvLocal.y - 0.18)))
+                  + (1.0 - smoothstep(0.0, 0.04, abs(vEnvLocal.y - 0.6))));
+              diffuseColor.rgb *= 1.0 - 0.3 * hinge * hutFront * envClose;
+              float vent = step(abs(vEnvLocal.x), 0.14) * smoothstep(0.78, 0.82, vEnvLocal.y)
+                * (1.0 - smoothstep(0.86, 0.9, vEnvLocal.y));
+              float ventSlat = 0.5 + 0.5 * sin(vEnvLocal.y * 220.0);
+              diffuseColor.rgb *= 1.0 - vent * hutFront * envClose * (0.25 + 0.3 * ventSlat * envCellAA(vec2(vEnvLocal.y * 35.0, 0.0)));
             } else if ((k > 9.5 && k < 10.5) || (k > 16.5 && k < 18.5)) {
               // Steps / pillars / external stair: concrete aggregate,
               // foot-polished tread centres, edge wear.
               float agg = mix(0.5, envHash(floor(eP.xz * 14.0) + floor(eP.y * 14.0)), envCellAA(eP.xz * 14.0));
               diffuseColor.rgb *= 1.0 + (agg - 0.5) * 0.16 * envClose;
               diffuseColor.rgb *= 1.0 - 0.10 * (1.0 - smoothstep(0.0, 0.3, abs(vEnvLocal.x))) * eUp * envClose;
+              // ROUND 94: worn nosing highlight + riser shadow line.
+              float nosing = smoothstep(0.82, 0.97, vEnvLocal.y) * eVert;
+              diffuseColor.rgb *= 1.0 + 0.13 * nosing * envClose;
+              float riserShade = (1.0 - smoothstep(0.0, 0.2, vEnvLocal.y)) * eVert;
+              diffuseColor.rgb *= 1.0 - 0.14 * riserShade * envClose;
             } else if (k > 13.5 && k < 14.5) {
               // Display window: frame inset + glass sheen gradient
               // (plain interior darkness, no invented goods/text).
@@ -365,6 +464,78 @@ export function patchEnvDetail(mat: THREE.Material, variant: number) {
               float frame = 1.0 - smoothstep(0.0, 0.05, min(min(dUv.x, 1.0 - dUv.x), min(dUv.y, 1.0 - dUv.y)));
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.15, 0.14), frame * eVert * envClose * 0.8);
               diffuseColor.rgb *= 1.0 + (dUv.y - 0.4) * 0.35 * (1.0 - frame) * eVert * envClose;
+              // ROUND 94: depth behind the glass — generic dark
+              // shelving silhouettes (seeded rows/blocks, plain shapes
+              // only, never goods or lettering), centre mullions,
+              // diagonal sky-reflection streak, sill grime.
+              float rows = 2.0 + floor(eSeed * 3.0);
+              float shelfY = fract(dUv.y * rows);
+              float shelfLine = 1.0 - smoothstep(0.0, 0.06, min(shelfY, 1.0 - shelfY));
+              float blockH = envHash(vec2(floor(dUv.x * 5.0), floor(dUv.y * rows)) + eSeed * 31.0);
+              float block = step(0.35, blockH) * step(shelfY, 0.25 + 0.55 * blockH)
+                * step(0.12, fract(dUv.x * 5.0)) * step(fract(dUv.x * 5.0), 0.88);
+              vec3 interior = mix(vec3(0.10, 0.09, 0.08), vec3(0.23, 0.20, 0.16), dUv.y);
+              interior *= 1.0 - 0.45 * block - 0.3 * shelfLine;
+              float glassAmt = (1.0 - frame) * eVert * envClose;
+              diffuseColor.rgb = mix(diffuseColor.rgb, interior, glassAmt * (0.35 + 0.4 * eSeed));
+              float mull = 1.0 - smoothstep(0.0, 0.015, abs(fract(dUv.x * 3.0) - 0.5) / 3.0);
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.15, 0.14), mull * glassAmt * 0.8 * envCellAA(vec2(dUv.x * 3.0, 0.0)));
+              float streakR = smoothstep(0.75, 1.0, 1.0 - abs(dUv.x * 0.7 + dUv.y * 0.5 - (0.55 + 0.3 * eSeed)));
+              diffuseColor.rgb += vec3(0.10, 0.12, 0.14) * streakR * glassAmt;
+              float sillGrime = 1.0 - smoothstep(0.0, 0.08, dUv.y);
+              diffuseColor.rgb *= 1.0 - 0.25 * sillGrime * eVert * envClose;
+            } else if (k > 11.5 && k < 12.5) {
+              // ROUND 94 utility box (was generic flat): door seam +
+              // hinges + latch, meter window, cable entry, rust foot.
+              vec2 uUv = vec2(vEnvLocal.x + 0.5, vEnvLocal.y);
+              float uFront = step(0.45, vEnvLocal.z) * eVert;
+              float seamU = 1.0 - smoothstep(0.0, 0.02, min(min(uUv.x - 0.08, 0.92 - uUv.x), min(uUv.y - 0.06, 0.94 - uUv.y)));
+              diffuseColor.rgb *= 1.0 - 0.3 * seamU * uFront * envClose;
+              float meterWin = step(0.32, uUv.x) * step(uUv.x, 0.68) * step(0.58, uUv.y) * step(uUv.y, 0.84);
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.12, 0.14, 0.16), meterWin * uFront * envClose * 0.85);
+              float latch = (1.0 - smoothstep(0.0, 0.03, abs(uUv.x - 0.86)))
+                * (1.0 - smoothstep(0.0, 0.06, abs(uUv.y - 0.5)));
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.18, 0.17, 0.16), latch * uFront * envClose * 0.9);
+              float cable = (1.0 - smoothstep(0.0, 0.05, abs(uUv.x - 0.5))) * (1.0 - smoothstep(0.0, 0.1, uUv.y));
+              diffuseColor.rgb *= 1.0 - 0.35 * cable * uFront * envClose;
+              float rustFoot = (1.0 - smoothstep(0.0, 0.22, uUv.y))
+                * smoothstep(0.5, 0.9, envFbm(eWall * vec2(3.0, 2.0) + eSeed * 37.0));
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.36, 0.21, 0.12), rustFoot * eVert * envClose * 0.55);
+            } else if (k > 12.5 && k < 13.5) {
+              // ROUND 94 downpipe (was generic flat): segment joint
+              // rings, bracket bands, damp shoe at the foot.
+              float jointP = 1.0 - smoothstep(0.0, 0.035, abs(fract(eP.y / 2.4 + eSeed) - 0.5) * 2.4);
+              diffuseColor.rgb *= 1.0 - 0.28 * jointP * eVert * envClose * envCellAA(vec2(eP.y / 2.4, 0.0));
+              float bracket = 1.0 - smoothstep(0.0, 0.05, abs(fract(eP.y / 1.6 + eSeed * 0.7) - 0.5) * 1.6);
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.22, 0.22, 0.23), bracket * eVert * envClose * 0.7);
+              float shoe = 1.0 - smoothstep(0.0, 0.35, eP.y);
+              diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.62, 0.66, 0.58), shoe * eVert * envClose * 0.6);
+              float pipeSheen = smoothstep(0.3, 0.9, abs(eN.x) + abs(eN.z));
+              diffuseColor.rgb *= 1.0 + 0.06 * pipeSheen * eVert * envClose;
+            } else if (k > 14.5 && k < 15.5) {
+              // ROUND 94 threshold (was generic flat): foot-polished
+              // centre, chipped front edge, damp sides.
+              float polish = (1.0 - smoothstep(0.0, 0.32, abs(vEnvLocal.x))) * eUp;
+              diffuseColor.rgb *= 1.0 - 0.16 * polish * envClose;
+              float chipT = step(0.88, envHash(floor(eP.xz * 16.0) + eSeed * 13.0))
+                * smoothstep(0.3, 0.5, abs(vEnvLocal.z));
+              diffuseColor.rgb *= 1.0 + chipT * 0.18 * envClose * envCellAA(eP.xz * 16.0);
+              diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.78, 0.8, 0.7),
+                (1.0 - smoothstep(0.0, 0.25, vEnvLocal.y)) * eVert * envClose * 0.5);
+            } else if (k > 15.5 && k < 16.5) {
+              // ROUND 94 wall light fixture (was generic flat):
+              // housing rim, diffuser gradient, dust on top.
+              float rimL = 1.0 - smoothstep(0.0, 0.06, min(min(vEnvLocal.x + 0.5, 0.5 - vEnvLocal.x), min(vEnvLocal.y, 1.0 - vEnvLocal.y)));
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.25, 0.24, 0.23), rimL * eVert * envClose * 0.8);
+              diffuseColor.rgb *= 1.0 + (0.5 - abs(vEnvLocal.y - 0.5)) * 0.22 * eVert * envClose;
+              diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.06, 1.02, 0.92), eUp * 0.4 * envClose);
+            } else if (k > 7.5 && k < 8.5) {
+              // ROUND 94 antenna (was generic flat): element bands +
+              // corrosion speckle so the mast reads as galvanised steel.
+              float elem = smoothstep(0.75, 0.95, fract(eP.y / 0.32));
+              diffuseColor.rgb *= 1.0 - 0.18 * elem * eVert * envClose * envCellAA(vec2(eP.y / 0.32, 0.0));
+              float corr = step(0.9, envHash(floor(eP.xz * 24.0) + floor(eP.y * 24.0)));
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.4, 0.26, 0.16), corr * envClose * 0.5 * envCellAA(eP.xz * 24.0));
             } else if (k > 18.5 && k < 19.5) {
               // Balcony pot: terracotta rim band + dark soil top.
               float rim = smoothstep(0.72, 0.85, vEnvLocal.y) * eVert;

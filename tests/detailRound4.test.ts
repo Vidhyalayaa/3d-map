@@ -154,7 +154,7 @@ describe('Detail Round 4 — traffic fixture (densities and spawns unchanged)', 
     const bodies = Object.fromEntries([...t.bodies.entries()].map(([k, m]) => [k, m.count]));
     // Vehicle Completion re-pin: the 20 cars split across the four body
     // variants by spawn-index hash (densities unchanged: still 20 cars).
-    expect(bodies).toEqual({ 'moto:0': 135, 'moto:0:far': 0, 'tempu:0:far': 0, 'tempu:1:far': 0, // R90 LOD far meshes (empty with no focus: all near)
+    expect(bodies).toEqual({ 'moto:0': 135, 'moto:0:far': 0, 'tempu:0:far': 0, 'tempu:1:far': 0, 'car:0:far': 0, // R90/R94 LOD far meshes (empty with no focus: all near)
        'car:0': 6, 'car:1': 4, 'car:2': 5, 'car:3': 5, 'bus:0': 3, 'truck:0': 3, 'bicycle:0': 3, 'bicycle:1': 8, 'tempu:0': 14, 'tempu:1': 17 });
     expect(t.walkers.reduce((s, m) => s + (m ? m.count : 0), 0)).toBe(53);
     dispose(t);

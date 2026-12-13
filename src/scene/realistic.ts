@@ -1053,6 +1053,13 @@ export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMateri
               vec2 fs1 = vec2(0.25 + 0.3 * rHash(cell * 7.7 + rnd * 3.0), 0.35 + 0.3 * rHash(cell * 9.1 + rnd * 5.0));
               float furn = step(fp1.x, buv.x) * step(buv.x, fp1.x + fs1.x) * step(buv.y, fs1.y);
               room *= 1.0 - 0.45 * furn;
+              // ROUND 94: interior side-wall shading + second block
+              // (mirrors stylised; plain depth cues only).
+              float sideWall = smoothstep(0.28, 0.0, min(buv.x, 1.0 - buv.x));
+              room *= 1.0 - 0.38 * sideWall;
+              vec2 fp2 = vec2(0.55 + 0.35 * rHash(cell * 11.3 + rnd * 5.0), 0.0);
+              float furn2 = step(fp2.x, buv.x) * step(buv.x, fp2.x + 0.16) * step(buv.y, 0.3 + 0.25 * rHash(cell * 12.7 + rnd));
+              room *= 1.0 - 0.35 * furn2;
               room = mix(room, vec3(0.08, 0.06, 0.04), smoothstep(0.22, 0.0, buv.y));
               float intFade = clamp(1.0 - length(vWPos - cameraPosition) / 160.0, 0.0, 1.0);
               float curtAmt = step(0.55, rHash(cell + 5.0)) * smoothstep(0.6, 0.9, f.y);
@@ -1063,6 +1070,18 @@ export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMateri
             // (no gloss), never lit at night.
             float openWin = step(0.92, rHash(cell * 2.9 + rnd * 61.0));
             glass = mix(glass, vec3(0.03, 0.03, 0.04), openWin * 0.85);
+            // ROUND 94: per-pane diagonal sky streak + dust foot
+            // (mirrors stylised; neighbours never mirror identically).
+            {
+              vec2 guv = vec2((f.x - a0.x) / max(a1.x - a0.x, 0.01), gy);
+              float gAng = 0.45 + 0.5 * rHash(cell * 4.7 + rnd * 83.0);
+              float gOff = 0.25 + 0.6 * rHash(cell * 6.1 + rnd * 89.0);
+              float gStreak = smoothstep(0.82, 1.0, 1.0 - abs(guv.x * gAng + guv.y * (1.0 - gAng) - gOff));
+              float gFade = clamp(1.0 - length(vWPos - cameraPosition) / 180.0, 0.0, 1.0);
+              glass += vec3(0.10, 0.12, 0.15) * gStreak * gFade * (1.0 - uNight) * (1.0 - openWin);
+              float gDust = (1.0 - smoothstep(0.0, 0.22, guv.y)) * (0.3 + 0.7 * rHash(cell * 8.3 + rnd * 97.0));
+              glass = mix(glass, glass * vec3(1.04, 0.98, 0.88) + vec3(0.025, 0.02, 0.012), gDust * 0.5 * gFade * (1.0 - uNight));
+            }
             base = mix(base, glass, win);
             float sideRev = (1.0 - smoothstep(0.0, 0.05, min(f.x - a0.x, a1.x - f.x))) * win;
             base *= 1.0 - 0.2 * sideRev;
@@ -1118,7 +1137,23 @@ export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMateri
               base = mix(base, doorCol, dLeaf * 0.95);
               float seam = (1.0 - smoothstep(0.0, 0.02, abs(f.x - 0.5))) * dLeaf;
               base *= 1.0 - 0.25 * seam;
-              rH += dFrame * 0.03 - dLeaf * 0.02;
+              // ROUND 94: door hardware + reveal + kick + transom
+              // (mirrors stylised).
+              float dReveal = (1.0 - smoothstep(0.0, 0.035, min(f.x - 0.38, 0.62 - f.x))) * dLeaf;
+              base *= 1.0 - 0.28 * dReveal;
+              float dHandle = (1.0 - smoothstep(0.0, 0.018, abs(abs(f.x - 0.5) - 0.045)))
+                * (1.0 - smoothstep(0.0, 0.035, abs(f.y - 0.34))) * dLeaf;
+              base = mix(base, vec3(0.55, 0.52, 0.46), dHandle * 0.9);
+              float dHinge = (1.0 - smoothstep(0.0, 0.016, min(f.x - 0.38, 0.62 - f.x)))
+                * min(1.0, (1.0 - smoothstep(0.0, 0.03, abs(f.y - 0.14)))
+                  + (1.0 - smoothstep(0.0, 0.03, abs(f.y - 0.58)))) * dLeaf;
+              base = mix(base, vec3(0.2, 0.19, 0.18), dHinge * 0.85);
+              float kick = step(f.y, 0.09) * dLeaf;
+              base = mix(base, base * 0.72 + vec3(0.04), kick * 0.8);
+              float transom = box(f, vec2(0.38, 0.755), vec2(0.62, 0.83), aa);
+              float transomSlat = mix(0.5, fract(f.y * 90.0), rAA(f.y * 90.0));
+              base = mix(base, vec3(0.14, 0.13, 0.12) * (0.7 + 0.6 * transomSlat), transom * 0.9);
+              rH += dFrame * 0.03 - dLeaf * 0.02 + dHandle * 0.01;
               rRough = mix(rRough, 0.6, dLeaf);
             }
             if (ground && shedDoor) {

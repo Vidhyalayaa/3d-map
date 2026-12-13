@@ -2851,11 +2851,38 @@ export function vehicleGeometry(kind: VehicleKind, skin: string = SKIN): THREE.B
  * One extra instanced mesh per split kind/skin — bench draw calls
  * 36 -> 39, inside the <=40 gate. Cars/bus/truck/bicycle counts are
  * small enough to draw detailed at every range.
+ *
+ * ROUND 94 headroom reclaim (bench audit at midday density: traffic
+ * ~202k of 308k bench tris; cars drew the 518-578-tri lofted models
+ * at EVERY range — 62 cars ≈ 34k tris, most >60 m from the focus).
+ * Cars join the LOD split beyond CAR_NEAR_R, pooled across all four
+ * body variants into ONE extra instanced mesh (+1 draw call, 38->39
+ * at the bench framing) with a per-variant envelope scale
+ * (carFarScale) so a pickup/SUV/microvan keeps its length/height/
+ * width silhouette; the far geometry is the variant-average envelope
+ * (len 4.45, roof 1.60, hw 0.89) so wheel ellipse from the scale
+ * stays <=7.5% at >=60 m. Bus/truck/bicycle counts (11/20/40 at
+ * midday) stay detailed at every range. Moto/tempu far wheels drop
+ * the cap to 4 segments (the detail shader circle-clips caps to a
+ * perfect round outline, R7 precedent — nothing visible changes)
+ * and tempu passenger trousers become fins (silhouette kept).
  */
 export const VEHICLE_NEAR_R = 50;
-export const LOD_SPLIT_KINDS = new Set<VehicleKind>(['moto', 'tempu']);
+export const CAR_NEAR_R = 60;
+export const LOD_SPLIT_KINDS = new Set<VehicleKind>(['moto', 'tempu', 'car']);
 export function vehicleLodFar(kind: VehicleKind, dist: number): boolean {
-  return LOD_SPLIT_KINDS.has(kind) && dist > VEHICLE_NEAR_R;
+  if (!LOD_SPLIT_KINDS.has(kind)) return false;
+  return dist > (kind === 'car' ? CAR_NEAR_R : VEHICLE_NEAR_R);
+}
+/** R94: per-variant envelope scale for the pooled car far mesh,
+ *  relative to the far geometry's average envelope. Pure. */
+export function carFarScale(variant: number): [number, number, number] {
+  // [hw, roofY, len] per variant, from carVariantGeometry specs.
+  const spec: [number, number, number][] = [
+    [0.90, 1.49, 4.3], [0.90, 1.60, 4.6], [0.91, 1.72, 4.56], [0.85, 1.70, 4.4],
+  ];
+  const s = spec[variant] ?? spec[0];
+  return [s[0] / 0.89, s[1] / 1.60, s[2] / 4.45];
 }
 export function vehicleGeometryFar(kind: VehicleKind, skin: string = SKIN): THREE.BufferGeometry {
   if (kind === 'moto') {
@@ -2869,10 +2896,41 @@ export function vehicleGeometryFar(kind: VehicleKind, skin: string = SKIN): THRE
       plate(0.16, 0.14, 0.78, 0.76, '#d8d4c0'),
       fin(0.12, 0.2, '#1c1e22').translate(-0.3, 1.18, 0.38),
       fin(0.12, 0.2, '#1c1e22').translate(0.3, 1.18, 0.38),
-      wheel(WHEEL_R.moto, 0.09, 0, WHEEL_R.moto, 0.62, 4, 6),
-      wheel(WHEEL_R.moto, 0.09, 0, WHEEL_R.moto, -0.62, 5, 6),
+      // R94: capSeg 6->4 (shader circle-clips the cap round; -8 tris).
+      wheel(WHEEL_R.moto, 0.09, 0, WHEEL_R.moto, 0.62, 4, 6, 4),
+      wheel(WHEEL_R.moto, 0.09, 0, WHEEL_R.moto, -0.62, 5, 6, 4),
       contactQuad(0.34, 0.94),
     ])!;
+  }
+  if (kind === 'car') {
+    // R94 pooled car far model: variant-average envelope (len 4.45,
+    // roof 1.60, hw 0.89; per-variant scale in carFarScale), lofted
+    // body with arch openings + glasshouse so the silhouette and the
+    // detail-shader glass/lamp bands match the near models at >=60 m.
+    // No interior/mirrors/door plates (sub-pixel at that range).
+    const parts: THREE.BufferGeometry[] = [
+      loftBody([
+        [-2.225, 0.83, 0.38, 0.92, 0.71, 0.73],
+        [-1.4, 0.89, 0.72, 0.96, 0.80, 0.87],
+        [-0.2, 0.89, 0.32, 0.96, 0.80],
+        [1.4, 0.89, 0.72, 0.96, 0.80, 0.87],
+        [2.225, 0.84, 0.39, 0.90, 0.71, 0.75],
+      ], null),
+      glasshouse({ belt: 0.96, roofY: 1.60, hw: 0.81, zRearBase: -1.55, zRoofRear: -1.05, zRoofFront: 0.75, zFrontBase: 1.35 }),
+      box(1.34, 0.07, 1.95, 1.585, -0.15, 0.96),
+      fixed(1.48, 0.45, 3.15, 0.12, 0, TYRE, true),
+      beam(1.8, 0.26, 0.24, '#26282c').translate(0, 0.39, 2.18),
+      beam(1.8, 0.26, 0.24, '#26282c').translate(0, 0.39, -2.18),
+      plate(0.52, 0.13, 0.33, 2.31, '#a52a2a'),
+      plate(0.52, 0.13, 0.33, -2.31, '#a52a2a', true),
+      contactQuad(0.95, 2.25),
+    ];
+    for (const side of [1, -1]) {
+      parts.push(fin(0.14, 0.13, '#26282c').translate(side * 0.9, 1.08, 1.15));
+      parts.push(wheel(WHEEL_R.car, 0.2, side * 0.78, WHEEL_R.car, 1.4, 4, 6, 4));
+      parts.push(wheel(WHEEL_R.car, 0.2, side * 0.78, WHEEL_R.car, -1.4, 5, 6, 4));
+    }
+    return mergeGeometries(parts)!;
   }
   // tempu far (pre-R90 Bajaj RE box model)
   return mergeGeometries([
@@ -2886,17 +2944,20 @@ export function vehicleGeometryFar(kind: VehicleKind, skin: string = SKIN): THRE
     fin(0.05, 0.85, '#2f3238').translate(0.62, 0.85, 0.8),
     fin(0.05, 0.85, '#2f3238').translate(-0.62, 0.85, -1.0),
     fin(0.05, 0.85, '#2f3238').translate(0.62, 0.85, -1.0),
-    wheel(WHEEL_R.tempu, 0.1, 0, WHEEL_R.tempu, 0.8, 4, 6),
-    wheel(WHEEL_R.tempu, 0.1, -0.55, WHEEL_R.tempu, -0.8, 5, 6),
-    wheel(WHEEL_R.tempu, 0.1, 0.55, WHEEL_R.tempu, -0.8, 5, 6),
+    // R94: capSeg 6->4 (shader circle-clips the cap round; -8 tris).
+    wheel(WHEEL_R.tempu, 0.1, 0, WHEEL_R.tempu, 0.8, 4, 6, 4),
+    wheel(WHEEL_R.tempu, 0.1, -0.55, WHEEL_R.tempu, -0.8, 5, 6, 4),
+    wheel(WHEEL_R.tempu, 0.1, 0.55, WHEEL_R.tempu, -0.8, 5, 6, 4),
     box(0.42, 0.55, 0.3, 0.85, 0.62),
     fixed(0.24, 0.26, 0.24, 1.42, 0.62, skin),
     hairCap(0.24, 0.24, 1.68, 0.62, hairFor(skin)),
     fin(0.5, 0.08, '#1c1e22').translate(0, 1.02, 0.78),
     fin(0.07, 0.36, skin).rotateX(-0.41).translate(-0.18, 1.02, 0.76),
     fin(0.07, 0.36, skin).rotateX(-0.41).translate(0.18, 1.02, 0.76),
-    trousersBox(0.4, 0.5, 0.26, 0.85, -0.55).translate(-0.32, 0, 0),
-    trousersBox(0.4, 0.5, 0.26, 0.85, -0.55).translate(0.32, 0, 0),
+    // R94: passenger trousers as crossed fins at far range (the
+    // seated silhouette behind the canopy posts is unchanged; -12 tris).
+    fin(0.4, 0.5, '#3a3f46').translate(-0.32, 0.85, -0.55),
+    fin(0.4, 0.5, '#3a3f46').translate(0.32, 0.85, -0.55),
     fixed(0.22, 0.24, 0.22, 1.37, -0.55, skin).translate(-0.32, 0, 0),
     fixed(0.22, 0.24, 0.22, 1.37, -0.55, skin).translate(0.32, 0, 0),
     fin(0.2, 0.14, hairFor(skin)).translate(-0.32, 1.5, -0.55),
@@ -3863,25 +3924,31 @@ export class Traffic {
         // R90 LOD: pooled far mesh for moto/tempu (pre-R90 geometry,
         // same material/shader, same capacity). +3 draw calls total
         // (moto x1 skin, tempu x2 skins), bench 36 -> 39 <= 40 gate.
-        if (LOD_SPLIT_KINDS.has(kind)) {
+        // R94: cars pool ALL variants into one far mesh (created on
+        // variant 0 with the summed capacity, +1 call); pack routing
+        // sends every far car to `car:0:far` with its envelope scale.
+        if (LOD_SPLIT_KINDS.has(kind) && (kind !== 'car' || variant === 0)) {
           const farKey = `${key}:far`;
+          const farCap = kind === 'car'
+            ? [0, 1, 2, 3].reduce((sum, v) => sum + (perKey.get(bodyKeyOf('car', 0, v)) ?? 0), 0)
+            : cap;
           const farGeo = cachedGeometry(`vehfar:${kind}:${tone}`, () => vehicleGeometryFar(kind, WALKER_SKINS[tone]));
           const farMat = applyTint(new THREE.MeshLambertMaterial({ vertexColors: true }));
           applyLimbMotion(farMat, VEHICLE_LIMBS);
           applyVehicleDetail(farMat, kind, true, variant);
-          const fPhase = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, cap)), 1);
+          const fPhase = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, farCap)), 1);
           fPhase.setUsage(THREE.DynamicDrawUsage);
           farGeo.setAttribute('aPhase', fPhase);
           this.bodyPhase.set(farKey, fPhase);
-          const fAnim = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, cap) * 3), 3);
+          const fAnim = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, farCap) * 3), 3);
           fAnim.setUsage(THREE.DynamicDrawUsage);
           farGeo.setAttribute('aAnim', fAnim);
           this.bodyAnim.set(farKey, fAnim);
-          const fWheel = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, cap)), 1);
+          const fWheel = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, farCap)), 1);
           fWheel.setUsage(THREE.DynamicDrawUsage);
           farGeo.setAttribute('aWheel', fWheel);
           this.bodyWheel.set(farKey, fWheel);
-          const fm = new THREE.InstancedMesh(farGeo, farMat, Math.max(1, cap));
+          const fm = new THREE.InstancedMesh(farGeo, farMat, Math.max(1, farCap));
           fm.count = 0;
           fm.castShadow = false;
           fm.name = 'vehicles';
@@ -4938,8 +5005,9 @@ export class Traffic {
       if (this.pos.y < TUNNEL_COVERED) continue;
       // R90 LOD: moto/tempu beyond VEHICLE_NEAR_R pack into the
       // pooled far mesh; everything else draws the detailed model.
+      // R94: cars beyond CAR_NEAR_R pool into the single car far mesh.
       v.lodFar = vehicleLodFar(v.kind, focusDist);
-      const packKey = v.lodFar ? `${v.bodyKey}:far` : v.bodyKey;
+      const packKey = v.lodFar ? (v.kind === 'car' ? 'car:0:far' : `${v.bodyKey}:far`) : v.bodyKey;
       v.packKey = packKey;
       const mesh = this.bodies.get(packKey)!;
       const k = written[packKey]++;
@@ -4970,7 +5038,13 @@ export class Traffic {
       // or above the surface point: 0.04 − 1.6·0.018 ≈ 0.011 m).
       t.position.copy(this.pos).setY(this.pos.y + 0.04 + (v.kind === 'bicycle' ? Math.abs(Math.sin(v.pedal)) * 0.015 : 0) + v.bounceY);
       t.rotation.set(v.pitch, v.yaw, v.roll);
-      t.scale.setScalar(v.fade * cullFade);
+      // R94: far cars carry their variant envelope scale on the
+      // pooled average-envelope geometry (see carFarScale).
+      if (v.lodFar && v.kind === 'car') {
+        const fs = carFarScale(v.variant);
+        const s = v.fade * cullFade;
+        t.scale.set(s * fs[0], s * fs[1], s * fs[2]);
+      } else t.scale.setScalar(v.fade * cullFade);
       t.updateMatrix();
       mesh.setMatrixAt(k, t.matrix);
       const phaseAttr = this.bodyPhase.get(packKey);

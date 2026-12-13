@@ -3420,3 +3420,44 @@ errors color/mono/real. Snapshot 167c4fb intact.
 QC: hidden_files/REALISM-R93-PEOPLE-QC.md — QUALITY
 INSPECTION complete. FULLY COMPLETED not claimed.
 Agent clone, NOT pushed — queued after rounds 61-92.
+
+## Round 94 — Buildings/streets close-up + headroom reclaim (2026-12-13)
+Audit: R87/R89/R92 left detail kinds utility/downpipe/threshold/
+light/antenna with NO shader branch (flat boxes); display windows
+had no depth behind glass, signs no mounting, awnings no sag,
+shutters no hasp, parapets no coping joints, hut doors no
+hardware; facade door had no handles/hinges/transom, every pane
+mirrored identically, interiors had no side walls; roads had no
+trench/manhole/grate, kerbs no tyre scuff. Bench audit (midday):
+traffic ~202k of 308k tris, cars drew 518-578-tri models at every
+range (~34k), moto-far 55k, tempu-far 41k, walkers 25k, crowns 39k.
+Built (shader-first, seeded, plain signs, no invented goods/text):
+envRealism streetfrontProfile + branches for the five missing
+kinds, display shelving depth/mullions/streak, sign straps/drips,
+awning sag/seams/valance, shutter hasp/handle/seal, parapet
+coping joints/drip groove/moss, hut hardware/vent, slab fascia,
+step nosing, local-base contact grounding; buildings.ts door
+hardware/reveal/kick/transom, per-pane glass streak+dust,
+interior side walls/second block/doorway, sill drip groove, vent
+jali, roof drain, tin screw rows (realistic.ts mirrors door/
+glass/interior); roads.ts utility trench, manhole rings, drain
+grates, kerb scuff/chamfer/joint moss.
+Reclaim: pooled car far LOD beyond 60 m (210-tri average-envelope
+loft, per-variant carFarScale, +1 mesh), moto/tempu far wheel
+caps 6->4 segments (shader circle-clip), tempu passenger
+trousers as fins (moto far 108->100, tempu 222->202). Sim midday
+traffic 201,668 -> 174,974 tris.
+Tools: procedural TS/GLSL only; Blender not integrated (shader/
+LOD work, glTF attr limits), Higgsfield/Anthropic keys invalid,
+ElevenLabs not connected, Mixamo no connector — none claimed.
+Verify: typecheck clean, 1422/1422 tests (129 files, +11
+realismR94BuildingsStreets; re-pins: R90 LOD car/far-tris,
+detailRound4 body map +car:0:far), build clean (dist
+38,327,867 -> 38,383,437 B), bench same-session color
+38/307,832 at 12:57 slider -> 38/279,900 at 13:06 slider
+(-27,932, gate <=40/300k met at midday; mono 38/279,204, real
+38/505,210; GLSL 0 shader/page errors color/mono/real, only
+pre-existing PCFSoftShadowMap warning), snapshot 167c4fb intact.
+QC: hidden_files/REALISM-R94-BUILDINGS-STREETS-QC.md — QUALITY
+INSPECTION complete. FULLY COMPLETED not claimed.
+Agent clone, NOT pushed — queued after rounds 61-93.

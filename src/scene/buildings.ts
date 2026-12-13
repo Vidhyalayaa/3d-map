@@ -584,6 +584,20 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
           vec3 vDirB = normalize(vWPos - cameraPosition);
           float fresB = pow(1.0 - abs(dot(vDirB, sN)), 3.0);
           glass += vec3(0.30, 0.40, 0.50) * fresB * 0.4 * (1.0 - uNight) * (1.0 - openWin);
+          // ROUND 94: per-pane reflection variation — a diagonal sky
+          // streak at a hash offset/angle per window plus dust film
+          // settling at the pane foot, so neighbouring panes never
+          // mirror identically. AA/distance faded, day only.
+          {
+            vec2 guv = vec2((f.x - wx0) / max(wx1 - wx0, 0.01), (f.y - wy0) / max(wy1 - wy0, 0.01));
+            float gAng = 0.45 + 0.5 * h21(cell * 4.7 + rndB * 83.0);
+            float gOff = 0.25 + 0.6 * h21(cell * 6.1 + rndB * 89.0);
+            float gStreak = smoothstep(0.82, 1.0, 1.0 - abs(guv.x * gAng + guv.y * (1.0 - gAng) - gOff));
+            float gFade = clamp(1.0 - length(vWPos - cameraPosition) / 180.0, 0.0, 1.0);
+            glass += vec3(0.13, 0.16, 0.19) * gStreak * gFade * (1.0 - uNight) * (1.0 - openWin) * (0.4 + 0.6 * fresB);
+            float gDust = (1.0 - smoothstep(0.0, 0.22, guv.y)) * (0.3 + 0.7 * h21(cell * 8.3 + rndB * 97.0));
+            glass = mix(glass, glass * vec3(1.04, 0.98, 0.88) + vec3(0.03, 0.025, 0.015), gDust * 0.5 * gFade * (1.0 - uNight));
+          }
           // DETAIL ROUND 6: glass gradient — panes mirror more sky at the
           // top and read darker at the bottom (interior shadow), so a
           // window is never one flat rectangle of colour.
@@ -608,6 +622,18 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
             vec2 fs1 = vec2(0.25 + 0.3 * h21(cell * 7.7 + rndB * 3.0), 0.35 + 0.3 * h21(cell * 9.1 + rndB * 5.0));
             float furn = step(fp1.x, buv.x) * step(buv.x, fp1.x + fs1.x) * step(buv.y, fs1.y);
             room *= 1.0 - 0.45 * furn;
+            // ROUND 94: interior side-wall shading (the room's flanks
+            // darken toward the reveal), a second smaller block and a
+            // plain doorway rectangle on the back wall — depth cues
+            // only, no invented objects/text.
+            float sideWall = smoothstep(0.28, 0.0, min(buv.x, 1.0 - buv.x));
+            room *= 1.0 - 0.38 * sideWall;
+            vec2 fp2 = vec2(0.55 + 0.35 * h21(cell * 11.3 + rndB * 5.0), 0.0);
+            float furn2 = step(fp2.x, buv.x) * step(buv.x, fp2.x + 0.16) * step(buv.y, 0.3 + 0.25 * h21(cell * 12.7 + rndB));
+            room *= 1.0 - 0.35 * furn2;
+            float doorWay = step(0.08, buv.x) * step(buv.x, 0.26) * step(buv.y, 0.78)
+              * step(0.6, h21(cell * 14.9 + rndB * 11.0));
+            room = mix(room, room * 0.55, doorWay * 0.7);
             room = mix(room, vec3(0.09, 0.07, 0.05), smoothstep(0.22, 0.0, buv.y));
             float intFade = clamp(1.0 - length(vWPos - cameraPosition) / 160.0, 0.0, 1.0);
             glass = mix(glass, room, 0.5 * intFade * (1.0 - curtain) * (1.0 - openWin));
@@ -632,6 +658,11 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
             diffuseColor.rgb *= 1.0 - 0.22 * sideRev;
             float sill = step(wy0 - 0.055, f.y) * (1.0 - smoothstep(wy0 - 0.02, wy0, f.y)) * mx;
             diffuseColor.rgb *= 1.0 + 0.12 * sill;
+            // ROUND 94: sill drip groove + end-cap shade under the sill.
+            float dripG = step(wy0 - 0.085, f.y) * (1.0 - smoothstep(wy0 - 0.07, wy0 - 0.055, f.y)) * mx;
+            diffuseColor.rgb *= 1.0 - 0.20 * dripG;
+            float sillEnd = (1.0 - smoothstep(0.0, 0.03, min(f.x - wx0, wx1 - f.x))) * sill;
+            diffuseColor.rgb *= 1.0 - 0.15 * sillEnd;
             float underWin = mx * (1.0 - smoothstep(0.0, wy0, f.y)) * step(0.55, h21(vec2(cell.x * 1.3, cell.y + rndB * 41.0)));
             diffuseColor.rgb *= 1.0 - 0.14 * underWin * clamp(f.y / wy0, 0.0, 1.0);
             // DETAIL ROUND 1: window frame (white / dark wood / grey per building)
@@ -716,6 +747,38 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
             diffuseColor.rgb *= 1.0 - 0.25 * seam - 0.10 * panel;
             float lintel = smoothstep(dy1 + 0.06, dy1 + 0.10, f.y) * (1.0 - smoothstep(dy1 + 0.14, dy1 + 0.20, f.y)) * dFrame;
             diffuseColor.rgb *= 1.0 - 0.18 * lintel;
+            // ROUND 94: door hardware + depth — reveal shade at the
+            // leaf edges, lever handles by the centre seam, hinges on
+            // the outer edges, kick plate, transom vent above the
+            // leaf, threshold shadow at the foot. AA-faded lines.
+            float dReveal = (1.0 - smoothstep(0.0, 0.035 + aa, min(f.x - dx0, dx1 - f.x))) * dLeaf;
+            diffuseColor.rgb *= 1.0 - 0.28 * dReveal;
+            float dHandle = (1.0 - smoothstep(0.0, 0.018 + aa, abs(abs(f.x - 0.5) - 0.045)))
+              * (1.0 - smoothstep(0.0, 0.035, abs(f.y - 0.34))) * dLeaf;
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.55, 0.52, 0.46), dHandle * 0.9);
+            float dHinge = (1.0 - smoothstep(0.0, 0.016 + aa, min(f.x - dx0, dx1 - f.x)))
+              * min(1.0, (1.0 - smoothstep(0.0, 0.03, abs(f.y - 0.14)))
+                + (1.0 - smoothstep(0.0, 0.03, abs(f.y - 0.58)))) * dLeaf;
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.2, 0.19, 0.18), dHinge * 0.85);
+            float kick = step(f.y, 0.09) * dLeaf;
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.72 + vec3(0.04), kick * 0.8);
+            float transom = smoothstep(dx0, dx0 + aa, f.x) * (1.0 - smoothstep(dx1 - aa, dx1, f.x))
+              * smoothstep(dy1 + 0.015, dy1 + 0.03, f.y) * (1.0 - smoothstep(dy1 + 0.09, dy1 + 0.11, f.y));
+            float transomSlat = mix(0.5, fract(f.y * 90.0), clamp(1.0 - fwidth(f.y * 90.0) * 1.6, 0.0, 1.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.14, 0.13, 0.12) * (0.7 + 0.6 * transomSlat), transom * 0.9);
+            float thresh = (1.0 - smoothstep(0.0, 0.025, f.y)) * dFrame;
+            diffuseColor.rgb *= 1.0 - 0.3 * thresh;
+          }
+          // ROUND 94: vent jali — a small louvred vent high on blank
+          // wall cells of a hash subset (stairwell/bathroom vent
+          // character; plain slats, never lettering).
+          {
+            float jaliOn = step(0.82, h21(cell * 6.7 + rndB * 101.0)) * (1.0 - hasWin) * (1.0 - doorCell)
+              * step(0.5, cell.y) * (glassWall ? 0.0 : 1.0);
+            float jali = smoothstep(0.40, 0.42, f.x) * (1.0 - smoothstep(0.58, 0.60, f.x))
+              * smoothstep(0.66, 0.68, f.y) * (1.0 - smoothstep(0.82, 0.84, f.y)) * jaliOn;
+            float jaliSlat = mix(0.5, fract(f.y * 55.0), clamp(1.0 - fwidth(f.y * 55.0) * 1.6, 0.0, 1.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.28, 0.25) * (0.55 + 0.7 * jaliSlat), jali * 0.9);
           }
         }
         // Weathering so walls and roofs read as plaster, concrete and metal rather than plastic (#28):
@@ -814,6 +877,19 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
             diffuseColor.rgb *= 1.0 + (p1Gravel - 0.5) * 0.18;
             float p1Pond = smoothstep(0.66, 0.82, fbm3(vWPos.xz * 0.16 + seedOff + 719.0));
             diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.6 + vec3(0.10, 0.13, 0.17), p1Pond * 0.45);
+            // ROUND 94: roof drain outlet — dark ring + damp tail
+            // where ponding water leaves the slab (seeded per roof).
+            {
+              vec2 drainC = vec2(h21(vec2(rndB * 103.0, 1.3)), h21(vec2(rndB * 107.0, 2.9))) * 6.0;
+              vec2 drainRel = mod(vWPos.xz - drainC, 6.0) - 3.0;
+              float drainD = length(drainRel);
+              float drainFade = clamp(1.0 - length(vWPos - cameraPosition) / 160.0, 0.0, 1.0);
+              float drainRing = (1.0 - smoothstep(0.10, 0.16, drainD)) * drainFade;
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.10, 0.10, 0.10), drainRing * 0.8);
+              float drainTail = (1.0 - smoothstep(0.0, 0.35, abs(drainRel.x)))
+                * smoothstep(0.0, 0.8, drainRel.y) * (1.0 - smoothstep(0.8, 1.6, drainRel.y)) * drainFade;
+              diffuseColor.rgb *= 1.0 - 0.18 * drainTail;
+            }
           } else {
             // Pitched roofs: corrugated tin / tile rows with rust weathering
             // (satellite: blue tin dominant, rust patches and down-slope streaks).
@@ -850,6 +926,19 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
             float streak = smoothstep(0.6, 0.95, vn(vec2(a2 * 2.5, s2 * 0.12 + seedOff)));
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.38, 0.2, 0.11), max(rust * 0.55, streak * 0.3));
             diffuseColor.rgb *= 0.82 + 0.26 * fbm3(vWPos.xz * 0.3 + seedOff);
+            // ROUND 94: tin sheet screw rows (fixings along the sheet
+            // seams, rust-bleeding) + eave shadow where the slope
+            // meets the wall head. AA/distance faded.
+            {
+              float screwFade = clamp(1.0 - length(vWPos - cameraPosition) / 120.0, 0.0, 1.0)
+                * clamp(1.0 - max(fwidth(a2), fwidth(s2)) * 9.0 * 1.4, 0.0, 1.0);
+              float screwRow = 1.0 - smoothstep(0.0, 0.05, abs(fract(s2 / 0.9) - 0.5) * 0.9);
+              float screwDot = step(0.82, h21(floor(vec2(a2 / 0.19, s2 / 0.9)) + seedOff));
+              float screw = screwRow * screwDot * screwFade * (1.0 - tileM);
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.18, 0.10), screw * 0.7);
+              // Algae-darkened lower slope band (splash-back zone).
+              diffuseColor.rgb *= 1.0 - 0.10 * screwFade * smoothstep(0.75, 0.95, fbm3(vWPos.xz * 0.2 + seedOff + 733.0));
+            }
           }
           // Ambient occlusion where walls meet the ground.
           diffuseColor.rgb *= mix(0.62, 1.0, smoothstep(0.0, 2.2, vWPos.y));

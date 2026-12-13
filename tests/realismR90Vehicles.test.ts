@@ -120,12 +120,18 @@ describe('REALISM R90 vehicle geometry', () => {
     expect(vehicleLodFar('moto', VEHICLE_NEAR_R + 1)).toBe(true);
     expect(vehicleLodFar('moto', VEHICLE_NEAR_R - 1)).toBe(false);
     expect(vehicleLodFar('tempu', 200)).toBe(true);
-    expect(vehicleLodFar('car', 500)).toBe(false);
+    // R94 re-pin: cars joined the LOD split beyond CAR_NEAR_R (60 m,
+    // pooled far mesh) for bench headroom; bus/bicycle stay detailed.
+    expect(vehicleLodFar('car', 500)).toBe(true);
+    expect(vehicleLodFar('car', 59)).toBe(false);
     expect(vehicleLodFar('bus', 500)).toBe(false);
     expect(vehicleLodFar('bicycle', 500)).toBe(false);
     // Far models are the pre-R90 pooled geometry, same envelope.
-    expect(tris(vehicleGeometryFar('moto'))).toBe(108);
-    expect(tris(vehicleGeometryFar('tempu'))).toBe(222);
+    // R94 re-pin: far wheel caps 6->4 segments (shader circle-clip)
+    // and tempu passenger trousers as fins: moto 108->100,
+    // tempu 222->202, grounded unchanged.
+    expect(tris(vehicleGeometryFar('moto'))).toBe(100);
+    expect(tris(vehicleGeometryFar('tempu'))).toBe(202);
     expect(Math.abs(bbox(vehicleGeometryFar('moto')).min.y)).toBeLessThan(0.002);
     expect(Math.abs(bbox(vehicleGeometryFar('tempu')).min.y)).toBeLessThan(0.002);
   });

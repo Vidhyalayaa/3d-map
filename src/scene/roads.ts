@@ -163,6 +163,16 @@ export function patchKerbStripes(mat: THREE.Material) {
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.40, 0.37), kChip * (1.0 - fade) * 0.55);
           float kGrime = 1.0 - smoothstep(0.0, 0.16, vKerbWPos.y);
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.72, 0.68, 0.58), kGrime * 0.5 * (1.0 - fade));
+          // ROUND 94: tyre scuffs low on the kerb face, chamfer
+          // highlight along the top edge, moss in the joints.
+          float kScuff = step(0.86, kerbHash(vec2(floor(kDist * 2.0), 19.1)))
+            * (1.0 - smoothstep(0.02, 0.09, vKerbWPos.y));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.08, 0.08, 0.09), kScuff * (1.0 - fade) * 0.65);
+          float kChamfer = smoothstep(0.11, 0.145, vKerbWPos.y) * (1.0 - smoothstep(0.145, 0.16, vKerbWPos.y));
+          diffuseColor.rgb *= 1.0 + 0.14 * kChamfer * (1.0 - fade);
+          float kMoss = kJoint * (1.0 - smoothstep(0.0, 0.1, vKerbWPos.y))
+            * step(0.45, kerbHash(vec2(floor(kDist), 23.7)));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.24, 0.36, 0.18), kMoss * (1.0 - fade) * 0.6);
         }`,
       );
   };
@@ -482,6 +492,38 @@ export function patchRoadWear(mat: THREE.Material, bazaarCentre: XZ | null = nul
             float patchBorder = max(pEdge.x * pEdge.y - patchRect, 0.0) * patchOn;
             diffuseColor.rgb *= 1.0 - 0.16 * patchRect;
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.035, 0.033, 0.032), patchBorder * 0.8);
+          }
+          // ROUND 94: utility trench reinstatement — a long sawn
+          // strip with twin tar seams running with the carriageway on
+          // a seeded subset of stretches (parametric dressing, never
+          // surveyed works), plus sparse manhole rings and kerb-side
+          // drain grates. All AA/distance faded, paved only.
+          {
+            float trenchOn = step(0.78, roadHash(vec2(floor(rp.x / 23.0), floor(rp.y / 23.0)) + 503.0));
+            float trenchLat = 0.32 + 0.3 * roadHash(floor(rp / 23.0) + 509.0);
+            float trenchIn = (1.0 - smoothstep(0.10, 0.13, abs(abs(vRoadLat) - trenchLat))) * trenchOn;
+            float trenchSeam = (1.0 - smoothstep(0.0, 0.018, abs(abs(abs(vRoadLat) - trenchLat) - 0.115))) * trenchOn;
+            diffuseColor.rgb *= 1.0 - 0.10 * trenchIn * pavedDark * crackFade;
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.035, 0.033, 0.032), trenchSeam * pavedDark * crackFade * 0.8);
+            vec2 mhCell = floor(rp / 11.0);
+            float mhOn = step(0.86, roadHash(mhCell + 521.0)) * pavedDark * crackFade;
+            if (mhOn > 0.001) {
+              vec2 mhC = (mhCell + vec2(0.3 + 0.4 * roadHash(mhCell + 523.0), 0.3 + 0.4 * roadHash(mhCell + 527.0))) * 11.0;
+              float mhD = length(rp - mhC);
+              float mhAA = clamp(1.0 - max(fwidth(rp.x), fwidth(rp.y)) * 3.0, 0.0, 1.0);
+              float mhDisc = (1.0 - smoothstep(0.34, 0.38, mhD)) * mhOn * mhAA;
+              float mhRing = (1.0 - smoothstep(0.0, 0.035, abs(mhD - 0.30))) * mhOn * mhAA;
+              float mhSlots = step(0.6, fract(atan(rp.y - mhC.y, rp.x - mhC.x) * 1.91)) * (1.0 - smoothstep(0.16, 0.2, mhD));
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.16, 0.17), mhDisc * 0.75);
+              diffuseColor.rgb *= 1.0 - 0.3 * mhRing - 0.25 * mhSlots * mhOn * mhAA;
+            }
+            float grateBand = smoothstep(0.86, 0.92, abs(vRoadLat)) * (1.0 - smoothstep(0.97, 1.0, abs(vRoadLat)));
+            vec2 grCell = floor(rp / 3.7);
+            float grateOn = step(0.72, roadHash(grCell + 541.0)) * grateBand * pavedDark * crackFade;
+            float grateSlots = step(0.45, fract((rp.x + rp.y) * 6.0));
+            float grateAA = clamp(1.0 - max(fwidth(rp.x), fwidth(rp.y)) * 6.0 * 1.4, 0.0, 1.0);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.13, 0.13, 0.14),
+              grateOn * mix(0.45, 0.25 + 0.55 * grateSlots, grateAA) * 0.8);
           }
           float oilCity = smoothstep(0.62, 0.85, roadFbm(rp * 0.16 + 431.0)) * (1.0 - smoothstep(0.35, 0.75, abs(vRoadLat)));
           diffuseColor.rgb *= 1.0 - 0.17 * oilCity * pavedDark;
