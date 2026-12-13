@@ -83,6 +83,8 @@ export interface CloseUpPoseInput {
 export interface CloseUpPose {
   chestPitch: number;
   chestRoll: number;
+  /** ROUND 91: shoulder counter-rotation against the hips (rotateY). */
+  chestYaw: number;
   headPitch: number;
   headYaw: number;
   shoulderL: number;
@@ -143,14 +145,21 @@ export function closeUpPose(
     // breathing pitch; chest roll carries the profile bounce.
     chestPitch: breath * breathAmp + runFactor * 0.09 + moving * 0.02 + profile.stoop,
     chestRoll: shift * 0.02 + Math.sin(gait) * 0.025 * moving * profile.bounce,
-    headPitch: -breath * breathAmp * 0.4 - runFactor * 0.04,
-    headYaw: gaze,
+    // ROUND 91: shoulders counter-rotate against the pelvis each
+    // stride (the clip alone reads stiff/robotic from the front),
+    // head bobs twice per cycle and counter-yaws a hint so gaze
+    // stays steadier than the chest, elbows keep a natural idle
+    // bend + carry angle instead of hanging dead straight.
+    chestYaw: Math.sin(gait) * 0.055 * moving * profile.armSwing,
+    headPitch: -breath * breathAmp * 0.4 - runFactor * 0.04
+      + Math.sin(gait * 2 + 0.6) * 0.014 * moving * profile.bounce,
+    headYaw: gaze - Math.sin(gait) * 0.02 * moving,
     shoulderL: -swingL * swingAmp,
     shoulderR: -swingR * swingAmp,
-    armRollL: 0,
-    armRollR: 0,
-    elbowL: -0.10 * moving * Math.max(0, swingL),
-    elbowR: -0.10 * moving * Math.max(0, swingR),
+    armRollL: 0.05 + 0.02 * moving,
+    armRollR: -0.05 - 0.02 * moving,
+    elbowL: -0.07 * idle - 0.12 * moving * Math.max(0, swingL) - 0.05 * moving,
+    elbowR: -0.07 * idle - 0.12 * moving * Math.max(0, swingR) - 0.05 * moving,
     kneeL: kneeAmp * Math.pow(Math.max(0, Math.sin(gait - 0.7)), 1.5),
     kneeR: kneeAmp * Math.pow(Math.max(0, Math.sin(gait + Math.PI - 0.7)), 1.5),
     ankleL: ankleAmp * Math.sin(gait + 0.9),

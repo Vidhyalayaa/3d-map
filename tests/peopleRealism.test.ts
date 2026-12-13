@@ -118,13 +118,13 @@ describe('People Realism Round — riders', () => {
 });
 
 describe('People Realism Round — rigged cast skin', () => {
-  it('patchSkinSoft wraps direct light and floors roughness at 0.6', () => {
+  it('patchSkinSoft wraps direct light and floors roughness at 0.62 (R91)', () => {
     const mat = new THREE.MeshStandardMaterial({ roughness: 0.3 });
     patchSkinSoft(mat);
     const s = compile(mat);
     expect(s.fragmentShader).toContain('( dot( geometryNormal, directLight.direction ) + 0.35 ) / 1.35');
-    expect(mat.roughness).toBe(0.6);
-    expect(mat.customProgramCacheKey()).toBe('cast-skin-wrap');
+    expect(mat.roughness).toBe(0.62); // ROUND 91 matte floor raised
+    expect(mat.customProgramCacheKey()).toBe('cast-skin-wrap-pore'); // ROUND 91 pore noise
   });
 
   it('patchSkinSoft is idempotent and leaves rough skin alone', () => {

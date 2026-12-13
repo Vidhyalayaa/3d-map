@@ -39,9 +39,9 @@ describe('REALISM ROUND 7 — Part A: crown interior-face cull', () => {
     return dx * dx + dy * dy + dz * dz < 1;
   };
 
-  it('crown is 23 tris (was 36; 13 buried faces culled: 2 main + 5 + 6 side lobes)', () => {
+  it('crown is 19 tris (R91: droop form + 0.88 cull; was 23, originally 36)', () => {
     const g = crownGeometry();
-    expect(tris(g)).toBe(23);
+    expect(tris(g)).toBe(19);
     expect(g.getAttribute('color')).toBeDefined();
     expect(g.getAttribute('normal')).toBeDefined();
     g.dispose();
@@ -74,12 +74,12 @@ describe('REALISM ROUND 7 — Part A: crown interior-face cull', () => {
     const b = g.boundingBox!;
     // Unculled (pre-R7) extents, pinned: culled faces are interior, so
     // every extreme vertex survives on a kept face.
-    expect(b.min.x).toBeCloseTo(-1.9093749523162842, 6);
-    expect(b.min.y).toBeCloseTo(2.583763360977173, 6);
-    expect(b.min.z).toBeCloseTo(-1.6162365674972534, 6);
-    expect(b.max.x).toBeCloseTo(2.065427780151367, 6);
-    expect(b.max.y).toBeCloseTo(5.81623649597168, 6);
-    expect(b.max.z).toBeCloseTo(1.6162365674972534, 6);
+    expect(b.min.x).toBeCloseTo(-1.6177446842193604, 6); // ROUND 91 droop/lump extents
+    expect(b.min.y).toBeCloseTo(2.027123212814331, 6);
+    expect(b.min.z).toBeCloseTo(-1.7521895170211792, 6);
+    expect(b.max.x).toBeCloseTo(2.0452113151550293, 6);
+    expect(b.max.y).toBeCloseTo(5.761590003967285, 6);
+    expect(b.max.z).toBeCloseTo(1.7521895170211792, 6);
     g.dispose();
   });
 });

@@ -308,9 +308,9 @@ describe('DETAIL ROUND 5 — house meter boxes', () => {
 });
 
 describe('DETAIL ROUND 5 — real-mode crown trim', () => {
-  it('real crown is 180 tris (was 480), still finer than the 23-tri stylised crown', () => {
+  it('real crown is 111 tris (R91 interior cull, was 180), still finer than the 19-tri stylised crown', () => {
     // Realism Round 7: stylised crown 36→23 (interior-face cull); the
     // real-mode crown itself is untouched at 180.
-    expect(tris(realCrownGeometry())).toBe(180);
+    expect(tris(realCrownGeometry())).toBe(111); // ROUND 91 buried-face cull
   });
 });

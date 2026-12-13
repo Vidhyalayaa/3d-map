@@ -111,13 +111,13 @@ const walledIds = (n: number): string[] => {
 };
 
 describe('DETAIL ROUND 3 — crown archetypes', () => {
-  it('crown geometry stays at the 23-triangle budget', () => {
+  it('crown geometry stays at the 19-triangle budget (R91 re-cull, was 23)', () => {
     const g = crownGeometry();
     const tris = (g.index ? g.index.count : g.attributes.position.count) / 3;
     // Realism Round 7 re-pin (Part A): interior-face cull drops 13 of the
     // original 36 tris whose centroids lie deep inside another lobe —
     // buried in opaque geometry, never visible (see realismRound7.test.ts).
-    expect(tris).toBe(23);
+    expect(tris).toBe(19); // ROUND 91: droop/lump form + 0.88 interior cull reclaims 4 tris/tree
     expect(g.getAttribute('color')).toBeDefined();
     expect(g.getAttribute('normal')).toBeDefined();
   });

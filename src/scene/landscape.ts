@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { hashString, pick, rng } from '../data/rand';
-import { treeCharacter } from './envRealism';
+import { grassBladeGeometry, treeCharacter, vegProfile, VEG_PROFILE_SCALE } from './envRealism';
 import type { AreaFeature, CityData } from '../data/types';
 import { bboxSizeMeters, pointInRing, type LocalProjection } from '../geo/projection';
 import { flatPolygon, foamForCrossing, merge, MeshBuilder, ribbon, sampleAlong, type XZ } from './geometry';
@@ -1156,17 +1156,20 @@ export function buildLandscape(
         const tz = z + dx * off;
         if (!free(tx, tz, 0.3) || onRoad(tx, tz)) return;
         const s = 0.35 + tr() * 0.3;
-        tuftMats.push(tm.compose(new THREE.Vector3(tx, 0.1 * s, tz), tq.setFromAxisAngle(tup, tr() * Math.PI * 2), new THREE.Vector3(s, s * 0.6, s)).clone());
+        // ROUND 91 blade tuft: base on the soil (y=0), ~0.3–0.5 m tall.
+        tuftMats.push(tm.compose(new THREE.Vector3(tx, 0, tz), tq.setFromAxisAngle(tup, tr() * Math.PI * 2), new THREE.Vector3(s * 1.7, s * 1.6, s * 1.7)).clone());
         tuftColors.push(new THREE.Color(pick(tr, TUFT_COLORS)));
       });
     }
     if (tuftMats.length) {
-      const tuftMat = new THREE.MeshLambertMaterial({ flatShading: true });
+      // ROUND 91: crossed blade cards (5 tris, vertex-coloured
+      // dark base → pale tip) instead of the 8-tri octahedron blob.
+      const tuftMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
       patchCrownSway(tuftMat, -0.1, 0.5, 0.02);
       // Vegetation Round 1: tufts get the foliage tone (full base-to-
-      // tip gradient — they have no baked vertex shading).
-      patchFoliageTone(tuftMat, -0.55, 1.1, 1, 1);
-      const tufts = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.55, 0), tuftMat, tuftMats.length);
+      // tip gradient on top of the baked blade shading).
+      patchFoliageTone(tuftMat, -0.05, 0.55, 1, 0.6);
+      const tufts = new THREE.InstancedMesh(grassBladeGeometry(), tuftMat, tuftMats.length);
       tuftMats.forEach((mm, i) => tufts.setMatrixAt(i, mm));
       tuftColors.forEach((c, i) => tufts.setColorAt(i, c));
       tufts.castShadow = true;
@@ -1400,13 +1403,17 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
   const isMango = spots.map(([, , , slim]) => !slim && r() < 0.35);
   // Vertex colours carry the crown's own shading (dark underside, lit top); the
   // instance colour carries the green tone. The two multiply in the shader.
-  const crownMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  // ROUND 91: smooth-shaded crowns (flat facets read as low-poly
+  // plastic at street level; the baked vertex gradient + leaf
+  // texture + rim discard carry the leaf-mass read instead).
+  const crownMat = new THREE.MeshLambertMaterial({ vertexColors: true });
   // Gentle wind sway so the canopy feels alive (realistic view re-applies it to its own crown material).
   patchCrownSway(crownMat);
   // Vegetation Round 1: leaf-cluster breakup + per-tree hue drift +
   // sun-top warmth (shader only; crowns keep their baked vertex
-  // gradient, so the shader gradient dose is gentle).
-  patchFoliageTone(crownMat, 2.2, 3.5, 1, 0.35);
+  // gradient, so the shader gradient dose is gentle). ROUND 91:
+  // edge=1 turns on the leafy rim discard.
+  patchFoliageTone(crownMat, 2.2, 3.5, 1, 0.35, 1);
   patchTextureDetail(crownMat, 'leaf'); // ROUND 89
   const crowns = new THREE.InstancedMesh(crown, crownMat, Math.max(1, spots.length));
   // One shared transform per tree so trunk and crown stay aligned; mango crowns only
@@ -1423,13 +1430,26 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
     // Round 3 archetype profile (position hash, no rng draws): the
     // trunk takes the height factor only, the crown the full profile.
     const arch = !slim && !isMango[i] ? crownArchetype(x, z) : null;
-    const aw = arch ? CROWN_ARCHETYPE_SCALE[arch].w : 1;
-    const ah = arch ? CROWN_ARCHETYPE_SCALE[arch].h : 1;
+    // ROUND 91: banana/bamboo garden profiles + the R87 species
+    // character's crown proportions (crownW/crownH were computed
+    // but never wired into the transform) shape every canopy tree;
+    // position-hash only, no rng draws, same instanced meshes.
+    const profile = !slim && !isMango[i] ? vegProfile(x, z) : 'canopy';
+    const vp = VEG_PROFILE_SCALE[profile];
+    const tc91 = treeCharacter(x, z);
+    let aw = arch ? CROWN_ARCHETYPE_SCALE[arch].w : 1;
+    let ah = arch ? CROWN_ARCHETYPE_SCALE[arch].h : 1;
+    if (profile !== 'canopy') { aw = vp.crownW; ah = vp.crownH; }
+    else if (arch) { aw *= Math.sqrt(tc91.crownW); ah *= Math.sqrt(tc91.crownH); }
     p.set(x, 0, z);
-    s.set(kx, ky * ah, kx);
+    s.set(kx * vp.trunkW, ky * ah * vp.trunkH / (profile === 'canopy' ? 1 : ah), kx * vp.trunkW);
     m.compose(p, q, s);
     trunks.setMatrixAt(i, m);
-    if ((bazaarCentre && Math.hypot(x - bazaarCentre[0], z - bazaarCentre[1]) <= BAZAAR_RADIUS)
+    if (profile !== 'canopy') {
+      // ROUND 91 green stem tint; the bark shader reads it and
+      // draws culm rings/sheaths instead of fissures.
+      trunks.setColorAt(i, barkTint.setRGB(vp.trunkTint[0], vp.trunkTint[1], vp.trunkTint[2]));
+    } else if ((bazaarCentre && Math.hypot(x - bazaarCentre[0], z - bazaarCentre[1]) <= BAZAAR_RADIUS)
       || (busParkCentre && Math.hypot(x - busParkCentre[0], z - busParkCentre[1]) <= BUS_PARK_RADIUS)
       || (hospitalCentre && Math.hypot(x - hospitalCentre[0], z - hospitalCentre[1]) <= HOSPITAL_RADIUS)
       || (templeCentre && Math.hypot(x - templeCentre[0], z - templeCentre[1]) <= TEMPLE_RADIUS)
@@ -1470,12 +1490,15 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
     } else {
       // Crown slightly wider/narrower across one axis so no two trees match,
       // scaled by the Round 3 archetype profile (same two rng draws as before).
+      // ROUND 91: banana crowns drop toward the pseudostem top.
       s.set(kx * aw, ky * ah, kx * aw * (0.86 + r() * 0.28));
+      p.set(x, -vp.crownDrop * ky, z);
       m.compose(p, q, s);
       crowns.setMatrixAt(i, m);
       const tc = greens[Math.floor(r() * greens.length)].clone();
       // Round crowns read denser/darker than the spreading canopy.
-      if (arch === 'round') tc.multiplyScalar(0.85);
+      if (arch === 'round' && profile === 'canopy') tc.multiplyScalar(0.85);
+      if (profile !== 'canopy') tc.multiply(new THREE.Color(vp.crownTint[0], vp.crownTint[1], vp.crownTint[2]));
       // ROUND 87: seeded tree-character tint (mango/peepal/neem/sal
       // generic profiles, position hash — neighbours differ).
       const ct = treeCharacter(x, z).tint;
@@ -1511,13 +1534,26 @@ export function crownGeometry(): THREE.BufferGeometry {
   const v = new THREE.Vector3();
   const lobe = (geo: THREE.BufferGeometry, cx: number, cy: number, cz: number, squash: number, phase: number) => {
     const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+    geo.computeBoundingSphere();
+    const lobeR = geo.boundingSphere?.radius ?? 1;
     const colors = new Float32Array(pos.count * 3);
     for (let i = 0; i < pos.count; i++) {
       v.fromBufferAttribute(pos, i);
-      // Gentle lumpiness so the silhouette is irregular, deterministic per lobe.
-      const k = 1 + 0.13 * Math.sin(v.x * 2.9 + phase) * Math.sin(v.y * 3.4 - phase) * Math.sin(v.z * 3.1 + phase * 2);
+      // ROUND 91: stronger asymmetric lumpiness + a drooping skirt
+      // (lower rim pulled down and out, like real branch ends) and
+      // a slightly flattened top, so the crown silhouette is a
+      // grown canopy, not a ball. Same vertices/tris; the interior
+      // cull below is centre/radius based and unchanged.
+      const k = 1 + 0.19 * Math.sin(v.x * 2.9 + phase) * Math.sin(v.y * 3.4 - phase) * Math.sin(v.z * 3.1 + phase * 2)
+        + 0.07 * Math.sin(v.x * 5.3 - phase * 1.7) * Math.cos(v.z * 4.7 + phase);
       v.multiplyScalar(k);
       v.y *= squash;
+      const droop = Math.min(1, Math.max(0, -v.y) / (lobeR * squash));
+      v.y -= droop * droop * 0.3 * lobeR;
+      const flare = 1 + droop * 0.16;
+      v.x *= flare; v.z *= flare;
+      const topY = lobeR * 0.62;
+      if (v.y > topY) v.y = topY + (v.y - topY) * 0.72;
       v.x += cx; v.y += cy; v.z += cz;
       pos.setXYZ(i, v.x, v.y, v.z);
       const shade = THREE.MathUtils.clamp(0.5 + (v.y - 2.4) / 3.4, 0.48, 1.08);
@@ -1533,7 +1569,7 @@ export function crownGeometry(): THREE.BufferGeometry {
     { geo: lobe(new THREE.OctahedronGeometry(1.05, 0), 1.05, 3.75, 0.35, 0.8, 1.7), c: [1.05, 3.75, 0.35], r: [1.05, 1.05 * 0.8, 1.05] },
     { geo: lobe(new THREE.OctahedronGeometry(0.95, 0), -0.95, 3.95, -0.55, 0.8, 3.4), c: [-0.95, 3.95, -0.55], r: [0.95, 0.95 * 0.8, 0.95] },
   ];
-  const SHRINK = 0.8;
+  const SHRINK = 0.88; // ROUND 91: droop/lump displacement shifted one centroid out of the 0.80 ellipsoid; 0.88 re-culls it (still inside every lump variant)
   const culled = lobes.map((l, i) => {
     const pos = l.geo.getAttribute('position') as THREE.BufferAttribute;
     const nor = l.geo.getAttribute('normal') as THREE.BufferAttribute;

@@ -2335,6 +2335,12 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
             float pocketR = step(abs(vp.x + 0.12), 0.05) * step(abs(vp.y - 1.18), 0.06)
               * step(0.045, max(abs(vp.x + 0.12) * 1.2, abs(vp.y - 1.18)));
             diffuseColor.rgb *= 1.0 - micro * (zip * 0.35 + collar * 0.2 + pocketR * 0.3);
+            // ROUND 91 rider cloth: elbow/shoulder fold creases and
+            // a matte fabric grain on the jacket so it stops reading
+            // as painted plastic (shader only, plain, no logos).
+            float foldR = smoothstep(0.75, 1.0, sin(vp.y * 34.0 + abs(vp.x) * 18.0)) * step(0.14, abs(vp.x));
+            diffuseColor.rgb *= 1.0 - micro * foldR * 0.16;
+            diffuseColor.rgb *= 1.0 + micro * (vehNoise(vp.xy * 90.0) - 0.5) * 0.08;
           }` : `
           // Bicycle rider: face shading on the head front, shirt
           // placket/buttons on the torso front.

@@ -881,7 +881,7 @@ float folNoise(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 
  * draw calls; variation is parametric character, never a per-tree
  * species claim. Chains after patchCrownSway (sway untouched).
  */
-export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, strength = 1, grad = 0.35) {
+export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, strength = 1, grad = 0.35, edge = 0) {
   if (mat.userData.foliageTonePatched) return;
   mat.userData.foliageTonePatched = true;
   mat.userData.foliageTone = 1;
@@ -889,6 +889,7 @@ export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, st
   mat.userData.foliageSpan = span;
   mat.userData.foliageStrength = strength;
   mat.userData.foliageGrad = grad;
+  mat.userData.foliageEdge = edge;
   const prev = mat.onBeforeCompile.bind(mat);
   const prevKey = mat.customProgramCacheKey();
   const f = (n: number) => n.toFixed(3);
@@ -899,7 +900,7 @@ export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, st
     shader.uniforms.uGlitterDir = visualUniforms.uGlitterDir;
     shader.uniforms.uGlitterAmt = visualUniforms.uGlitterAmt;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vFolWorld;\nvarying vec3 vFolLocal;\nvarying vec2 vFolInst;\nvarying float vFolUp;\nvarying vec3 vFolView;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vFolWorld;\nvarying vec3 vFolLocal;\nvarying vec2 vFolInst;\nvarying float vFolUp;\nvarying vec3 vFolView;\nvarying vec3 vFolNView;')
       .replace(
         '#include <project_vertex>',
         `#include <project_vertex>
@@ -914,14 +915,29 @@ export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, st
           vFolLocal = position;
           vFolUp = objectNormal.y;
           vFolView = normalize(vFolWorld - cameraPosition);
+          vFolNView = normalize(transformedNormal);
         }`,
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vFolWorld;\nvarying vec3 vFolLocal;\nvarying vec2 vFolInst;\nvarying float vFolUp;\nvarying vec3 vFolView;\nuniform vec3 uGlitterDir;\nuniform float uGlitterAmt;\n${FOL_NOISE}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vFolWorld;\nvarying vec3 vFolLocal;\nvarying vec2 vFolInst;\nvarying float vFolUp;\nvarying vec3 vFolView;\nvarying vec3 vFolNView;\nuniform vec3 uGlitterDir;\nuniform float uGlitterAmt;\n${FOL_NOISE}`)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
         {
+          ${edge > 0 ? `
+          // ROUND 91 leafy silhouette: near the crown rim (grazing
+          // view angle) a noise field eats fragments, so the outline
+          // breaks into leaf clusters instead of a smooth blob edge.
+          // Distance-faded past ~70 m and AA-faded so distant crowns
+          // stay solid and nothing shimmers; the shadow pass keeps
+          // the solid crown (canopy shade reads solid anyway).
+          {
+            float folRim = 1.0 - abs(dot(normalize(vFolNView), normalize(vViewPosition)));
+            float folEdgeFade = clamp(1.0 - length(vViewPosition) / 70.0, 0.0, 1.0);
+            float folEdgeN = folNoise(vFolWorld.xz * 3.4 + vFolWorld.y * 2.9 + folHash2(vFolInst * 0.173 + 7.31) * 37.0);
+            float folEat = smoothstep(0.72, 0.97, folRim) * folEdgeFade * ${f(edge)};
+            if (folEdgeN < folEat * 0.55) discard;
+          }` : ''}
           float folH = folHash2(vFolInst * 0.173 + 7.31);
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.13, 1.04, 0.72), smoothstep(0.62, 0.95, folH) * 0.42 * ${f(strength)});
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.80, 0.93, 0.77), (1.0 - smoothstep(0.05, 0.38, folH)) * 0.42 * ${f(strength)});
@@ -957,7 +973,7 @@ export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, st
         }`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|foliage${base}/${span}/${strength}/${grad}|folback`;
+  mat.customProgramCacheKey = () => `${prevKey}|foliage${base}/${span}/${strength}/${grad}/${edge}|folback`;
   mat.needsUpdate = true;
 }
 
@@ -1011,6 +1027,19 @@ export function patchBarkTone(mat: THREE.Material) {
           float barkGrain = mix(0.5, barkNoise(vec2(dot(vBarkLocal.xz, vec2(-0.6, 0.8)) * 16.0, vBarkLocal.y * 2.2) + barkH * 29.0), clamp(1.0 - barkFw * 16.0 * 1.4, 0.0, 1.0));
           diffuseColor.rgb *= 0.78 + 0.34 * barkFiss + 0.14 * barkGrain;
           diffuseColor.rgb *= mix(0.74, 1.0, smoothstep(0.0, 0.65, vBarkLocal.y));
+          // ROUND 91: banana/bamboo stems carry a green instance
+          // tint (VEG_PROFILE_SCALE) — where green dominates, draw
+          // smooth culm segment rings + a waxy sheen band instead
+          // of fissured bark, so the stem reads as bamboo/banana
+          // pseudostem, not a painted tree trunk.
+          float barkStem = smoothstep(0.02, 0.1, diffuseColor.g - diffuseColor.r);
+          if (barkStem > 0.001) {
+            float culm = fract(vBarkLocal.y * 2.6 + barkH * 0.7);
+            float ring = smoothstep(0.0, 0.06, culm) * (1.0 - smoothstep(0.06, 0.14, culm));
+            float sheath = smoothstep(0.5, 1.0, barkNoise(vec2(dot(vBarkLocal.xz, vec2(0.8, 0.6)) * 3.0, vBarkLocal.y * 1.4) + barkH * 11.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * (0.92 + 0.16 * sheath), barkStem * 0.7);
+            diffuseColor.rgb *= 1.0 - barkStem * ring * 0.38;
+          }
         }`,
       );
   };

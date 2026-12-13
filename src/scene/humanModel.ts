@@ -8,6 +8,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { GestureKind, NepaliArchetype } from './nepaliCast';
 import { closeUpPose, strideTimeScale } from './closeUpCharacter';
 import { CAST_PROFILES, castVariation } from './castRealism';
+import { textureFor } from './texturePipeline';
 export { CHARACTER_MODELS, type CharacterModel } from './characterModels';
 
 /**
@@ -89,9 +90,104 @@ export function patchSkinSoft(mat: THREE.MeshStandardMaterial): void {
     if (shader.fragmentShader.includes(DOTNL)) {
       shader.fragmentShader = shader.fragmentShader.replace(DOTNL, 'float dotNL = saturate( ( dot( geometryNormal, directLight.direction ) + 0.35 ) / 1.35 );');
     }
+    // ROUND 91 skin micro-texture: fine pore/tone noise in BIND
+    // object space (position attribute), so it is glued to the
+    // body through skinning and never swims; AA-faded so it only
+    // exists at inspection range. Subtle warm variation, matte.
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vSkinObj;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSkinObj = position;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vSkinObj;
+        float skinHash(vec3 p) { p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3)); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+        float skinNoise(vec3 p) { vec3 i = floor(p), f = fract(p); vec3 u = f * f * (3.0 - 2.0 * f);
+          return mix(mix(mix(skinHash(i), skinHash(i + vec3(1,0,0)), u.x), mix(skinHash(i + vec3(0,1,0)), skinHash(i + vec3(1,1,0)), u.x), u.y),
+                     mix(mix(skinHash(i + vec3(0,0,1)), skinHash(i + vec3(1,0,1)), u.x), mix(skinHash(i + vec3(0,1,1)), skinHash(i + vec3(1,1,1)), u.x), u.y), u.z); }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        {
+          float poreFw = max(fwidth(vSkinObj.x), fwidth(vSkinObj.y));
+          float poreAA = clamp(1.0 - poreFw * 260.0, 0.0, 1.0);
+          float pore = skinNoise(vSkinObj * 260.0);
+          float tone = skinNoise(vSkinObj * 34.0);
+          diffuseColor.rgb *= 1.0 + (pore - 0.5) * 0.07 * poreAA + (tone - 0.5) * 0.06;
+          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.05, 0.94, 0.88), smoothstep(0.6, 0.9, tone) * 0.35);
+        }`);
   };
-  mat.customProgramCacheKey = () => 'cast-skin-wrap';
-  mat.roughness = Math.max(mat.roughness, 0.6);
+  mat.customProgramCacheKey = () => 'cast-skin-wrap-pore';
+  mat.roughness = Math.max(mat.roughness, 0.62);
+}
+
+/**
+ * ROUND 91 hair strands: anisotropic-looking strand streaks in
+ * bind object space (vertical flow + fine breakup), matte, so
+ * hair stops reading as a smooth plastic cap. Per-body clones only.
+ */
+export function patchHairStrands(mat: THREE.MeshStandardMaterial): void {
+  if (mat.userData.hairStrands) return;
+  mat.userData.hairStrands = true;
+  const prev = mat.onBeforeCompile.bind(mat);
+  mat.onBeforeCompile = (shader, r) => {
+    prev(shader, r);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vHairObj;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvHairObj = position;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\nvarying vec3 vHairObj;
+        float hairHash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+        float hairNoise(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(mix(hairHash(i), hairHash(i + vec2(1, 0)), u.x), mix(hairHash(i + vec2(0, 1)), hairHash(i + vec2(1, 1)), u.x), u.y); }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        {
+          float strandFw = max(fwidth(vHairObj.x), fwidth(vHairObj.z));
+          float strandAA = clamp(1.0 - strandFw * 420.0, 0.0, 1.0);
+          float strand = hairNoise(vec2((vHairObj.x + vHairObj.z) * 420.0, vHairObj.y * 36.0));
+          float clump = hairNoise(vec2((vHairObj.x - vHairObj.z) * 60.0, vHairObj.y * 18.0));
+          diffuseColor.rgb *= 1.0 + (strand - 0.5) * 0.34 * strandAA + (clump - 0.5) * 0.22;
+        }`);
+  };
+  mat.customProgramCacheKey = () => 'cast-hair-strands';
+  mat.roughness = Math.max(mat.roughness, 0.78);
+}
+
+/**
+ * ROUND 91 R89 fabric on the cast: the seamless fabric texture
+ * sampled triplanar in BIND object space (not world space — the
+ * R89 city pipeline is world-triplanar and would swim on a moving
+ * body). Modulates diffuse by ratio to the texture mean like R89,
+ * plus soft fold shading bands. Clothing clones + accessory
+ * material (low strength there: face/hands share that mesh).
+ */
+export function patchCastFabric(mat: THREE.MeshStandardMaterial, strength = 0.5): void {
+  if (mat.userData.castFabric) return;
+  mat.userData.castFabric = strength;
+  const prev = mat.onBeforeCompile.bind(mat);
+  mat.onBeforeCompile = (shader, r) => {
+    prev(shader, r);
+    shader.uniforms.uCastFabric = { value: textureFor('fabric') };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vFabObj;\nvarying vec3 vFabNorm;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFabObj = position;\nvFabNorm = normal;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vFabObj;\nvarying vec3 vFabNorm;\nuniform sampler2D uCastFabric;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        {
+          vec3 fabW = pow(abs(normalize(vFabNorm)), vec3(4.0));
+          fabW /= max(fabW.x + fabW.y + fabW.z, 0.001);
+          vec3 fabP = vFabObj * 7.0;
+          vec3 fab = texture2D(uCastFabric, fabP.zy).rgb * fabW.x
+            + texture2D(uCastFabric, fabP.xz).rgb * fabW.y
+            + texture2D(uCastFabric, fabP.xy).rgb * fabW.z;
+          float fabFw = max(fwidth(vFabObj.x), fwidth(vFabObj.y));
+          float fabAA = clamp(1.0 - fabFw * 90.0, 0.0, 1.0);
+          diffuseColor.rgb *= mix(vec3(1.0), fab / vec3(0.7275, 0.6979, 0.6385), ${strength.toFixed(3)} * (0.35 + 0.65 * fabAA));
+          // Soft drape folds: slow vertical bands, stronger low on
+          // the garment where cloth hangs.
+          float fold = sin((vFabObj.x * 1.7 + vFabObj.z * 2.3) * 22.0 + sin(vFabObj.y * 9.0) * 1.4);
+          diffuseColor.rgb *= 1.0 + fold * 0.035 * fabAA;
+        }`);
+  };
+  const weave = mat.userData.clothWeave ? '-weave' : '';
+  mat.customProgramCacheKey = () => `cast-fabric-${strength}${weave}`;
 }
 
 interface Template {
@@ -247,10 +343,14 @@ const aBox = (w: number, h: number, d: number, x: number, y: number, z: number, 
   coloured(new THREE.BoxGeometry(w, h, d).rotateX(rx).rotateZ(rz).rotateY(ry).translate(x, y, z), hex);
 const aCyl = (rt: number, rb: number, h: number, x: number, y: number, z: number, hex: string, seg = 10) =>
   coloured(new THREE.CylinderGeometry(rt, rb, h, seg, 1, true).translate(x, y, z), hex);
+// ROUND 91: icosahedron (20 tris, smooth normals) instead of the
+// 6x4 sphere (36 tris, pole pinch) for every ball/ellipsoid detail
+// part — rounder at close range and 16 tris cheaper per part,
+// reclaiming headroom across the whole cast.
 const aBall = (r: number, x: number, y: number, z: number, hex: string) =>
-  coloured(new THREE.SphereGeometry(r, 6, 4).translate(x, y, z), hex);
+  coloured(new THREE.IcosahedronGeometry(r, 0).translate(x, y, z), hex);
 const aEllipsoid = (r: number, sx: number, sy: number, sz: number, x: number, y: number, z: number, hex: string) =>
-  coloured(new THREE.SphereGeometry(r, 6, 4).scale(sx, sy, sz).translate(x, y, z), hex);
+  coloured(new THREE.IcosahedronGeometry(r, 0).scale(sx, sy, sz).translate(x, y, z), hex);
 const aRing = (r: number, h: number, zScale: number, x: number, y: number, z: number, hex: string, seg = 12) =>
   coloured(new THREE.CylinderGeometry(r, r, h, seg, 1, true).scale(1, 1, zScale).translate(x, y, z), hex);
 const darken = (hex: string, f: number) => `#${new THREE.Color(hex).multiplyScalar(f).getHexString()}`;
@@ -304,6 +404,12 @@ export function buildArchetypeAccessories(
     add('head', aBox(0.034 * k * fs, 0.006 * k, 0.008 * k, sx * 0.032 * k, 0.133 * k, -0.063 * k, skin)); // eyelid crease
     add('head', aBox(0.03 * k * fs, 0.004 * k, 0.006 * k, sx * 0.032 * k, 0.118 * k, -0.061 * k, skinSoft)); // under-eye shading
     add('head', aEllipsoid(0.03 * k, 0.8, 0.6, 0.35, sx * 0.056 * k, 0.072 * k, -0.052 * k, skinSoft)); // cheek shading
+    // ROUND 91 face form: eyelash line over the rig eye, temple
+    // hollow and jaw-angle shading so the head reads sculpted,
+    // not a smooth egg, at inspection range.
+    add('head', aBox(0.032 * k * fs, 0.004 * k, 0.006 * k, sx * 0.032 * k, 0.127 * k, -0.064 * k, '#241a12'));
+    add('head', aEllipsoid(0.024 * k, 0.5, 0.85, 0.55, sx * 0.08 * k, 0.145 * k, -0.038 * k, skinSoft)); // temple
+    add('head', aEllipsoid(0.022 * k, 0.55, 0.7, 0.6, sx * 0.068 * k, 0.028 * k, -0.03 * k, skinSoft)); // jaw angle
     if (a.female) add('head', aBall(0.008 * k, sx * 0.094 * k, 0.082 * k, -0.006 * k, gold)); // earring
   }
   if (p.wrinkles) {
@@ -390,13 +496,23 @@ export function buildArchetypeAccessories(
     add(anchor, aEllipsoid(0.028 * k, 0.7, 1.35, 0.95, sx * 0.012 * k, -0.075 * k, -0.028 * k, skin)); // palm mound
     add(anchor, aEllipsoid(0.02 * k, 0.6, 1.1, 0.8, sx * 0.02 * k, -0.09 * k, -0.052 * k, skin)); // thumb mound
     add(anchor, aBox(0.005 * k, 0.018 * k, 0.014 * k, sx * 0.032 * k, -0.125 * k, -0.055 * k, '#d9bda6')); // thumb nail
-    for (const dz of fingerDz) {
-      add(anchor, aBall(0.0135 * k, sx * 0.018 * k, -0.138 * k, dz * k, skin)); // knuckle
-      add(anchor, aBox(0.005 * k, 0.02 * k, 0.015 * k, sx * 0.03 * k, -0.188 * k, dz * k, '#d9bda6')); // fingernail
-    }
-    for (const dz of [-0.011, 0.015, 0.037]) {
-      add(anchor, aBox(0.004 * k, 0.05 * k, 0.004 * k, sx * 0.026 * k, -0.165 * k, dz * k, skinDark)); // finger separation
-    }
+    // ROUND 91 segmented fingers: two tapered segments per finger
+    // with a slight natural curl and per-finger length (middle
+    // longest, little finger shortest), knuckle crease shading and
+    // nail — replaces knuckle balls + separation strips, fewer
+    // tris and a real finger silhouette at close range.
+    const fingerLen = [0.92, 1.0, 0.96, 0.78];
+    fingerDz.forEach((dz, fi) => {
+      const fl = fingerLen[fi];
+      const seg = (rt: number, rb: number, h: number, y: number, curl: number) =>
+        coloured(new THREE.CylinderGeometry(rt * k, rb * k, h * k, 5, 1, true)
+          .rotateX(curl).translate(sx * 0.02 * k, y * k, dz * k), skin);
+      add(anchor, seg(0.0105, 0.0125, 0.042 * fl, -0.152, 0.06)); // proximal segment
+      add(anchor, seg(0.0085, 0.0105, 0.036 * fl, -0.152 - 0.037 * fl, 0.16)); // distal, curled
+      add(anchor, aBall(0.0095 * k, sx * 0.02 * k, (-0.152 - 0.056 * fl) * k, (dz + 0.004) * k, skin)); // fingertip
+      add(anchor, aBox(0.004 * k, 0.005 * k, 0.016 * k, sx * 0.031 * k, -0.136 * k, dz * k, skinDark)); // knuckle crease
+      add(anchor, aBox(0.005 * k, 0.018 * k, 0.013 * k, sx * 0.028 * k, (-0.152 - 0.05 * fl) * k, (dz + 0.004) * k, '#d9bda6')); // fingernail
+    });
   }
   if (v.watch) {
     add('wristL', aRing(0.046 * k, 0.028 * k, 0.9, 0, -0.012 * k, 0, '#2b2118')); // strap
@@ -675,7 +791,9 @@ export function buildArchetypeAccessories(
   const out: ArchetypeAccessory[] = [];
   for (const [anchor, parts] of byAnchor) {
     const geo = mergeGeometries(parts)!;
-    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, side: THREE.DoubleSide }));
+    const accMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide });
+    patchCastFabric(accMat, 0.18); // ROUND 91: gentle fabric grain (face/hands share the mesh)
+    const mesh = new THREE.Mesh(geo, accMat);
     mesh.name = `cast-${a.id}-${anchor}`;
     // R86 perf: the rigged body casts the contact shadow; only the
     // bulky chest/hips detail joins the shadow pass.
@@ -788,11 +906,11 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
       const cloned = mat.clone() as THREE.MeshStandardMaterial;
       const part = tpl.partByMaterial.get(mat.name);
       // REALISM ROUND 3: woven-cloth breakup on clothing clones only.
-      if (part) patchClothWeave(cloned);
+      if (part) { patchClothWeave(cloned); patchCastFabric(cloned, 0.5); }
       if (part) partMaterials[part].push({ material: cloned, original: cloned.color.clone() });
       // PEOPLE REALISM ROUND: wrap-lit skin on the cast's skin clones.
       if (tpl.skinMaterials.has(mat.name)) { patchSkinSoft(cloned); skinEntries.push({ material: cloned, original: cloned.color.clone() }); }
-      if (tpl.hairMaterials.has(mat.name)) hairEntries.push({ material: cloned, original: cloned.color.clone() });
+      if (tpl.hairMaterials.has(mat.name)) { patchHairStrands(cloned); hairEntries.push({ material: cloned, original: cloned.color.clone() }); }
       // Stage 4 material pass (R86: every archetype body): the
       // template ships metallic 0.4 / roughness 0.42 on every
       // material, which reads as plastic at inspection range.
@@ -924,6 +1042,7 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
         }, CAST_PROFILES[archetype.id]);
         chestBone?.rotateX(pose.chestPitch);
         chestBone?.rotateZ(pose.chestRoll);
+        chestBone?.rotateY(pose.chestYaw);
         if (headBone) { headBone.rotateX(pose.headPitch); headBone.rotateY(pose.headYaw); }
         upperArmL?.rotateX(pose.shoulderL);
         upperArmR?.rotateX(pose.shoulderR);

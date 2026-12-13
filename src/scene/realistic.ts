@@ -533,6 +533,14 @@ const SURFACES = {
     float folSpeck = step(0.94, rHash(floor(vWPos.xz * 7.0) + floor(vWPos.y * 7.0))) * rAA(vWPos.x * 7.0);
     diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.35, 1.15, 0.55), folSpeck * 0.55);
     diffuseColor.rgb *= mix(0.88, 1.0, smoothstep(-0.9, 0.1, vWNormal.y));
+    // ROUND 91: leaf-cluster self-shadow — deep cool pockets
+    // between clusters and a shaded grazing rim, so real crowns
+    // read as leaf mass with depth, not a lit green surface.
+    float cluster = rNoise(p * 1.35 + 17.0);
+    diffuseColor.rgb *= mix(0.72, 1.06, smoothstep(0.25, 0.85, cluster));
+    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.85, 0.95, 0.9), (1.0 - smoothstep(0.25, 0.85, cluster)) * 0.5);
+    float folRim = 1.0 - abs(dot(normalize(vWNormal), normalize(cameraPosition - vWPos)));
+    diffuseColor.rgb *= 1.0 - smoothstep(0.65, 1.0, folRim) * 0.22;
     rRough = 0.85;
     rH = leaf * 0.35 + sparkle * 0.12;
   `,
@@ -1255,9 +1263,17 @@ export function crownGeometry(): THREE.BufferGeometry {
     const colors = new Float32Array(pos.count * 3);
     for (let i = 0; i < pos.count; i++) {
       v.fromBufferAttribute(pos, i);
-      // Lumpy surface: a few sine lobes per blob.
-      const k = 1 + 0.16 * Math.sin(v.x * 3.1 + bi) * Math.sin(v.y * 2.7 + bi * 2) * Math.sin(v.z * 3.3 - bi);
-      v.multiplyScalar(k).add(new THREE.Vector3(x, y, z));
+      // Lumpy surface: a few sine lobes per blob. ROUND 91: drooping
+      // skirt + flattened top, matching the stylised crown form.
+      const k = 1 + 0.19 * Math.sin(v.x * 3.1 + bi) * Math.sin(v.y * 2.7 + bi * 2) * Math.sin(v.z * 3.3 - bi)
+        + 0.06 * Math.sin(v.x * 5.7 - bi * 1.3) * Math.cos(v.z * 4.9 + bi);
+      v.multiplyScalar(k);
+      const droop = Math.min(1, Math.max(0, -v.y) / r);
+      v.y -= droop * droop * 0.3 * r;
+      v.x *= 1 + droop * 0.15; v.z *= 1 + droop * 0.15;
+      const topY = r * 0.62;
+      if (v.y > topY) v.y = topY + (v.y - topY) * 0.72;
+      v.add(new THREE.Vector3(x, y, z));
       pos.setXYZ(i, v.x, v.y, v.z);
       const shade = THREE.MathUtils.clamp(0.45 + (v.y - 3.0) / 3.2, 0.4, 1.15);
       colors.set([shade, shade, shade], i * 3);
@@ -1274,7 +1290,40 @@ export function crownGeometry(): THREE.BufferGeometry {
     }
     parts.push(g);
   });
-  return mergeGeometries(parts)!;
+  // ROUND 91 interior-face cull (same rule as the stylised crown,
+  // R7): a triangle whose centroid lies deep inside another blob
+  // (shrunk 0.78, inside every lump variant) can never be seen —
+  // drop it and reclaim the tris. Kept faces are byte-identical.
+  const culled = parts.map((g, i) => {
+    const pos = g.getAttribute('position') as THREE.BufferAttribute;
+    const nor = g.getAttribute('normal') as THREE.BufferAttribute;
+    const col = g.getAttribute('color') as THREE.BufferAttribute;
+    const idx = g.index;
+    const triCount = idx ? idx.count / 3 : pos.count / 3;
+    const kept: number[] = [], keptN: number[] = [], keptC: number[] = [];
+    for (let t = 0; t < triCount; t++) {
+      const ids = idx ? [idx.getX(t * 3), idx.getX(t * 3 + 1), idx.getX(t * 3 + 2)] : [t * 3, t * 3 + 1, t * 3 + 2];
+      let cx = 0, cy = 0, cz = 0;
+      for (const id of ids) { cx += pos.getX(id) / 3; cy += pos.getY(id) / 3; cz += pos.getZ(id) / 3; }
+      const buried = blobs.some(([bx, by, bz, br], j) => {
+        if (j === i) return false;
+        const d = (cx - bx) ** 2 + (cy - by) ** 2 + (cz - bz) ** 2;
+        return d < (br * 0.78) ** 2;
+      });
+      if (buried) continue;
+      for (const id of ids) {
+        kept.push(pos.getX(id), pos.getY(id), pos.getZ(id));
+        keptN.push(nor.getX(id), nor.getY(id), nor.getZ(id));
+        keptC.push(col.getX(id), col.getY(id), col.getZ(id));
+      }
+    }
+    const out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.BufferAttribute(new Float32Array(kept), 3));
+    out.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(keptN), 3));
+    out.setAttribute('color', new THREE.BufferAttribute(new Float32Array(keptC), 3));
+    return out;
+  });
+  return mergeGeometries(culled)!;
 }
 
 /** Original state of an object while the realistic look is applied. */

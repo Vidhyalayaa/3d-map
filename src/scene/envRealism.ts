@@ -98,6 +98,91 @@ export function treeCharacter(x: number, z: number): { kind: TreeCharacter; tint
   };
 }
 
+/**
+ * ROUND 91 — garden-plant profiles the canopy system was missing:
+ * banana (short thick pseudostem, broad drooping leaf crown) and
+ * bamboo (tall thin culm, narrow feathery crown) are everyday
+ * Terai/Mahendranagar garden plants; a hash subset of planted
+ * spots takes their form on the SAME instanced trunk/crown meshes
+ * (transform + tint only, zero new tris/calls). Generic profile,
+ * never a per-plant species claim (same convention as
+ * treeCharacter/crownArchetype). Deterministic in position;
+ * neighbours decorrelate.
+ */
+export type VegProfile = 'canopy' | 'banana' | 'bamboo';
+export const VEG_PROFILE_SCALE: Record<VegProfile, {
+  trunkW: number; trunkH: number; crownW: number; crownH: number; crownDrop: number;
+  trunkTint: [number, number, number]; crownTint: [number, number, number];
+}> = {
+  canopy: { trunkW: 1, trunkH: 1, crownW: 1, crownH: 1, crownDrop: 0, trunkTint: [1, 1, 1], crownTint: [1, 1, 1] },
+  // Banana: pseudostem ~half tree height and thicker, crown a wide
+  // flat drooping leaf fan, fresh yellow-green, stem green.
+  banana: { trunkW: 1.45, trunkH: 0.52, crownW: 1.55, crownH: 0.42, crownDrop: 0.55, trunkTint: [0.62, 1.18, 0.55], crownTint: [1.12, 1.14, 0.78] },
+  // Bamboo: culm thin and tall, crown a narrow tall plume, stem
+  // yellow-green (bark shader reads the green tint and draws
+  // culm segment rings), leaves mid green.
+  bamboo: { trunkW: 0.42, trunkH: 1.55, crownW: 0.5, crownH: 1.5, crownDrop: 0, trunkTint: [0.72, 1.3, 0.55], crownTint: [0.92, 1.08, 0.82] },
+};
+export function vegProfile(x: number, z: number): VegProfile {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return 'canopy';
+  const h = hashString(`r91veg:${Math.round(x * 2)},${Math.round(z * 2)}`);
+  const r = frac01(h, 3);
+  return r < 0.07 ? 'banana' : r < 0.13 ? 'bamboo' : 'canopy';
+}
+
+/**
+ * ROUND 91 grass tuft: crossed tapered blade cards (5 blades,
+ * 5 tris, double-sided material) instead of the 8-tri octahedron
+ * blob / 5-tri cone — blades lean outward at seeded angles with
+ * dark bases and pale tips baked as vertex colours, so a tuft
+ * reads as grass at street level and costs fewer tris than the
+ * blob it replaces. Unit tuft ~0.55 m wide, 0.5 m tall, base y=0.
+ */
+export function grassBladeGeometry(): THREE.BufferGeometry {
+  const pos: number[] = [], col: number[] = [], nor: number[] = [];
+  const blades: [number, number, number][] = [
+    // yaw, lean, height
+    [0.2, 0.32, 0.5], [1.45, 0.42, 0.44], [2.7, 0.26, 0.54], [3.9, 0.46, 0.4], [5.2, 0.36, 0.47],
+  ];
+  for (const [yaw, lean, h] of blades) {
+    const dx = Math.sin(yaw), dz = Math.cos(yaw);
+    const px = dz * 0.045, pz = -dx * 0.045; // blade half-width, perpendicular
+    const tipX = dx * lean * h, tipZ = dz * lean * h;
+    // One tapered triangle per blade: wide dark base, pale tip.
+    pos.push(-px, 0, -pz, px, 0, pz, tipX, h, tipZ);
+    col.push(0.55, 0.6, 0.5, 0.55, 0.6, 0.5, 1.12, 1.1, 0.85);
+    nor.push(dx, 0.35, dz, dx, 0.35, dz, dx, 0.35, dz);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+  g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nor), 3));
+  return g;
+}
+
+/**
+ * ROUND 91 shrub: the 8-tri octahedron with displaced, asymmetric
+ * vertices (one flank fuller, top flattened, skirt wider than the
+ * crown) so hedges/shrubs stop reading as symmetric diamonds.
+ * Same tri count, same instanced meshes.
+ */
+export function shrubGeometry(): THREE.BufferGeometry {
+  const g = new THREE.OctahedronGeometry(0.55, 0);
+  const pos = g.getAttribute('position') as THREE.BufferAttribute;
+  const v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    const lump = 1 + 0.18 * Math.sin(v.x * 5.1 + 1.3) * Math.sin(v.z * 4.3 - 0.6);
+    v.x *= lump * (v.x > 0 ? 1.12 : 0.92);
+    v.z *= lump * (v.z > 0 ? 0.95 : 1.1);
+    if (v.y > 0) v.y *= 0.82; // flattened top
+    else v.y *= 0.7; // skirt sits into the soil line
+    pos.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
 /** Seeded kerb-stone wear (joint grime / paint chips) for a distance along the kerb. */
 export function kerbWear(distM: number): { grime: number; chip: number } {
   const h = hashString(`r87kerb:${Math.floor(distM)}`);

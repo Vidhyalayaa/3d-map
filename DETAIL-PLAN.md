@@ -3314,3 +3314,34 @@ SwiftShader artefact), snapshot hash 167c4fb intact.
 QC: hidden_files/REALISM-R90-VEHICLES-QC.md — QUALITY INSPECTION
 complete. FULLY COMPLETED not claimed.
 Agent clone, NOT pushed — queued after rounds 61-89.
+
+## Round 91 — Characters + vegetation realism (2026-12-13)
+Audit: R86 cast detail + R87 tree character existed; gaps were
+segment-less fingers, flat skin/hair, no R89 fabric on the cast
+(world-triplanar would swim), stiff gait shoulders, banana/bamboo
+absent, species crown proportions unwired, flat-shaded blob crowns,
+diamond shrubs/blob tufts, real crown 180 tris/tree unculled.
+Built: segmented curled fingers (per-finger length), eyelash/temple/
+jaw face form, icosahedron detail parts (36->20 tris), skin pore/tone
++ hair strands + R89 fabric triplanar in bind object space, matte
+floors, gait chest counter-yaw/head bob/carry angle/idle elbow bend,
+rider jacket fold/grain shader; banana/bamboo garden profiles on the
+existing instanced trunk/crown meshes (green-stem culm rings/sheaths
+in bark shader), species crownW/H wired, drooping-skirt flattened-top
+smooth crowns with leafy rim discard, asymmetric shrubs, grass-blade
+tufts, real-mode crown cluster self-shadow. Headroom reclaimed:
+stylised crown 23->19, real crown 180->111, lane tufts 8->5 tris.
+Tools: procedural TS/GLSL + integrated R89 textures only; Blender
+glTF cannot carry merged instanced attrs / bind-space accessories,
+Runway/media not used, Higgsfield/Anthropic keys invalid,
+Krea/FLUX/MeltFlex/WebCAD/ElevenLabs/Mixamo unavailable — none claimed.
+Verify: typecheck clean, 1390/1390 tests (126 files, +9
+realismR91CharactersVegetation; crown/real-crown/unculled-total pins
+re-baselined 650,591->642,381 colour / 918,433->799,333 real), build
+clean (dist 38,296,126 -> 38,314,605 B, +18,479), bench color 39
+calls / 284,948 tris (gate <=40/300k, 9,868 reclaimed; mono
+39/284,948, real 39/511,636; GLSL 0 color/mono/real, only
+pre-existing PCFSoftShadowMap warning), snapshot 167c4fb intact.
+QC: hidden_files/REALISM-R91-CHARACTERS-VEGETATION-QC.md — QUALITY
+INSPECTION complete. FULLY COMPLETED not claimed.
+Agent clone, NOT pushed — queued after rounds 61-90.

@@ -16,6 +16,7 @@ import { TEMPLE_RADIUS, inTemple } from './temple';
 import type { XZ } from './geometry';
 import type { SpatialGrid } from './spatial';
 import { patchCrownSway, patchFoliageTone, patchParkStone } from './visualPatches';
+import { grassBladeGeometry, shrubGeometry } from './envRealism';
 
 /** Varied shrub greens, close to the tree crown palette but a touch deeper. */
 const BUSH_COLORS = ['#3f8a35', '#4f9d3a', '#5cae45', '#35702e', '#69b84d', '#2f6b2f'] as const;
@@ -926,16 +927,18 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
   };
 
   // Octahedron (8 tris) instead of icosahedron (20): at shrub size the squashed
-  // diamond reads the same and saves 12 tris per bush.
-  const bush = new THREE.OctahedronGeometry(0.55, 0);
-  const bushMat = new THREE.MeshLambertMaterial({ flatShading: true });
+  // diamond reads the same and saves 12 tris per bush. ROUND 91:
+  // displaced/asymmetric shrub form + smooth shading + leafy rim
+  // discard, same 8 tris.
+  const bush = shrubGeometry();
+  const bushMat = new THREE.MeshLambertMaterial();
   // Same wind sway as the tree crowns, scaled down to shrub size.
   patchCrownSway(bushMat, -0.3, 1.1, 0.03);
   // Vegetation Round 1: shrubs/hedges get the foliage tone (leaf-
   // cluster breakup, per-shrub hue drift, dark base → lit top) so
   // they stop reading as plain green diamonds. Shared by
   // detail-bushes and detail-plot-shrubs (same material).
-  patchFoliageTone(bushMat, -0.55, 1.1, 1, 1);
+  patchFoliageTone(bushMat, -0.55, 1.1, 1, 1, 0.7);
   patchTextureDetail(bushMat, 'leaf'); // ROUND 89
   add('detail-bushes', bush, bushMat, bushes, bushColors);
   const wallBox = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
@@ -976,9 +979,12 @@ export function buildGroundDetails(input: GroundDetailInput): THREE.Group {
   add('detail-micro-stones', rock, new THREE.MeshLambertMaterial({ flatShading: true }), microStones, microStoneColors);
   add('detail-micro-litter', new THREE.CircleGeometry(1, 10).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ depthWrite: false }), microLitter, microLitterColors, -8);
   // Round 83: grass tufts sway with the shared gust model.
-  const microTuftMat = new THREE.MeshLambertMaterial({ flatShading: true, side: THREE.DoubleSide });
+  // ROUND 91: blade cards (5 tris, same as the cone) with baked
+  // dark-base/pale-tip vertex colours instead of the open cone.
+  const microTuftMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   patchCrownSway(microTuftMat, -0.05, 0.45, 0.05);
-  add('detail-micro-tufts', new THREE.ConeGeometry(0.22, 0.42, 5, 1, true).translate(0, 0.21, 0), microTuftMat, microTufts, microTuftColors);
+  patchFoliageTone(microTuftMat, -0.05, 0.5, 0.8, 0.5);
+  add('detail-micro-tufts', grassBladeGeometry(), microTuftMat, microTufts, microTuftColors);
 
   return group;
 }
