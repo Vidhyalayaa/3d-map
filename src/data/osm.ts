@@ -437,7 +437,11 @@ export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
 
     let kind: AreaFeature['kind'] | null = null;
     let sub: string | undefined;
-    if (t['natural'] === 'water' || t['landuse'] === 'aquaculture') kind = 'water';
+    if (t['natural'] === 'water' || t['landuse'] === 'aquaculture') {
+      kind = 'water';
+      // AREA-010: keep fish-pond identity where tagged.
+      if (t['landuse'] === 'aquaculture') sub = 'aquaculture';
+    }
     else if (t['leisure'] === 'park' || t['leisure'] === 'garden' || t['landuse'] === 'recreation_ground' || t['landuse'] === 'village_green') kind = 'park';
     // Completeness Round: natural=wood is the same tree cover as
     // landuse=forest (jungle polygons in Kanchanpur use both tags, often

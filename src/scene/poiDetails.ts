@@ -9,6 +9,7 @@ import { madannChowkLayout, type MadannChowkAnchors, type MadannChowkZone } from
 import { eyeHospitalLayout, type EyeHospitalAnchors, type EyeHospitalZone } from './eyeHospital';
 import { highwayLayout, inHighwayFrontage, type HighwayZone } from './highwayFrontage';
 import { nh01CorridorLayout } from './nh01Corridor';
+import type { FieldsPondsLayout } from './fieldsPonds';
 import { airportRoadLayout, type AirportRoadZone } from './airportRoad';
 import { hospitalRoadLayout, type HospitalRoadZone } from './hospitalRoad';
 import { universityRoadLayout, type UniversityRoadZone } from './universityRoad';
@@ -1406,6 +1407,42 @@ function madanTreeGeometry(s: number, tone: number): THREE.BufferGeometry {
   ])!;
 }
 
+/**
+ * AREA-010 raised bund crest segment (fieldsPonds.ts,
+ * Round 72): stepped earthen profile over the landscape's
+ * flat bund ribbon — wide damp base, narrower dry crest.
+ * Local +x runs along the data field edge.
+ */
+function bundCrestGeometry(len: number): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(len, 0.18, 1.1).translate(0, 0.09, 0), '#a8895e'),
+    tintGeo(new THREE.BoxGeometry(len, 0.18, 0.55).translate(0, 0.27, 0), '#c9b088'),
+  ])!;
+}
+
+/** AREA-010 pond-bank crest: wider, darker damp earth. */
+function pondBankGeometry(len: number): THREE.BufferGeometry {
+  return mergeGeometries([
+    tintGeo(new THREE.BoxGeometry(len, 0.22, 1.5).translate(0, 0.11, 0), '#7d6a4a'),
+    tintGeo(new THREE.BoxGeometry(len, 0.2, 0.8).translate(0, 0.32, 0), '#96805f'),
+  ])!;
+}
+
+/** AREA-010 reed clump: three leaning blades + seed heads. */
+function reedGeometry(s: number, tone: number): THREE.BufferGeometry {
+  const hex = ['#4c7a3a', '#5d8a42', '#3f6b35'][Math.floor(tone * 3) % 3];
+  const parts: THREE.BufferGeometry[] = [];
+  const blades: [number, number, number][] = [[0, 0, 0.08], [0.22, 0.1, -0.14], [-0.2, -0.08, 0.2]];
+  for (const [bx, bz, lean] of blades) {
+    parts.push(tintGeo(
+      new THREE.ConeGeometry(0.09 * s, 1.5 * s, 4).toNonIndexed()
+        .rotateZ(lean).translate(bx * s, 0.72 * s, bz * s), hex));
+    parts.push(tintGeo(
+      new THREE.CylinderGeometry(0.035 * s, 0.035 * s, 0.28 * s, 4).toNonIndexed()
+        .rotateZ(lean).translate((bx - Math.sin(lean) * 0.8) * s, 1.52 * s, bz * s), '#7a5c3e'));
+  }
+  return mergeGeometries(parts)!;
+}
 
 /**
  * MAH-016 motorable/barrage pier row: concrete wall pier
@@ -2197,7 +2234,7 @@ function eyeWallGeometry(len: number): THREE.BufferGeometry {
  * campus.ts), never at every place of worship or school.
  * Everything is instanced ('detail-' names), deterministic per POI seed, and capped.
  */
-export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null, chowkZone: MadannChowkZone | null = null, chowkAnchors: MadannChowkAnchors | null = null, eyeZone: EyeHospitalZone | null = null, eyeAnchors: EyeHospitalAnchors | null = null, highwayZone: HighwayZone | null = null, airportZone: AirportRoadZone | null = null, hospitalRoadZone: HospitalRoadZone | null = null, universityZone: UniversityRoadZone | null = null, residentialZone: ResidentialBlockZone | null = null, westernZone: WesternFrontageZone | null = null, madanZone: MadanZone | null = null, riverfrontZone: RiverfrontZone | null = null): THREE.Group {
+export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null, campusCentre: XZ | null = null, stationZone: BusStationZone | null = null, stationCentre: XZ | null = null, municipalZone: MunicipalZone | null = null, municipalAnchors: MunicipalAnchors | null = null, districtAdminZone: DistrictAdminZone | null = null, districtAdminAnchors: DistrictAdminAnchors | null = null, mahParksZone: MahendraParksZone | null = null, mahParksAnchors: MahendraParkAnchors | null = null, chowkZone: MadannChowkZone | null = null, chowkAnchors: MadannChowkAnchors | null = null, eyeZone: EyeHospitalZone | null = null, eyeAnchors: EyeHospitalAnchors | null = null, highwayZone: HighwayZone | null = null, airportZone: AirportRoadZone | null = null, hospitalRoadZone: HospitalRoadZone | null = null, universityZone: UniversityRoadZone | null = null, residentialZone: ResidentialBlockZone | null = null, westernZone: WesternFrontageZone | null = null, madanZone: MadanZone | null = null, riverfrontZone: RiverfrontZone | null = null, fieldsPonds: FieldsPondsLayout | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'poiDetails';
   const fuel: THREE.Matrix4[] = [];
@@ -2894,6 +2931,26 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
         p.x, p.z, p.tone * Math.PI * 2));
     }
     for (const t of lay.cornerTrees) rfGeos.push(xform(madanTreeGeometry(t.s, t.tone), t.x, t.z, t.yaw));
+  }
+
+  // AREA-010 fields / rural south + fish ponds
+  // (fieldsPonds.ts, Round 72): raised bund crests on
+  // data farmland edges, pond-bank crests + reeds on
+  // pond-scale water areas, channel/track edge stones
+  // and grass where data lines adjoin them, bund shrubs
+  // and corner trees — merged into the existing
+  // detail-residential-blocks mesh (rbGeos), no new draw
+  // call. Landscape flat bunds/water and MAH-013/014
+  // treatments are never duplicated; no signboards or
+  // hand pumps (none evidenced at this scale).
+  if (fieldsPonds) {
+    for (const b of fieldsPonds.bunds) rbGeos.push(xform(bundCrestGeometry(b.len), b.x, b.z, b.yaw));
+    for (const b of fieldsPonds.pondBanks) rbGeos.push(xform(pondBankGeometry(b.len), b.x, b.z, b.yaw));
+    for (const rd of fieldsPonds.reeds) rbGeos.push(xform(reedGeometry(rd.s, rd.tone), rd.x, rd.z, rd.tone * Math.PI * 2));
+    for (const st of fieldsPonds.stones) rbGeos.push(xform(madanBankStoneGeometry().scale(st.s, st.s, st.s), st.x, st.z, st.yaw));
+    for (const sh of fieldsPonds.shrubs) rbGeos.push(xform(madanShrubGeometry(sh.s, sh.tone), sh.x, sh.z, sh.tone * Math.PI * 2));
+    for (const g of fieldsPonds.grass) rbGeos.push(xform(madanGrassGeometry(g.s, g.tone), g.x, g.z, g.tone * Math.PI * 2));
+    for (const t of fieldsPonds.trees) rbGeos.push(xform(madanTreeGeometry(t.s, t.tone), t.x, t.z, t.tone * Math.PI * 2));
   }
 
   const add = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[], colors?: THREE.Color[]) => {

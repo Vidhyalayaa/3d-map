@@ -180,7 +180,8 @@ export function coverFromLandCover(sub: string): { kind: AreaFeature['kind']; su
  */
 export function areaFromLandUse(sub: string, cls: string): { kind: AreaFeature['kind']; sub?: string } | null {
   const kind: AreaFeature['kind'] | null =
-    sub === 'park' || cls === 'recreation_ground' || cls === 'garden' ? 'park'
+    cls === 'aquaculture' ? 'water' // AREA-010: fish ponds keep identity
+    : sub === 'park' || cls === 'recreation_ground' || cls === 'garden' ? 'park'
     : cls === 'grass' || cls === 'pitch' || cls === 'playground' || cls === 'meadow' || sub === 'cemetery' ? 'grass'
     : cls === 'parking' ? 'parking'
     : cls === 'quarry' ? 'sand'
@@ -188,7 +189,8 @@ export function areaFromLandUse(sub: string, cls: string): { kind: AreaFeature['
     : null;
   if (!kind) return null;
   const areaSub =
-    cls === 'pitch' ? 'pitch'
+    cls === 'aquaculture' ? 'aquaculture'
+    : cls === 'pitch' ? 'pitch'
     : cls === 'meadow' ? 'meadow'
     : cls === 'orchard' ? 'orchard'
     : cls === 'vineyard' ? 'vineyard'

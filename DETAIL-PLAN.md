@@ -2526,3 +2526,26 @@ GLSL 0 errors color/mono/real, snapshot 167c4fb, unculled pin
 +4,452 documented (437,577). QC: hidden_files/AREA-007-QC.md.
 Agent clone only, NOT pushed — queued after rounds 61-70;
 snapshot tar hidden_files/round71-area007-sync.tar.
+
+## Round 72 — AREA-010 fields / rural south + fish ponds (2026-12-12)
+Geographic reference first (AREA-010-GEOGRAPHIC-REFERENCE.md;
+no live Google Earth used — catalogue/MAH-013/014 studies +
+bundled data, UNVERIFIED labelled). Already covered:
+landscape flat bund ribbons + water areas/waterways,
+MAH-013 residential south, MAH-014 Gobralya paddy patches.
+Genuinely missing slice built only: raised bund crests on
+data farmland edges (southern-half gate, field no-sub),
+pond-bank crests + reeds on pond-scale water areas
+(aquaculture sub preserved in OSM/Overture pipelines),
+channel/track edge dressing only where data lines adjoin,
+bund stones/shrubs/grass/corner trees — pure layout
+src/scene/fieldsPonds.ts, merged into
+detail-residential-blocks (no new draw call). No crops,
+signboards or hand pumps invented. Snapshot: 1 SW field /
+80 bunds / 1 track / 0 ponds/channels; demo 30/48/32/32/2.
+1124/1124 tests (+7), bench 37/258,142 (budget 40/300k),
+GLSL 0 errors color/mono/real, snapshot 167c4fb, unculled
+pin +3,848 documented (441,425 colour / 709,267 real).
+QC: hidden_files/AREA-010-QC.md. Agent clone only, NOT
+pushed — queued after rounds 61-71; snapshot tar
+hidden_files/round72-area010-sync.tar.
