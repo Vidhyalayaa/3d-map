@@ -1,0 +1,180 @@
+import * as THREE from 'three';
+import { visualUniforms } from './colorMode';
+
+/**
+ * ROUND 103 — close-up vehicle finish for the detailed (non-instanced)
+ * models: player drive vehicles, ride tempu/moto, helicopter, prop/jet.
+ * Audit vs R85/R90/R96: traffic/parked/station vehicles already carry a
+ * deep fragment-shader finish, but these detailed models used flat
+ * material colours — paint read as uniform plastic close up, tyres had
+ * no dust, glass no streaks, and nothing wetted in rain while roads did.
+ *
+ * Shader-only, zero new geometry/draw calls: metallic flake + orange
+ * peel on paint, dust film on up-facing panels, mud splash low on the
+ * body, sparse scratches, rain streaks on glass, dust in rubber, brushed
+ * metal, and wet darkening + roughness drop driven by the shared uWet
+ * uniform (same weather state as roads/foliage). Seeded per vehicle kind
+ * so neighbours differ; hostile seeds sanitised. No logos/text invented.
+ */
+
+export type FinishKind = 'paint' | 'glass' | 'rubber' | 'metal' | 'plastic' | 'fabric';
+
+export interface FinishProfile {
+  seed: number;
+  dirt: number;    // 0..1 dust/mud amount
+  scratch: number; // 0..1 scratch density
+  flake: number;   // 0..1 metallic flake strength
+}
+
+const finite = (v: number, fallback: number) => (Number.isFinite(v) ? v : fallback);
+const clamp01 = (v: number) => Math.min(1, Math.max(0, finite(v, 0)));
+
+/** Deterministic per-vehicle finish variation; neighbours differ. */
+export function finishProfile(seed: number): FinishProfile {
+  const s = Math.abs(Math.floor(finite(seed, 1))) % 100000;
+  const h = (n: number) => {
+    const x = Math.sin(s * 127.1 + n * 311.7) * 43758.5453;
+    return x - Math.floor(x);
+  };
+  return {
+    seed: s,
+    dirt: 0.25 + 0.65 * h(1),
+    scratch: 0.15 + 0.7 * h(2),
+    flake: 0.35 + 0.6 * h(3),
+  };
+}
+
+/** Wet surfaces darken and shine: roughness falls toward a wet floor. */
+export function wetRoughness(base: number, wet: number, kind: FinishKind): number {
+  const b = clamp01(finite(base, 0.5));
+  const w = clamp01(wet);
+  const floor = kind === 'glass' ? 0.03 : kind === 'rubber' ? 0.45 : kind === 'fabric' ? 0.75 : 0.12;
+  return Math.min(1, Math.max(floor, b * (1 - 0.72 * w)));
+}
+
+/** Mud splash amount by height above ground (vehicle-space y, metres). */
+export function mudAmount(y: number, dirt: number): number {
+  const h = finite(y, 1);
+  const d = clamp01(dirt);
+  const band = 1 - Math.min(1, Math.max(0, (h - 0.08) / 0.55));
+  return clamp01(band * band * d);
+}
+
+const KIND_ID: Record<FinishKind, number> = {
+  paint: 0, glass: 1, rubber: 2, metal: 3, plastic: 4, fabric: 5,
+};
+
+/**
+ * Chain a finish finPatch onto a material. Safe on Standard/Physical/
+ * Lambert (roughness chunk absent on Lambert = colour finish only).
+ * Idempotent per material+kind+seed via cache key.
+ */
+export function applyVehicleFinish(
+  mat: THREE.Material, kind: FinishKind, seed = 1, yOffset = 0,
+): THREE.Material {
+  const yOff = finite(yOffset, 0);
+  const prof = finishProfile(seed);
+  const prev = mat.onBeforeCompile.bind(mat);
+  const prevKey = mat.customProgramCacheKey();
+  mat.onBeforeCompile = (shader, renderer) => {
+    prev(shader, renderer);
+    shader.uniforms.uFinishWet = visualUniforms.uWet;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>',
+        '#include <common>\nvarying vec3 vFinPos;\nvarying vec3 vFinNor;')
+      .replace('#include <begin_vertex>',
+        '#include <begin_vertex>\nvFinPos = position;\nvFinNor = normal;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec3 vFinPos;
+        varying vec3 vFinNor;
+        uniform float uFinishWet;
+        float finHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float finNoise(vec2 p) {
+          vec2 i = floor(p), q = fract(p);
+          q = q * q * (3.0 - 2.0 * q);
+          return mix(mix(finHash(i), finHash(i + vec2(1.0, 0.0)), q.x),
+                     mix(finHash(i + vec2(0.0, 1.0)), finHash(i + vec2(1.0, 1.0)), q.x), q.y);
+        }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        {
+          float finKind = ${KIND_ID[kind].toFixed(1)};
+          float finSeed = ${prof.seed.toFixed(1)};
+          float finDirt = ${prof.dirt.toFixed(3)};
+          float finScratch = ${prof.scratch.toFixed(3)};
+          float finFlake = ${prof.flake.toFixed(3)};
+          vec3 fp = vFinPos;
+          vec3 fn = normalize(vFinNor);
+          float finMicro = 1.0 - smoothstep(18.0, 45.0, length(vViewPosition));
+          vec2 fuv = fp.xz * 3.1 + fp.xy * 2.3 + finSeed * 0.37;
+          float grain = finNoise(fuv * 14.0);
+          float finPatch = finNoise(fuv * 2.2);
+          // Dust film settles on up-facing panels; washed off when wet.
+          float dust = smoothstep(0.45, 0.95, fn.y) * (0.35 + 0.65 * finPatch)
+            * finDirt * (1.0 - 0.75 * uFinishWet);
+          // Mud splash low on the body, streaked upward by spray.
+          float mudBand = 1.0 - smoothstep(0.08, 0.63, fp.y + ${yOff.toFixed(3)});
+          float mud = mudBand * mudBand * finDirt
+            * (0.45 + 0.55 * finNoise(vec2(fp.x * 22.0 + fp.z * 22.0, fp.y * 3.0) + finSeed));
+          if (finKind < 0.5) {
+            // Paint: metallic flake sparkle + orange-peel tone breakup,
+            // sparse hairline scratches catching light, dust + mud,
+            // wet darkening (clearcoat shine comes from roughness drop).
+            float flake = step(0.965, finHash(floor(fuv * 90.0))) * finFlake;
+            diffuseColor.rgb *= 0.94 + 0.10 * grain;
+            diffuseColor.rgb += flake * 0.10 * finMicro;
+            float scr = step(1.0 - 0.012 * finScratch, finHash(vec2(floor(fp.y * 160.0), floor((fp.x + fp.z) * 6.0) + finSeed)));
+            diffuseColor.rgb += scr * 0.06 * finMicro;
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.36, 0.30, 0.22), dust * 0.28);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.23, 0.18, 0.12), mud * 0.55);
+            diffuseColor.rgb *= 1.0 - 0.22 * uFinishWet;
+          } else if (finKind < 1.5) {
+            // Glass: dust at edges, rain streaks running down when wet,
+            // faint wipe arc cleanliness difference.
+            float streak = finNoise(vec2((fp.x + fp.z) * 55.0 + finSeed, fp.y * 2.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.40, 0.34), dust * 0.18);
+            diffuseColor.rgb *= 1.0 - uFinishWet * 0.18 * smoothstep(0.55, 0.9, streak);
+            diffuseColor.rgb += uFinishWet * 0.05 * smoothstep(0.85, 1.0, streak) * finMicro;
+          } else if (finKind < 2.5) {
+            // Rubber: dust lodged in the surface, wet sheen darkening.
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.26, 0.20),
+              (0.25 + 0.5 * grain) * finDirt * (1.0 - 0.6 * uFinishWet) * 0.5);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.13, 0.09), mud * 0.4);
+            diffuseColor.rgb *= 1.0 - 0.30 * uFinishWet;
+          } else if (finKind < 3.5) {
+            // Metal/chrome: brushed lines, tarnish patches, wet shine.
+            float brush = finNoise(vec2(fuv.x * 4.0, fuv.y * 120.0));
+            diffuseColor.rgb *= 0.90 + 0.16 * brush;
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.32, 0.30, 0.27), finPatch * finDirt * 0.25);
+            diffuseColor.rgb *= 1.0 - 0.12 * uFinishWet;
+          } else if (finKind < 4.5) {
+            // Matte plastic trim: sun-fade patchiness, dust, mud.
+            diffuseColor.rgb *= 0.92 + 0.14 * finPatch;
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.38, 0.34, 0.28), dust * 0.30);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.24, 0.19, 0.13), mud * 0.45);
+            diffuseColor.rgb *= 1.0 - 0.20 * uFinishWet;
+          } else {
+            // Fabric/seat: weave grain, sun fade, damp darkening.
+            float weave = finNoise(fuv * 60.0);
+            diffuseColor.rgb *= 0.90 + 0.16 * weave;
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.18 + 0.03, dust * 0.35);
+            diffuseColor.rgb *= 1.0 - 0.28 * uFinishWet;
+          }
+        }`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        {
+          float finKindR = ${KIND_ID[kind].toFixed(1)};
+          float finFloor = finKindR < 0.5 ? 0.12 : finKindR < 1.5 ? 0.03
+            : finKindR < 2.5 ? 0.45 : finKindR > 4.5 ? 0.75 : 0.12;
+          roughnessFactor = clamp(roughnessFactor * (1.0 - 0.72 * uFinishWet), finFloor, 1.0);
+          // Dusty paint/trim is rougher than clean; wet overrides.
+          if (finKindR < 0.5 || (finKindR > 3.5 && finKindR < 4.5)) {
+            roughnessFactor = clamp(roughnessFactor
+              + ${(prof.dirt * 0.12).toFixed(3)} * (1.0 - uFinishWet), 0.05, 1.0);
+          }
+        }`);
+  };
+  mat.customProgramCacheKey = () =>
+    `${prevKey}|vehfinish-r103/${kind}/${prof.seed}/${yOff}`;
+  return mat;
+}

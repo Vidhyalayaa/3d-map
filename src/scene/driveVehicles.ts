@@ -3,6 +3,7 @@ import { CAR_FAMILY, DRIVE_PROFILES, type DriveKind } from './vehicleDrive';
 import { POWERTRAINS, blinkAt, headlightIntensity, type IndicatorState } from './vehicleSystems';
 import { createRideVehicle } from './rideVehicles';
 import { bodyStations, bumper, loftBody, roofPanel } from './traffic';
+import { applyVehicleFinish } from './vehicleFinish';
 
 /**
  * OVERHAUL PHASE 3 — detailed player-drivable vehicles (§3/§7).
@@ -81,6 +82,15 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
   const indicatorL = new THREE.MeshStandardMaterial({ color: '#8a5a14', emissive: '#ff9d1c', emissiveIntensity: .1 });
   const indicatorR = indicatorL.clone();
   root.userData.lamps = { headlamp, tailLamp, brakeLamp, reverseLamp, indicatorL, indicatorR };
+  // R103 close-up finish (flake/dust/mud/wet) seeded per kind.
+  const finSeed = { car: 11, moto: 23, tempu: 37, bus: 41, truck: 53, suv: 67, pickup: 71, emergency: 83 }[kind];
+  applyVehicleFinish(paintMat, 'paint', finSeed);
+  applyVehicleFinish(glass, 'glass', finSeed + 1);
+  applyVehicleFinish(rubber, 'rubber', finSeed + 2);
+  applyVehicleFinish(trim, 'metal', finSeed + 3);
+  applyVehicleFinish(dark, 'plastic', finSeed + 4);
+  applyVehicleFinish(seatMat, 'fabric', finSeed + 5);
+  applyVehicleFinish(cabin, 'fabric', finSeed + 6);
 
   function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0, parent: THREE.Object3D = root, name = '') {
     const m = new THREE.Mesh(geo, mat);

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { visualUniforms } from './colorMode';
+import { applyVehicleFinish } from './vehicleFinish';
 
 /**
  * Ambient helicopter (Animation Round 1, user-requested "helicopter too" —
@@ -178,6 +179,8 @@ export function helicopterMaterial(): { material: THREE.MeshLambertMaterial; rot
       );
   };
   material.customProgramCacheKey = () => 'ambient-helicopter-r96';
+  // R103 finish chains the R96 patch (dust/mud/wet tone; Lambert colour-only).
+  applyVehicleFinish(material, 'paint', 131, 1.3);
   return { material, rotor, disc };
 }
 

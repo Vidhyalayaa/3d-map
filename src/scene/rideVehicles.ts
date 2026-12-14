@@ -3,6 +3,7 @@ import { loftBody } from './traffic';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { APP_ROOT } from '../config';
+import { applyVehicleFinish } from './vehicleFinish';
 
 export type RideVehicleKind='tuktuk'|'bike';
 
@@ -43,6 +44,12 @@ export function createRideVehicle(kind:RideVehicleKind):THREE.Group {
   const lamp=new THREE.MeshStandardMaterial({color:'#f7eed1',emissive:'#f5d89a',emissiveIntensity:.6});
   const tailLamp=new THREE.MeshStandardMaterial({color:'#d53939',emissive:'#ab1f25',emissiveIntensity:.45});
   const glass=new THREE.MeshPhysicalMaterial({color:'#40606e',roughness:.12,metalness:0,clearcoat:.8,clearcoatRoughness:.12,envMapIntensity:1.0,transparent:true,opacity:.45,depthWrite:false,side:THREE.DoubleSide}); // R96 darker dielectric glazing
+  // R103 close-up finish seeded per ride kind.
+  const finSeed=kind==='tuktuk'?97:103;
+  applyVehicleFinish(green,'paint',finSeed);applyVehicleFinish(yellow,'paint',finSeed+1);
+  applyVehicleFinish(red,'paint',finSeed+2);applyVehicleFinish(rubber,'rubber',finSeed+3);
+  applyVehicleFinish(chrome,'metal',finSeed+4);applyVehicleFinish(glass,'glass',finSeed+5);
+  applyVehicleFinish(seat,'fabric',finSeed+6);applyVehicleFinish(frame,'plastic',finSeed+7);
   function mesh(g:THREE.BufferGeometry,m:THREE.Material,x=0,y=0,z=0,parent:THREE.Object3D=root){const o=new THREE.Mesh(g,m);o.position.set(x,y,z);o.castShadow=true;o.receiveShadow=true;parent.add(o);return o;}
   const box=(w:number,h:number,d:number,m:THREE.Material,x=0,y=0,z=0,parent:THREE.Object3D=root)=>mesh(new THREE.BoxGeometry(w,h,d),m,x,y,z,parent);
   function sphere(sx:number,sy:number,sz:number,m:THREE.Material,x:number,y:number,z:number,parent:THREE.Object3D=root){const o=mesh(new THREE.SphereGeometry(1,14,9),m,x,y,z,parent);o.scale.set(sx,sy,sz);return o;}

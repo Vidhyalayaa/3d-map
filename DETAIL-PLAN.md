@@ -3806,3 +3806,13 @@ sweep, physics integration), build clean, bench color 39/244,469
 inside 40/300k gate (mono/real in QC), GLSL 0 (no shader change,
 bench no page errors), snapshot 167c4fb intact.
 QC: hidden_files/REALISM-R102-RIDE-FEEL-QC.md.
+
+## Round 103 — every vehicle realistic close-up (2026-12-14)
+Audit vs R85/R90/R96/R102: traffic/parked/station shader finish already
+deep; detailed drive/ride/heli/prop/jet materials were flat colours.
+Built vehicleFinish.ts shader finish (flake/orange-peel/dust/mud/
+scratches/glass streaks/rubber dust/brushed metal/fabric weave + wet
+darkening/roughness via shared uWet), seeded per kind, zero new
+calls/tris. 1572/1572 tests (+7), GLSL probe 13 models 0 errors,
+bench night 41/255,421 (zero new calls; R102 day 39/244,469),
+snapshot 167c4fb intact. QC: hidden_files/REALISM-R103-VEHICLES-QC.md.

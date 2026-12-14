@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { AIRCRAFT_SPECS, type AircraftClass } from './aircraftPhysics';
+import { applyVehicleFinish } from './vehicleFinish';
 
 /**
  * Round 77 — detailed fixed-wing exterior models (prop trainer +
@@ -56,6 +57,15 @@ export function createAircraftModel(kind: AircraftClass): THREE.Group {
     metal: new THREE.MeshStandardMaterial({ color: '#b9c4cc', roughness: 0.35, metalness: 0.7 }),
     interior: new THREE.MeshStandardMaterial({ color: '#4a4238', roughness: 0.9 }),
   };
+  // R103 close-up finish: panel dust/soot tone, glass streaks, wet shine.
+  const finSeed = kind === 'prop' ? 113 : 127;
+  applyVehicleFinish(mats.paint, 'paint', finSeed, spec.groundHeightM);
+  applyVehicleFinish(mats.accent, 'paint', finSeed + 1, spec.groundHeightM);
+  applyVehicleFinish(mats.glass, 'glass', finSeed + 2, spec.groundHeightM);
+  applyVehicleFinish(mats.rubber, 'rubber', finSeed + 3, spec.groundHeightM);
+  applyVehicleFinish(mats.metal, 'metal', finSeed + 4, spec.groundHeightM);
+  applyVehicleFinish(mats.dark, 'plastic', finSeed + 5, spec.groundHeightM);
+  applyVehicleFinish(mats.interior, 'fabric', finSeed + 6, spec.groundHeightM);
   const buckets = new Map<MatKey, THREE.BufferGeometry[]>();
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
   function add(geo: THREE.BufferGeometry, mat: MatKey,
