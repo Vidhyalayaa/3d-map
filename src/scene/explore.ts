@@ -53,6 +53,7 @@ import {
   type SaveGame, type VehicleDamage, type WantedState,
 } from './damage';
 import { DamageFx, applyDamageVisual } from './damageFx';
+import { assessCrash, crashFireAt, shakeOffset, type CrashKind, type CrashPlan } from './crashBlast';
 import {
   LootState, SearchSession, carryBlockLine, carryBlocks, carryPaceFactor,
   choosePrompt, containerContents, containerForInteriorType, contentsLine,
@@ -416,6 +417,10 @@ export class Explore {
   findPlace?: (kind: 'hospital' | 'workshop' | 'police', x: number, z: number) => ErrandPlace | null;
   errandPlaces?: () => ErrandPlace[];
   onDanger?: (x: number, z: number) => void;
+  /** Round 101 crash boom hook (severity 0..1); CityScene owns audio. */
+  onCrashBlast?: (severity: number) => void;
+  private crashFire: { x: number; y: number; z: number; plan: CrashPlan; t: number } | null = null;
+  private crashShake: { plan: CrashPlan; t: number } | null = null;
   scuffTraffic?: (x: number, z: number, severity: number) => boolean;
   private driveTime = 0;
   private talkMessage = '';
@@ -1323,6 +1328,7 @@ export class Explore {
     const k=(...codes:string[])=>codes.some(c=>this.keys.has(c))?1:0;
     const previous=h.position.clone();
     const preVelocity=h.velocity.clone();
+    const heliWasCrashed=h.crashed;
     let boundary=false;
     const groundY=this.helicopterSurfaceHeight(h.position.x,h.position.z,h.position.y,h.baseGroundHeight)+h.baseGroundHeight;
     h.update(dt,{forward:THREE.MathUtils.clamp(this.cyclic.forward+k('KeyW')-k('KeyS'),-1,1),lateral:THREE.MathUtils.clamp(this.cyclic.lateral+k('KeyD')-k('KeyA'),-1,1),yaw:k('KeyQ','ArrowLeft')-k('KeyE','ArrowRight'),lift:k('ArrowUp','Space')-k('ArrowDown'),boost:!!k('ShiftLeft','ShiftRight')},groundY);
@@ -1366,6 +1372,7 @@ export class Explore {
           if(impactSpeed>11){h.crash(rotorHit?'Rotor strike':'Building impact');}
           else if(rotorHit){
             const strike=assessRotorStrike(impactSpeed,h.rotorSpeed);
+            this.fx.burst(p.x,p.y+ROTOR_PLANE_OFFSET_M,p.z,.7);
             h.rotorStrikes++;
             const broke=h.applyDamage(Math.max(strike.damage,.04));
             h.velocity.copy(preVelocity).multiplyScalar(-.25);
@@ -1383,6 +1390,7 @@ export class Explore {
       if(this.worldInside&&!this.worldInside(h.position.x,h.position.z)){h.position.copy(previous);h.velocity.set(0,0,0);h.speed=0;h.verticalSpeed=0;boundary=true;}
       if(h.position.y>900){h.position.y=900;h.velocity.y=Math.min(0,h.velocity.y);}
     }
+    if(!heliWasCrashed&&h.crashed)this.triggerCrashBlast('helicopter',h.position,preVelocity,h.crashReason,/rotor/i.test(h.crashReason));
     vehicle.position.copy(h.position);
     vehicle.position.y-=h.gearCompression*.09;
     vehicle.rotation.set(h.pitch,h.yaw,h.roll,'YXZ');
@@ -1434,6 +1442,7 @@ export class Explore {
         if(near)landingHint+=' · Rotor clearance low';
       }
     }
+    if(this.crashShake){const sh=shakeOffset(this.crashShake.plan,this.crashShake.t);this.camera.position.x+=sh.x;this.camera.position.y+=sh.y;}
     this.status=h.crashed?`Helicopter crashed · ${h.crashReason} · You wake up unhurt`
       :h.engineFailed?`ENGINE FAILED · Autorotate · ${Math.round(h.agl)} m · flare with collective near the ground`
       :h.vortexRing?`VORTEX RING · Push cyclic forward to fly out of it`
@@ -1739,6 +1748,7 @@ export class Explore {
     const previous = a.position.clone();
     const preVelocity = a.velocity.clone();
     const preTouchdown = a.lastTouchdown;
+    const aircraftWasCrashed = a.crashed;
     const wasGrounded = a.grounded;
     let boundary = false;
     a.update(dt, {
@@ -1797,6 +1807,10 @@ export class Explore {
         a.position.copy(previous); a.velocity.multiplyScalar(0.4); boundary = true;
       }
       if (a.position.y > 900) { a.position.y = 900; a.velocity.y = Math.min(0, a.velocity.y); }
+    }
+    if (!aircraftWasCrashed && a.crashed) {
+      this.triggerCrashBlast(a.kind === 'jet' ? 'jet' : 'prop',
+        a.position, preVelocity, a.crashReason);
     }
     vehicle.position.copy(a.position);
     vehicle.rotation.set(a.pitch, a.yaw, a.roll, 'YXZ');
@@ -1892,6 +1906,7 @@ export class Explore {
         guidance = ` · Runway HDG ${hdg} · ${side}${a.gearTransit < 0.92 ? ' · GEAR NOT DOWN (L)' : ''}`;
       }
     }
+    if (this.crashShake) { const sh = shakeOffset(this.crashShake.plan, this.crashShake.t); this.camera.position.x += sh.x; this.camera.position.y += sh.y; }
     const label = a.spec.label;
     this.status = a.crashed
       ? `${label} crashed · ${a.crashReason} · You wake up unhurt · F get out`
@@ -3457,8 +3472,62 @@ export class Explore {
     };
   }
 
+  /** ROUND 101: GTA-feel aircraft crash — blast/splash by impact
+   *  physics, NPCs flee, boom + shake, burning wreck timeline.
+   *  People never harmed; player wakes unhurt (existing status). */
+  private triggerCrashBlast(kind: CrashKind, pos: THREE.Vector3,
+    preVelocity: THREE.Vector3, reason: string, rotorStrike = false) {
+    const inWater = !!this.waterIndex?.sample(pos.x, pos.z) && pos.y < 4;
+    const surface = inWater ? 'water' as const
+      : /building|rotor/i.test(reason) ? 'building' as const
+      : this.roadSurfaceAt(pos.x, pos.z, pos.y).onRoad ? 'road' as const : 'field' as const;
+    const plan = assessCrash({
+      kind, speedMs: preVelocity.length(), verticalMs: preVelocity.y,
+      surface, rotorStrike,
+    });
+    const y = Math.max(0.4, Math.min(pos.y, 3));
+    if (plan.splash) {
+      this.fx.splashBurst(pos.x, 0.25, pos.z, 0.4 + plan.severity);
+      this.showNotice('Water crash — splash and steam, wreck sinking. You scramble clear unhurt.', 7);
+    } else if (plan.blast) {
+      this.fx.explodeScaled(pos.x, y, pos.z, plan.blastScale,
+        plan.debrisCount, plan.scorchRadiusM);
+      this.stats.explosions++;
+      this.showNotice(plan.tier === 'catastrophic'
+        ? 'Catastrophic crash — the aircraft blasted apart. People are running clear; you wake up unhurt.'
+        : 'The aircraft exploded on impact — people are running clear; you wake up unhurt.', 8);
+    } else {
+      this.fx.burst(pos.x, y, pos.z, 0.5 + plan.severity);
+      this.fx.emitSmoke(pos.x, y + 0.5, pos.z, 0.8, plan.tier === 'medium' ? 0.7 : 0.15, 0.5);
+      this.showNotice(plan.rotorBreak
+        ? 'Rotor destroyed — blades broke apart. You wake up unhurt.'
+        : 'Hard crash — smoke and fire. You wake up unhurt.', 7);
+    }
+    this.crashFire = { x: pos.x, y: 0.35, z: pos.z, plan, t: 0 };
+    this.crashShake = { plan, t: 0 };
+    this.onDanger?.(pos.x, pos.z);
+    this.onCrashBlast?.(plan.severity);
+    if (plan.blast) this.onVehicleCue?.('alarm');
+  }
+
   private updatePhase6(dt: number) {
     this.fx.update(dt);
+    // Round 101 burning wreck: fire -> smoke column -> burnt
+    // wreck stays (scorch disc persists in DamageFx).
+    if (this.crashFire) {
+      const cf = this.crashFire;
+      cf.t += dt;
+      const { phase, intensity } = crashFireAt(cf.plan, cf.t);
+      if (phase === 'burnt') this.crashFire = null;
+      else this.fx.emitGroundFire(cf.x, cf.y, cf.z,
+        Math.max(1.2, cf.plan.scorchRadiusM * 0.55),
+        phase === 'fire' ? intensity : 0,
+        phase === 'smoke' ? intensity : 0.55 * intensity, dt);
+    }
+    if (this.crashShake) {
+      this.crashShake.t += dt;
+      if (this.crashShake.t >= this.crashShake.plan.shakeSeconds) this.crashShake = null;
+    }
     this.updateEnv(dt);
     this.noticeT = Math.max(0, this.noticeT - dt);
     this.offenseCooldown = Math.max(0, this.offenseCooldown - dt);

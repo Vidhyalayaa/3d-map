@@ -311,7 +311,9 @@ export type OneShotKind =
   // Round 81: puddle/wading step, gear/flap servo, stall warning.
   | 'step-puddle' | 'servo' | 'stall-warning'
   // Round 98: indoor wood/tile footstep (was asphalt indoors).
-  | 'step-wood';
+  | 'step-wood'
+  // Round 101: aircraft crash boom (distance-delayed).
+  | 'explosion';
 
 /**
  * Stage 7 (A5, round 69): conservative one-shot peak factors.
@@ -334,6 +336,8 @@ export const ONE_SHOT_PEAK: Record<OneShotKind, number> = {
   'step-puddle': 0.1, servo: 0.06, 'stall-warning': 0.09,
   // Round 98 indoor step, below the one-shot level.
   'step-wood': 0.1,
+  // Round 101 boom at collision level; limiter guards peaks.
+  explosion: 0.5,
 };
 
 /** Two-note synthesized cue shapes (Hz, seconds) — soft sine
@@ -748,13 +752,13 @@ export class WorldAudio {
   /** Pooled one-shot: horn / door / footstep / collision / bird /
    *  dog / Stage-7 greet + errand cues. No-op until start() —
    *  nothing sounds without the user's sound toggle/gesture. */
-  oneShot(kind: OneShotKind, distance = 0, pan = 0, opts?: { radialMs?: number }): void {
+  oneShot(kind: OneShotKind, distance = 0, pan = 0, opts?: { radialMs?: number; delayS?: number }): void {
     if (!this.ctx || !this.nodes || this.oneShots >= 8) return;
     const gain = spatialGain(distance) * ONE_SHOT_PEAK[kind];
     if (gain <= 0.001) return;
     try {
       const ctx = this.ctx;
-      const t = ctx.currentTime;
+      const t = ctx.currentTime + Math.min(2.5, Math.max(0, opts?.delayS ?? 0));
       const out = ctx.createGain(); out.gain.value = 0;
       // R98 air absorption: far cues lose top end, near cues are
       // transparent (14 kHz), so existing levels/timbre hold.
@@ -825,9 +829,9 @@ export class WorldAudio {
       } else {
         const src = ctx.createBufferSource(); src.buffer = this.nodes.noise;
         const f = ctx.createBiquadFilter();
-        f.type = kind === 'collision' ? 'lowpass' : 'bandpass';
-        f.frequency.value = kind === 'collision' ? 160 : kind === 'door' ? 500 : kind === 'splash' ? 850 : kind === 'step-puddle' ? 950 : kind === 'step-wood' ? 900 : kind === 'step-dirt' ? 700 : 1400;
-        let dur = kind === 'collision' ? 0.35 : kind === 'splash' ? 0.28 : kind === 'step-puddle' ? 0.16 : kind === 'step-wood' ? 0.11 : kind === 'door' ? 0.16 : 0.09;
+        f.type = kind === 'collision' || kind === 'explosion' ? 'lowpass' : 'bandpass';
+        f.frequency.value = kind === 'explosion' ? 85 : kind === 'collision' ? 160 : kind === 'door' ? 500 : kind === 'splash' ? 850 : kind === 'step-puddle' ? 950 : kind === 'step-wood' ? 900 : kind === 'step-dirt' ? 700 : 1400;
+        let dur = kind === 'explosion' ? 1.7 : kind === 'collision' ? 0.35 : kind === 'splash' ? 0.28 : kind === 'step-puddle' ? 0.16 : kind === 'step-wood' ? 0.11 : kind === 'door' ? 0.16 : 0.09;
         if (kind.startsWith('step-')) {
           // R96: no two footsteps identical (filter/duration jitter).
           const sv = stepVariation(Math.random());

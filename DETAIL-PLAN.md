@@ -3759,3 +3759,13 @@ color/mono/real, dist 38,463,957 -> 38,470,967 B, snapshot
 QC: hidden_files/REALISM-R100-PERFORMANCE-QA-QC.md — QUALITY
 INSPECTION complete. FULLY COMPLETED not claimed.
 Agent clone, NOT pushed — queued after rounds 61-99.
+
+## Round 101 — GTA-feel aircraft crash/blast (2026-12-14)
+Audit: vehicle explosion existed (Phase 6), aircraft crashes had no blast.
+Built crashBlast.ts severity tiers (speed/descent/surface/airframe), scaled
+fireball/debris/shockwave/scorch/flash in pooled DamageFx (zero new draw
+calls), burning-wreck fire->smoke->burnt timeline, rotor-strike sparks +
+rotor break, water splash/steam (no underwater fireball), camera shake,
+NPC flee + alarm, distance-delayed synth boom. People never harmed, player
+wakes unhurt, hand pumps/heritage protected, ground truth unchanged.
++9 tests, 1532/1532. QC: hidden_files/REALISM-R101-CRASH-QC.md.

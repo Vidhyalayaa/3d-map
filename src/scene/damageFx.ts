@@ -191,6 +191,9 @@ export class DamageFx {
   private flash: THREE.PointLight;
   private flashT = 1e9;
   private smokeAcc = 0;
+  private fireAcc = 0;
+  private ringReach = 17;
+  private flashPeak = 900;
   private exhaustAcc = 0;
 
   constructor() {
@@ -311,13 +314,23 @@ export class DamageFx {
   /** Cinematic fictional vehicle explosion: flash, fireball,
    *  debris, shockwave ring, persistent scorch aftermath. */
   explode(x: number, y: number, z: number): void {
-    for (let i = 0; i < 220; i++) {
+    this.explodeScaled(x, y, z, 1, 220, 3.4);
+  }
+
+  /** ROUND 101 GTA-feel aircraft blast: same pooled Points/ring/
+   *  scorch/flash (zero new draw calls), scaled by crash severity
+   *  — bigger fireball, faster debris field, wider shockwave and
+   *  scorch, stronger heat flash on surroundings. */
+  explodeScaled(x: number, y: number, z: number, scale: number,
+    debris: number, scorchRadius: number): void {
+    const n = Math.min(MAX_PARTICLES - 40, Math.max(40, Math.round(debris)));
+    for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
-      const sp = 1 + Math.random() * 7;
+      const sp = (1 + Math.random() * 7) * scale;
       const fire = Math.random() < 0.62;
       this.spawn({
-        x: x + (Math.random() - 0.5), y: y + Math.random() * 0.8, z: z + (Math.random() - 0.5),
-        vx: Math.cos(a) * sp, vy: 2 + Math.random() * 6.5, vz: Math.sin(a) * sp,
+        x: x + (Math.random() - 0.5) * scale, y: y + Math.random() * 0.8 * scale, z: z + (Math.random() - 0.5) * scale,
+        vx: Math.cos(a) * sp, vy: (2 + Math.random() * 6.5) * scale, vz: Math.sin(a) * sp,
         maxLife: fire ? 0.7 + Math.random() : 1.8 + Math.random() * 2,
         r: fire ? 1 : 0.14, g: fire ? 0.38 + Math.random() * 0.3 : 0.13, b: fire ? 0.08 : 0.12,
         gravity: fire ? 1.5 : -2.5, drag: 0.9,
@@ -327,11 +340,66 @@ export class DamageFx {
     this.ring.scale.setScalar(1);
     this.ring.visible = true;
     this.ringT = 0;
+    this.ringReach = 17 * scale;
     this.scorch.position.set(x, 0.03, z);
+    this.scorch.scale.setScalar(Math.max(0.4, scorchRadius / 3.4));
     this.scorch.visible = true;
     this.flash.position.set(x, y + 1.6, z);
-    this.flash.intensity = 900;
+    this.flash.distance = 60 * scale;
+    this.flash.intensity = 900 * scale;
+    this.flashPeak = 900 * scale;
     this.flashT = 0;
+  }
+
+  /** ROUND 101 water crash: white splash crown + steam, pooled
+   *  Points only — no fireball underwater. */
+  splashBurst(x: number, y: number, z: number, strength: number): void {
+    const n = Math.round(60 + Math.min(1, Math.max(0, strength)) * 160);
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 0.8 + Math.random() * 3.4 * strength;
+      const steam = Math.random() < 0.35;
+      this.spawn({
+        x: x + (Math.random() - 0.5) * 2, y, z: z + (Math.random() - 0.5) * 2,
+        vx: Math.cos(a) * sp, vy: steam ? 1.2 + Math.random() : 2.5 + Math.random() * 5 * strength,
+        vz: Math.sin(a) * sp,
+        maxLife: steam ? 1.6 + Math.random() * 1.6 : 0.7 + Math.random() * 0.8,
+        r: steam ? 0.75 : 0.85, g: steam ? 0.76 : 0.9, b: steam ? 0.78 : 0.95,
+        gravity: steam ? 0.6 : -8.5, drag: 0.7,
+      });
+    }
+  }
+
+  /** ROUND 101 burning wreck / ground fire: spread emission over
+   *  the wreck footprint through the pooled Points. */
+  emitGroundFire(x: number, y: number, z: number, radius: number,
+    intensity: number, smoke: number, dt: number): void {
+    if (intensity <= 0.01 && smoke <= 0.01) return;
+    this.fireAcc += dt * (10 + intensity * 55 + smoke * 22);
+    while (this.fireAcc >= 1) {
+      this.fireAcc -= 1;
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.sqrt(Math.random()) * Math.max(0.4, radius);
+      const px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+      if (intensity > 0.01 && Math.random() < 0.6) {
+        this.spawn({
+          x: px, y, z: pz,
+          vx: (Math.random() - 0.5) * 0.8, vy: 2 + Math.random() * 3 * intensity,
+          vz: (Math.random() - 0.5) * 0.8,
+          maxLife: 0.45 + Math.random() * 0.55,
+          r: 1, g: 0.36 + Math.random() * 0.3, b: 0.08, drag: 1.1, gravity: 1.2,
+        });
+      } else {
+        const grey = 0.1 + Math.random() * 0.16;
+        this.spawn({
+          x: px, y: y + 0.6, z: pz,
+          vx: (Math.random() - 0.5) * 0.5, vy: 1.6 + smoke * 2.4 + Math.random(),
+          vz: (Math.random() - 0.5) * 0.5,
+          maxLife: 2 + Math.random() * 2.4,
+          r: grey, g: grey, b: grey, drag: 0.35, gravity: 0.8,
+        });
+      }
+    }
   }
 
   clearScorch(): void {
@@ -375,13 +443,13 @@ export class DamageFx {
     if (this.ringT < 1.1) {
       this.ringT += dt;
       const t = Math.min(1, this.ringT / 1.1);
-      this.ring.scale.setScalar(1 + t * 17);
+      this.ring.scale.setScalar(1 + t * this.ringReach);
       (this.ring.material as THREE.MeshBasicMaterial).opacity = 0.65 * (1 - t);
       if (t >= 1) this.ring.visible = false;
     }
     if (this.flashT < 0.5) {
       this.flashT += dt;
-      this.flash.intensity = 900 * Math.max(0, 1 - this.flashT / 0.5);
+      this.flash.intensity = this.flashPeak * Math.max(0, 1 - this.flashT / 0.5);
     } else if (this.flash.intensity !== 0) {
       this.flash.intensity = 0;
     }

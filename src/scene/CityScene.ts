@@ -639,6 +639,10 @@ export class CityScene {
     });
     this.exploration = new Explore(this.camera, this.controls, this.scene, this.renderer.domElement);
     this.exploration.onCollisionSound = (strength) => this.worldAudio?.oneShot('collision', 2 + (1 - strength) * 6);
+    // Round 101 crash boom: player is at the wreck, near-immediate;
+    // severity scales distance falloff (limiter guards peaks).
+    this.exploration.onCrashBlast = (severity) =>
+      this.worldAudio?.oneShot('explosion', 3 + (1 - severity) * 14);
     // Stage 7 (A5): errand cues — synthesized, conservative,
     // silent unless the user enabled sound (worldAudio gate).
     this.exploration.onErrandCue = (kind) => this.worldAudio?.oneShot(kind, 1.5);
