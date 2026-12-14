@@ -1,6 +1,7 @@
 import { MathUtils, Vector3 } from 'three';
 import { SURFACE_GRIP, type DriveSurface } from './vehicleDrive';
 import { wetGripFactor } from './weather';
+import { brakeDivePitch, freshSpring, motoLean, rearSlide, riderShift, roadBumpM, springStep, wheelieAmount, type SpringState } from './rideFeel';
 
 export type RideKind = 'tuktuk' | 'bike';
 export interface RideInput {
@@ -86,6 +87,11 @@ export class RidePhysics {
   yaw=0;
   steering=0;
   lean=0;
+  /** ROUND 102 ride feel: pitch (wheelie/dive), slide, rider shift. */
+  pitch=0; wheelie01=0; rearSlide01=0; counterSteer01=0;
+  riderRoll=0; shake01=0; bumpM=0; accel=0;
+  private leanSpring:SpringState=freshSpring();
+  private prevSteer=0; private travelM=0;
   collided=false;
   collisions=0;
   private accumulator=0;
@@ -128,7 +134,7 @@ export class RidePhysics {
     const lateralLimit=this.kind==='bike'?4.5:2.8;
     const angle=Math.min(lowSpeedAngle,Math.atan(lateralLimit*config.wheelbase/Math.max(1,longitudinal*longitudinal)));
     this.steering=MathUtils.damp(this.steering,input.steer*angle,8,STEP);
-    this.drive=MathUtils.damp(this.drive,input.throttle,7,STEP);
+    this.drive=MathUtils.damp(this.drive,input.throttle,this.kind==='bike'?9:5.2,STEP);
     let acceleration=0;
     if(input.brake){
       // Stage 5: brake force capped by tyre grip on a slope.
@@ -142,6 +148,11 @@ export class RidePhysics {
       acceleration=longitudinal>.05?-config.braking*mul.brake:Math.min(0,this.drive)*config.reverseAcceleration*mul.accel;
     }
     const previous=longitudinal;
+    this.accel=MathUtils.damp(this.accel,acceleration,8,STEP);
+    // R102 rear slide: throttle+lean on low grip steps the rear out,
+    // bleeding a little drive instead of gripping robotically.
+    this.rearSlide01=this.kind==='bike'?rearSlide(Math.max(0,input.throttle),this.lean,mul.grip,wet):0;
+    if(this.rearSlide01>0&&acceleration>0)acceleration*=1-this.rearSlide01*.3;
     longitudinal+=acceleration*STEP;
     if(previous*longitudinal<0&&previous*acceleration<0)longitudinal=0;
     const drag=(road?.15:.55)+.0025*longitudinal*longitudinal;
@@ -162,7 +173,22 @@ export class RidePhysics {
     const lateralAcceleration=longitudinal<0?0:longitudinal*Math.abs(longitudinal)/config.wheelbase*Math.tan(this.steering);
     const maxLean=this.kind==='bike'?.5:.045;
     const targetLean=-MathUtils.clamp(Math.atan(lateralAcceleration/9.81),-maxLean,maxLean);
-    const nextLean=MathUtils.damp(this.lean,targetLean,5,STEP);
+    // R102 lean on a spring (overshoot/settle), counter-steer flick,
+    // wheelie + brake dive pitch, rider hang-off, road shake.
+    this.leanSpring=springStep(this.leanSpring,targetLean,this.kind==='bike'?8.5:6,.55,STEP);
+    const nextLean=MathUtils.clamp(this.leanSpring.x,-maxLean-.08,maxLean+.08);
+    const steerRate=(input.steer-this.prevSteer)/STEP; this.prevSteer=input.steer;
+    const ml=motoLean(longitudinal,input.steer,steerRate*.02,config.wheelbase);
+    this.counterSteer01=this.kind==='bike'?ml.counterSteer:0;
+    this.wheelie01=this.kind==='bike'
+      ?wheelieAmount(Math.max(0,input.throttle),this.accel,longitudinal,this.lean,input.brake):0;
+    const dive=brakeDivePitch(this.kind==='bike'?'moto':'tempu',this.accel);
+    this.pitch=MathUtils.damp(this.pitch,this.wheelie01*.34+dive,6,STEP);
+    this.riderRoll=riderShift(this.lean,longitudinal,input.brake?1:0).rollOffset;
+    this.travelM+=Math.abs(longitudinal)*STEP;
+    this.bumpM=roadBumpM(this.travelM,surface,longitudinal);
+    this.shake01=Math.min(1,Math.abs(this.bumpM)*11+this.rearSlide01*.4
+      +(this.kind==='bike'?.12:.2)*Math.min(1,Math.abs(longitudinal)/14));
     this.yaw=nextYaw;
     this.lean=nextLean;
     if(collision){
@@ -173,9 +199,9 @@ export class RidePhysics {
           const push=Math.min(afterRot.depth>0?afterRot.depth+.01:.05,.15);
           const px=this.position.x+afterRot.nx*push,pz=this.position.z+afterRot.nz*push;
           if(!probeCollision(collision,px,pz,this.yaw,this.lean).hit){this.position.x=px;this.position.z=pz;}
-          else{this.yaw=prevYaw;this.lean=prevLean;}
+          else{this.yaw=prevYaw;this.lean=prevLean;this.leanSpring=freshSpring(prevLean);}
         }else{
-          this.yaw=prevYaw;this.lean=prevLean;
+          this.yaw=prevYaw;this.lean=prevLean;this.leanSpring=freshSpring(prevLean);
         }
       }
     }

@@ -2,6 +2,7 @@ import { MathUtils, Vector3 } from 'three';
 import { probeCollision, type CollisionQuery } from './ridePhysics';
 import { accelAtSpeed, DRIVE_PROFILES, SURFACE_GRIP, type DriveKind, type DriveProfile, type DriveSurface } from './vehicleDrive';
 import { wetGripFactor } from './weather';
+import { absJudder, brakeDivePitch, counterSteerRecovery, damageHandling, driftAmount, feelFor, freshSpring, handbrakeGripMul, roadBumpM, springStep, steeringWeight, tyreScreech, wheelspin, type SpringState } from './rideFeel';
 
 export interface CarInput {
   /** -1 brakes, then reverses; +1 accelerates forwards. */
@@ -37,6 +38,12 @@ export class CarPhysics {
   slip = 0;
   /** Longitudinal acceleration last step (m/s²), for pitch/lamps. */
   accel = 0;
+  /** ROUND 102 ride feel state (exposed for camera/sound/FX). */
+  wheelspin01 = 0; drift01 = 0; screech01 = 0; abs01 = 0;
+  steeringWeight01 = 0; shake01 = 0; bumpM = 0; damage01 = 0;
+  private bodyRoll: SpringState = freshSpring();
+  private bodyPitch: SpringState = freshSpring();
+  private feelTime = 0; private travelM = 0;
   private accumulator = 0;
   /** Smoothed throttle for acceleration/reverse; braking against motion stays instant. */
   private drive = 0;
@@ -87,10 +94,16 @@ export class CarPhysics {
     // Steering lock shrinks with speed; heavy/long vehicles also
     // answer the wheel more slowly (mass + wheelbase inertia).
     const maxAngle = MathUtils.lerp(P.steerLockLow, P.steerLockHigh, Math.min(Math.abs(longitudinal) / 35, 1));
-    const steerRate = P.mass > 3000 ? 5.5 : P.leans ? 10 : 9;
-    this.steering = MathUtils.damp(this.steering, input.steer * maxAngle, steerRate, STEP);
+    // R102: per-kind steering answer + weight at speed; damage pull.
+    const feel = feelFor(P.kind);
+    const sw = steeringWeight(P.kind, longitudinal);
+    this.steeringWeight01 = sw.weight;
+    const dmg = damageHandling(this.damage01, longitudinal);
+    const steerTarget = MathUtils.clamp(input.steer + dmg.pull, -1, 1) * maxAngle;
+    this.steering = MathUtils.damp(this.steering, steerTarget, feel.steerRate * sw.rateMul, STEP);
 
-    this.drive = MathUtils.damp(this.drive, input.throttle, 7, STEP);
+    this.drive = MathUtils.damp(this.drive, input.throttle, feel.driveLag, STEP);
+    this.feelTime += STEP; this.travelM += Math.abs(longitudinal) * STEP;
     let acceleration = 0;
     if (input.throttle > 0) {
       // Braking reverse motion stays instant; accelerating ramps
@@ -103,6 +116,15 @@ export class CarPhysics {
         ? input.throttle * P.brake * gripMul.brake
         : Math.min(0, this.drive) * P.reverseAccel * gripMul.accel;
     }
+    // R102 wheelspin: spinning tyres waste drive; ABS judder pulses
+    // hard braking near the grip limit instead of locking solid.
+    this.wheelspin01 = input.throttle > 0 && longitudinal >= -.05
+      ? wheelspin(P.kind, Math.max(0, this.drive), longitudinal, gripMul.grip, wet) : 0;
+    if (this.wheelspin01 > 0 && acceleration > 0) acceleration *= 1 - this.wheelspin01 * .38;
+    const braking01 = input.throttle < 0 && longitudinal > .05 ? Math.abs(input.throttle) : 0;
+    const abs = absJudder(braking01, gripMul.grip, longitudinal, this.feelTime);
+    this.abs01 = abs.judder;
+    if (acceleration < 0 && braking01 > 0) acceleration *= abs.brakeMul;
     this.accel = MathUtils.damp(this.accel, acceleration, 8, STEP);
     const oldLongitudinal = longitudinal;
     longitudinal += acceleration * STEP;
@@ -129,10 +151,21 @@ export class CarPhysics {
       else if (Math.abs(longitudinal) < .08 && input.throttle === 0) longitudinal = 0;
       longitudinal = MathUtils.clamp(longitudinal, -P.reverseMax - 6, top + 6);
     }
-    const grip = input.handbrake ? 1.2 : P.grip * gripMul.grip;
+    // R102: handbrake slide builds with speed/drift tendency;
+    // counter-steering against the slip catches the slide.
+    const slipNow = Math.atan2(lateral, Math.max(1, Math.abs(longitudinal)));
+    const recovery = counterSteerRecovery(slipNow, input.steer);
+    const grip = input.handbrake
+      ? Math.max(.7, P.grip * gripMul.grip * handbrakeGripMul(true, longitudinal, P.kind) * .22)
+      : P.grip * gripMul.grip * (1 + recovery * .8);
     lateral *= Math.exp(-grip * STEP);
     this.velocity.set(fx * longitudinal + rx * lateral, 0, fz * longitudinal + rz * lateral);
     this.slip = Math.atan2(lateral, Math.max(1, Math.abs(longitudinal)));
+    this.drift01 = driftAmount(P.kind, this.slip, input.handbrake, longitudinal);
+    this.screech01 = tyreScreech(this.slip, longitudinal, surface, wet, this.wheelspin01);
+    this.bumpM = roadBumpM(this.travelM, surface, longitudinal);
+    this.shake01 = Math.min(1, Math.abs(this.bumpM) * 9 * (0.4 + feel.vibration)
+      + this.abs01 * .5 + dmg.vibration * .6 + this.wheelspin01 * .25);
 
     // Keeping velocity in world space while heading changes creates a real slip angle.
     const prevYaw = this.yaw;
@@ -150,9 +183,14 @@ export class CarPhysics {
     const rollTarget = P.leans
       ? MathUtils.clamp(Math.atan(longitudinal * longitudinal / P.wheelbase * Math.tan(this.steering) / 9.81), -.5, .5)
       : MathUtils.clamp(lateralG * P.rollPerG * (P.cogHeight / .55), -.12, .12);
-    this.roll = MathUtils.damp(this.roll, rollTarget, 6, STEP);
-    const pitchTarget = MathUtils.clamp(-this.accel / 9.81 * P.pitchPerG * 4, -.07, .07);
-    this.pitch = MathUtils.damp(this.pitch, pitchTarget, 6, STEP);
+    // R102 body on springs: second-order roll/pitch with per-kind
+    // overshoot (heavy kinds wallow, moto snaps), brake dive added.
+    this.bodyRoll = springStep(this.bodyRoll, rollTarget, feel.bodyOmega, feel.bodyZeta, STEP);
+    this.roll = MathUtils.clamp(this.bodyRoll.x, -.62, .62);
+    const pitchTarget = MathUtils.clamp(-this.accel / 9.81 * P.pitchPerG * 4, -.07, .07)
+      + brakeDivePitch(P.kind, this.accel) * .45;
+    this.bodyPitch = springStep(this.bodyPitch, pitchTarget, feel.bodyOmega * .92, feel.bodyZeta, STEP);
+    this.pitch = MathUtils.clamp(this.bodyPitch.x, -.12, .12);
 
     // Main-side rotation collision probe: turning into an obstacle
     // pushes out along the normal or cancels the rotation.

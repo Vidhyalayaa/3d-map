@@ -96,6 +96,10 @@ export interface WorldAudioState {
   slip?: number;
   /** Round 98: nearest moving traffic vehicle (pass-by layer). */
   passBy?: PassByState | null;
+  /** ROUND 102 ride feel: rotor load 0..1 (chop pitch/depth),
+   *  buffet/drag/shake 0..1 (cabin rumble). Absent = legacy. */
+  rotorLoad?: number;
+  feel01?: number;
 }
 
 export const SILENT_STATE: WorldAudioState = {
@@ -134,7 +138,7 @@ export function dynamicGains(s: WorldAudioState) {
     squeal: slip > 0.45 && Math.abs(s.speed) > 6
       ? clamp01((slip - 0.45) / 0.55) * (1 - wet * 0.75) * 0.045 : 0,
     roofRain: s.interior ? clamp01(s.rain) * 0.075 : 0,
-    cabin: s.cabin ? 0.03 + clamp01(s.aircraft ?? s.rotor) * 0.05 : 0,
+    cabin: s.cabin ? 0.03 + clamp01(s.aircraft ?? s.rotor) * 0.05 + clamp01(s.feel01 ?? 0) * 0.035 : clamp01(s.feel01 ?? 0) * 0.012,
   };
 }
 
@@ -667,8 +671,11 @@ export class WorldAudio {
     // Base gain carries part; the LFO adds the chop on top, with
     // depth scaled to the layer (R96) and rate following spool.
     this.nodes.rotorGain.gain.setTargetAtTime(g.rotor * 0.6, t, tc);
-    this.nodes.rotorLfoDepth.gain.setTargetAtTime(rotorChopDepth(g.rotor), t, tc);
-    this.nodes.rotorLfo.frequency.setTargetAtTime(rotorChopHz(this.state.rotor), t, 0.3);
+    this.nodes.rotorLfoDepth.gain.setTargetAtTime(rotorChopDepth(g.rotor) * (1 + clamp01(this.state.rotorLoad ?? 0) * 0.6), t, tc);
+    // R102 rotor load: loaded rotor chops slower/deeper (pitch droop).
+    const rotorLoad = clamp01(this.state.rotorLoad ?? 0);
+    this.nodes.rotorLfo.frequency.setTargetAtTime(
+      rotorChopHz(this.state.rotor) * (1 - rotorLoad * 0.08), t, 0.3);
     const aircraftGain = aircraftAudioGain(this.state.aircraft ?? 0);
     this.nodes.aircraftGain.gain.setTargetAtTime(aircraftGain * 0.65, t, tc);
     this.nodes.aircraftNoiseGain.gain.setTargetAtTime(aircraftGain * 0.5, t, tc);

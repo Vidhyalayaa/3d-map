@@ -1,4 +1,5 @@
 import { MathUtils, Vector3 } from 'three';
+import { accelPush, brakeReverseFeel, controlHeaviness, flapGearDrag, gCamera, landingBounce, liftFloat, runwayBumpM, spoolLagRate, stallBuffet } from './rideFeel';
 
 /**
  * Round 77 — fixed-wing aircraft flight model (Master Directive
@@ -210,6 +211,11 @@ export class AircraftPhysics {
   readonly wind = new Vector3();
   /** Turbulence intensity 0..1 (from weather wind/rain). */
   turbulence = 0;
+  /** ROUND 102 feel state for camera/sound/FX. */
+  buffet01 = 0; push01 = 0; bumpM = 0; float01 = 0;
+  gOffsetM = 0; heaviness01 = 0; dragNoise01 = 0;
+  tyreSmoke01 = 0; brakeJudder01 = 0; reverseRoar01 = 0;
+  private prevGroundSpeed = 0; private travelM = 0; private bounceCooldown = 0;
   private pitchRate = 0;
   private rollRate = 0;
   private time = 0;
@@ -292,7 +298,7 @@ export class AircraftPhysics {
       this.throttle + input.throttle * spec.throttleRate * STEP, 0, 1);
     const spoolTarget = this.engineOn && !this.crashed
       ? this.throttle * (1 - this.damage * 0.35) : 0;
-    this.spool = MathUtils.damp(this.spool, spoolTarget, spec.spoolRate, STEP);
+    this.spool = MathUtils.damp(this.spool, spoolTarget, spoolLagRate(this.kind, this.spool, spoolTarget > this.spool), STEP); // R102 spool lag
     // Gear transit ~4 s end to end.
     this.gearTransit = MathUtils.clamp(
       this.gearTransit + (this.gearDown ? 1 : -1) * STEP / 4, 0, 1);
@@ -302,9 +308,13 @@ export class AircraftPhysics {
     if (this.crashed) return;
 
     // Smoothed surface deflections.
-    this.elevator = MathUtils.damp(this.elevator, input.pitch, 7, STEP);
-    this.aileron = MathUtils.damp(this.aileron, input.roll, 7, STEP);
-    this.rudder = MathUtils.damp(this.rudder, input.yaw, 7, STEP);
+    // R102 control heaviness at speed / mush near stall.
+    const heavy = controlHeaviness(this.airspeed, this.stallSpeedMs);
+    this.heaviness01 = heavy.heaviness;
+    const surfRate = 7 * heavy.rateMul;
+    this.elevator = MathUtils.damp(this.elevator, input.pitch, surfRate, STEP);
+    this.aileron = MathUtils.damp(this.aileron, input.roll, surfRate, STEP);
+    this.rudder = MathUtils.damp(this.rudder, input.yaw, surfRate, STEP);
 
     const sinY = Math.sin(this.yaw), cosY = Math.cos(this.yaw);
     // Horizontal forward/right unit vectors (forward = -Z at yaw 0).
@@ -345,6 +355,20 @@ export class AircraftPhysics {
     const liftAccel = ((q * spec.wingAreaM2 * cl) / spec.massKg) * groundEffect;
     const dragAccel = (q * spec.wingAreaM2 * cd) / spec.massKg;
     this.loadFactor = liftAccel / GRAVITY;
+    // R102 buffet / G / float / drag noise / push / runway bumps.
+    this.buffet01 = stallBuffet(this.alpha, this.stalled, this.airspeed);
+    this.gOffsetM = gCamera(this.loadFactor).offsetM;
+    this.float01 = liftFloat(this.airspeed, this.rotationSpeedMs, this.agl, spec.wingspanM);
+    this.dragNoise01 = flapGearDrag(this.flap, this.gearTransit, this.airspeed, this.gearMoving);
+    const longAccel = (this.groundSpeed - this.prevGroundSpeed) / STEP;
+    this.prevGroundSpeed = this.groundSpeed;
+    this.push01 = accelPush(MathUtils.clamp(longAccel, -8, 8));
+    this.travelM += this.groundSpeed * STEP;
+    this.bumpM = runwayBumpM(this.travelM, this.groundSpeed, !this.grounded);
+    const brf = brakeReverseFeel(!!input.brake, this.groundSpeed, this.kind, this.spool);
+    this.brakeJudder01 = brf.judder; this.reverseRoar01 = brf.roar;
+    this.tyreSmoke01 = Math.max(0, this.tyreSmoke01 - STEP * .8);
+    this.bounceCooldown = Math.max(0, this.bounceCooldown - STEP);
 
     // Thrust along the nose; prop thrust fades with airspeed.
     const thrustFactor = this.kind === 'prop'
@@ -467,6 +491,18 @@ export class AircraftPhysics {
         return;
       }
       if (touchdown.damage > 0) this.applyDamage(touchdown.damage);
+      // R102 firm arrival at speed bounces once, tyres smoke on spin-up.
+      const bounce = landingBounce(this.velocity.y, this.groundSpeed, touchdown.kind);
+      this.tyreSmoke01 = Math.max(this.tyreSmoke01, bounce.tyreSmoke);
+      if (bounce.bounceVy > 0 && this.bounceCooldown === 0) {
+        this.bounceCooldown = 2.5;
+        this.position.y = spec.groundHeightM + .02;
+        this.velocity.y = bounce.bounceVy;
+        this.verticalSpeed = bounce.bounceVy;
+        this.pitch = Math.min(this.pitch, 0.1);
+        this.roll = 0;
+        return;
+      }
       this.grounded = true;
       this.velocity.y = 0;
       this.verticalSpeed = 0;

@@ -1,4 +1,5 @@
 import { MathUtils, Vector3 } from 'three';
+import { freshSpring, heliVibration, pendulumStep, rotorWash, spoolShake, springStep, torqueYawBias, type SpringState } from './rideFeel';
 
 export interface HelicopterInput {
   /** Positive tilts the nose forward; lateral positive moves right. */
@@ -135,6 +136,12 @@ export class HelicopterPhysics {
    *  the physics step; obstacle strikes counted by Explore). */
   rotorStrikes = 0;
   private rotorStrikeCooldown = 0;
+  /** ROUND 102 feel: pendulum swing (visual), wash, vibration, load. */
+  swingPitch = 0; swingRoll = 0; wash01 = 0; vibration01 = 0; rotorLoad01 = 0;
+  private swingP: SpringState = freshSpring();
+  private swingR: SpringState = freshSpring();
+  private cyclicP: SpringState = freshSpring();
+  private cyclicR: SpringState = freshSpring();
   private yawRate = 0;
   private accumulator = 0;
   private activeGroundHeight: number;
@@ -213,18 +220,33 @@ export class HelicopterPhysics {
     this.gearCompression = MathUtils.damp(this.gearCompression, this.grounded ? .12 : 0, 6, STEP);
     if (this.crashed) return;
     if (airborne) this.grounded = false;
-    this.collective = MathUtils.damp(this.collective, input.lift, 8, STEP);
+    this.collective = MathUtils.damp(this.collective, input.lift, 5.5, STEP); // R102 collective lag/inertia
 
     // A real cyclic tilts the rotor plane. Normalizing its disc prevents diagonal boosts.
     const magnitude = Math.max(1, Math.hypot(input.forward, input.lateral));
     const tilt = input.boost ? .6 : .42;
     const authority = this.grounded ? 0 : this.rotorSpeed;
-    this.pitch = MathUtils.damp(this.pitch, -input.forward / magnitude * tilt * authority, 3.2, STEP);
-    this.roll = MathUtils.damp(this.roll, -input.lateral / magnitude * tilt * authority, 3.2, STEP);
+    // R102 cyclic lag+inertia (second-order, slight overshoot) and
+    // pendulum swing of the fuselage under the disc after inputs.
+    const pitchTarget = -input.forward / magnitude * tilt * authority;
+    const rollTarget = -input.lateral / magnitude * tilt * authority;
+    // External pitch/roll sets (strike levelling, tests, spawns)
+    // re-seed the springs instead of being overridden by them.
+    if (Math.abs(this.pitch - this.cyclicP.x) > .2) this.cyclicP = freshSpring(this.pitch);
+    if (Math.abs(this.roll - this.cyclicR.x) > .2) this.cyclicR = freshSpring(this.roll);
+    this.cyclicP = springStep(this.cyclicP, pitchTarget, 3.6, .72, STEP);
+    this.cyclicR = springStep(this.cyclicR, rollTarget, 3.6, .72, STEP);
+    this.pitch = MathUtils.clamp(this.cyclicP.x, -.75, .75);
+    this.roll = MathUtils.clamp(this.cyclicR.x, -.75, .75);
+    this.swingP = pendulumStep(this.swingP, pitchTarget, STEP);
+    this.swingR = pendulumStep(this.swingR, rollTarget, STEP);
+    this.swingPitch = this.swingP.x - pitchTarget * .16;
+    this.swingRoll = this.swingR.x - rollTarget * .16;
     // Pedal authority grows with collective (more torque to
     // counter) and fades as the rotor slows.
     this.yawRate = MathUtils.damp(this.yawRate,
-      input.yaw * 1.05 * authority * (0.75 + .25 * Math.max(0, input.lift)), 3, STEP);
+      input.yaw * 1.05 * authority * (0.75 + .25 * Math.max(0, input.lift))
+      + (this.grounded ? 0 : torqueYawBias(this.collective, this.rotorSpeed, input.yaw)), 3, STEP);
     // Weathervaning: at airspeed the fuselage aligns itself with
     // the airflow unless the pilot holds pedal against it.
     const airVx = this.velocity.x - this.wind.x, airVz = this.velocity.z - this.wind.z;
@@ -274,6 +296,16 @@ export class HelicopterPhysics {
         - GRAVITY * (1 - rotorAuthority)
         - (this.vortexRing ? 1.6 : 0);
     }
+    // R102 wash / load / vibration state for camera, dust, sound.
+    this.rotorLoad01 = MathUtils.clamp(
+      Math.max(0, this.collective) * .65 + Math.hypot(this.pitch, this.roll) * .55
+      + (this.vortexRing ? .35 : 0), 0, 1) * this.rotorSpeed;
+    this.wash01 = rotorWash(this.rotorSpeed, this.agl, this.collective);
+    this.vibration01 = heliVibration({
+      rotor01: this.rotorSpeed, load01: this.rotorLoad01, damage01: this.damage,
+      vortexRing: this.vortexRing, airspeedMs: airspeed, grounded: this.grounded,
+    }) + spoolShake(this.rotorSpeed, this.damage) * (this.grounded ? .35 : 0);
+    this.vibration01 = MathUtils.clamp(this.vibration01, 0, 1);
     if (this.grounded && verticalAcceleration <= 0) {
       this.position.y = this.groundHeight;
       // Run-on landing: skids slide with friction instead of
@@ -358,6 +390,7 @@ export class HelicopterPhysics {
         this.grounded = true;
         this.velocity.y = 0;
         this.pitch = this.roll = 0;
+        this.cyclicP = freshSpring(); this.cyclicR = freshSpring();
         this.vortexRing = false;
       }
     }

@@ -53,6 +53,7 @@ import {
   type SaveGame, type VehicleDamage, type WantedState,
 } from './damage';
 import { DamageFx, applyDamageVisual } from './damageFx';
+import { feelFor, feelShakeOffset, fovForSpeed, shakeAmplitude, shiftJerkMul } from './rideFeel';
 import { assessCrash, crashFireAt, shakeOffset, type CrashKind, type CrashPlan } from './crashBlast';
 import {
   LootState, SearchSession, carryBlockLine, carryBlocks, carryPaceFactor,
@@ -333,6 +334,8 @@ export class Explore {
    *  ownership title (lock/key/rent/trunk), night factor for the
    *  headlight cone, catalogue offer at a workshop POI. */
   private gearbox: GearboxState = freshGearbox();
+  private lastShiftDir: 'up' | 'down' | null = null; // R102 shift jerk
+  private feelTime = 0; // R102 deterministic camera shake clock
   private indicator: IndicatorState = 0;
   private indicatorAge = 0;
   private title: VehicleTitle = freshTitle('car');
@@ -474,7 +477,7 @@ export class Explore {
   private latestPaths: RoadPath[] = [];
 
   /** OVERHAUL PHASE 8 (§14): audio state for the layered world sound. */
-  audioState(): { engineRpm: number; engineLoad: number; speed: number; rotor: number; interior: boolean; aircraft: number; aircraftJet: boolean; engineHz: number; cabin: boolean; slip: number } {
+  audioState(): { engineRpm: number; engineLoad: number; speed: number; rotor: number; interior: boolean; aircraft: number; aircraftJet: boolean; engineHz: number; cabin: boolean; slip: number; rotorLoad: number; feel01: number } {
     const driving = ['drive', 'race', 'bike', 'tuktuk'].includes(this.mode);
     const speed = this.car ? Math.abs(this.car.speed) : this.ride ? Math.abs(this.ride.speed) : 0;
     // Round 78: drive-mode pitch follows the real gearbox RPM
@@ -486,7 +489,7 @@ export class Explore {
         : driving ? Math.min(1, 0.18 + speed / 32) : -1,
       engineHz: inDrive && this.entry!.engineOn
         ? engineHzFor(this.entry!.vehicle.kind, this.gearbox) : 0,
-      engineLoad: driving ? Math.min(1, Math.abs(this.car?.accel ?? 0) / 6) : 0,
+      engineLoad: driving ? Math.min(1, Math.abs(this.car?.accel ?? 0) / 6 + (this.car?.wheelspin01 ?? 0) * .35) : this.ride ? Math.min(1, Math.abs(this.ride.accel) / 6) : 0, // R102
       speed,
       rotor: this.mode === 'helicopter' && this.helicopter ? this.helicopter.rotorSpeed : 0,
       interior: this.insideInterior || ((this.mode === 'drive' || this.mode === 'race') && this.driveView === 'cockpit') || (this.mode === 'helicopter' && this.helicopterView === 'cockpit') || (this.mode === 'jet' && this.aircraftView === 'cockpit'),
@@ -497,7 +500,11 @@ export class Explore {
       // for squeal/spray layers.
       cabin: (this.mode === 'helicopter' && this.helicopterView === 'cockpit')
         || (this.mode === 'jet' && this.aircraftView === 'cockpit'),
-      slip: this.car ? Math.min(1, Math.abs(this.car.slip) / 0.35) : 0,
+      slip: this.car ? Math.min(1, Math.max(Math.abs(this.car.slip) / 0.35, this.car.screech01, this.car.drift01)) : this.ride ? this.ride.rearSlide01 : 0, // R102
+      rotorLoad: this.mode === 'helicopter' && this.helicopter ? this.helicopter.rotorLoad01 : 0,
+      feel01: this.mode === 'jet' && this.aircraft ? Math.max(this.aircraft.buffet01, this.aircraft.dragNoise01, this.aircraft.brakeJudder01)
+        : this.mode === 'helicopter' && this.helicopter ? this.helicopter.vibration01
+        : this.car ? this.car.shake01 : this.ride ? this.ride.shake01 : 0,
     };
   }
 
@@ -1393,7 +1400,7 @@ export class Explore {
     if(!heliWasCrashed&&h.crashed)this.triggerCrashBlast('helicopter',h.position,preVelocity,h.crashReason,/rotor/i.test(h.crashReason));
     vehicle.position.copy(h.position);
     vehicle.position.y-=h.gearCompression*.09;
-    vehicle.rotation.set(h.pitch,h.yaw,h.roll,'YXZ');
+    vehicle.rotation.set(h.pitch+h.swingPitch,h.yaw,h.roll+h.swingRoll,'YXZ'); // R102 pendulum swing
     const rotor=vehicle.getObjectByName('main-rotor'),tail=vehicle.getObjectByName('tail-rotor');
     if(rotor)rotor.rotation.y+=dt*45*h.rotorSpeed;if(tail)tail.rotation.x+=dt*65*h.rotorSpeed;
     vehicle.traverse(o=>{if(o.name==='rotor-blur'){o.visible=h.rotorSpeed>.5;const mat=(o as THREE.Mesh).material as THREE.MeshBasicMaterial;mat.opacity=Math.max(0,h.rotorSpeed-.5)*.22;}});
@@ -1401,8 +1408,8 @@ export class Explore {
     const inside=this.helicopterView!=='outside';
     vehicle.visible=!inside;
     if(this.cockpit)this.cockpit.visible=inside;
-    const fov=inside?75:65;
-    if(this.camera.fov!==fov){this.camera.fov=fov;this.camera.updateProjectionMatrix();}
+    const fov=fovForSpeed(inside?75:65,h.speed,38); // R102 speed FOV
+    if(Math.abs(this.camera.fov-fov)>.01){this.camera.fov=THREE.MathUtils.damp(this.camera.fov,fov,3,Math.max(dt,.001));this.camera.updateProjectionMatrix();}
     if(inside){
       // Phase 7 (§26): pilot + passenger seats, drag look-around
       // with damped applied angles, subtle airframe vibration
@@ -1414,15 +1421,19 @@ export class Explore {
       this.camera.quaternion.copy(vehicle.quaternion);
       this.camera.rotateY(this.heliLookYawApplied);
       this.camera.rotateX(-.045+this.heliLookPitchApplied);
-      const vib=h.rotorSpeed*(0.0016+h.damage*.004);
+      const vib=h.rotorSpeed*(0.0016+h.damage*.004)+h.vibration01*.006; // R102 RPM/load vibration
       this.camera.position.y+=Math.sin(performance.now()*.09)*vib;
+      const hsh=feelShakeOffset(this.feelTime+=dt,shakeAmplitude({engine:h.vibration01,wind:this.weatherStorm*.5,damage:h.damage}));
+      this.camera.position.x+=hsh.x;this.camera.position.y+=hsh.y;
       this.controls.target.copy(this.camera.position).add(new THREE.Vector3(0,0,-20).applyQuaternion(this.camera.quaternion));
       this.camera.updateMatrixWorld();
       if(this.cockpit){
         this.cockpit.position.copy(this.camera.position);this.cockpit.quaternion.copy(this.camera.quaternion);
         updateHelicopterCockpit(this.cockpit,{speed:h.speed,altitude:h.agl,verticalSpeed:h.verticalSpeed,rotorSpeed:h.rotorSpeed,pitch:h.pitch,roll:h.roll,yaw:h.yaw,forward:this.cyclic.forward+k('KeyW')-k('KeyS'),lateral:this.cyclic.lateral+k('KeyD')-k('KeyA'),lift:h.collective,heading:h.heading,warning:h.engineFailed||h.vortexRing||h.damage>.55,damage:h.damage});
       }
-    }else this.chase(h.position,h.yaw,19,14,dt,snap);
+    }else{this.chase(h.position,h.yaw,19,14,dt,snap);
+      const hsh=feelShakeOffset(this.feelTime+=dt,h.vibration01*.55);
+      this.camera.position.x+=hsh.x;this.camera.position.y+=hsh.y;}
     // Landing guidance: clear ground below at low altitude.
     let landingHint='';
     if(!h.grounded&&!h.crashed&&h.agl<35){
@@ -1813,6 +1824,7 @@ export class Explore {
         a.position, preVelocity, a.crashReason);
     }
     vehicle.position.copy(a.position);
+    vehicle.position.y += a.bumpM + a.float01 * .04; // R102 runway bumps / lift float
     vehicle.rotation.set(a.pitch, a.yaw, a.roll, 'YXZ');
     updateAircraftModel(vehicle, {
       elevator: a.elevator, aileron: a.aileron, rudder: a.rudder,
@@ -1845,7 +1857,7 @@ export class Explore {
     const inside = this.aircraftView === 'cockpit';
     vehicle.visible = !inside;
     if (this.cockpit) this.cockpit.visible = inside;
-    const fov = inside ? 72 : 62 + Math.min(12, a.airspeed * 0.09);
+    const fov = fovForSpeed(inside ? 72 : 62, a.airspeed, a.kind === 'jet' ? 95 : 55, a.push01 * 5); // R102
     if (Math.abs(this.camera.fov - fov) > 0.01) {
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, fov, 3, Math.max(dt, 0.001));
       this.camera.updateProjectionMatrix();
@@ -1862,8 +1874,10 @@ export class Explore {
       this.camera.rotateY(this.aircraftLookYawApplied);
       this.camera.rotateX(-0.04 + this.aircraftLookPitchApplied);
       // Subtle airframe vibration with spool/damage/stall buffet.
-      const vib = a.spool * (0.0012 + a.damage * 0.003) + (a.stalled ? 0.006 : 0);
-      this.camera.position.y += Math.sin(performance.now() * 0.09) * vib;
+      const vib = a.spool * (0.0012 + a.damage * 0.003) + a.buffet01 * 0.009 + a.brakeJudder01 * 0.004; // R102 stall buffet
+      this.camera.position.y += Math.sin(performance.now() * 0.09) * vib - a.gOffsetM; // R102 G camera
+      const ash = feelShakeOffset(this.feelTime += dt, shakeAmplitude({buffet: a.buffet01, road: Math.abs(a.bumpM) * 8, engine: a.spool * .3, damage: a.damage}));
+      this.camera.position.x += ash.x; this.camera.position.y += ash.y;
       this.controls.target.copy(this.camera.position)
         .add(new THREE.Vector3(0, 0, -20).applyQuaternion(this.camera.quaternion));
       this.camera.updateMatrixWorld();
@@ -2055,12 +2069,14 @@ export class Explore {
       }
     }
     this.vehicle.position.copy(car.position);
+    this.vehicle.position.y+=car.bumpM; // R102 road bump heave
     this.vehicle.rotation.set(car.pitch,car.yaw,car.roll,'YXZ');
     updateDriveVehicle(this.vehicle,{steering:car.steering,speed:car.speed,brake:car.accel<-2,reverse:car.speed<-.1,indicator:Math.abs(car.steering)>.12?(car.steering>0?1:-1):0,engineOn:true,doorOpen:0,time:this.elapsed},dt);
     this.noteVehicleEnv('car',car.position.x,car.position.z,car.yaw,car.speed,car.steering,car.accel<-2,handbrake,car.accel,dt);
     this.objects.children.forEach(o=>{if(o.userData.checkpoint!=null)o.visible=o.userData.checkpoint>this.progress;});
     if(this.driveView==='cockpit')this.cockpitCamera(car.position,car.yaw,DRIVE_PROFILES.car.seats.driver,dt);
     else this.chase(car.position,car.yaw,8+Math.min(4,Math.abs(car.speed)*.1),3.5,dt,snap,this.rideCameraYaw,this.rideCameraHeight);
+    this.applyGroundFeelCamera(car.speed,car.accel,car.shake01,feelFor('car').fovSpeed,dt);
     const target=this.routePoint(Math.min((this.checkpointIndex+1)*80,this.routeLength)).position;
     const targetYaw=Math.atan2(-(target.x-car.position.x),-(target.z-car.position.z));
     const angle=THREE.MathUtils.euclideanModulo(targetYaw-car.yaw+Math.PI,Math.PI*2)-Math.PI;
@@ -2093,11 +2109,12 @@ export class Explore {
       return best;
     },this.weatherWet,this.gradeAlong(ride.position,ride.yaw));
     ride.position.y=THREE.MathUtils.damp(ride.position.y,this.roadSurface(ride.position,prevGroundY).height+.03,12,dt);
-    vehicle.position.copy(ride.position);vehicle.rotation.set(0,ride.yaw,ride.lean,'YXZ');
+    vehicle.position.copy(ride.position);vehicle.position.y+=ride.bumpM;vehicle.rotation.set(-ride.pitch,ride.yaw,ride.lean+ride.riderRoll,'YXZ'); // R102 wheelie/dive + rider shift
     const steering=vehicle.getObjectByName('steering');if(steering)steering.rotation.y=-ride.steering;
     vehicle.traverse(o=>{if(o.type==='Group'&&o.name.startsWith('wheel-'))o.rotation.x-=ride.speed*dt/(Number(vehicle.userData.wheelRadius)||(kind==='bike'?.32:.29));});
     this.noteVehicleEnv(kind==='bike'?'moto':'tempu',ride.position.x,ride.position.z,ride.yaw,ride.speed,ride.steering,!!k('Space'),false,0,dt);
     this.chase(ride.position,ride.yaw,kind==='bike'?5.5:7,kind==='bike'?2.7:3.7,dt,snap,this.rideCameraYaw,this.rideCameraHeight);
+    this.applyGroundFeelCamera(ride.speed,ride.accel,ride.shake01,feelFor(kind==='bike'?'moto':'tempu').fovSpeed,dt);
     this.status=`${kind==='bike'?'Motorbike':'Tuk-tuk'} · ${Math.round(Math.abs(ride.speed)*3.6)} km/h${ride.speed<-.1?' · Reverse':''}${surface.onRoad?'':' · Off-road'}${ride.collided?' · Barrier: brake or reverse':''}${this.errandStatus()}${this.waitingForWorld?' · Loading nearby streets…':''} · Drag to look`;
   }
 
@@ -2928,6 +2945,19 @@ export class Explore {
     }
   }
 
+  /** ROUND 102 ground-vehicle camera feel: speed FOV widening +
+   *  deterministic road/engine/damage shake (bounded, gentle). */
+  private applyGroundFeelCamera(speed: number, accel: number, shake01: number, fovSpeed: number, dt: number, baseFov = 62) {
+    const fov = fovForSpeed(baseFov, speed, fovSpeed, accel);
+    if (Math.abs(this.camera.fov - fov) > .01) {
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, fov, 3.2, Math.max(dt, .001));
+      this.camera.updateProjectionMatrix();
+    }
+    const sh = feelShakeOffset(this.feelTime += dt,
+      shakeAmplitude({ road: shake01, wind: Math.min(1, Math.abs(speed) / 40) * .35 }));
+    this.camera.position.x += sh.x; this.camera.position.y += sh.y;
+  }
+
   /** First-person cockpit camera at a seat eye point, with free
    *  look around the interior (drag / arrow keys), like the
    *  reference cockpit view. */
@@ -3009,7 +3039,9 @@ export class Explore {
     if (throttle > 0 && Math.abs(car.speed) > DRIVE_PROFILES[entry.vehicle.kind].topSpeed * perf.topMul) throttle = 0;
     // Gearbox/RPM from road speed + demand; shift cue on change.
     updateGearbox(this.gearbox, entry.vehicle.kind, dt, car.speed, demand, entry.engineOn);
-    if (this.gearbox.shifted) this.onVehicleCue?.('gear-shift');
+    if (this.gearbox.shifted) { this.onVehicleCue?.('gear-shift'); this.lastShiftDir = this.gearbox.shifted; }
+    if (throttle > 0) throttle *= shiftJerkMul(entry.vehicle.kind, this.gearbox.sinceShift, this.lastShiftDir); // R102 shift jerk
+    car.damage01 = Math.min(1, Math.max(0, (100 - this.damageState.health) / 100)); // R102 damage pull/vibration
     // Indicator auto-cancel after the turn completes.
     this.indicatorAge += dt;
     if (this.indicator !== 0 && this.indicator !== 'hazard'
@@ -3047,7 +3079,7 @@ export class Explore {
     const lateralG = car.speed * car.speed * Math.tan(car.steering) / P0.wheelbase / 9.81;
     const susp = suspensionFor(entry.vehicle.kind, car.accel, lateralG);
     vehicle.position.copy(car.position);
-    vehicle.position.y += susp.heave;
+    vehicle.position.y += susp.heave + car.bumpM; // R102 suspension bounce over road
     vehicle.rotation.set(car.pitch + susp.pitch, car.yaw, car.roll + susp.roll, 'YXZ');
     updateDriveVehicle(vehicle, {
       steering: car.steering, speed: car.speed,
@@ -3090,6 +3122,7 @@ export class Explore {
       if (rider) rider.visible = true;
       this.chase(car.position, car.yaw, Math.max(6, P.length * 1.5), Math.max(2.6, P.height + 1.2), dt);
     }
+    this.applyGroundFeelCamera(car.speed, car.accel, car.shake01, feelFor(entry.vehicle.kind).fovSpeed, dt, this.driveView === 'cockpit' ? 68 : 62);
     const label = P.label;
     if (this.noticeT > 0) { this.status = this.notice; if (this.waitingForWorld) this.status += ' · Loading nearby streets…'; return; }
     const dmg = this.damageState.health < 97 || this.damageState.fire > 0

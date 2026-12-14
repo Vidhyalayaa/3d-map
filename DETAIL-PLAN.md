@@ -3769,3 +3769,40 @@ rotor break, water splash/steam (no underwater fireball), camera shake,
 NPC flee + alarm, distance-delayed synth boom. People never harmed, player
 wakes unhurt, hand pumps/heritage protected, ground truth unchanged.
 +9 tests, 1532/1532. QC: hidden_files/REALISM-R101-CRASH-QC.md.
+
+## Round 102 — Real ride feel: helicopter/jet/prop/car kinds/bike/tempu/bus/truck/bicycle (2026-12-14)
+Audit first: physics cores already strong (heli spool/ground-effect/
+translational-lift/VRS/autorotation/wind/turbulence; aircraft spool/
+stall/flap/gear drag; per-kind drive profiles + surface/wet grip;
+gearbox shift dip; suspension; exhaust; layered audio) — not rebuilt.
+Missing was the feel layer: first-order damp everywhere, no overshoot/
+pendulum/wheelspin/drift/ABS/buffet/speed-FOV/shake coupling.
+Built rideFeel.ts pure finite-safe helpers + wiring: second-order
+spring lag/inertia; per-kind feel table for car/SUV/pickup/emergency/
+moto/tempu/bus/truck + existing coach/minibus/van/microvan/bicycle
+variants (drive lag, steering rate/weight, body spring, bounce, shift
+jerk, spin/drift tendency, brake dive, vibration, FOV speed); torque
+curve, shift jerk, wheelspin, drift/counter-steer recovery, handbrake
+slide, ABS judder, tyre screech vs wet spray/dust/smoke, pothole/road
+bumps, damage pull/vibration, weather grip. Helicopter: collective/
+cyclic lag, pendulum swing, torque yaw, wash, spool shake, cockpit
+vibration by RPM/load/VRS/ETL, rotor-load sound pitch/chop. Jet/prop:
+spool lag (idle bite), accel push, runway bumps, lift float, stall
+buffet, G camera, control heaviness, flap/gear drag noise, firm-
+landing bounce + tyre smoke, brake judder/reverse roar. Moto: lean
+spring + counter-steer flick, controlled wheelie, rear slide, brake
+dive, rider shift, vibration; bicycle pedal effort/cadence/coast/
+bell/wobble helpers (bicycle is existing traffic kind, no new mode).
+Camera: speed FOV widening + deterministic road/engine/wind/buffet/
+damage shake all vehicles. Sound: engine load/wheelspin growl, slip
+screech feed, rotor load, buffet/drag cabin rumble. Zero new draw
+calls/tris (pure TS, no shader change). People never harmed, hand
+pumps protected, ground truth unchanged, controls/bindings unchanged.
+No external tool used/claimed (Higgsfield/Anthropic keys invalid,
+ElevenLabs not connected, Mixamo no connector).
+Verify: typecheck clean, 1565/1565 tests (+33 rideFeel: lag/spring,
+per-kind params, stall/shift/drift/lean/wheelie/bicycle, hostile-input
+sweep, physics integration), build clean, bench color 39/244,469
+inside 40/300k gate (mono/real in QC), GLSL 0 (no shader change,
+bench no page errors), snapshot 167c4fb intact.
+QC: hidden_files/REALISM-R102-RIDE-FEEL-QC.md.
