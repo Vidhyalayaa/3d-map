@@ -175,11 +175,19 @@ describe('MAH-016 layout', () => {
     expect(lay.pylons.length).toBeGreaterThanOrEqual(2);
     expect(lay.pylons.length).toBeLessThanOrEqual(8); // verified eight
     for (const p of lay.pylons) expect(p.h).toBe(32.72); // published Dodhara height
-    expect(lay.cables.length).toBe((lay.pylons.length - 1) * 5);
+    expect(lay.cables.length).toBe((lay.pylons.length - 1) * 5 + 8); // main spans + 2 side spans of 4
     for (const c of lay.cables) {
       expect(c.y).toBeLessThanOrEqual(32.72);
       expect(c.len).toBeGreaterThan(0);
     }
+    // Side spans descend from the end pylons towards the anchor blocks.
+    const mainCount = (lay.pylons.length - 1) * 5;
+    const sideA = lay.cables.slice(mainCount, mainCount + 4);
+    const sideB = lay.cables.slice(mainCount + 4);
+    expect(sideA[0].y).toBeGreaterThan(sideA[3].y);
+    expect(sideB[0].y).toBeGreaterThan(sideB[3].y);
+    expect(sideA[3].y).toBeLessThan(10);
+    expect(sideB[3].y).toBeLessThan(10);
     expect(lay.anchorBlocks).toHaveLength(2);
     expect(lay.parapets.length).toBeGreaterThan(0);
     expect(lay.parapets.length).toBeLessThanOrEqual(60);

@@ -501,6 +501,35 @@ export function mahakaliRiverfrontLayout(zone: RiverfrontZone, seed = 0x16016): 
       const p = pointAt(zone.bridgeLine, d);
       anchorBlocks.push({ x: p.x, z: p.z, yaw: Math.atan2(-p.dz, p.dx) });
     }
+    // Side spans: the main cable runs from each end pylon down to its
+    // anchor block, with a shallow sag. Same sub-segment shape as the
+    // main span so the geometry builder needs no special case.
+    const anchorY = 3.9;
+    const sideSpan = (pylon: { x: number; z: number; h: number }, toward: number) => {
+      const p = pointAt(zone.bridgeLine, toward);
+      const dx = p.x - pylon.x, dz = p.z - pylon.z;
+      const span = Math.hypot(dx, dz);
+      if (span < 1) return;
+      const yaw = Math.atan2(-dz, dx);
+      const sub = 4;
+      for (let k = 0; k < sub; k++) {
+        const t0 = k / sub, t1 = (k + 1) / sub;
+        const y0 = pylon.h + (anchorY - pylon.h) * t0 - Math.sin(Math.PI * t0) * span * 0.02;
+        const y1 = pylon.h + (anchorY - pylon.h) * t1 - Math.sin(Math.PI * t1) * span * 0.02;
+        cables.push({
+          x: pylon.x + dx * ((t0 + t1) / 2),
+          z: pylon.z + dz * ((t0 + t1) / 2),
+          yaw,
+          len: Math.hypot(span / sub, y1 - y0) + 0.2,
+          y: (y0 + y1) / 2,
+          pitch: Math.atan2(y1 - y0, span / sub),
+        });
+      }
+    };
+    if (pylons.length >= 2) {
+      sideSpan(pylons[0], 4);
+      sideSpan(pylons[pylons.length - 1], Math.max(4, bridgeLen - 4));
+    }
   } else {
     // Pier rows every ~55 m under the deck, capped; ends
     // stay clear (abutments are Completeness R1's).
