@@ -188,6 +188,13 @@ describe('MAH-016 layout', () => {
     expect(sideB[0].y).toBeGreaterThan(sideB[3].y);
     expect(sideA[3].y).toBeLessThan(10);
     expect(sideB[3].y).toBeLessThan(10);
+
+    // Main span hangs as a parabola (uniform deck load), not a sine:
+    // each segment y is the endpoint average of 32.72 - span * 0.12 * 4t(1-t).
+    const span = Math.hypot(lay.pylons[1].x - lay.pylons[0].x, lay.pylons[1].z - lay.pylons[0].z);
+    const sag = span * 0.12;
+    const profile = [0.32, 0.8, 0.96, 0.8, 0.32];
+    lay.cables.slice(0, 5).forEach((c, i) => expect(c.y).toBeCloseTo(32.72 - profile[i] * sag, 3));
     expect(lay.anchorBlocks).toHaveLength(2);
     expect(lay.parapets.length).toBeGreaterThan(0);
     expect(lay.parapets.length).toBeLessThanOrEqual(60);

@@ -485,8 +485,10 @@ export function mahakaliRiverfrontLayout(zone: RiverfrontZone, seed = 0x16016): 
       const sub = 5;
       for (let k = 0; k < sub; k++) {
         const t0 = k / sub, t1 = (k + 1) / sub;
-        const y0 = h - Math.sin(Math.PI * t0) * span * 0.12;
-        const y1 = h - Math.sin(Math.PI * t1) * span * 0.12;
+        // The deck load is uniform, so the cable hangs as a parabola,
+        // not a sine wave.
+        const y0 = h - 4 * t0 * (1 - t0) * span * 0.12;
+        const y1 = h - 4 * t1 * (1 - t1) * span * 0.12;
         cables.push({
           x: a.x + (b.x - a.x) * ((t0 + t1) / 2),
           z: a.z + (b.z - a.z) * ((t0 + t1) / 2),
