@@ -1616,6 +1616,16 @@ function riverPylonGeometry(h: number, deckHalf: number): THREE.BufferGeometry {
   for (const fy of [0.42, 0.78]) {
     parts.push(tintGeo(new THREE.BoxGeometry(0.8, 1.0, off * 2 + 1.1).translate(0, h * fy, 0), '#b8b2a4'));
   }
+  // X-brace between the crossbeams so the tall narrow towers do not
+  // read as two disconnected posts.
+  const y0 = h * 0.42, y1 = h * 0.78;
+  const braceLen = Math.hypot(off * 2, y1 - y0);
+  const braceTilt = Math.atan2(off * 2, y1 - y0);
+  for (const dir of [-1, 1]) {
+    parts.push(tintGeo(
+      new THREE.BoxGeometry(0.35, braceLen, 0.35).rotateX(dir * braceTilt).translate(0, (y0 + y1) / 2, 0),
+      '#b0aa9c'));
+  }
   parts.push(tintGeo(new THREE.BoxGeometry(1.4, 0.7, off * 2 + 1.4).translate(0, h + 0.2, 0), '#8a8f96'));
   return mergeGeometries(parts)!;
 }
