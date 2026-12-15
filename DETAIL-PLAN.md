@@ -3816,3 +3816,19 @@ darkening/roughness via shared uWet), seeded per kind, zero new
 calls/tris. 1572/1572 tests (+7), GLSL probe 13 models 0 errors,
 bench night 41/255,421 (zero new calls; R102 day 39/244,469),
 snapshot 167c4fb intact. QC: hidden_files/REALISM-R103-VEHICLES-QC.md.
+
+## Round 104 — vehicles feel + look most realistic (2026-12-14)
+User verdict: R103 shader finish not enough. Audit: traffic/parked/station
+Lambert (no specular/env), detailed paint matte/dull, pale glass, no contact
+shadow under player vehicle (floats), slab wheel spokes hiding rims, flat box
+lamps, faceted Lambert helicopter, doors/trunk snap, no body weight transfer
+in model, static wipers, tuk-tuk GLB clone no finish. Built vehicleRealism.ts
+(dielectric clearcoat paint, dark glazing, chrome/rubber params, radial
+contact shadow, body heave/roll/pitch from suspension corners, tyre squash,
+eased hinges, idle shake, wiper sweep); traffic/parked/station Standard
+paint; drive geometry (slim spokes/lugs/caliper/rim lip, lamp lens+reflector
+bowls, splitter/diffuser/arch trim/hood shut/shark-fin/seat bolsters);
+ride clearcoat + contact shadow + bike details + tuk finish; helicopter
+Standard satin + smooth shell + airframe detail; aircraft airframe params.
+QC: hidden_files/REALISM-R104-VEHICLE-REALISM-QC.md.
+

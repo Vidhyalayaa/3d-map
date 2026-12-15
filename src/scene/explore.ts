@@ -3091,7 +3091,7 @@ export class Explore {
       rpm01: rpm01(this.gearbox, entry.vehicle.kind),
       selector: this.gearbox.selector,
       trunkOpen: this.trunkAnim,
-      suspension: susp.corners,
+      suspension: susp.corners, rain: this.weatherRain,
       lightBar: this.lightBarOn && entry.vehicle.kind === 'emergency' ? this.driveTime : -1,
     }, dt);
     // Round 78 exhaust: pooled puffs scaled by throttle/RPM,

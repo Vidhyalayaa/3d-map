@@ -151,8 +151,8 @@ describe('REALISM R90 vehicle geometry', () => {
         expect(root.getObjectByName('r90-brake-disc'), kind).toBeTruthy();
         const body = root.getObjectByName('body-lower') as THREE.Mesh;
         const mat = body.material as THREE.MeshPhysicalMaterial;
-        expect(mat.roughness, `${kind} matte paint`).toBeGreaterThanOrEqual(0.4);
-        expect(mat.clearcoat, kind).toBeLessThanOrEqual(0.4);
+        expect(mat.roughness, `${kind} paint`).toBeLessThanOrEqual(0.4); // R104 user verdict: matte read dull, clearcoat paint
+        expect(mat.clearcoat, kind).toBeGreaterThanOrEqual(0.7); // R104
       }
     }
   });

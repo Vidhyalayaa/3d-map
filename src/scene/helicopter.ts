@@ -48,9 +48,9 @@ function finish(p: Part): THREE.BufferGeometry {
 const box = (w: number, h: number, d: number, x: number, y: number, z: number): THREE.BufferGeometry =>
   new THREE.BoxGeometry(w, h, d).translate(x, y, z);
 const ball = (sx: number, sy: number, sz: number, x: number, y: number, z: number): THREE.BufferGeometry =>
-  new THREE.SphereGeometry(1, 12, 8).scale(sx, sy, sz).translate(x, y, z);
+  new THREE.SphereGeometry(1, 18, 12).scale(sx, sy, sz).translate(x, y, z); // R104 smooth shell (12x8 faceted)
 const cyl = (rTop: number, rBot: number, len: number, x: number, y: number, z: number, rx = 0, rz = 0): THREE.BufferGeometry =>
-  new THREE.CylinderGeometry(rTop, rBot, len, 10).rotateX(rx).rotateZ(rz).translate(x, y, z);
+  new THREE.CylinderGeometry(rTop, rBot, len, 12).rotateX(rx).rotateZ(rz).translate(x, y, z);
 
 const IVORY = '#e8e6df', GREY = '#9aa0a6', DARK = '#2c3138', GLASS = '#1c2b38', SKID = '#3a4046';
 
@@ -86,6 +86,23 @@ export function buildHelicopterGeometry(): THREE.BufferGeometry {
     // speed (uDisc). Same merged mesh, same single draw call.
     { geo: new THREE.CircleGeometry(4.5, 24).rotateX(-Math.PI / 2).translate(MAIN_PIVOT[0], MAIN_Y, MAIN_PIVOT[1]), color: '#3a4046', rotor: 3 },
     { geo: new THREE.CircleGeometry(0.62, 16).rotateY(Math.PI / 2).translate(0.12, TAIL_PIVOT[0], TAIL_PIVOT[1]), color: '#3a4046', rotor: 4 },
+    // R104 airframe detail: engine intake + exhausts, pitot, wire
+    // cutters, skid cross-tubes, stabilizer endplates, door handles,
+    // landing-light housing, tail fin tip. Neutral livery kept.
+    { geo: box(0.62, 0.16, 0.5, 0, 0.98, -0.35), color: DARK, rotor: 0 },
+    { geo: cyl(0.09, 0.11, 0.42, -0.34, 0.82, 0.95, Math.PI / 2), color: DARK, rotor: 0 },
+    { geo: cyl(0.09, 0.11, 0.42, 0.34, 0.82, 0.95, Math.PI / 2), color: DARK, rotor: 0 },
+    { geo: cyl(0.015, 0.015, 0.55, 0.45, -0.25, -2.35, Math.PI / 2), color: GREY, rotor: 0 },
+    { geo: box(0.04, 0.34, 0.3, 0, 1.02, -1.55), color: DARK, rotor: 0 },
+    { geo: box(0.04, 0.3, 0.26, 0, -1.02, -1.5), color: DARK, rotor: 0 },
+    { geo: cyl(0.035, 0.035, 1.78, 0, -1.08, -1.15, 0, Math.PI / 2), color: SKID, rotor: 0 },
+    { geo: cyl(0.035, 0.035, 1.78, 0, -1.08, 0.75, 0, Math.PI / 2), color: SKID, rotor: 0 },
+    { geo: box(0.05, 0.34, 0.4, -0.85, 0.6, 4.15), color: GREY, rotor: 0 },
+    { geo: box(0.05, 0.34, 0.4, 0.85, 0.6, 4.15), color: GREY, rotor: 0 },
+    { geo: box(0.03, 0.04, 0.24, -0.96, -0.05, -0.35), color: DARK, rotor: 0 },
+    { geo: box(0.03, 0.04, 0.24, 0.96, -0.05, -0.35), color: DARK, rotor: 0 },
+    { geo: cyl(0.09, 0.09, 0.08, 0, -0.78, -1.95, Math.PI / 2), color: GREY, rotor: 0 },
+    { geo: box(0.07, 0.22, 0.5, 0, 1.38, 4.9), color: DARK, rotor: 0 },
   ];
   return mergeGeometries(parts.map(finish))!;
 }
@@ -98,10 +115,10 @@ export function buildHelicopterGeometry(): THREE.BufferGeometry {
  * blur discs instead of strobing blades — still one opaque draw call
  * (screen-door transparency needs no sorting).
  */
-export function helicopterMaterial(): { material: THREE.MeshLambertMaterial; rotor: { value: number }; disc: { value: number } } {
+export function helicopterMaterial(): { material: THREE.MeshStandardMaterial; rotor: { value: number }; disc: { value: number } } {
   const rotor = { value: 0 };
   const disc = { value: 0 };
-  const material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.36, metalness: 0.18, envMapIntensity: 1.25 }); // R104 satin airframe (Lambert flat)
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uRotor = rotor;
     shader.uniforms.uDisc = disc;
@@ -178,7 +195,7 @@ export function helicopterMaterial(): { material: THREE.MeshLambertMaterial; rot
         }`,
       );
   };
-  material.customProgramCacheKey = () => 'ambient-helicopter-r96';
+  material.customProgramCacheKey = () => 'ambient-helicopter-r104';
   // R103 finish chains the R96 patch (dust/mud/wet tone; Lambert colour-only).
   applyVehicleFinish(material, 'paint', 131, 1.3);
   return { material, rotor, disc };

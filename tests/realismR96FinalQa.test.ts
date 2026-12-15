@@ -153,7 +153,7 @@ describe('R96 helicopter/aircraft close-up', () => {
     for (const token of ['uHeliSky', 'heliFres', 'doorSeam', 'discDensity', 'smoothstep(1.0, 0.90, rr)']) {
       expect(fragment).toContain(token);
     }
-    expect(material.customProgramCacheKey()).toContain('r96');
+    expect(material.customProgramCacheKey()).toContain('r104');
     const geo = buildHelicopterGeometry();
     expect(geo.getAttribute('position').count / 3).toBeGreaterThan(500);
   });
@@ -166,8 +166,8 @@ describe('R96 helicopter/aircraft close-up', () => {
       if (o.name.startsWith('aircraft-static-') && m) mats.set(o.name, m);
     });
     const paint = mats.get('aircraft-static-paint')!;
-    expect(paint.roughness).toBeGreaterThanOrEqual(0.4);
-    expect(paint.clearcoat).toBeLessThanOrEqual(0.4);
+    expect(paint.roughness).toBeLessThanOrEqual(0.4); // R104 satin airframe
+    expect(paint.clearcoat).toBeGreaterThanOrEqual(0.7); // R104
     expect(mats.get('aircraft-static-glass')!.metalness).toBe(0);
     const blur = prop.getObjectByName('prop-blur') as THREE.Mesh;
     const { fragment } = compiled(blur.material as THREE.Material);

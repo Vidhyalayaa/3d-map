@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { AIRCRAFT_SPECS, type AircraftClass } from './aircraftPhysics';
 import { applyVehicleFinish } from './vehicleFinish';
+import { AIRFRAME_PARAMS, GLASS_PARAMS, CHROME_PARAMS, RUBBER_PARAMS } from './vehicleRealism';
 
 /**
  * Round 77 — detailed fixed-wing exterior models (prop trainer +
@@ -38,23 +39,16 @@ export function createAircraftModel(kind: AircraftClass): THREE.Group {
   const mats: Record<MatKey, THREE.Material> = {
     // R96: matte airframe paint (glossy clearcoat read plastic,
     // same verdict as drive vehicles R90); neutral livery kept.
-    paint: new THREE.MeshPhysicalMaterial({
-      color: '#e9e7df', roughness: 0.42, metalness: 0.08,
-      clearcoat: 0.35, clearcoatRoughness: 0.45, envMapIntensity: 0.7,
-    }),
+    paint: new THREE.MeshPhysicalMaterial({ color: '#e9e7df', ...AIRFRAME_PARAMS }),
     accent: new THREE.MeshPhysicalMaterial({
-      color: kind === 'prop' ? '#2e6f8e' : '#5a6b7d', roughness: 0.44,
-      metalness: 0.1, clearcoat: 0.3, clearcoatRoughness: 0.5, envMapIntensity: 0.7,
+      color: kind === 'prop' ? '#2e6f8e' : '#5a6b7d', ...AIRFRAME_PARAMS,
     }),
     dark: new THREE.MeshStandardMaterial({ color: '#26313c', roughness: 0.45, metalness: 0.3 }),
     // R96: glazing is a dielectric — metalness 0.35 tinted every
     // reflection like a mirror foil; clearcoat carries the sheen.
-    glass: new THREE.MeshPhysicalMaterial({
-      color: '#274b5e', roughness: 0.12, metalness: 0,
-      clearcoat: 1, clearcoatRoughness: 0.08, envMapIntensity: 1.1,
-    }),
-    rubber: new THREE.MeshStandardMaterial({ color: '#14181d', roughness: 0.95 }),
-    metal: new THREE.MeshStandardMaterial({ color: '#b9c4cc', roughness: 0.35, metalness: 0.7 }),
+    glass: new THREE.MeshPhysicalMaterial({ ...GLASS_PARAMS, opacity: 0.78 }),
+    rubber: new THREE.MeshStandardMaterial({ ...RUBBER_PARAMS }),
+    metal: new THREE.MeshStandardMaterial({ ...CHROME_PARAMS }),
     interior: new THREE.MeshStandardMaterial({ color: '#4a4238', roughness: 0.9 }),
   };
   // R103 close-up finish: panel dust/soot tone, glass streaks, wet shine.

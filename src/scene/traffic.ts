@@ -4147,7 +4147,7 @@ export class Traffic {
         const key = bodyKeyOf(kind, tone, variant);
         const cap = perKey.get(key) ?? 0;
         const geo = cachedGeometry(`veh:${kind}:${tone}:${variant}`, () => kind === 'car' ? carVariantGeometry(variant) : vehicleGeometry(kind, WALKER_SKINS[tone]));
-        const mat = applyTint(new THREE.MeshLambertMaterial({ vertexColors: true }));
+        const mat = applyTint(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.14, envMapIntensity: 1.15 })); // R104 specular/env paint (Lambert read flat toy)
         // Animation Round 1: bicycle riders pedal (limb shader + per-instance
         // phase). Animation Round 2: every kind spins its wheels; attributes
         // are present on all kinds (zeros where unused) so the real-mode
@@ -4194,7 +4194,7 @@ export class Traffic {
             ? [0, 1, 2, 3].reduce((sum, v) => sum + (perKey.get(bodyKeyOf('car', 0, v)) ?? 0), 0)
             : cap;
           const farGeo = cachedGeometry(`vehfar:${kind}:${tone}`, () => vehicleGeometryFar(kind, WALKER_SKINS[tone]));
-          const farMat = applyTint(new THREE.MeshLambertMaterial({ vertexColors: true }));
+          const farMat = applyTint(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.1, envMapIntensity: 0.9 })); // R104
           // ROUND 100: far bicycles keep pedal limb motion.
           applyLimbMotion(farMat, kind === 'bicycle' ? BICYCLE_LIMBS : VEHICLE_LIMBS);
           applyVehicleDetail(farMat, kind, true, variant);

@@ -4,6 +4,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { APP_ROOT } from '../config';
 import { applyVehicleFinish } from './vehicleFinish';
+import { PAINT_PARAMS, GLASS_PARAMS, CHROME_PARAMS, RUBBER_PARAMS, addContactShadow } from './vehicleRealism';
 
 export type RideVehicleKind='tuktuk'|'bike';
 
@@ -36,14 +37,15 @@ export function loadRideTukTuk(): Promise<void> {
 /** Local ride models in metres, forward -Z, up +Y, wheel contact at ground Y=0. */
 export function createRideVehicle(kind:RideVehicleKind):THREE.Group {
   const root=new THREE.Group();root.name=`player-${kind}`;root.userData.wheelRadius=kind==='tuktuk'?.29:.32;root.userData.wheelbase=kind==='tuktuk'?1.86:1.56;
-  const material=(color:string,roughness=.5,metalness=.15)=>new THREE.MeshStandardMaterial({color,roughness,metalness});
-  // R90: matte paint (was glossy — read plastic/toy).
-  const green=material('#258d65',.46,.14),yellow=material('#edc455',.48,.1),red=material('#ba3d3b',.44,.16);
-  const frame=material('#26313b',.6,.35),rubber=material('#13191e',.95,0),chrome=material('#bac7cf',.28,.75);
+  const material=(color:string,roughness=.5,metalness=.15)=>new THREE.MeshStandardMaterial({color,roughness,metalness,envMapIntensity:.9});
+  // R104: real clearcoat paint + chrome/rubber params (matte read dull).
+  const paint=(color:string)=>new THREE.MeshPhysicalMaterial({color,...PAINT_PARAMS});
+  const green=paint('#258d65'),yellow=paint('#edc455'),red=paint('#ba3d3b');
+  const frame=material('#26313b',.5,.45),rubber=new THREE.MeshStandardMaterial({...RUBBER_PARAMS}),chrome=new THREE.MeshStandardMaterial({...CHROME_PARAMS});
   const seat=material('#332e2b',.9,0),shirt=material('#375b91',.8,0),pants=material('#293640',.9,0),skin=material('#ba855f',.85,0);
   const lamp=new THREE.MeshStandardMaterial({color:'#f7eed1',emissive:'#f5d89a',emissiveIntensity:.6});
   const tailLamp=new THREE.MeshStandardMaterial({color:'#d53939',emissive:'#ab1f25',emissiveIntensity:.45});
-  const glass=new THREE.MeshPhysicalMaterial({color:'#40606e',roughness:.12,metalness:0,clearcoat:.8,clearcoatRoughness:.12,envMapIntensity:1.0,transparent:true,opacity:.45,depthWrite:false,side:THREE.DoubleSide}); // R96 darker dielectric glazing
+  const glass=new THREE.MeshPhysicalMaterial({...GLASS_PARAMS}); // R104 dark sharp glazing
   // R103 close-up finish seeded per ride kind.
   const finSeed=kind==='tuktuk'?97:103;
   applyVehicleFinish(green,'paint',finSeed);applyVehicleFinish(yellow,'paint',finSeed+1);
@@ -119,8 +121,13 @@ export function createRideVehicle(kind:RideVehicleKind):THREE.Group {
   if(kind==='tuktuk'){
     if(tukTukTemplate){
       const body=tukTukTemplate.clone(true);
-      body.traverse(o=>{if((o as THREE.Mesh).isMesh){o.castShadow=true;o.receiveShadow=true;}});
+      body.traverse(o=>{if((o as THREE.Mesh).isMesh){o.castShadow=true;o.receiveShadow=true;
+        // R104: GLB clone got no finish/env response — clone material,
+        // satin paint response + seeded finish so it matches the world.
+        const src=(o as THREE.Mesh).material as THREE.MeshStandardMaterial;
+        if(src&&'roughness' in src){const m=src.clone();m.roughness=.38;m.metalness=.12;m.envMapIntensity=1.25;applyVehicleFinish(m,'paint',97);(o as THREE.Mesh).material=m;}}});
       root.add(body);
+      addContactShadow(root,1.45,2.65,.46);
       return root;
     }
     void loadRideTukTuk().catch(()=>undefined);
@@ -213,6 +220,16 @@ export function createRideVehicle(kind:RideVehicleKind):THREE.Group {
     sphere(.13,.05,.2,frame,0,.96,-.18).name='r85-tank-pad';
     const bore=mesh(new THREE.CylinderGeometry(.045,.045,.02,12),frame,.26,.4,.92);bore.name='r85-exhaust-bore';bore.rotation.x=Math.PI/2;
     rider(true,root,0,.77,.22);
+    // R104 bike close-up: tank knee pads, fork gaiters, chain guard,
+    // exhaust heat shield, rear shock springs.
+    for(const side of [-1,1]){
+      const pad=sphere(.035,.09,.16,rubber,side*.225,.82,-.2);pad.name='r104-knee-pad';
+      for(let i=0;i<4;i++){const g=mesh(new THREE.TorusGeometry(.042,.014,6,12),rubber,side*.09,.34+i*.07,-.76+i*.035,steering);g.name='r104-fork-gaiter';g.rotation.x=.32;}
+      for(let i=0;i<5;i++){const sp=mesh(new THREE.TorusGeometry(.045,.011,6,12),red,side*.135,.48+i*.07,.6-i*.055);sp.name='r104-shock-spring';sp.rotation.x=.65;}
+    }
+    box(.03,.13,.62,frame,-.16,.36,.38).name='r104-chain-guard';
+    box(.02,.09,.5,chrome,.335,.43,.58).name='r104-heat-shield';
   }
+  addContactShadow(root,kind==='tuktuk'?1.45:.55,kind==='tuktuk'?2.65:2.15,.44);
   return root;
 }

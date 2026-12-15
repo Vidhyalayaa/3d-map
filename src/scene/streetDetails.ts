@@ -958,7 +958,7 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
   // (sedan keeps the original name; parked glass stays opaque).
   const PARKED_CAR_NAMES = ['detail-parked-cars', 'detail-parked-cars-pickup', 'detail-parked-cars-suv', 'detail-parked-cars-van'];
   for (let v = 0; v < 4; v++) {
-    add(PARKED_CAR_NAMES[v], parkedVariantGeometry(v), applyVehicleDetail(applyTint(new THREE.MeshLambertMaterial({ vertexColors: true })), 'car', false, v), carVariants[v], carVariantColors[v]);
+    add(PARKED_CAR_NAMES[v], parkedVariantGeometry(v), applyVehicleDetail(applyTint(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.14, envMapIntensity: 1.15 })), 'car', false, v), carVariants[v], carVariantColors[v]);
   }
   add('detail-parked-bikes', bikeGeometry(), new THREE.MeshLambertMaterial(), bikes, bikeColors);
   add('detail-parked-scooters', scooterGeometry(), new THREE.MeshLambertMaterial(), scooters, scooterColors);

@@ -96,6 +96,6 @@ describe('R103 finish wiring', () => {
     }
     const { material } = helicopterMaterial();
     expect(material.customProgramCacheKey()).toContain('vehfinish-r103/paint/131');
-    expect(material.customProgramCacheKey()).toContain('ambient-helicopter-r96');
+    expect(material.customProgramCacheKey()).toContain('ambient-helicopter-r104');
   });
 });

@@ -179,7 +179,7 @@ describe('Animation Round 1 — ambient helicopter', () => {
     const g = buildHelicopterGeometry();
     const tris = (g.getIndex() ? g.getIndex()!.count : g.getAttribute('position').count) / 3;
     expect(tris).toBeGreaterThan(300);
-    expect(tris).toBeLessThan(1500);
+    expect(tris).toBeLessThan(2200); // R104 smooth shell + airframe detail, one mesh
     const rotor = g.getAttribute('rotor') as THREE.BufferAttribute;
     const tags = new Set<number>();
     for (let i = 0; i < rotor.count; i++) tags.add(rotor.getX(i));

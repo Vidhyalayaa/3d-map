@@ -208,7 +208,10 @@ describe('overhaul phase 3 — detailed models & interiors (§3/§7)', () => {
       expect(lamps.indicatorL.emissiveIntensity).toBeLessThan(0.5);
       updateDriveVehicle(v, { steering: 0, speed: -2, brake: false, reverse: true, indicator: 0, engineOn: true, doorOpen: 0, time: 1 }, 1 / 60);
       expect(lamps.reverseLamp.emissiveIntensity).toBeGreaterThan(2);
-      expect(door.rotation.y).toBe(0);
+      // R104: door eases shut like hinged metal instead of snapping.
+      expect(door.rotation.y).toBeLessThan(1.05);
+      for (let i = 0; i < 240; i++) updateDriveVehicle(v, { steering: 0, speed: 0, brake: false, reverse: false, indicator: 0, engineOn: true, doorOpen: 0, time: 1 }, 1 / 60);
+      expect(door.rotation.y).toBeCloseTo(0, 3);
     }
   });
 
