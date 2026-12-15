@@ -394,6 +394,8 @@ export interface RiverfrontLayout {
   pylons: { x: number; z: number; yaw: number; h: number }[];
   /** Suspension cable sub-segments with sag (pitch in radians). */
   cables: { x: number; z: number; yaw: number; len: number; y: number; pitch: number }[];
+  /** Vertical suspender cables from the main cable down to the deck. */
+  hangers: { x: number; z: number; yaw: number; y: number; len: number }[];
   /** Suspension anchor blocks at the clipped bridge-line ends. */
   anchorBlocks: { x: number; z: number; yaw: number }[];
   /** Parapet rail runs along both bridge edges (segmented). */
@@ -462,6 +464,7 @@ export function mahakaliRiverfrontLayout(zone: RiverfrontZone, seed = 0x16016): 
   const piers: RiverfrontLayout['piers'] = [];
   const pylons: RiverfrontLayout['pylons'] = [];
   const cables: RiverfrontLayout['cables'] = [];
+  const hangers: RiverfrontLayout['hangers'] = [];
   const anchorBlocks: RiverfrontLayout['anchorBlocks'] = [];
   if (zone.kind === 'suspension') {
     // Pylon pairs every ~110 m along the clipped line,
@@ -496,6 +499,23 @@ export function mahakaliRiverfrontLayout(zone: RiverfrontZone, seed = 0x16016): 
           len: Math.hypot(span / sub, y1 - y0) + 0.2,
           y: (y0 + y1) / 2,
           pitch: Math.atan2(y1 - y0, span / sub),
+        });
+      }
+      // Vertical suspenders between the cable and the deck, evenly along
+      // the span and capped for the tri budget.
+      const deckY = 1;
+      const m = Math.max(2, Math.min(12, Math.floor(span / 12)));
+      for (let k = 1; k < m && hangers.length < 72; k++) {
+        const t = k / m;
+        const cableY = h - 4 * t * (1 - t) * span * 0.12;
+        const len = cableY - deckY;
+        if (len < 1.5) continue;
+        hangers.push({
+          x: a.x + (b.x - a.x) * t,
+          z: a.z + (b.z - a.z) * t,
+          yaw,
+          y: deckY + len / 2,
+          len,
         });
       }
     }
@@ -683,7 +703,7 @@ export function mahakaliRiverfrontLayout(zone: RiverfrontZone, seed = 0x16016): 
   }
 
   return {
-    piers, pylons, cables, anchorBlocks, parapets, groynes,
+    piers, pylons, cables, hangers, anchorBlocks, parapets, groynes,
     bankStones, sandStones, directionSign, routeMarkers,
     planting, cornerTrees, idlerSpots,
   };

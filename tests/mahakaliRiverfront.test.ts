@@ -228,6 +228,17 @@ describe('MAH-016 layout', () => {
     expect(lay.idlerSpots).toHaveLength(3);
   });
 
+  it('hangs vertical suspenders from the main cable down to the deck', () => {
+    const { lay } = layout();
+    expect(lay.hangers.length).toBeGreaterThan(0);
+    expect(lay.hangers.length).toBeLessThanOrEqual(72);
+    for (const hg of lay.hangers) {
+      expect(hg.len).toBeGreaterThan(1);
+      expect(hg.y - hg.len / 2).toBeCloseTo(1, 5); // deck end
+      expect(hg.y + hg.len / 2).toBeLessThanOrEqual(32.72 + 1e-6); // cable end
+    }
+  });
+
   it('is deterministic', () => {
     const { zone } = layout();
     expect(mahakaliRiverfrontLayout(zone)).toEqual(mahakaliRiverfrontLayout(zone));
