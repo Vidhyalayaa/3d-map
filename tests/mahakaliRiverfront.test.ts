@@ -251,6 +251,27 @@ describe('MAH-016 layout', () => {
     }
   });
 
+  it('stays finite for hostile zone data', () => {
+    const { zone } = layout();
+    const hostile = {
+      ...zone,
+      bridgeWidth: NaN,
+      bridgeLine: [[0, 0], [NaN, 5], [10, Infinity], [20, 0]] as never,
+    };
+    const lay = mahakaliRiverfrontLayout(hostile);
+    const bad: number[] = [];
+    const scan = (v: unknown) => {
+      if (typeof v === 'number') {
+        if (!Number.isFinite(v)) bad.push(v);
+      } else if (Array.isArray(v)) v.forEach(scan);
+      else if (v && typeof v === 'object') Object.values(v).forEach(scan);
+    };
+    scan(lay);
+    expect(bad).toHaveLength(0);
+    // The NaN points are dropped, so the usable line is short.
+    expect(lay.pylons).toHaveLength(0);
+  });
+
   it('is deterministic', () => {
     const { zone } = layout();
     expect(mahakaliRiverfrontLayout(zone)).toEqual(mahakaliRiverfrontLayout(zone));

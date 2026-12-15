@@ -459,8 +459,12 @@ function pointAt(line: XZ[], d: number): { x: number; z: number; dx: number; dz:
 
 export function mahakaliRiverfrontLayout(zone: RiverfrontZone, seed = 0x16016): RiverfrontLayout {
   const r = rng(seed);
-  const bridgeLen = lineLength(zone.bridgeLine);
-  const deckHalf = Math.max(zone.bridgeWidth, 1.6) / 2;
+  // Hostile data must never leak NaN or Infinity into the scene graph.
+  const bridgeLine = zone.bridgeLine.filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1]));
+  const rawLen = lineLength(bridgeLine);
+  const bridgeLen = Number.isFinite(rawLen) && rawLen > 0 ? rawLen : 0;
+  const width = Number.isFinite(zone.bridgeWidth) ? Math.max(zone.bridgeWidth, 1.6) : 1.6;
+  const deckHalf = width / 2;
 
   // --- Bridge structure dressing along the data line ---
   const piers: RiverfrontLayout['piers'] = [];
@@ -475,15 +479,15 @@ export function mahakaliRiverfrontLayout(zone: RiverfrontZone, seed = 0x16016): 
     // 32.72 m for the named Dodhara bridge; parametric
     // 24 m for an unnamed suspension-signature crossing.
     const h = /dodhara|दोधारा/i.test(zone.bridgeName) ? 32.72 : 24;
-    const n = Math.max(2, Math.min(8, Math.floor(bridgeLen / 110)));
+    const n = bridgeLen >= 40 ? Math.max(2, Math.min(8, Math.floor(bridgeLen / 110))) : 0;
     for (let i = 0; i < n; i++) {
       const d = ((i + 0.5) / n) * bridgeLen;
-      const p = pointAt(zone.bridgeLine, d);
+      const p = pointAt(bridgeLine, d);
       pylons.push({ x: p.x, z: p.z, yaw: Math.atan2(-p.dz, p.dx), h });
       // Wind stays steady the narrow footway: one short diagonal cable
       // from the pylon mid-height to the deck fore and aft.
       for (const dir of [-1, 1]) {
-        const q = pointAt(zone.bridgeLine, Math.max(0, Math.min(bridgeLen, d + dir * 14)));
+        const q = pointAt(bridgeLine, Math.max(0, Math.min(bridgeLen, d + dir * 14)));
         const span = Math.hypot(q.x - p.x, q.z - p.z);
         if (span < 4 || stays.length >= 32) continue;
         const yTop = h * 0.55;
@@ -538,8 +542,8 @@ export function mahakaliRiverfrontLayout(zone: RiverfrontZone, seed = 0x16016): 
         });
       }
     }
-    for (const d of [4, Math.max(4, bridgeLen - 4)]) {
-      const p = pointAt(zone.bridgeLine, d);
+    for (const d of bridgeLen > 0 ? [4, Math.max(4, bridgeLen - 4)] : []) {
+      const p = pointAt(bridgeLine, d);
       anchorBlocks.push({ x: p.x, z: p.z, yaw: Math.atan2(-p.dz, p.dx) });
     }
     // Side spans: the main cable runs from each end pylon down to its
@@ -547,7 +551,7 @@ export function mahakaliRiverfrontLayout(zone: RiverfrontZone, seed = 0x16016): 
     // main span so the geometry builder needs no special case.
     const anchorY = 3.9;
     const sideSpan = (pylon: { x: number; z: number; h: number }, toward: number) => {
-      const p = pointAt(zone.bridgeLine, toward);
+      const p = pointAt(bridgeLine, toward);
       const dx = p.x - pylon.x, dz = p.z - pylon.z;
       const span = Math.hypot(dx, dz);
       if (span < 1) return;
@@ -574,9 +578,9 @@ export function mahakaliRiverfrontLayout(zone: RiverfrontZone, seed = 0x16016): 
   } else {
     // Pier rows every ~55 m under the deck, capped; ends
     // stay clear (abutments are Completeness R1's).
-    sampleLine(zone.bridgeLine, 55, 40, (x, z, dx, dz) => {
+    sampleLine(bridgeLine, 55, 40, (x, z, dx, dz) => {
       if (piers.length < 10) {
-        piers.push({ x, z, yaw: Math.atan2(-dx, -dz), w: Math.max(zone.bridgeWidth, 4) });
+        piers.push({ x, z, yaw: Math.atan2(-dx, -dz), w: Math.max(width, 4) });
       }
     });
   }
@@ -584,9 +588,9 @@ export function mahakaliRiverfrontLayout(zone: RiverfrontZone, seed = 0x16016): 
   // Parapet rails along both deck edges, segmented with
   // the data line (post spacing handled in geometry).
   const parapets: RiverfrontLayout['parapets'] = [];
-  for (let i = 1; i < zone.bridgeLine.length && parapets.length < 60; i++) {
-    const [ax, az] = zone.bridgeLine[i - 1];
-    const [bx, bz] = zone.bridgeLine[i];
+  for (let i = 1; i < bridgeLine.length && parapets.length < 60; i++) {
+    const [ax, az] = bridgeLine[i - 1];
+    const [bx, bz] = bridgeLine[i];
     const seg = Math.hypot(bx - ax, bz - az);
     if (seg < 6) continue;
     const dx = (bx - ax) / seg, dz = (bz - az) / seg;
@@ -647,8 +651,8 @@ export function mahakaliRiverfrontLayout(zone: RiverfrontZone, seed = 0x16016): 
   // sign type; exact board/position parametric.
   let directionSign: RiverfrontLayout['directionSign'] = null;
   {
-    const a = pointAt(zone.bridgeLine, 10);
-    const b = pointAt(zone.bridgeLine, Math.max(10, bridgeLen - 10));
+    const a = pointAt(bridgeLine, 10);
+    const b = pointAt(bridgeLine, Math.max(10, bridgeLen - 10));
     const east = a.x >= b.x ? a : b;
     const side = east === a ? 1 : -1;
     directionSign = {
@@ -678,7 +682,7 @@ export function mahakaliRiverfrontLayout(zone: RiverfrontZone, seed = 0x16016): 
       if (planting.length >= 120 || r() > 0.62) return;
       const off = side * (zone.riverWidth / 2 + 5 + r() * 9);
       const px = x - dz * off, pz = z + dx * off;
-      if (lineDist(px, pz, zone.bridgeLine) < deckHalf + 3) return;
+      if (lineDist(px, pz, bridgeLine) < deckHalf + 3) return;
       planting.push({
         x: px, z: pz, s: 0.8 + r() * 0.9, tone: r(),
         kind: r() < 0.55 ? 'shrub' : 'grass',
@@ -703,7 +707,7 @@ export function mahakaliRiverfrontLayout(zone: RiverfrontZone, seed = 0x16016): 
     const side = cornerTrees.length % 2 === 0 ? 1 : -1;
     const off = side * (zone.riverWidth / 2 + 13 + r() * 8);
     const px = x - dz * off, pz = z + dx * off;
-    if (lineDist(px, pz, zone.bridgeLine) < deckHalf + 6) return;
+    if (lineDist(px, pz, bridgeLine) < deckHalf + 6) return;
     if (zone.riversideRoads.some((rd) => lineDist(px, pz, rd.line) < rd.width / 2 + 3)) return;
     cornerTrees.push({ x: px, z: pz, yaw: r() * Math.PI * 2, s: 1.05 + r() * 0.45, tone: r() });
   });
@@ -711,7 +715,7 @@ export function mahakaliRiverfrontLayout(zone: RiverfrontZone, seed = 0x16016): 
   // --- Idlers at the east landing (fictional) ---
   const idlerSpots: RiverfrontIdlerSpot[] = [];
   if (directionSign) {
-    const base = pointAt(zone.bridgeLine, bridgeLen / 2);
+    const base = pointAt(bridgeLine, bridgeLen / 2);
     for (let i = 0; i < 3; i++) {
       const at: XZ = [
         directionSign.x + (r() - 0.5) * 7 + i * 1.6,
