@@ -164,6 +164,28 @@ interface Person {
   reactT: number;
   /** Stage 7: NPC-to-NPC ambient greeting cooldown (seconds). */
   ambientT: number;
+  /** Player shove: decaying visual offset from being bumped. */
+  shoveX: number;
+  shoveZ: number;
+  /** Startled hurry timer: short run burst after a bump. */
+  hurryT: number;
+}
+
+/** Player shove: a person standing inside `minDist` of the player is pushed
+ *  away at a bounded rate. Returns the offset to add this frame. Pure and
+ *  finite-safe so it can be tested alone. */
+export function pushAside(
+  playerX: number, playerZ: number, x: number, z: number, minDist: number, dt: number,
+): { x: number; z: number; hit: boolean } {
+  if (!Number.isFinite(playerX + playerZ + x + z + minDist + dt) || dt <= 0 || minDist <= 0) {
+    return { x: 0, z: 0, hit: false };
+  }
+  const dx = x - playerX, dz = z - playerZ;
+  const d = Math.hypot(dx, dz);
+  if (d >= minDist) return { x: 0, z: 0, hit: false };
+  const nx = d > 1e-4 ? dx / d : 1, nz = d > 1e-4 ? dz / d : 0;
+  const push = Math.min(2.4, (minDist - d) * 8) * dt;
+  return { x: nx * push, z: nz * push, hit: true };
 }
 
 const PARK_CAST: CastSpec[] = [
@@ -401,6 +423,21 @@ export class PeopleManager {
    * walking, null otherwise — NPCs notice, look, step aside. */
   private playerPos: { x: number; z: number } | null = null;
   setPlayer(pos: { x: number; z: number } | null): void { this.playerPos = pos; }
+
+  /** The player bumps people aside instead of being stopped by them.
+   *  Walkers and idlers stumble away and hurry off; seated people stay. */
+  private shoveFromPlayer(dt: number): void {
+    const player = this.playerPos;
+    if (!player) return;
+    for (const person of this.people) {
+      if (person.seated) continue;
+      const push = pushAside(player.x, player.z, person.pos.x, person.pos.z, 0.75, dt);
+      if (!push.hit) continue;
+      person.shoveX += push.x;
+      person.shoveZ += push.z;
+      person.hurryT = Math.max(person.hurryT, 0.9);
+    }
+  }
   /** OVERHAUL PHASE 5 (§17): schedule activity per cast member for
    *  the world-clock hour (phase-driven; cheap, called on setTime). */
   setHour(hour: number): void {
@@ -905,7 +942,7 @@ export class PeopleManager {
         body, mode: 'walk', route, cum, total: cum[cum.length - 1], dist: 0, dir: rnd() > .5 ? 1 : -1,
         speed, curSpeed: speed, headYaw: 0, blend: 0, offset: (rnd() - .5) * 1.1, avoidOff: 0,
         yaw: 0, baseYaw: 0, seed: rnd() * 10, pos: new THREE.Vector3(), groundY: null, slopePitch: 0,
-        archetype, castIndex: index, context, greetT: 0, activity: 'stroll', job: jobForArchetype(archetype.id, seed * 1000), workPhase: 'social', watchT: 0, greetCount: 0, lastGreetAt: -1e9, reactT: 0, ambientT: 0,
+        archetype, castIndex: index, context, greetT: 0, activity: 'stroll', job: jobForArchetype(archetype.id, seed * 1000), workPhase: 'social', watchT: 0, greetCount: 0, lastGreetAt: -1e9, reactT: 0, ambientT: 0, shoveX: 0, shoveZ: 0, hurryT: 0,
       };
       person.dist = rnd() * person.total;
       const start = m.sample(person, person.dist); // place at the start spot
@@ -930,7 +967,7 @@ export class PeopleManager {
       const person: Person = {
         body, mode: 'idle', route: [], cum: [0], total: 0, dist: 0, dir: 1, speed: 0, curSpeed: 0, headYaw: 0, blend: 0, avoidOff: 0,
         offset: 0, yaw, baseYaw: yaw, seed: rnd() * 10, pos: new THREE.Vector3(at[0], 0, at[1]), groundY: null, slopePitch: 0, seated,
-        archetype, castIndex: index, context, greetT: 0, activity: 'stroll', job: jobForArchetype(archetype.id, seed * 1000), workPhase: 'social', watchT: 0, greetCount: 0, lastGreetAt: -1e9, reactT: 0, ambientT: 0,
+        archetype, castIndex: index, context, greetT: 0, activity: 'stroll', job: jobForArchetype(archetype.id, seed * 1000), workPhase: 'social', watchT: 0, greetCount: 0, lastGreetAt: -1e9, reactT: 0, ambientT: 0, shoveX: 0, shoveZ: 0, hurryT: 0,
       };
       m.people.push(person);
       dress(person);
@@ -1286,9 +1323,11 @@ export class PeopleManager {
   /** OVERHAUL PHASE 2: cast archetypes in spawn order (tests/QC). */
   debugArchetypes(): string[] { return this.people.map((p) => p.archetype.id); }
 
-  /** Player body collision: NPCs are solid circles, like props. */
+  /** Player body collision: seated people stay solid; everyone else is
+   *  pushed aside by the player instead of stopping them. */
   blocksCircle(x: number, z: number, radius: number): boolean {
     for (const person of this.people) {
+      if (!person.seated) continue;
       if (circlesCollide(x, z, radius, person.pos.x, person.pos.z, 0.32)) return true;
     }
     return false;
@@ -1440,6 +1479,7 @@ export class PeopleManager {
       this.ambientScanT = 2.5;
       this.ambientGreetings(camPos);
     }
+    this.shoveFromPlayer(step);
     const now = performance.now() / 1000;
     for (const person of this.people) {
       const root = person.body.root;
@@ -1465,9 +1505,9 @@ export class PeopleManager {
         // to facing plus a hint of roll, so idlers stand like people, not statues.
         const sway = Math.sin(now * .45 + person.seed * 1.7) * .022;
         root.position.set(
-          person.pos.x + Math.cos(person.baseYaw) * sway,
+          person.pos.x + Math.cos(person.baseYaw) * sway + person.shoveX,
           this.footY(person, step),
-          person.pos.z - Math.sin(person.baseYaw) * sway,
+          person.pos.z - Math.sin(person.baseYaw) * sway + person.shoveZ,
         );
         root.rotation.z = Math.sin(now * .45 + person.seed * 1.7) * .012;
         // Skip the skeletal animation while off-screen; it resumes on return.
@@ -1505,10 +1545,15 @@ export class PeopleManager {
         }
         if (visible) person.body.update(step, person.curSpeed, noticeYaw !== 0 ? noticeYaw : person.headYaw, this.gestureFor(person, now), person.slopePitch);
         person.pos.y = this.footY(person, step);
-        root.position.copy(person.pos);
+        root.position.set(person.pos.x + person.shoveX, person.pos.y, person.pos.z + person.shoveZ);
         root.rotation.y = person.yaw;
         root.rotation.x = person.slopePitch * 0.35;
       }
+      // The shove offset decays back to the route; the hurry fades too.
+      const shoveDecay = Math.pow(0.02, step);
+      person.shoveX *= shoveDecay;
+      person.shoveZ *= shoveDecay;
+      person.hurryT = Math.max(0, person.hurryT - step);
       root.visible = visible;
     }
   }
@@ -1547,6 +1592,8 @@ export class PeopleManager {
     // walkers already pace up in rain; the cast only hurries when
     // a thunderstorm is actually overhead).
     let target = person.speed * turnFactor * (1 + this.dialogueWeather.storm * 0.25);
+    // Bumped by the player: hurry out of the way for a moment.
+    if (person.hurryT > 0) target *= 2.2;
     // Animation Round 3: step around other people instead of through
     // them — slow down behind someone close ahead and sidestep (to the
     // right when head-on, so both parties pass cleanly).
