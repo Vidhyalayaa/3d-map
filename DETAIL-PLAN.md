@@ -3832,3 +3832,12 @@ ride clearcoat + contact shadow + bike details + tuk finish; helicopter
 Standard satin + smooth shell + airframe detail; aircraft airframe params.
 QC: hidden_files/REALISM-R104-VEHICLE-REALISM-QC.md.
 
+## Round 105 — Nepali traffic behaviour/physics (2026-12-14)
+Expanded spec audit: left-side driving, mixed traffic, congestion speedRatio,
+junction yield/crossing stop, kerb parking + reverse-in, moto filtering,
+per-kind accel/brake/turn (bus/truck slow), wheel phase = dist/radius,
+steering bicycle-model, bank/pitch/bounce, narrow-road slow, no-overlap
+clamp already existed. Gap: cars never overtook. Built overtakeOffset
+(car/tempu, wide roads, much slower leader, right side, indicator, lateral
+clamp guarded). No tractor (not in code/evidence), no invented signals.
+QC: hidden_files/REALISM-R105-TRAFFIC-QC.md.

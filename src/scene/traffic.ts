@@ -1375,6 +1375,23 @@ export function followCapSpeed(leaderSpeed: number, gap: number, desiredGap: num
   return leaderSpeed * Math.max(0, r);
 }
 
+/** ROUND 105: safe overtaking offset (m, negative = toward road
+ *  centre / right side in left-hand traffic). Cars/tempus only,
+ *  wide roads only, leader much slower than cruise and close —
+ *  otherwise 0 (follow). Bus/truck never overtake in town traffic;
+ *  moto/bicycle filter kerb-side instead. The lateral body-band
+ *  clamp in update() still guards the move, and the no-overlap
+ *  leader clamp still applies until laterally clear. */
+export function overtakeOffset(
+  kind: VehicleKind, roadWidth: number, leaderRatio: number, gapRatio: number,
+): number {
+  if (kind !== 'car' && kind !== 'tempu') return 0;
+  if (!Number.isFinite(roadWidth) || roadWidth < 7) return 0;
+  if (!Number.isFinite(leaderRatio) || leaderRatio > 0.62) return 0;
+  if (!Number.isFinite(gapRatio) || gapRatio > 1.6) return 0;
+  return -Math.min(1.6, Math.max(0.6, roadWidth / 2 - 1.35));
+}
+
 /** Whether two vehicles share a lane closely enough to follow each other
  *  (lateral overlap of their bodies plus a small margin). */
 export function lanesOverlap(latA: number, widthA: number, latB: number, widthB: number): boolean {
@@ -5244,6 +5261,11 @@ export class Traffic {
           if (p.road.width >= 5 && leaderSpeed < cruise * 0.85 && this.gapOf[i] < desiredGapFor(v.speed) * 1.3) {
             filterTarget = Math.max(0, Math.min(1.1, p.road.width / 2 - 0.45 - v.lateral));
           }
+        } else if (leader && v.speed > 1 && v.parkState === 0 && cruise > 0.5) {
+          // R105: car/tempu overtake a much slower leader on wide
+          // roads (right side, left-hand traffic), indicator on.
+          filterTarget = overtakeOffset(v.kind, p.road.width,
+            leaderSpeed / cruise, this.gapOf[i] / Math.max(1, desiredGapFor(v.speed)));
         }
         if (!this.latHold[i]) {
           v.filterOff = approachSpeed(v.filterOff, filterTarget, 1.0, 1.0, effDt);
@@ -5399,7 +5421,8 @@ export class Traffic {
       {
         let ind = 0;
         const kerbInd = this.drivingSide === 'left' ? 1 : -1;
-        if (v.parkState === 1 || v.parkState === 4 || v.stopState !== 0) ind = kerbInd;
+        if (v.filterOff < -0.25) ind = -kerbInd; // R105 overtaking
+        else if (v.parkState === 1 || v.parkState === 4 || v.stopState !== 0) ind = kerbInd;
         else if (v.parkState === 3) ind = -kerbInd;
         else if (v.parkState === 0) {
           if (Math.abs(v.steer) > 0.06) ind = Math.sign(v.steer);
