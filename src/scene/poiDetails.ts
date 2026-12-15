@@ -1632,8 +1632,20 @@ function riverCableGeometry(len: number, y: number, pitch: number, deckHalf: num
   return mergeGeometries(parts)!;
 }
 
-/** MAH-016 suspension anchor block (riverbed/bank anchor class). */
-function riverAnchorGeometry(): THREE.BufferGeometry {
+/** MAH-016 suspension hanger pair: wire, cable clamp on top and a deck
+ *  socket at the bottom, one per deck edge. */
+function riverHangerGeometry(len: number, y: number, deckHalf: number): THREE.BufferGeometry {
+  const off = deckHalf + 0.7;
+  const parts: THREE.BufferGeometry[] = [];
+  for (const side of [-1, 1]) {
+    parts.push(tintGeo(new THREE.BoxGeometry(0.05, len, 0.05).translate(0, y, side * off), '#4a5057'));
+    parts.push(tintGeo(new THREE.BoxGeometry(0.2, 0.14, 0.2).translate(0, y + len / 2, side * off), '#3d444b'));
+    parts.push(tintGeo(new THREE.BoxGeometry(0.14, 0.1, 0.14).translate(0, y - len / 2, side * off), '#5a5e63'));
+  }
+  return mergeGeometries(parts)!;
+}
+
+/** MAH-016 suspension anchor block (riverbed/bank anchor class). */function riverAnchorGeometry(): THREE.BufferGeometry {
   return mergeGeometries([
     tintGeo(new THREE.BoxGeometry(7, 2.6, 4.5).translate(0, 1.1, 0), '#a39c8d'),
     tintGeo(new THREE.BoxGeometry(5.4, 1.1, 3.4).translate(0, 2.9, 0), '#b8b2a4'),
@@ -3054,6 +3066,7 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
     for (const p of lay.piers) rfGeos.push(xform(riverPierGeometry(p.w), p.x, p.z, p.yaw));
     for (const p of lay.pylons) rfGeos.push(xform(riverPylonGeometry(p.h, deckHalf), p.x, p.z, p.yaw));
     for (const c of lay.cables) rfGeos.push(xform(riverCableGeometry(c.len, c.y, c.pitch, deckHalf), c.x, c.z, c.yaw));
+    for (const hg of lay.hangers) rfGeos.push(xform(riverHangerGeometry(hg.len, hg.y, deckHalf), hg.x, hg.z, hg.yaw));
     for (const a of lay.anchorBlocks) rfGeos.push(xform(riverAnchorGeometry(), a.x, a.z, a.yaw));
     for (const p of lay.parapets) rfGeos.push(xform(riverParapetGeometry(p.len), p.x, p.z, p.yaw));
     for (const g of lay.groynes) rfGeos.push(xform(riverGroyneGeometry(g.len), g.x, g.z, g.yaw));
