@@ -63,7 +63,8 @@ import type { XZ } from './geometry';
  * owns water ribbons, sand/gravel banks and stream
  * tree-lines; MAH-009 owns the NH01 corridor; MAH-015 owns
  * the canal-bridge junction. MAH-016 deepens only the
- * riverfront disc: suspension pylons/cables/anchor blocks
+ * riverfront disc: suspension pylons/cables (parabolic main spans,
+ * side spans to the anchors, suspender hangers, wind stays)/anchor blocks
  * or motorable/barrage pier rows + parapet rails along the
  * data bridge line, stone groynes and dyke-crest stones
  * along the data river line (OSM maps groynes/dykes on
