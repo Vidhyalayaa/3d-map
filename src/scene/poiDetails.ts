@@ -3067,6 +3067,7 @@ export function buildPoiDetails(spots: PoiSpot[], templeCentre: XZ | null = null
     for (const p of lay.pylons) rfGeos.push(xform(riverPylonGeometry(p.h, deckHalf), p.x, p.z, p.yaw));
     for (const c of lay.cables) rfGeos.push(xform(riverCableGeometry(c.len, c.y, c.pitch, deckHalf), c.x, c.z, c.yaw));
     for (const hg of lay.hangers) rfGeos.push(xform(riverHangerGeometry(hg.len, hg.y, deckHalf), hg.x, hg.z, hg.yaw));
+    for (const st of lay.stays) rfGeos.push(xform(riverCableGeometry(st.len, st.y, st.pitch, deckHalf), st.x, st.z, st.yaw));
     for (const a of lay.anchorBlocks) rfGeos.push(xform(riverAnchorGeometry(), a.x, a.z, a.yaw));
     for (const p of lay.parapets) rfGeos.push(xform(riverParapetGeometry(p.len), p.x, p.z, p.yaw));
     for (const g of lay.groynes) rfGeos.push(xform(riverGroyneGeometry(g.len), g.x, g.z, g.yaw));

@@ -228,6 +228,18 @@ describe('MAH-016 layout', () => {
     expect(lay.idlerSpots).toHaveLength(3);
   });
 
+  it('stays the footway with wind stays from the pylon mid-height', () => {
+    const { lay } = layout();
+    expect(lay.stays.length).toBeGreaterThan(0);
+    expect(lay.stays.length).toBeLessThanOrEqual(32);
+    for (const st of lay.stays) {
+      expect(st.len).toBeGreaterThan(0);
+      expect(st.pitch).toBeLessThan(0); // deck end is lower than the pylon end
+      expect(st.y).toBeGreaterThan(1);
+      expect(st.y).toBeLessThan(32.72);
+    }
+  });
+
   it('hangs vertical suspenders from the main cable down to the deck', () => {
     const { lay } = layout();
     expect(lay.hangers.length).toBeGreaterThan(0);

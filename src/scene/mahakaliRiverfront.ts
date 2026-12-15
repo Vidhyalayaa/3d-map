@@ -396,6 +396,8 @@ export interface RiverfrontLayout {
   cables: { x: number; z: number; yaw: number; len: number; y: number; pitch: number }[];
   /** Vertical suspender cables from the main cable down to the deck. */
   hangers: { x: number; z: number; yaw: number; y: number; len: number }[];
+  /** Diagonal wind stays from the pylon mid-height to the deck. */
+  stays: { x: number; z: number; yaw: number; y: number; len: number; pitch: number }[];
   /** Suspension anchor blocks at the clipped bridge-line ends. */
   anchorBlocks: { x: number; z: number; yaw: number }[];
   /** Parapet rail runs along both bridge edges (segmented). */
@@ -465,6 +467,7 @@ export function mahakaliRiverfrontLayout(zone: RiverfrontZone, seed = 0x16016): 
   const pylons: RiverfrontLayout['pylons'] = [];
   const cables: RiverfrontLayout['cables'] = [];
   const hangers: RiverfrontLayout['hangers'] = [];
+  const stays: RiverfrontLayout['stays'] = [];
   const anchorBlocks: RiverfrontLayout['anchorBlocks'] = [];
   if (zone.kind === 'suspension') {
     // Pylon pairs every ~110 m along the clipped line,
@@ -477,6 +480,22 @@ export function mahakaliRiverfrontLayout(zone: RiverfrontZone, seed = 0x16016): 
       const d = ((i + 0.5) / n) * bridgeLen;
       const p = pointAt(zone.bridgeLine, d);
       pylons.push({ x: p.x, z: p.z, yaw: Math.atan2(-p.dz, p.dx), h });
+      // Wind stays steady the narrow footway: one short diagonal cable
+      // from the pylon mid-height to the deck fore and aft.
+      for (const dir of [-1, 1]) {
+        const q = pointAt(zone.bridgeLine, Math.max(0, Math.min(bridgeLen, d + dir * 14)));
+        const span = Math.hypot(q.x - p.x, q.z - p.z);
+        if (span < 4 || stays.length >= 32) continue;
+        const yTop = h * 0.55;
+        stays.push({
+          x: (p.x + q.x) / 2,
+          z: (p.z + q.z) / 2,
+          yaw: Math.atan2(-(q.z - p.z), q.x - p.x),
+          y: (yTop + 1) / 2,
+          len: Math.hypot(span, yTop - 1) + 0.15,
+          pitch: Math.atan2(1 - yTop, span),
+        });
+      }
     }
     // Main cables: sagging sub-segments between consecutive
     // pylon tops (both deck edges share the layout; the
@@ -703,7 +722,7 @@ export function mahakaliRiverfrontLayout(zone: RiverfrontZone, seed = 0x16016): 
   }
 
   return {
-    piers, pylons, cables, hangers, anchorBlocks, parapets, groynes,
+    piers, pylons, cables, hangers, stays, anchorBlocks, parapets, groynes,
     bankStones, sandStones, directionSign, routeMarkers,
     planting, cornerTrees, idlerSpots,
   };
