@@ -3841,3 +3841,9 @@ clamp already existed. Gap: cars never overtook. Built overtakeOffset
 (car/tempu, wide roads, much slower leader, right side, indicator, lateral
 clamp guarded). No tractor (not in code/evidence), no invented signals.
 QC: hidden_files/REALISM-R105-TRAFFIC-QC.md.
+
+Round 106 (2026-12-16): vehicles look more real — horizon reflection
+band/shoulder/sky on traffic paint, horizon+curvature+orange-peel on
+detailed finish, arch depth gradient, sharper clearcoat, rain visors,
+mirror indicators, bumper rubbing strips, door edge guards, sill
+scuffs. QC: hidden_files/REALISM-R106-VEHICLES-QC.md.

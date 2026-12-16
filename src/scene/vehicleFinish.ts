@@ -128,6 +128,16 @@ export function applyVehicleFinish(
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.36, 0.30, 0.22), dust * 0.28);
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.23, 0.18, 0.12), mud * 0.55);
             diffuseColor.rgb *= 1.0 - 0.22 * uFinishWet;
+            // R106 horizon reflection band + sky on up-facing paint:
+            // vertical panels mirror the bright horizon line, roofs/
+            // bonnets mirror sky — uniform sheen read as plastic.
+            float horizon = exp(-pow((fn.y - 0.08) / 0.34, 2.0));
+            float skyFace = pow(max(fn.y, 0.0), 2.0);
+            diffuseColor.rgb += (horizon * 0.10 + skyFace * 0.13)
+              * (0.55 + 0.45 * finPatch) * (1.0 + 0.7 * uFinishWet);
+            // R106 panel curvature: darker low, highlight roll mid-panel.
+            diffuseColor.rgb *= 0.94 + 0.09 * smoothstep(0.15, 0.75, fp.y)
+              * (1.0 - smoothstep(0.95, 1.45, fp.y));
           } else if (finKind < 1.5) {
             // Glass: dust at edges, rain streaks running down when wet,
             // faint wipe arc cleanliness difference.
@@ -135,6 +145,8 @@ export function applyVehicleFinish(
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.40, 0.34), dust * 0.18);
             diffuseColor.rgb *= 1.0 - uFinishWet * 0.18 * smoothstep(0.55, 0.9, streak);
             diffuseColor.rgb += uFinishWet * 0.05 * smoothstep(0.85, 1.0, streak) * finMicro;
+            // R106 glass horizon line: bright reflected band low on pane.
+            diffuseColor.rgb += exp(-pow((fp.y - 0.95) / 0.22, 2.0)) * 0.06 * finMicro;
           } else if (finKind < 2.5) {
             // Rubber: dust lodged in the surface, wet sheen darkening.
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.26, 0.20),
@@ -167,6 +179,9 @@ export function applyVehicleFinish(
           float finFloor = finKindR < 0.5 ? 0.12 : finKindR < 1.5 ? 0.03
             : finKindR < 2.5 ? 0.45 : finKindR > 4.5 ? 0.75 : 0.12;
           roughnessFactor = clamp(roughnessFactor * (1.0 - 0.72 * uFinishWet), finFloor, 1.0);
+          // R106 orange-peel micro roughness breakup on paint/glass.
+          if (finKindR < 1.5) roughnessFactor = clamp(roughnessFactor
+            + (finNoise(vFinPos.xz * 38.0 + vFinPos.xy * 29.0) - 0.5) * 0.07, finFloor, 1.0);
           // Dusty paint/trim is rougher than clean; wet overrides.
           if (finKindR < 0.5 || (finKindR > 3.5 && finKindR < 4.5)) {
             roughnessFactor = clamp(roughnessFactor
@@ -175,6 +190,6 @@ export function applyVehicleFinish(
         }`);
   };
   mat.customProgramCacheKey = () =>
-    `${prevKey}|vehfinish-r103/${kind}/${prof.seed}/${yOff}`;
+    `${prevKey}|vehfinish-r106/${kind}/${prof.seed}/${yOff}`;
   return mat;
 }

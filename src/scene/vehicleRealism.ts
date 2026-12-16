@@ -19,8 +19,8 @@ export const clamp01 = (v: number) => Math.min(1, Math.max(0, finite(v)));
  *  read as dull plastic; real paint is a sharp clear layer over a
  *  slightly rough colour coat, with strong sky reflection. */
 export const PAINT_PARAMS = {
-  roughness: 0.34, metalness: 0.04, clearcoat: 1,
-  clearcoatRoughness: 0.08, envMapIntensity: 1.45,
+  roughness: 0.30, metalness: 0.04, clearcoat: 1,
+  clearcoatRoughness: 0.06, envMapIntensity: 1.55,
 } as const;
 /** Aircraft/helicopter painted metal: a little more metal, satin. */
 export const AIRFRAME_PARAMS = {
@@ -142,4 +142,28 @@ export function wiperAngle(rain: number, time: number): number {
   const phase = (finite(time) * rate) % 1;
   const tri = phase < 0.5 ? phase * 2 : 2 - phase * 2;
   return tri * tri * (3 - 2 * tri) * 1.85 * Math.min(1, r * 2.2);
+}
+
+/** R106 horizon reflection: real paint/glass mirror the bright
+ *  horizon band on near-vertical panels and the sky on up-facing
+ *  panels; flat uniform sheen was the remaining plastic tell.
+ *  normalY -1..1, fresnel 0..1 -> reflection strength 0..1. */
+export function horizonReflection(normalY: number, fresnel: number): number {
+  const ny = Math.min(1, Math.max(-1, finite(normalY)));
+  const fr = clamp01(fresnel);
+  const band = Math.exp(-Math.pow((ny - 0.08) / 0.34, 2)); // horizon line
+  const sky = Math.max(0, ny) ** 2;
+  return clamp01(band * (0.35 + 0.65 * fr) * 0.8 + sky * (0.25 + 0.75 * fr) * 0.55);
+}
+/** R106 wheel-arch inner shadow: deepest at arch crown, easing to
+ *  the lip; dist01 = distance from axle / arch radius. */
+export function archShadow(dist01: number): number {
+  const d = Math.min(1.2, Math.max(0, finite(dist01, 1)));
+  return clamp01(0.85 * Math.pow(Math.max(0, 1 - d), 0.65));
+}
+/** R106 panel curvature shade: pressed-steel highlight rolling
+ *  across panel height t 0..1, darker at both edges. */
+export function panelShade(t: number): number {
+  const x = clamp01(t);
+  return 0.90 + 0.16 * Math.sin(x * Math.PI) ** 1.4;
 }

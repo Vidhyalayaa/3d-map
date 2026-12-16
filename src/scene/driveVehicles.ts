@@ -265,6 +265,21 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
     box(0.02, 0.025, cabLen - 0.15, trim, s * (W / 2 - 0.08), beltY + 0.02, (cabFront + cabBack) / 2, body, 'r85-window-trim');
     box(0.015, beltY - 0.36, 0.02, dark, s * (W / 2 + 0.004), (beltY + 0.34) / 2, doorZForR85(kind, P), body, 'r85-door-shut');
   }
+  // R106 physical close-up details (generic Nepali fitments, no
+  // logos/text): window rain visors, mirror indicator strips,
+  // bumper corner rubbing strips, door edge guards, sill scuff
+  // plates — flat flanks/bumpers were the remaining toy tell.
+  for (const s of [-1, 1]) {
+    if (family) {
+      const visor = box(0.1, 0.025, cabLen - 0.35, dark, s * (W / 2 - 0.04), roofY - 0.09, (cabFront + cabBack) / 2, body, 'r106-rain-visor');
+      visor.rotation.z = s * 0.18;
+    }
+    box(0.02, 0.035, 0.24, s > 0 ? indicatorR : indicatorL, s * (W / 2 + 0.225), beltY + 0.3, cabFront + 0.3, body, 'r106-mirror-indicator');
+    box(0.34, 0.07, 0.03, dark, s * (W / 2 - 0.24), 0.4, frontZ - 0.035, body, 'r106-bumper-rub-front');
+    box(0.34, 0.07, 0.03, dark, s * (W / 2 - 0.24), 0.42, rearZ + 0.035, body, 'r106-bumper-rub-rear');
+    box(0.025, beltY - 0.42, 0.035, dark, s * (W / 2 + 0.012), (beltY + 0.36) / 2, doorZForR85(kind, P) + 0.55, body, 'r106-door-edge-guard');
+    box(0.1, 0.03, cabLen - 0.3, trim, s * (W / 2 - 0.02), 0.36, (cabFront + cabBack) / 2, body, 'r106-sill-scuff');
+  }
   box(0.56, 0.19, 0.02, dark, 0, 0.52, frontZ - 0.005, body, 'r85-plate-recess-front');
   box(0.56, 0.19, 0.02, dark, 0, 0.58, rearZ + 0.005, body, 'r85-plate-recess-rear');
   box(W - 0.1, 0.02, 0.02, dark, 0, 0.5, frontZ - 0.03, body, 'r85-bumper-seam-front');

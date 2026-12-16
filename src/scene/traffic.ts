@@ -2205,6 +2205,15 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
             // R96: clearcoat sheen takes the live sky colour (warm
             // at dusk, near-zero at night) and strengthens wet.
             diffuseColor.rgb += fres * uVehSkyZenith * 0.11 * (0.5 + 0.6 * vVehVar) * (1.0 + uVehWet * 0.9);
+            // R106 horizon reflection: side panels mirror the bright
+            // horizon band at shoulder height, top panels mirror sky;
+            // uniform fresnel alone still read flat/plastic close up.
+            float horizonBand = exp(-pow((vn.y - 0.08) / 0.34, 2.0));
+            float shoulder = ${P.sillY > 0 ? `exp(-pow((vp.y - ${f(P.sillY * 0.82)}) / 0.16, 2.0)) * step(0.5, abs(vn.x))` : '0.0'};
+            diffuseColor.rgb += (uVehSkyHorizon * horizonBand * (0.05 + 0.10 * fres)
+              + uVehSkyHorizon * shoulder * (0.04 + 0.08 * fres)
+              + uVehSkyZenith * pow(max(vn.y, 0.0), 2.0) * (0.04 + 0.09 * fres))
+              * (0.6 + 0.5 * vVehVar) * (1.0 + 0.8 * uVehWet);
             float metallic = step(0.4, vVehVar);
             float flakeFade = clamp(1.0 - max(fwidth(vp.x), fwidth(vp.z)) * 150.0, 0.0, 1.0);
             diffuseColor.rgb *= 1.0 + (vehNoise(vp.xz * 150.0 + vp.yy * 130.0) - 0.5) * 0.09 * flakeFade * metallic * micro;
@@ -2267,7 +2276,8 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
               ${archGLSL}
               float archAa = max(fwidth(archD), 0.004) * 1.5;
               float archIn = 1.0 - smoothstep(${f(archR)} - archAa, ${f(archR)} + archAa, archD);
-              diffuseColor.rgb *= 1.0 - 0.62 * archIn;
+              // R106 arch depth gradient: crown darkest, easing to lip.
+              diffuseColor.rgb *= 1.0 - archIn * (0.45 + 0.40 * pow(max(0.0, 1.0 - archD / ${f(archR)}), 0.65));
               float archLip = 1.0 - smoothstep(0.0, 0.028 + archAa, abs(archD - ${f(archR + 0.02)}));
               diffuseColor.rgb *= 1.0 + 0.10 * archLip * (1.0 - archIn);
               float sprayT = ${f(P.wheelZ[P.wheelZ.length - 1])} - vp.z;
