@@ -463,7 +463,7 @@ function wheel(r: number, w: number, x: number, y: number, z: number, tag: numbe
   const cap = (side: 1 | -1) => new THREE.CircleGeometry(r, capSeg).rotateY(side * Math.PI / 2).rotateX(capPreRot).scale(1, capScale, capScale).translate(side * w / 2, 0, 0);
   if (x >= 0) parts.push(cap(1));
   if (x <= 0) parts.push(cap(-1));
-  const g = mergeGeometries(parts.map((p) => { const n = p.toNonIndexed(); n.deleteAttribute('uv'); return n; }))!;
+  const g = mergeGeometries(parts.map((p) => { const n = (p.index ? p.toNonIndexed() : p); n.deleteAttribute('uv'); return n; }))!;
   // Vehicle Completion: with 6 (or 10, 14…) band segments no vertex lands
   // at the bottom of the tyre — rotate half a segment so one does,
   // keeping the contact patch on the ground (y=0) at every segment count.
@@ -532,7 +532,7 @@ function plate(w: number, h: number, y0: number, z: number, hex: string, rear = 
 function fin(w: number, h: number, hex: string | null): THREE.BufferGeometry {
   const a = new THREE.PlaneGeometry(w, h).translate(0, h / 2, 0);
   const b = new THREE.PlaneGeometry(w, h).rotateY(Math.PI / 2).translate(0, h / 2, 0);
-  const g = mergeGeometries([a, b].map((p) => { const n = p.toNonIndexed(); n.deleteAttribute('uv'); return n; }))!;
+  const g = mergeGeometries([a, b].map((p) => { const n = (p.index ? p.toNonIndexed() : p); n.deleteAttribute('uv'); return n; }))!;
   const c = hex ? new THREE.Color(hex) : new THREE.Color(1, 1, 1);
   const n = g.getAttribute('position').count;
   const col = new Float32Array(n * 3);
@@ -717,7 +717,7 @@ export function loftBody(stations: LoftStation[], hex: string | null, shade = 1)
   side.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
   side.setIndex(idx);
   side.computeVertexNormals(); // smooth along the loft = curved panels
-  const parts: THREE.BufferGeometry[] = [side.toNonIndexed()];
+  const parts: THREE.BufferGeometry[] = [(side.index ? side.toNonIndexed() : side)];
   // Flat end caps (duplicated rim verts, flat normal) so lamp/glass
   // shader painting on the front/rear faces is unchanged.
   const cap = (i: number, front: boolean) => {
@@ -1384,12 +1384,23 @@ export function followCapSpeed(leaderSpeed: number, gap: number, desiredGap: num
  *  leader clamp still applies until laterally clear. */
 export function overtakeOffset(
   kind: VehicleKind, roadWidth: number, leaderRatio: number, gapRatio: number,
+  leaderWidth = 1.9, oncomingClear = false,
 ): number {
+  // R107: the R105 cap (1.6 m) never cleared lanesOverlap (2.2 m
+  // car-vs-car), so overtakers weaved into the oncoming lane and
+  // fell back. A real pass needs lateral clearance beyond the
+  // overlap threshold, which crosses the centre line — only when
+  // the oncoming lane is verified clear.
   if (kind !== 'car' && kind !== 'tempu') return 0;
+  if (!oncomingClear) return 0;
   if (!Number.isFinite(roadWidth) || roadWidth < 7) return 0;
-  if (!Number.isFinite(leaderRatio) || leaderRatio > 0.62) return 0;
-  if (!Number.isFinite(gapRatio) || gapRatio > 1.6) return 0;
-  return -Math.min(1.6, Math.max(0.6, roadWidth / 2 - 1.35));
+  if (!Number.isFinite(leaderRatio) || leaderRatio < 0 || leaderRatio > 0.62) return 0;
+  if (!Number.isFinite(gapRatio) || gapRatio < 0 || gapRatio > 1.6) return 0;
+  const lw = Number.isFinite(leaderWidth) && leaderWidth > 0 ? leaderWidth : 1.9;
+  const need = (WIDTH[kind] + lw) / 2 + 0.45; // > lanesOverlap threshold
+  // Keep the body on the road: lane centre ~width/4, far edge limit.
+  const maxOff = roadWidth * 0.75 - WIDTH[kind] / 2 - 0.2;
+  return need <= maxOff ? -need : 0;
 }
 
 /** Whether two vehicles share a lane closely enough to follow each other
@@ -5212,6 +5223,10 @@ export class Traffic {
           // yield at real junctions — to closer traffic, and to a
           // pedestrian on the crossing ahead.
           if (leader) target = Math.min(target, followCapSpeed(leaderSpeed, this.gapOf[i], desiredGapFor(v.speed)));
+          // R107: committed overtake may close at leader+2 until
+          // laterally clear (hard clamp still prevents overlap).
+          if (leader && v.filterOff < -0.3 && this.gapOf[i] > MIN_FOLLOW_GAP + 0.5)
+            target = Math.max(target, Math.min(cruise, leaderSpeed + 2));
           const toEnd = v.dir > 0 ? p.length - v.d : v.d;
           if (toEnd < Math.max(9, v.speed * 1.3) && this.junctionOther[v.path][v.dir > 0 ? 1 : 0]) {
             const key = this.pathEndKey[v.path][v.dir > 0 ? 1 : 0];
@@ -5271,11 +5286,19 @@ export class Traffic {
           if (p.road.width >= 5 && leaderSpeed < cruise * 0.85 && this.gapOf[i] < desiredGapFor(v.speed) * 1.3) {
             filterTarget = Math.max(0, Math.min(1.1, p.road.width / 2 - 0.45 - v.lateral));
           }
-        } else if (leader && v.speed > 1 && v.parkState === 0 && cruise > 0.5) {
-          // R105: car/tempu overtake a much slower leader on wide
-          // roads (right side, left-hand traffic), indicator on.
+        } else if (leader && (v.speed > 0.2 || v.filterOff < -0.3) && v.parkState === 0 && cruise > 0.5) {
+          // R105/R107: car/tempu overtake a much slower leader on
+          // wide roads only with the oncoming lane clear for the
+          // whole manoeuvre window; committed passes finish even
+          // as speed eases toward the leader's.
+          let oncomingClear = true;
+          for (const u of this.vehicles) {
+            if (u.path !== v.path || u.dir === v.dir || u.fade < 0.3) continue;
+            if (Math.abs(u.d - v.d) < 38) { oncomingClear = false; break; }
+          }
           filterTarget = overtakeOffset(v.kind, p.road.width,
-            leaderSpeed / cruise, this.gapOf[i] / Math.max(1, desiredGapFor(v.speed)));
+            leaderSpeed / cruise, this.gapOf[i] / Math.max(1, desiredGapFor(v.speed)),
+            WIDTH[leader.kind], oncomingClear);
         }
         if (!this.latHold[i]) {
           v.filterOff = approachSpeed(v.filterOff, filterTarget, 1.0, 1.0, effDt);

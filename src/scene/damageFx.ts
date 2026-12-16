@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { VehicleDamage } from './damage';
+import { applyVehicleFinish, type FinishKind } from './vehicleFinish';
 
 /**
  * OVERHAUL PHASE 6 — damage visuals + pooled effects (§12).
@@ -47,6 +48,9 @@ export function applyDamageVisual(root: THREE.Group, d: VehicleDamage): void {
       if (mat instanceof THREE.MeshPhysicalMaterial && mat.clearcoat > 0) {
         // Clone paint once so scuffing never leaks to other vehicles.
         const clone = mat.clone();
+        // R107: clone() drops the R103 finish shader — re-apply.
+        const fm = mat.userData.vehFinish as { kind: FinishKind; seed: number; yOffset: number } | undefined;
+        if (fm) applyVehicleFinish(clone, fm.kind, fm.seed, fm.yOffset);
         clone.userData.p6paint = (mat.color as THREE.Color).getHex();
         mesh.material = clone;
       }
@@ -122,6 +126,8 @@ export function applyDamageVisual(root: THREE.Group, d: VehicleDamage): void {
       const mat = mesh.material as THREE.MeshPhysicalMaterial;
       if (!mat.userData.p6glass) {
         const clone = mat.clone();
+        const fm = mat.userData.vehFinish as { kind: FinishKind; seed: number; yOffset: number } | undefined;
+        if (fm) applyVehicleFinish(clone, fm.kind, fm.seed, fm.yOffset);
         clone.userData.p6glass = true;
         mesh.material = clone;
       }
@@ -323,6 +329,11 @@ export class DamageFx {
    *  scorch, stronger heat flash on surroundings. */
   explodeScaled(x: number, y: number, z: number, scale: number,
     debris: number, scorchRadius: number): void {
+    // R107 hostile guard: NaN poisoned particles/ring/scorch.
+    const fin = (v: number, f: number) => (Number.isFinite(v) ? v : f);
+    x = fin(x, 0); y = fin(y, 0); z = fin(z, 0);
+    scale = Math.min(4, Math.max(0.1, fin(scale, 1)));
+    debris = fin(debris, 100); scorchRadius = Math.max(0.4, fin(scorchRadius, 3.4));
     const n = Math.min(MAX_PARTICLES - 40, Math.max(40, Math.round(debris)));
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
@@ -336,12 +347,12 @@ export class DamageFx {
         gravity: fire ? 1.5 : -2.5, drag: 0.9,
       });
     }
-    this.ring.position.set(x, 0.25, z);
+    this.ring.position.set(x, Math.max(0.25, y - 0.1), z); // R107 elevated crash
     this.ring.scale.setScalar(1);
     this.ring.visible = true;
     this.ringT = 0;
     this.ringReach = 17 * scale;
-    this.scorch.position.set(x, 0.03, z);
+    this.scorch.position.set(x, Math.max(0.03, y - 0.3), z);
     this.scorch.scale.setScalar(Math.max(0.4, scorchRadius / 3.4));
     this.scorch.visible = true;
     this.flash.position.set(x, y + 1.6, z);
@@ -354,6 +365,9 @@ export class DamageFx {
   /** ROUND 101 water crash: white splash crown + steam, pooled
    *  Points only — no fireball underwater. */
   splashBurst(x: number, y: number, z: number, strength: number): void {
+    const fin = (v: number, f: number) => (Number.isFinite(v) ? v : f);
+    x = fin(x, 0); y = fin(y, 0); z = fin(z, 0);
+    strength = Math.min(1, Math.max(0, fin(strength, 0.5)));
     const n = Math.round(60 + Math.min(1, Math.max(0, strength)) * 160);
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
@@ -374,9 +388,19 @@ export class DamageFx {
    *  the wreck footprint through the pooled Points. */
   emitGroundFire(x: number, y: number, z: number, radius: number,
     intensity: number, smoke: number, dt: number): void {
+    // R107: NaN dt/intensity permanently poisoned fireAcc; huge
+    // dt spawned unboundedly. Sanitise + cap per call.
+    const fin = (v: number, f: number) => (Number.isFinite(v) ? v : f);
+    x = fin(x, 0); y = fin(y, 0); z = fin(z, 0);
+    radius = Math.min(12, Math.max(0.4, fin(radius, 2)));
+    intensity = Math.min(1, Math.max(0, fin(intensity, 0)));
+    smoke = Math.min(1, Math.max(0, fin(smoke, 0)));
+    dt = Math.min(0.1, Math.max(0, fin(dt, 0)));
+    if (!Number.isFinite(this.fireAcc)) this.fireAcc = 0;
     if (intensity <= 0.01 && smoke <= 0.01) return;
-    this.fireAcc += dt * (10 + intensity * 55 + smoke * 22);
-    while (this.fireAcc >= 1) {
+    this.fireAcc = Math.min(24, this.fireAcc + dt * (10 + intensity * 55 + smoke * 22));
+    let emitted = 0;
+    while (this.fireAcc >= 1 && emitted < 24) { emitted++;
       this.fireAcc -= 1;
       const a = Math.random() * Math.PI * 2;
       const r = Math.sqrt(Math.random()) * Math.max(0.4, radius);

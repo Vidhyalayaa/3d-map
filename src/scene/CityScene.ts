@@ -560,6 +560,7 @@ export class CityScene {
     }
   }
   private raf = 0;
+  private keyHandler: ((e: KeyboardEvent) => void) | null = null;
   private pixelMode = false;
   // QUALITY ROUND 2 (render quality): render at full device resolution up to
   // 2× on every device. The old mobile cap (1.5) plus a dynamic floor of 1.0
@@ -606,7 +607,7 @@ export class CityScene {
     // Shadows only change with the sun or the model, so render them on demand (#8).
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap /* R107: PCFSoft removed in three 0.186 */;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05; // ROUND 92: driven per-frame by exposureFor in setTime
     container.appendChild(this.renderer.domElement);
@@ -626,7 +627,7 @@ export class CityScene {
     this.controls.mouseButtons.RIGHT = THREE.MOUSE.ROTATE;
     // A search flight ends the moment the user grabs the map.
     this.controls.addEventListener('start', () => { this.flight = null; });
-    window.addEventListener('keydown', (e) => {
+    this.keyHandler = (e: KeyboardEvent) => {
       // OVERHAUL PHASE 5: H = horn while driving/riding.
       if (e.code === 'KeyH' && ['bike', 'tuktuk', 'race', 'drive'].includes(this.exploration.mode)) {
         const p = this.exploration.position;
@@ -636,13 +637,15 @@ export class CityScene {
       if (!this.flight) return;
       if ((e.target as HTMLElement | null)?.closest('input, textarea, [contenteditable]')) return;
       this.flight = null;
-    });
+    };
+    window.addEventListener('keydown', this.keyHandler);
+    this.renderer.domElement.addEventListener('webglcontextlost', (e) => { e.preventDefault(); document.body.dataset.webglLost = '1'; });
     this.exploration = new Explore(this.camera, this.controls, this.scene, this.renderer.domElement);
     this.exploration.onCollisionSound = (strength) => this.worldAudio?.oneShot('collision', 2 + (1 - strength) * 6);
     // Round 101 crash boom: player is at the wreck, near-immediate;
     // severity scales distance falloff (limiter guards peaks).
-    this.exploration.onCrashBlast = (severity) =>
-      this.worldAudio?.oneShot('explosion', 3 + (1 - severity) * 14);
+    this.exploration.onCrashBlast = (severity, delayS = 0) =>
+      this.worldAudio?.oneShot('explosion', 3 + (1 - severity) * 14, 0, { delayS });
     // Stage 7 (A5): errand cues — synthesized, conservative,
     // silent unless the user enabled sound (worldAudio gate).
     this.exploration.onErrandCue = (kind) => this.worldAudio?.oneShot(kind, 1.5);
@@ -698,9 +701,9 @@ export class CityScene {
     };
     this.exploration.errandPlaces = () =>
       this.lifePlaces.filter((p) => p.kind !== 'home' && p.kind !== 'other');
-    this.exploration.onDanger = (x, z) => {
-      this.traffic?.fleeFrom(x, z);
-      this.people?.fleeFrom(x, z);
+    this.exploration.onDanger = (x, z, radius = 45) => {
+      this.traffic?.fleeFrom(x, z, radius);
+      this.people?.fleeFrom(x, z, radius);
     };
     this.exploration.scuffTraffic = (x, z, severity) =>
       this.traffic?.damageVehicleNear(x, z, severity) ?? false;
@@ -2622,7 +2625,10 @@ export class CityScene {
   dispose() {
     this.exploration.dispose();
     cancelAnimationFrame(this.raf);
+    if (this.keyHandler) window.removeEventListener('keydown', this.keyHandler);
+    this.controls.dispose();
     this.clear();
     this.renderer.dispose();
+    this.renderer.domElement.remove();
   }
 }

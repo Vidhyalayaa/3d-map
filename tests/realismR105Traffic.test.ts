@@ -3,8 +3,9 @@ import { overtakeOffset, desiredGapFor, followCapSpeed } from '../src/scene/traf
 
 describe('R105 Nepali traffic behaviour', () => {
   it('car/tempu overtake much slower leader on wide roads only', () => {
-    expect(overtakeOffset('car', 9, 0.4, 1)).toBeLessThan(-0.5);
-    expect(overtakeOffset('tempu', 8, 0.5, 1.2)).toBeLessThan(0);
+    expect(overtakeOffset('car', 9, 0.4, 1, 1.9, true)).toBeLessThan(-0.5); // R107 oncoming clear required
+    expect(overtakeOffset('car', 9, 0.4, 1, 1.9, false)).toBe(0);
+    expect(overtakeOffset('tempu', 8, 0.5, 1.2, 1.9, true)).toBeLessThan(0);
     expect(overtakeOffset('car', 5.5, 0.4, 1)).toBe(0); // narrow street: follow
     expect(overtakeOffset('car', 9, 0.9, 1)).toBe(0); // leader near cruise
     expect(overtakeOffset('car', 9, 0.4, 3)).toBe(0); // too far back

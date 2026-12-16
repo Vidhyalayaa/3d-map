@@ -54,7 +54,7 @@ import {
 } from './damage';
 import { DamageFx, applyDamageVisual } from './damageFx';
 import { feelFor, feelShakeOffset, fovForSpeed, shakeAmplitude, shiftJerkMul } from './rideFeel';
-import { assessCrash, crashFireAt, shakeOffset, type CrashKind, type CrashPlan } from './crashBlast';
+import { assessCrash, boomDelaySeconds, crashFireAt, shakeOffset, type CrashKind, type CrashPlan } from './crashBlast';
 import {
   LootState, SearchSession, carryBlockLine, carryBlocks, carryPaceFactor,
   choosePrompt, containerContents, containerForInteriorType, contentsLine,
@@ -419,11 +419,13 @@ export class Explore {
    *  reactions and traffic scuffing. */
   findPlace?: (kind: 'hospital' | 'workshop' | 'police', x: number, z: number) => ErrandPlace | null;
   errandPlaces?: () => ErrandPlace[];
-  onDanger?: (x: number, z: number) => void;
+  onDanger?: (x: number, z: number, radius?: number) => void;
   /** Round 101 crash boom hook (severity 0..1); CityScene owns audio. */
-  onCrashBlast?: (severity: number) => void;
+  onCrashBlast?: (severity: number, delayS?: number) => void;
   private crashFire: { x: number; y: number; z: number; plan: CrashPlan; t: number } | null = null;
   private crashShake: { plan: CrashPlan; t: number } | null = null;
+  // R107 accessibility: honour prefers-reduced-motion for shake/FOV.
+  private reducedMotion = typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   scuffTraffic?: (x: number, z: number, severity: number) => boolean;
   private driveTime = 0;
   private talkMessage = '';
@@ -1018,7 +1020,15 @@ export class Explore {
     this.scene.add(this.propGroup);
   }
 
-  hold(code: string, pressed: boolean) { if (pressed) this.keys.add(code); else this.keys.delete(code); }
+  private shakeOff(t: number, amp: number) { return feelShakeOffset(t, this.reducedMotion ? 0 : amp); }
+  hold(code: string, pressed: boolean) {
+    // R107: touch Q/E in drive toggles indicators (keydown-only before = dead buttons).
+    if (pressed && this.mode === 'drive' && (code === 'KeyQ' || code === 'KeyE')) {
+      const want = code === 'KeyQ' ? -1 : 1;
+      this.indicator = this.indicator === want ? 0 : want; this.indicatorAge = 0; return;
+    }
+    if (pressed) this.keys.add(code); else this.keys.delete(code);
+  }
 
   /** How close the walk view is (1 = default framing): finer look and
    * a slower pace when zoomed in on details. */
@@ -1408,7 +1418,7 @@ export class Explore {
     const inside=this.helicopterView!=='outside';
     vehicle.visible=!inside;
     if(this.cockpit)this.cockpit.visible=inside;
-    const fov=fovForSpeed(inside?75:65,h.speed,38); // R102 speed FOV
+    const fov=fovForSpeed(inside?75:65,this.reducedMotion?0:h.speed,38); // R102 speed FOV
     if(Math.abs(this.camera.fov-fov)>.01){this.camera.fov=THREE.MathUtils.damp(this.camera.fov,fov,3,Math.max(dt,.001));this.camera.updateProjectionMatrix();}
     if(inside){
       // Phase 7 (§26): pilot + passenger seats, drag look-around
@@ -1423,7 +1433,7 @@ export class Explore {
       this.camera.rotateX(-.045+this.heliLookPitchApplied);
       const vib=h.rotorSpeed*(0.0016+h.damage*.004)+h.vibration01*.006; // R102 RPM/load vibration
       this.camera.position.y+=Math.sin(performance.now()*.09)*vib;
-      const hsh=feelShakeOffset(this.feelTime+=dt,shakeAmplitude({engine:h.vibration01,wind:this.weatherStorm*.5,damage:h.damage}));
+      const hsh=this.shakeOff(this.feelTime+=dt,shakeAmplitude({engine:h.vibration01,wind:this.weatherStorm*.5,damage:h.damage}));
       this.camera.position.x+=hsh.x;this.camera.position.y+=hsh.y;
       this.controls.target.copy(this.camera.position).add(new THREE.Vector3(0,0,-20).applyQuaternion(this.camera.quaternion));
       this.camera.updateMatrixWorld();
@@ -1432,7 +1442,7 @@ export class Explore {
         updateHelicopterCockpit(this.cockpit,{speed:h.speed,altitude:h.agl,verticalSpeed:h.verticalSpeed,rotorSpeed:h.rotorSpeed,pitch:h.pitch,roll:h.roll,yaw:h.yaw,forward:this.cyclic.forward+k('KeyW')-k('KeyS'),lateral:this.cyclic.lateral+k('KeyD')-k('KeyA'),lift:h.collective,heading:h.heading,warning:h.engineFailed||h.vortexRing||h.damage>.55,damage:h.damage});
       }
     }else{this.chase(h.position,h.yaw,19,14,dt,snap);
-      const hsh=feelShakeOffset(this.feelTime+=dt,h.vibration01*.55);
+      const hsh=this.shakeOff(this.feelTime+=dt,h.vibration01*.55);
       this.camera.position.x+=hsh.x;this.camera.position.y+=hsh.y;}
     // Landing guidance: clear ground below at low altitude.
     let landingHint='';
@@ -1453,7 +1463,7 @@ export class Explore {
         if(near)landingHint+=' · Rotor clearance low';
       }
     }
-    if(this.crashShake){const sh=shakeOffset(this.crashShake.plan,this.crashShake.t);this.camera.position.x+=sh.x;this.camera.position.y+=sh.y;}
+    if(this.crashShake&&!this.reducedMotion){const sh=shakeOffset(this.crashShake.plan,this.crashShake.t);this.camera.position.x+=sh.x;this.camera.position.y+=sh.y;}
     this.status=h.crashed?`Helicopter crashed · ${h.crashReason} · You wake up unhurt`
       :h.engineFailed?`ENGINE FAILED · Autorotate · ${Math.round(h.agl)} m · flare with collective near the ground`
       :h.vortexRing?`VORTEX RING · Push cyclic forward to fly out of it`
@@ -1857,7 +1867,7 @@ export class Explore {
     const inside = this.aircraftView === 'cockpit';
     vehicle.visible = !inside;
     if (this.cockpit) this.cockpit.visible = inside;
-    const fov = fovForSpeed(inside ? 72 : 62, a.airspeed, a.kind === 'jet' ? 95 : 55, a.push01 * 5); // R102
+    const fov = fovForSpeed(inside ? 72 : 62,this.reducedMotion?0: a.airspeed, a.kind === 'jet' ? 95 : 55, a.push01 * 5); // R102
     if (Math.abs(this.camera.fov - fov) > 0.01) {
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, fov, 3, Math.max(dt, 0.001));
       this.camera.updateProjectionMatrix();
@@ -1876,7 +1886,7 @@ export class Explore {
       // Subtle airframe vibration with spool/damage/stall buffet.
       const vib = a.spool * (0.0012 + a.damage * 0.003) + a.buffet01 * 0.009 + a.brakeJudder01 * 0.004; // R102 stall buffet
       this.camera.position.y += Math.sin(performance.now() * 0.09) * vib - a.gOffsetM; // R102 G camera
-      const ash = feelShakeOffset(this.feelTime += dt, shakeAmplitude({buffet: a.buffet01, road: Math.abs(a.bumpM) * 8, engine: a.spool * .3, damage: a.damage}));
+      const ash = this.shakeOff(this.feelTime += dt, shakeAmplitude({buffet: a.buffet01, road: Math.abs(a.bumpM) * 8, engine: a.spool * .3, damage: a.damage}));
       this.camera.position.x += ash.x; this.camera.position.y += ash.y;
       this.controls.target.copy(this.camera.position)
         .add(new THREE.Vector3(0, 0, -20).applyQuaternion(this.camera.quaternion));
@@ -1920,7 +1930,7 @@ export class Explore {
         guidance = ` · Runway HDG ${hdg} · ${side}${a.gearTransit < 0.92 ? ' · GEAR NOT DOWN (L)' : ''}`;
       }
     }
-    if (this.crashShake) { const sh = shakeOffset(this.crashShake.plan, this.crashShake.t); this.camera.position.x += sh.x; this.camera.position.y += sh.y; }
+    if (this.crashShake && !this.reducedMotion) { const sh = shakeOffset(this.crashShake.plan, this.crashShake.t); this.camera.position.x += sh.x; this.camera.position.y += sh.y; }
     const label = a.spec.label;
     this.status = a.crashed
       ? `${label} crashed · ${a.crashReason} · You wake up unhurt · F get out`
@@ -2948,12 +2958,12 @@ export class Explore {
   /** ROUND 102 ground-vehicle camera feel: speed FOV widening +
    *  deterministic road/engine/damage shake (bounded, gentle). */
   private applyGroundFeelCamera(speed: number, accel: number, shake01: number, fovSpeed: number, dt: number, baseFov = 62) {
-    const fov = fovForSpeed(baseFov, speed, fovSpeed, accel);
+    const fov = fovForSpeed(baseFov,this.reducedMotion?0: speed, fovSpeed, accel);
     if (Math.abs(this.camera.fov - fov) > .01) {
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, fov, 3.2, Math.max(dt, .001));
       this.camera.updateProjectionMatrix();
     }
-    const sh = feelShakeOffset(this.feelTime += dt,
+    const sh = this.shakeOff(this.feelTime += dt,
       shakeAmplitude({ road: shake01, wind: Math.min(1, Math.abs(speed) / 40) * .35 }));
     this.camera.position.x += sh.x; this.camera.position.y += sh.y;
   }
@@ -3536,10 +3546,12 @@ export class Explore {
         ? 'Rotor destroyed — blades broke apart. You wake up unhurt.'
         : 'Hard crash — smoke and fire. You wake up unhurt.', 7);
     }
-    this.crashFire = { x: pos.x, y: 0.35, z: pos.z, plan, t: 0 };
+    this.crashFire = { x: pos.x, y: Math.max(0.35, y), z: pos.z, plan, t: 0 }; // R107 elevated wreck
     this.crashShake = { plan, t: 0 };
-    this.onDanger?.(pos.x, pos.z);
-    this.onCrashBlast?.(plan.severity);
+    this.onDanger?.(pos.x, pos.z, plan.fleeRadiusM);
+    // R107: boom arrives at sound speed from camera distance.
+    const camD = this.camera.position.distanceTo(pos);
+    this.onCrashBlast?.(plan.severity, boomDelaySeconds(camD));
     if (plan.blast) this.onVehicleCue?.('alarm');
   }
 

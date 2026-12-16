@@ -31,7 +31,8 @@ const fin = (v: number, fallback = 0): number =>
 export const clamp01 = (v: number): number =>
   Math.min(1, Math.max(0, fin(v)));
 export const clampRange = (v: number, lo: number, hi: number): number =>
-  Math.min(hi, Math.max(lo, fin(v, lo)));
+  // R107: NaN fell back to lo = full-lock steering/lean. Neutral 0.
+  Math.min(hi, Math.max(lo, fin(v, Math.min(hi, Math.max(lo, 0)))));
 const smooth = (x: number): number => {
   const t = clamp01(x);
   return t * t * (3 - 2 * t);
@@ -127,7 +128,7 @@ export const FEEL_PROFILES: Record<FeelKind, FeelProfile> = {
 };
 
 export const feelFor = (kind: FeelKind): FeelProfile =>
-  FEEL_PROFILES[kind] ?? FEEL_PROFILES.car;
+  (Object.hasOwn(FEEL_PROFILES, kind) ? FEEL_PROFILES[kind] : FEEL_PROFILES.car);
 
 /** Surface roughness 0..1 (shake/thump/dust source). */
 export const SURFACE_ROUGHNESS: Record<DriveSurface, number> = {
@@ -135,7 +136,7 @@ export const SURFACE_ROUGHNESS: Record<DriveSurface, number> = {
   gravel: 0.85, sand: 0.55, grass: 0.6, offroad: 0.9,
 };
 export const surfaceRoughness = (s: DriveSurface): number =>
-  SURFACE_ROUGHNESS[s] ?? 0.5;
+  (Object.hasOwn(SURFACE_ROUGHNESS, s) ? SURFACE_ROUGHNESS[s] : 0.5);
 
 /** Weather grip multiplier on top of surface grip: rain/wet cuts
  *  grip, standing water cuts more; dry = exactly 1 (legacy). */
@@ -309,7 +310,7 @@ export function dustSpraySmoke(opts: {
   throttle: number; speedMs: number; surface: DriveSurface;
   wet?: number; slipRad?: number; spin?: number; drift?: number;
 }): { dust: number; spray: number; smoke: number } {
-  const sp = clamp01(Math.abs(fin(opts.speedMs)) / 16);
+  opts = opts ?? ({} as never); const sp = clamp01(Math.abs(fin(opts.speedMs)) / 16);
   const wet = clamp01(opts.wet ?? 0);
   const loose = surfaceRoughness(opts.surface);
   const slip = clamp01(Math.abs(fin(opts.slipRad ?? 0)) / 0.35);
@@ -386,7 +387,7 @@ export function riderShift(
 export function bicyclePedal(
   speedMs: number, grade: number, pedalling: boolean,
 ): { effort: number; cadenceRpm: number; coastDecel: number } {
-  const sp = Math.max(0, fin(speedMs));
+  const sp = Math.min(30, Math.max(0, fin(speedMs))); // R107 saturate before squaring
   const g = clampRange(grade, -0.35, 0.35);
   const effort = pedalling
     ? clamp01(0.18 + (sp / 9) ** 2 * 0.55 + Math.max(0, g) * 1.9)
@@ -601,7 +602,7 @@ export function fovForSpeed(
 export function shakeAmplitude(sources: {
   road?: number; engine?: number; wind?: number; buffet?: number; damage?: number;
 }): number {
-  const parts = [sources.road, sources.engine, sources.wind, sources.buffet, sources.damage]
+  sources = sources ?? {}; const parts = [sources.road, sources.engine, sources.wind, sources.buffet, sources.damage]
     .map(v => clamp01(v ?? 0));
   return clamp01(Math.sqrt(parts.reduce((a, b) => a + b * b, 0)) * 0.82);
 }
@@ -627,7 +628,7 @@ export function soundFeel(opts: {
   surface?: DriveSurface; wet?: number; rain?: number;
   interior?: boolean; thump?: number;
 }): { engineGrowl: number; windRush: number; tyreLevel: number; thumpGain: number; weatherDepth: number } {
-  const sp = Math.abs(fin(opts.speedMs ?? 0));
+  opts = opts ?? {}; const sp = Math.min(80, Math.abs(fin(opts.speedMs ?? 0)));
   const wet = clamp01(opts.wet ?? 0);
   const interiorMul = opts.interior ? 0.45 : 1;
   return {

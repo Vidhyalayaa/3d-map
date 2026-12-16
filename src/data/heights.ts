@@ -128,8 +128,8 @@ export async function loadHeightGrid(bbox: BBox, opts: HeightSourceOptions): Pro
 
 async function fetchStatic(e: ManifestEntry, opts: HeightSourceOptions): Promise<HeightGrid> {
   const [meta, bin] = await Promise.all([
-    fetch(new URL(`${e.id}.json`, opts.staticBase), { signal: opts.signal }).then((r) => r.json() as Promise<HeightGridMeta>),
-    fetch(new URL(`${e.id}.bin`, opts.staticBase), { signal: opts.signal }).then((r) => r.arrayBuffer()),
+    fetch(new URL(`${e.id}.json`, opts.staticBase), { signal: opts.signal }).then((r) => { if (!r.ok) throw new Error(`heights ${r.status}`); return r.json() as Promise<HeightGridMeta>; }),
+    fetch(new URL(`${e.id}.bin`, opts.staticBase), { signal: opts.signal }).then((r) => { if (!r.ok) throw new Error(`heights ${r.status}`); return r.arrayBuffer(); }),
   ]);
   return new HeightGrid(meta, new Uint16Array(bin));
 }
@@ -172,7 +172,7 @@ function tileIndex(base: string, signal?: AbortSignal): Promise<TileIndex | null
       .then((r) => (r.ok ? (r.json() as Promise<TileIndex>) : null))
       .catch(() => null);
     // A failed lookup (offline, aborted) is retried next time.
-    p.then((v) => v ?? tileIndexes.delete(base));
+    p.catch(() => tileIndexes.delete(base)); // R107: 404 index cached for session, no repeat probes
     tileIndexes.set(base, p);
   }
   return p;

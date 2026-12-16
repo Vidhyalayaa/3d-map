@@ -1381,11 +1381,11 @@ function tick(t: number) {
       const jetLabels: Record<string,string> = { KeyW:'Throttle +',KeyS:'Throttle −',KeyA:'Bank ←',KeyD:'Bank →',KeyQ:'Rudder ←',KeyE:'Rudder →',Space:'Brake',ArrowUp:'Nose ↑',ArrowDown:'Nose ↓',KeyR:'Level',ShiftLeft:'Full thr' };
       const heliLabels:Record<string,string>={KeyQ:'Yaw left',KeyE:'Yaw right',ArrowUp:'Lift up',ArrowDown:'Lower'};
       const heliIcons:Record<string,IconName>={KeyQ:'rotateLeft',KeyE:'rotateRight',ArrowUp:'arrowUp',ArrowDown:'arrowDown'};
-      const defaultLabels: Record<string,string> = {KeyW:'↑',KeyS:'↓',KeyA:'←',KeyD:'→',KeyQ:'−',KeyE:'+',Space:'Brake'};
+      const defaultLabels: Record<string,string> = {KeyW:'↑',KeyS:'↓',KeyA:'←',KeyD:'→',KeyQ:'◀ Ind',KeyE:'Ind ▶',Space:'Brake'};
       document.querySelectorAll<HTMLButtonElement>('[data-hold]').forEach(b => {
         const code=b.dataset.hold!;
         const jetOnly=['ArrowUp','ArrowDown','KeyR','ShiftLeft'].includes(code);
-        b.hidden = jetOnly ? mode !== 'jet' : code === 'Space' ? !['jet','race'].includes(mode) : ['KeyQ','KeyE'].includes(code) && (mode==='race'||mode==='walk');
+        b.hidden = jetOnly ? mode !== 'jet' : code === 'Space' ? !['jet','race','drive'].includes(mode) : ['KeyQ','KeyE'].includes(code) && (mode==='race'||mode==='walk'); // R107 touch handbrake in drive
         if(mode==='walk')b.hidden=true;
         if(mode==='tuktuk'||mode==='bike')b.hidden=code!=='Space';
         if(mode==='helicopter')b.hidden=!['KeyQ','KeyE','ArrowUp','ArrowDown'].includes(code);

@@ -54,7 +54,7 @@ export interface CrashPlan {
 }
 
 const finite = (v: number, fallback = 0) => (Number.isFinite(v) ? v : fallback);
-const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+const clamp01 = (v: number) => Math.min(1, Math.max(0, finite(v)));
 
 /** Fuel/energy factor per airframe: jet carries the most. */
 const KIND_ENERGY: Record<CrashKind, number> = { jet: 1, helicopter: 0.72, prop: 0.58 };
@@ -64,10 +64,11 @@ const SURFACE_HARDNESS: Record<CrashSurface, number> = {
 };
 
 export function assessCrash(input: CrashInput): CrashPlan {
-  const speed = Math.max(0, finite(input.speedMs));
-  const descent = Math.max(0, -finite(input.verticalMs));
-  const energy = KIND_ENERGY[input.kind] ?? 0.6;
-  const hardness = SURFACE_HARDNESS[input.surface] ?? 0.85;
+  input = input ?? ({} as CrashInput); // R107 null/hostile guard
+  const speed = Math.min(300, Math.max(0, finite(input.speedMs)));
+  const descent = Math.min(300, Math.max(0, -finite(input.verticalMs)));
+  const energy = Object.hasOwn(KIND_ENERGY, input.kind) ? KIND_ENERGY[input.kind] : 0.6;
+  const hardness = Object.hasOwn(SURFACE_HARDNESS, input.surface) ? SURFACE_HARDNESS[input.surface] : 0.85;
   // Kinetic severity: speed dominates, steep descent adds,
   // rotor strike at speed destroys the disc (existing >11 m/s
   // crash threshold in explore.ts feeds in here).
@@ -112,6 +113,7 @@ export type CrashFirePhase = 'fire' | 'smoke' | 'burnt';
 export function crashFireAt(plan: CrashPlan, elapsedS: number):
   { phase: CrashFirePhase; intensity: number } {
   const t = Math.max(0, finite(elapsedS));
+  plan = plan ?? ({} as CrashPlan);
   if (plan.fireSeconds > 0 && t < plan.fireSeconds) {
     // Fire grows fast, holds, dies down into the smoke phase.
     const grow = Math.min(1, t / 1.2);
@@ -138,9 +140,10 @@ export function boomDelaySeconds(distanceM: number): number {
 export function shakeOffset(plan: CrashPlan, elapsedS: number):
   { x: number; y: number } {
   const t = Math.max(0, finite(elapsedS));
-  if (t >= plan.shakeSeconds) return { x: 0, y: 0 };
-  const decay = (1 - t / plan.shakeSeconds) ** 2;
-  const a = plan.shake * decay * 0.55;
+  const shake = clamp01(plan?.shake), secs = Math.max(0, finite(plan?.shakeSeconds));
+  if (secs <= 0 || t >= secs) return { x: 0, y: 0 };
+  const decay = (1 - t / secs) ** 2;
+  const a = shake * decay * 0.55;
   return {
     x: Math.sin(t * 47) * a + Math.sin(t * 83) * a * 0.5,
     y: Math.cos(t * 59) * a * 0.8 + Math.sin(t * 97) * a * 0.4,

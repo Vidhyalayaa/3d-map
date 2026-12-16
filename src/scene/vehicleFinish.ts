@@ -72,7 +72,20 @@ const KIND_ID: Record<FinishKind, number> = {
 export function applyVehicleFinish(
   mat: THREE.Material, kind: FinishKind, seed = 1, yOffset = 0,
 ): THREE.Material {
+  // R107: validate kind (prototype keys threw at first render),
+  // stay idempotent (double-apply duplicated GLSL declarations),
+  // and record metadata so clones can be re-finished (THREE
+  // Material.clone() drops onBeforeCompile/customProgramCacheKey).
+  if (!Object.hasOwn(KIND_ID, kind)) kind = 'paint';
   const yOff = finite(yOffset, 0);
+  const meta = { kind, seed: finishProfile(seed).seed, yOffset: yOff };
+  const prevMeta = mat.userData.vehFinish as typeof meta | undefined;
+  // Clone() copies userData but not the shader patch: only skip
+  // when this material actually carries the finish program.
+  if (prevMeta && prevMeta.kind === meta.kind && prevMeta.seed === meta.seed
+    && prevMeta.yOffset === meta.yOffset
+    && mat.customProgramCacheKey().includes('vehfinish')) return mat;
+  mat.userData.vehFinish = meta;
   const prof = finishProfile(seed);
   const prev = mat.onBeforeCompile.bind(mat);
   const prevKey = mat.customProgramCacheKey();
@@ -105,7 +118,7 @@ export function applyVehicleFinish(
           float finFlake = ${prof.flake.toFixed(3)};
           vec3 fp = vFinPos;
           vec3 fn = normalize(vFinNor);
-          float finMicro = 1.0 - smoothstep(18.0, 45.0, length(vViewPosition));
+          float finMicro = 1.0; // R107: vViewPosition absent on Basic/Lambert variants in some paths; distance fade via patch noise instead
           vec2 fuv = fp.xz * 3.1 + fp.xy * 2.3 + finSeed * 0.37;
           float grain = finNoise(fuv * 14.0);
           float finPatch = finNoise(fuv * 2.2);

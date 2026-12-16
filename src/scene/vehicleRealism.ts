@@ -120,9 +120,10 @@ export function tyreSquash(corner: number): { scaleY: number; bulge: number } {
 
 /** Frame-rate independent easing for hinged parts (doors, trunk). */
 export function easeToward(cur: number, target: number, rate: number, dt: number): number {
-  const c = finite(cur), t = finite(target);
+  const c = Math.min(1e6, Math.max(-1e6, finite(cur)));
+  const t = Math.min(1e6, Math.max(-1e6, finite(target)));
   const k = 1 - Math.exp(-Math.max(0, finite(rate, 6)) * Math.min(0.1, Math.max(0, finite(dt))));
-  return c + (t - c) * k;
+  return k === 0 ? c : c + (t - c) * k; // R107 overflow x 0 = NaN
 }
 
 /** Engine idle shake amplitude (m): small at idle, grows with rpm
@@ -139,7 +140,7 @@ export function wiperAngle(rain: number, time: number): number {
   const r = clamp01(rain);
   if (r < 0.04) return 0;
   const rate = 0.55 + r * 1.15; // sweeps per second
-  const phase = (finite(time) * rate) % 1;
+  const phase = ((Math.max(0, finite(time)) * rate) % 1 + 1) % 1; // R107 negative time
   const tri = phase < 0.5 ? phase * 2 : 2 - phase * 2;
   return tri * tri * (3 - 2 * tri) * 1.85 * Math.min(1, r * 2.2);
 }
