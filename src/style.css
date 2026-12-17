@@ -428,3 +428,13 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
   outline-offset: 2px;
 }
 ::selection { background: rgba(125, 21, 38, .55); color: #fff; }
+
+/* Surfaces: black glass, soft maroon edge light, consistent radius. */
+.card, .menu-panel, .world-search-panel, #city-view dialog.info {
+  background: rgba(10, 10, 10, .88);
+  border: 1px solid rgba(255, 255, 255, .10);
+  border-radius: var(--radius);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 10px 36px rgba(0, 0, 0, .5), inset 0 1px 0 rgba(255, 255, 255, .04);
+}
+.topbar { border-radius: 16px; }
