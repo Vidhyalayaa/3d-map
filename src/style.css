@@ -511,3 +511,12 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 .brand { font-family: Orbitron, Rajdhani, sans-serif; letter-spacing: .06em; text-transform: uppercase; font-size: 13px; }
 .brand .logo { background: linear-gradient(135deg, #7d1526, #3a0a12); border: 1px solid rgba(192, 74, 96, .4); box-shadow: 0 0 18px rgba(125, 21, 38, .35); }
 .tagline { color: var(--muted); text-transform: none; letter-spacing: 0; font-family: Rajdhani, sans-serif; }
+
+/* Destination card, area info and compass. */
+.destination-card { border-left: 2px solid rgba(192, 74, 96, .5); }
+.area-info-trigger { border-color: rgba(192, 74, 96, .35); }
+.area-info-trigger:hover { border-color: rgba(192, 74, 96, .7); color: #fff; }
+.eyebrow { color: #e05263; }
+.compass { color: #fff; }
+.compass small { color: var(--muted); }
+.world-status { color: #d8d8d8; }
