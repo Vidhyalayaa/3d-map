@@ -586,7 +586,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
   gap: 6px;
   padding: 8px 12px;
 }
-#city-view .toolbar button { min-width: 64px; min-height: 54px; font-size: 10px; }
+#city-view .toolbar button { min-width: 62px; min-height: 54px; font-size: 10px; }
 #city-view .toolbar .compass { min-width: 64px; }
 @media (max-width: 720px) {
   #city-view .toolbar { width: calc(100% - 16px); justify-content: flex-start; gap: 6px; }
