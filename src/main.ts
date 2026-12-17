@@ -71,7 +71,10 @@ let mapViewPromise: Promise<MapView> | null = null;
  * flow actually needs it. World-mode boots never pay for it.
  */
 function ensureMapView(): Promise<MapView> {
-  if (mapView) return Promise.resolve(mapView);
+  if (mapView) {
+    (window as unknown as { __mapView?: MapView }).__mapView = mapView;
+    return Promise.resolve(mapView);
+  }
   if (!mapViewPromise) mapViewPromise = import('./ui/MapView').then((mod) => {
     mapView = new mod.MapView($('map'), undefined, undefined, PREVIEW ? 'offline' : 'carto');
     mapView.onChange = onBBox;
