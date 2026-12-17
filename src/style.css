@@ -477,3 +477,9 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 .explore-panel { border-left: 2px solid rgba(192, 74, 96, .5); }
 .explore-touch button { background: rgba(255, 255, 255, .04); border-radius: 10px; }
 .explore-touch button:active { background: rgba(125, 21, 38, .45); }
+
+/* Loading progress: maroon bar, readable step states. */
+.bar { background: rgba(255, 255, 255, .08); }
+#p-bar, .off-selected .bar div { background: linear-gradient(90deg, #7d1526, #c04a60); }
+.steps li.active i { border-color: #c04a60; }
+.steps li.done i { border-color: #c04a60; background: #c04a60; }
