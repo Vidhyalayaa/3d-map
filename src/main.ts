@@ -72,13 +72,14 @@ let mapViewPromise: Promise<MapView> | null = null;
  */
 function ensureMapView(): Promise<MapView> {
   if (mapView) return Promise.resolve(mapView);
-  mapViewPromise ??= import('./ui/MapView').then((mod) => {
+  if (!mapViewPromise) mapViewPromise = import('./ui/MapView').then((mod) => {
     mapView = new mod.MapView($('map'), undefined, undefined, 'offline');
     mapView.onChange = onBBox;
     mapView.maxKm2 = MAX_KM2;
     mapView.observeResize();
     mapView.map.on('mouseup', () => $('btn-draw').classList.toggle('on', mapView!.isDrawing));
     mapView.map.on('mousedown', () => mapView!.isDrawing && loadAbort?.abort());
+    (window as unknown as { __mapView?: MapView }).__mapView = mapView;
     return mapView;
   });
   return mapViewPromise;
@@ -921,7 +922,8 @@ function enterMapMode() {
   showMap();
   // Full map only: the 3D view and its game toolbar stay out of the way.
   setLayout('map');
-  void ensureMapView();
+  // The map was created while hidden, so its canvas may still be 0x0.
+  void ensureMapView().then((mv) => mv.resize());
   if (city) city.gamePaused = true;
 }
 
