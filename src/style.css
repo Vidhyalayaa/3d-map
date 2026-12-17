@@ -651,7 +651,32 @@ body.game-world #btn-back { display: none; }
   box-shadow: 0 10px 36px rgba(0, 0, 0, .5);
 }
 #more-tools[hidden] { display: none; }
-#more-tools > button { min-width: 0; justify-content: center; }
+/* These buttons are moved out of .toolbar, so they need the toolbar's
+   dark chip styling here or they fall back to the browser's light
+   button background with white text on top of it. */
+#more-tools > button {
+  min-width: 0;
+  min-height: 54px;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 7px 6px;
+  border: 1px solid rgba(255, 255, 255, .10);
+  border-radius: 13px;
+  background: rgba(255, 255, 255, .05);
+  color: #e8e8e8;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  white-space: nowrap;
+  transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+#more-tools > button .ui-icon { width: 18px; height: 18px; flex: none; }
+#more-tools > button:hover { background: rgba(125, 21, 38, .22); border-color: rgba(192, 74, 96, .5); color: #fff; }
+#more-tools > button.on { color: #ffd8dd; background: rgba(125, 21, 38, .38); border-color: rgba(192, 74, 96, .65); }
+#more-tools > button:disabled { opacity: .4; cursor: not-allowed; }
 #btn-more.on { color: #ffd8dd; background: rgba(125, 21, 38, .28); border-color: rgba(192, 74, 96, .5); }
 
 /* On-screen sticks are for touch screens. With a mouse and keyboard

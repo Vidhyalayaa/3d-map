@@ -4,6 +4,9 @@
   "description": "Vẽ một khu trên bản đồ, dựng thành mô hình thành phố 3D low-poly từ dữ liệu OpenStreetMap.",
   "license": "MIT",
   "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

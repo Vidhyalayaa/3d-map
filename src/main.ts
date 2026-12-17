@@ -136,8 +136,8 @@ function controlIcon(id:string,name:IconName,label='') {
 function installIcons() {
   const controls: [string,IconName,string?][] = [
     ['btn-fullscreen','fullscreen'],['btn-area-info','info','Area details'],['btn-area-info-close','close'],
-    ['btn-traffic','traffic'],['btn-sources','layers'],['btn-pixel','pixel','Pixel'],['btn-rain','rain'],['btn-sound','sound'],['btn-space','globe'],
-    ['btn-shot','camera'],['btn-glb','download'],['btn-play','play'],['bi-close','close'],
+    ['btn-traffic','traffic'],['btn-sources','layers'],['btn-pixel','pixel','Pixel'],['btn-rain','rain','Rain'],['btn-sound','sound','Sound'],['btn-space','globe','Space'],
+    ['btn-shot','camera','Photo'],['btn-glb','download','GLB'],['btn-play','play'],['bi-close','close'],
     ['place-submit','search'],['destination-clear','close'],['destination-go','navigation','Travel here'],['destination-focus','pin','View pin'],
     ['explore-restart','restart','Restart'],['explore-exit','close','Exit'],
     ['btn-draw','square'],['btn-locate','pin'],['btn-center','target'],['btn-clear','trash'],
