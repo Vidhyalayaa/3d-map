@@ -653,3 +653,11 @@ body.game-world #btn-back { display: none; }
 #more-tools[hidden] { display: none; }
 #more-tools > button { min-width: 0; justify-content: center; }
 #btn-more.on { color: #ffd8dd; background: rgba(125, 21, 38, .28); border-color: rgba(192, 74, 96, .5); }
+
+/* On-screen sticks are for touch screens. With a mouse and keyboard
+   people drive with their own controls, so hide them on desktop. */
+@media (pointer: fine) {
+  #explore-panel #walk-joystick,
+  #explore-panel #ride-joystick,
+  #explore-panel #helicopter-cyclic { display: none; }
+}
