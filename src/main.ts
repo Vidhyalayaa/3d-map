@@ -937,8 +937,24 @@ function enterMapMode() {
       const [lon, lat] = worldProjection.unproject(player.x, player.z);
       mv.flyTo(lon, lat, 'You are here', 16);
     }
+    mv.map.triggerRepaint();
+    const reveal = () => {
+      document.getElementById('map-view')?.classList.remove('map-entering');
+      document.getElementById('map-loading')?.remove();
+    };
+    if (mv.map.loaded()) reveal();
+    else mv.map.once('idle', reveal);
   });
   if (city) city.gamePaused = true;
+  // Fade the map in once its first tiles are on screen, with a small hint.
+  const view = document.getElementById('map-view');
+  view?.classList.add('map-entering');
+  if (view && !document.getElementById('map-loading')) {
+    const hint = document.createElement('div');
+    hint.id = 'map-loading';
+    hint.textContent = 'Loading map…';
+    view.append(hint);
+  }
   if (!document.getElementById('btn-to-game')) {
     const back = document.createElement('button');
     back.id = 'btn-to-game';
@@ -2607,6 +2623,10 @@ window.addEventListener('keydown', (e) => {
       } else if (menuState.screen !== 'recovery') menuBack();
     }
     return;
+  }
+  if (e.code === 'Escape' && !document.body.classList.contains('game-world') && !document.querySelector('dialog[open]')) {
+    const back = document.getElementById('btn-to-game');
+    if (back) { e.preventDefault(); back.click(); return; }
   }
   if (e.code === 'Escape' && !invOverlay.hidden) {
     e.preventDefault(); e.stopImmediatePropagation();
