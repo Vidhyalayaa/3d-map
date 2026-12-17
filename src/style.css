@@ -483,3 +483,11 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 #p-bar, .off-selected .bar div { background: linear-gradient(90deg, #7d1526, #c04a60); }
 .steps li.active i { border-color: #c04a60; }
 .steps li.done i { border-color: #c04a60; background: #c04a60; }
+
+/* Tabs, offline list and split handles follow the same accents. */
+.tabs { border-top-color: rgba(255, 255, 255, .10); background: #0a0a0a; }
+.tabs button.on { color: #e05263; }
+.off-list li:hover, .off-list li.on { background: rgba(125, 21, 38, .28); }
+#splitter:hover, #splitter.drag { background: #c04a60; }
+.sel-handle { border-color: #c04a60; }
+.sel-handle.centre { background: #c04a60; }
