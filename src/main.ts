@@ -458,30 +458,24 @@ function showArenaLoad(name: string) {
   hideArenaLoad();
   arenaShown = 2;
   const el = document.createElement('div');
-  el.style.cssText =
-    'position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:radial-gradient(ellipse 70% 60% at 50% 40%, rgba(125,21,38,.22), transparent 70%), #050505;color:#fff;font-family:Rajdhani,system-ui,sans-serif;transition:opacity .45s ease;';
+  el.className = 'arena-load';
   const kicker = document.createElement('div');
+  kicker.className = 'arena-kicker';
   kicker.textContent = 'KANCHANPUR WORLD';
-  kicker.style.cssText =
-    'font-family:Orbitron,Rajdhani,sans-serif;font-size:11px;letter-spacing:.42em;color:#e05263;';
   const title = document.createElement('div');
+  title.className = 'arena-title';
   title.textContent = name;
-  title.style.cssText =
-    'font-family:Orbitron,Rajdhani,sans-serif;font-size:clamp(20px,3vw,30px);font-weight:700;text-align:center;padding:0 16px;letter-spacing:.02em;';
   arenaStageEl = document.createElement('div');
+  arenaStageEl.className = 'arena-stage';
   arenaStageEl.textContent = 'Loading arena data';
-  arenaStageEl.style.cssText = 'font-size:14px;color:#a3a3a3;min-height:18px;';
   const track = document.createElement('div');
-  track.style.cssText =
-    'width:min(420px,80vw);height:6px;border-radius:999px;background:rgba(255,255,255,.10);overflow:hidden;box-shadow:inset 0 1px 2px rgba(0,0,0,.6);';
+  track.className = 'arena-track';
   arenaFillEl = document.createElement('div');
-  arenaFillEl.style.cssText =
-    'height:100%;width:2%;border-radius:999px;background:linear-gradient(90deg,#7d1526,#c04a60);box-shadow:0 0 14px rgba(192,74,96,.55);transition:width .25s ease;animation:loader-shine 1.8s ease-in-out infinite;';
+  arenaFillEl.className = 'arena-fill';
   track.append(arenaFillEl);
   arenaPctEl = document.createElement('div');
+  arenaPctEl.className = 'arena-pct';
   arenaPctEl.textContent = '2%';
-  arenaPctEl.style.cssText =
-    "font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px;color:#a3a3a3;letter-spacing:.08em;";
   el.append(kicker, title, arenaStageEl, track, arenaPctEl);
   document.body.append(el);
   arenaEl = el;
@@ -503,8 +497,7 @@ function hideArenaLoad() {
   if (!arenaEl) return;
   const el = arenaEl;
   arenaEl = null;
-  el.style.opacity = '0';
-  el.style.pointerEvents = 'none';
+  el.classList.add('leaving');
   setTimeout(() => el.remove(), 500);
 }
 
