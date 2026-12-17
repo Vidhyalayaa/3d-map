@@ -457,3 +457,11 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
   color: #fff;
   box-shadow: 0 3px 12px rgba(0, 0, 0, .45);
 }
+
+/* Minimap: maroon course readout and compass. */
+.world-minimap { border-radius: 14px; }
+.world-minimap .map-cardinal { fill: #e5e5e5; }
+.world-minimap .map-cardinal.north { fill: #e05263; }
+.world-minimap #world-direction path { fill: #e5e5e5; stroke: #050505; }
+.world-minimap #world-direction.moving path { fill: #e05263; }
+.world-minimap .map-course { color: #e05263; }
