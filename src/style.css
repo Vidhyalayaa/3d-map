@@ -520,3 +520,10 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 .compass { color: #fff; }
 .compass small { color: var(--muted); }
 .world-status { color: #d8d8d8; }
+
+/* Final pass: soft maroon ambience behind the floating chrome. */
+.topbar { box-shadow: 0 8px 32px rgba(0, 0, 0, .45), 0 0 0 1px rgba(125, 21, 38, .08); }
+.card:hover { border-color: rgba(255, 255, 255, .16); }
+@media (max-width: 720px) {
+  .brand { text-transform: none; letter-spacing: 0; }
+}
