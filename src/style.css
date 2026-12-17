@@ -580,10 +580,10 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 
 /* Bottom toolbar: wide and airy instead of a squeezed pill. */
 #city-view .toolbar {
-  width: min(1200px, calc(100% - 24px));
+  width: min(1264px, calc(100% - 16px));
   max-width: none;
   justify-content: center;
-  gap: 8px;
+  gap: 6px;
   padding: 8px 12px;
 }
 #city-view .toolbar button { min-width: 64px; min-height: 54px; font-size: 10px; }
