@@ -451,9 +451,12 @@ let arenaEl: HTMLDivElement | null = null;
 let arenaFillEl: HTMLDivElement | null = null;
 let arenaStageEl: HTMLDivElement | null = null;
 let arenaPctEl: HTMLDivElement | null = null;
+/** Eased percentage shown by the loader, so the bar glides instead of jumping. */
+let arenaShown = 2;
 
 function showArenaLoad(name: string) {
   hideArenaLoad();
+  arenaShown = 2;
   const el = document.createElement('div');
   el.style.cssText =
     'position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:radial-gradient(ellipse 70% 60% at 50% 40%, rgba(125,21,38,.22), transparent 70%), #050505;color:#fff;font-family:Rajdhani,system-ui,sans-serif;transition:opacity .45s ease;';
@@ -473,7 +476,7 @@ function showArenaLoad(name: string) {
     'width:min(420px,80vw);height:6px;border-radius:999px;background:rgba(255,255,255,.10);overflow:hidden;box-shadow:inset 0 1px 2px rgba(0,0,0,.6);';
   arenaFillEl = document.createElement('div');
   arenaFillEl.style.cssText =
-    'height:100%;width:2%;border-radius:999px;background:linear-gradient(90deg,#7d1526,#c04a60);box-shadow:0 0 14px rgba(192,74,96,.55);transition:width .25s ease;';
+    'height:100%;width:2%;border-radius:999px;background:linear-gradient(90deg,#7d1526,#c04a60);box-shadow:0 0 14px rgba(192,74,96,.55);transition:width .25s ease;animation:loader-shine 1.8s ease-in-out infinite;';
   track.append(arenaFillEl);
   arenaPctEl = document.createElement('div');
   arenaPctEl.textContent = '2%';
@@ -486,7 +489,11 @@ function showArenaLoad(name: string) {
 
 function arenaStage(f: number, label?: string) {
   if (!arenaEl) return;
-  const pct = Math.max(2, Math.min(100, Math.round(f * 100)));
+  const target = Math.max(2, Math.min(100, Math.round(f * 100)));
+  // Glide towards the target and never run backwards, so the bar feels
+  // calm instead of snapping between steps.
+  arenaShown = Math.max(arenaShown, arenaShown + (target - arenaShown) * 0.18);
+  const pct = Math.max(2, Math.min(100, Math.round(arenaShown)));
   if (arenaFillEl) arenaFillEl.style.width = `${pct}%`;
   if (arenaPctEl) arenaPctEl.textContent = `${pct}%`;
   if (label && arenaStageEl) arenaStageEl.textContent = label;
@@ -3006,7 +3013,14 @@ async function boot() {
       }
     }
     const preferred=scene.worldCoordinate(initialLocation.lon,initialLocation.lat);
-    scene.exploration.start('walk',scene.worldData??seed,scene.worldRoadPaths,undefined,restoreLocation?{x:preferred.x,z:preferred.z}:undefined);
+    if (restoreLocation) {
+      // A shared location link still opens straight into walk at that spot.
+      scene.exploration.start('walk',scene.worldData??seed,scene.worldRoadPaths,undefined,{x:preferred.x,z:preferred.z});
+    } else {
+      // Open on the map overview. Walk, ride and fly start only when the
+      // user picks them from the toolbar.
+      scene.resetView();
+    }
     if(scene.exploration.mode==='walk'&&scene.playerLocation){
       worldHashTracking=true;
       writeWorldLocationHash(scene.playerLocation,true);

@@ -592,3 +592,9 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
   #city-view .toolbar { width: calc(100% - 16px); justify-content: flex-start; gap: 6px; }
   #city-view .toolbar button { min-width: 56px; }
 }
+
+/* Slow shine on the loading bar so a long load feels alive. */
+@keyframes loader-shine {
+  0%, 100% { filter: brightness(1); }
+  50% { filter: brightness(1.45); }
+}
