@@ -175,11 +175,26 @@ describe('MAH-016 layout', () => {
     expect(lay.pylons.length).toBeGreaterThanOrEqual(2);
     expect(lay.pylons.length).toBeLessThanOrEqual(8); // verified eight
     for (const p of lay.pylons) expect(p.h).toBe(32.72); // published Dodhara height
-    expect(lay.cables.length).toBe((lay.pylons.length - 1) * 5);
+    expect(lay.cables.length).toBe((lay.pylons.length - 1) * 5 + 8); // main spans + 2 side spans of 4
     for (const c of lay.cables) {
       expect(c.y).toBeLessThanOrEqual(32.72);
       expect(c.len).toBeGreaterThan(0);
     }
+    // Side spans descend from the end pylons towards the anchor blocks.
+    const mainCount = (lay.pylons.length - 1) * 5;
+    const sideA = lay.cables.slice(mainCount, mainCount + 4);
+    const sideB = lay.cables.slice(mainCount + 4);
+    expect(sideA[0].y).toBeGreaterThan(sideA[3].y);
+    expect(sideB[0].y).toBeGreaterThan(sideB[3].y);
+    expect(sideA[3].y).toBeLessThan(10);
+    expect(sideB[3].y).toBeLessThan(10);
+
+    // Main span hangs as a parabola (uniform deck load), not a sine:
+    // each segment y is the endpoint average of 32.72 - span * 0.12 * 4t(1-t).
+    const span = Math.hypot(lay.pylons[1].x - lay.pylons[0].x, lay.pylons[1].z - lay.pylons[0].z);
+    const sag = span * 0.12;
+    const profile = [0.32, 0.8, 0.96, 0.8, 0.32];
+    lay.cables.slice(0, 5).forEach((c, i) => expect(c.y).toBeCloseTo(32.72 - profile[i] * sag, 3));
     expect(lay.anchorBlocks).toHaveLength(2);
     expect(lay.parapets.length).toBeGreaterThan(0);
     expect(lay.parapets.length).toBeLessThanOrEqual(60);
@@ -211,6 +226,50 @@ describe('MAH-016 layout', () => {
     }
     expect(lay.cornerTrees.length).toBeLessThanOrEqual(8);
     expect(lay.idlerSpots).toHaveLength(3);
+  });
+
+  it('stays the footway with wind stays from the pylon mid-height', () => {
+    const { lay } = layout();
+    expect(lay.stays.length).toBeGreaterThan(0);
+    expect(lay.stays.length).toBeLessThanOrEqual(32);
+    for (const st of lay.stays) {
+      expect(st.len).toBeGreaterThan(0);
+      expect(st.pitch).toBeLessThan(0); // deck end is lower than the pylon end
+      expect(st.y).toBeGreaterThan(1);
+      expect(st.y).toBeLessThan(32.72);
+    }
+  });
+
+  it('hangs vertical suspenders from the main cable down to the deck', () => {
+    const { lay } = layout();
+    expect(lay.hangers.length).toBeGreaterThan(0);
+    expect(lay.hangers.length).toBeLessThanOrEqual(72);
+    for (const hg of lay.hangers) {
+      expect(hg.len).toBeGreaterThan(1);
+      expect(hg.y - hg.len / 2).toBeCloseTo(1, 5); // deck end
+      expect(hg.y + hg.len / 2).toBeLessThanOrEqual(32.72 + 1e-6); // cable end
+    }
+  });
+
+  it('stays finite for hostile zone data', () => {
+    const { zone } = layout();
+    const hostile = {
+      ...zone,
+      bridgeWidth: NaN,
+      bridgeLine: [[0, 0], [NaN, 5], [10, Infinity], [20, 0]] as never,
+    };
+    const lay = mahakaliRiverfrontLayout(hostile);
+    const bad: number[] = [];
+    const scan = (v: unknown) => {
+      if (typeof v === 'number') {
+        if (!Number.isFinite(v)) bad.push(v);
+      } else if (Array.isArray(v)) v.forEach(scan);
+      else if (v && typeof v === 'object') Object.values(v).forEach(scan);
+    };
+    scan(lay);
+    expect(bad).toHaveLength(0);
+    // The NaN points are dropped, so the usable line is short.
+    expect(lay.pylons).toHaveLength(0);
   });
 
   it('is deterministic', () => {

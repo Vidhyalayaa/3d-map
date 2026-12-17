@@ -1449,6 +1449,10 @@ async function startAirportAircraft(){
 document.querySelectorAll<HTMLButtonElement>('[data-explore]').forEach(button => {
   button.addEventListener('click', () => {
     if (!city?.data) return;
+    // Picking a mode is a clear intent to play: close any open menu first,
+    // otherwise the menu keeps the game paused and the keys seem dead.
+    userChoseMode = true;
+    if (menuState.screen !== 'none') closeMenu();
     const mode = button.dataset.explore as 'walk' | 'helicopter' | 'jet' | 'race' | 'tuktuk' | 'bike';
     if (mode==='helicopter'&&city.exploration.mode==='helicopter')city.exploration.toggleHelicopterView();
     else if (mode==='jet'&&city.exploration.mode==='jet')city.exploration.toggleAircraftView();
@@ -1847,6 +1851,8 @@ function saveGameState() {
 }
 let menuState: MenuState = { screen: 'none', returnTo: 'none', slotMode: 'load' };
 let hasStarted = false;
+/** Set when a play mode is picked before the welcome menu opens. */
+let userChoseMode = false;
 let characterForNewGame = false;
 let newGameSlot: number | null = null;
 let confirmSlot: number | null = null;
@@ -3004,7 +3010,9 @@ async function boot() {
     if (!BENCH) {
       hasStarted = false;
       if (!gameState.missions.some((m) => m.state === 'active')) advanceTutorial();
-      openMenu('main');
+      // A mode picked while the world was still loading wins over the
+      // welcome menu, which would otherwise pause the game on top of it.
+      if (!userChoseMode) openMenu('main');
     }
     window.addEventListener('pagehide',()=>worldStreamer?.dispose(),{once:true});
   } catch(error) {
