@@ -497,3 +497,12 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 .play { background: var(--accent); color: #fff; }
 .slider input { accent-color: #c04a60; }
 .setting-row input[type="range"] { accent-color: #c04a60; }
+
+/* Scrollbars and reduced motion. */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #2b2b2b; border-radius: 8px; }
+::-webkit-scrollbar-thumb:hover { background: #7d1526; }
+@media (prefers-reduced-motion: reduce) {
+  * { transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+}
