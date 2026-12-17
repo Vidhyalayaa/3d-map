@@ -465,3 +465,10 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 .world-minimap #world-direction path { fill: #e5e5e5; stroke: #050505; }
 .world-minimap #world-direction.moving path { fill: #e05263; }
 .world-minimap .map-course { color: #e05263; }
+
+/* Game menu: black glass, maroon kicker, quiet rows. */
+.menu-panel { background: rgba(10, 10, 10, .96); border: 1px solid rgba(255, 255, 255, .10); border-radius: 20px; }
+.menu-panel h2 { color: #fff; }
+.menu-kicker { color: #e05263; }
+.menu-btn { border: 1px solid rgba(255, 255, 255, .10); background: rgba(255, 255, 255, .03); }
+.menu-btn:hover:not(:disabled), .menu-btn:focus-visible { background: rgba(125, 21, 38, .28); border-color: rgba(192, 74, 96, .6); }
