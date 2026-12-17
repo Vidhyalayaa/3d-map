@@ -448,3 +448,12 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 }
 #hud-objective { border-left: 2px solid var(--accent); }
 #hud-toast { border-color: rgba(192, 74, 96, .45); }
+
+/* Map labels: dark pill chips, maroon destination label. */
+.poi-label {
+  background: rgba(10, 10, 10, .88);
+  border: 1px solid rgba(255, 255, 255, .14);
+  border-radius: 999px;
+  color: #fff;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, .45);
+}
