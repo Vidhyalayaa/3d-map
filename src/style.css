@@ -577,3 +577,18 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 @media (pointer: fine) {
   #explore-help { display: none; }
 }
+
+/* Bottom toolbar: wide and airy instead of a squeezed pill. */
+#city-view .toolbar {
+  width: min(1040px, calc(100% - 32px));
+  max-width: none;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 12px;
+}
+#city-view .toolbar button { min-width: 64px; min-height: 54px; font-size: 10px; }
+#city-view .toolbar .compass { min-width: 64px; }
+@media (max-width: 720px) {
+  #city-view .toolbar { width: calc(100% - 16px); justify-content: flex-start; gap: 6px; }
+  #city-view .toolbar button { min-width: 56px; }
+}
