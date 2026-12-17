@@ -1,12 +1,12 @@
 :root {
-  --bg: #0d0f17;
-  --panel: rgba(20, 23, 34, 0.86);
-  --panel-solid: #161a26;
-  --line: rgba(255, 255, 255, 0.08);
-  --text: #e9ecf3;
-  --muted: #8b92a5;
-  --accent: #ff7a45;
-  --accent-2: #ffb347;
+  --bg: #050505;
+  --panel: rgba(10, 10, 10, 0.82);
+  --panel-solid: #141414;
+  --line: rgba(255, 255, 255, 0.1);
+  --text: #ffffff;
+  --muted: #a3a3a3;
+  --accent: #7d1526;
+  --accent-2: #9a2233;
   --ok: #2ecc71;
   --radius: 12px;
   font-family: Rajdhani, 'Segoe UI', system-ui, -apple-system, sans-serif;
