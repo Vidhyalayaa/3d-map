@@ -415,3 +415,16 @@ button.primary:hover:not(:disabled) { background: #9a2233; }
 button.ghost:hover, a.link-btn:hover, .toolbar button:hover, .draw-tools button:hover, .cam-tools button:hover {
   background: rgba(125, 21, 38, .22); border-color: rgba(192, 74, 96, .5); color: #fff;
 }
+
+/* Form fields: dark surfaces, maroon focus ring, maroon text selection. */
+.world-search, #t-date, .setting-row select, .setting-row input[type="text"], .offline select, .offline input, .preview-select {
+  background: rgba(255, 255, 255, .05);
+  border: 1px solid rgba(255, 255, 255, .12);
+  color: var(--text);
+  border-radius: 10px;
+}
+input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible, a:focus-visible {
+  outline: 2px solid #c04a60;
+  outline-offset: 2px;
+}
+::selection { background: rgba(125, 21, 38, .55); color: #fff; }
