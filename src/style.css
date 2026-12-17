@@ -564,3 +564,10 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 #city-view .toolbar button:hover { color: #fff; }
 #city-view .toolbar button.on { color: #ffd8dd; background: rgba(125, 21, 38, .28); border-color: rgba(192, 74, 96, .5); }
 #city-view .toolbar button:disabled { opacity: .4; }
+
+/* Camera rail and time bar: quiet, evenly spaced, pill shaped. */
+.cam-tools { padding: 6px; border-radius: 999px; gap: 2px; }
+.cam-tools button { width: 32px; height: 32px; border-radius: 999px; border-color: transparent; }
+.cam-tools button:hover { background: rgba(255, 255, 255, .08); }
+.timebar { border-radius: 999px; padding: 8px 12px; }
+.play { border-radius: 999px; width: 32px; height: 32px; }
