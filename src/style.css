@@ -575,11 +575,5 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 /* Touch pads and the key-help line are for touch screens only.
    With a mouse and keyboard they are clutter people already know. */
 @media (pointer: fine) {
-  .explore-touch { display: none; }
   #explore-help { display: none; }
-}
-
-/* Same-specificity override: mode rules re-show the pad, this wins by order. */
-@media (pointer: fine) {
-  #city-view[data-player-mode] .explore-touch { display: none; }
 }
