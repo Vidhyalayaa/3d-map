@@ -491,3 +491,9 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 #splitter:hover, #splitter.drag { background: #c04a60; }
 .sel-handle { border-color: #c04a60; }
 .sel-handle.centre { background: #c04a60; }
+
+/* Camera tools, play button and sliders. */
+.cam-tools button[aria-pressed="true"] { background: rgba(125, 21, 38, .32); color: #ffd8dd; }
+.play { background: var(--accent); color: #fff; }
+.slider input { accent-color: #c04a60; }
+.setting-row input[type="range"] { accent-color: #c04a60; }
