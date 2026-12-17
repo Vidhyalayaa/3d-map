@@ -73,7 +73,7 @@ let mapViewPromise: Promise<MapView> | null = null;
 function ensureMapView(): Promise<MapView> {
   if (mapView) return Promise.resolve(mapView);
   if (!mapViewPromise) mapViewPromise = import('./ui/MapView').then((mod) => {
-    mapView = new mod.MapView($('map'), undefined, undefined, 'offline');
+    mapView = new mod.MapView($('map'), undefined, undefined, PREVIEW ? 'offline' : 'carto');
     mapView.onChange = onBBox;
     mapView.maxKm2 = MAX_KM2;
     mapView.observeResize();
@@ -136,7 +136,9 @@ function installIcons() {
     ['btn-traffic','traffic'],['btn-sources','layers'],['btn-pixel','pixel','Pixel'],['btn-rain','rain'],['btn-sound','sound'],['btn-space','globe'],
     ['btn-shot','camera'],['btn-glb','download'],['btn-play','play'],['bi-close','close'],
     ['place-submit','search'],['destination-clear','close'],['destination-go','navigation','Travel here'],['destination-focus','pin','View pin'],
-    ['explore-restart','restart','Restart'],['explore-exit','close','Exit']
+    ['explore-restart','restart','Restart'],['explore-exit','close','Exit'],
+    ['btn-draw','square'],['btn-locate','pin'],['btn-center','target'],['btn-clear','trash'],
+    ['btn-offline','download'],['off-close','close'],['btn-back','map']
   ];
   controls.forEach(([id,name,label])=>controlIcon(id,name,label));
   const modes:Record<string,[IconName,string]>={walk:['walk','Walk'],helicopter:['helicopter','Helicopter'],jet:['jet','Jet'],race:['car','Road race'],tuktuk:['tuktuk','Tuk-tuk'],bike:['bike','Motorbike']};
@@ -144,6 +146,10 @@ function installIcons() {
   const cameras:Record<string,IconName>={in:'plus',out:'minus',left:'rotateLeft',right:'rotateRight','drag-rotate':'rotateLeft',top:'topView',reset:'reset'};
   document.querySelectorAll<HTMLButtonElement>('[data-cam]').forEach(b=>{b.innerHTML=icon(cameras[b.dataset.cam!]);b.setAttribute('aria-label',b.title);});
   $('btn-gtraffic').textContent='Get live Google traffic';
+  const mapTab=document.querySelector<HTMLButtonElement>('#tabs [data-tab="map"]');
+  if(mapTab) mapTab.innerHTML=icon('map')+'<span>Map</span>';
+  const cityTab=document.querySelector<HTMLButtonElement>('#tabs [data-tab="city"]');
+  if(cityTab) cityTab.innerHTML=icon('building')+'<span>3D model</span>';
   document.querySelector('.w-icon')!.innerHTML=icon('cloud');
 }
 installIcons();
@@ -917,14 +923,38 @@ function showCity() {
 }
 /** Leave the 3D game world and use the site as a plain navigation map. */
 function enterMapMode() {
+  // Read the player spot before the 3D exploration stops and clears it.
+  const player = city?.exploration.position;
   closeMenu();
   document.body.classList.remove('game-world');
   showMap();
   // Full map only: the 3D view and its game toolbar stay out of the way.
   setLayout('map');
   // The map was created while hidden, so its canvas may still be 0x0.
-  void ensureMapView().then((mv) => mv.resize());
+  void ensureMapView().then((mv) => {
+    mv.resize();
+    if (player) {
+      const [lon, lat] = worldProjection.unproject(player.x, player.z);
+      mv.flyTo(lon, lat, 'You are here', 16);
+    }
+  });
   if (city) city.gamePaused = true;
+  if (!document.getElementById('btn-to-game')) {
+    const back = document.createElement('button');
+    back.id = 'btn-to-game';
+    back.className = 'ghost';
+    back.textContent = 'Back to game';
+    back.addEventListener('click', () => enterGameMode());
+    document.getElementById('map-view')?.append(back);
+  }
+}
+
+/** Return from the plain map to the 3D world without reloading. */
+function enterGameMode() {
+  document.getElementById('btn-to-game')?.remove();
+  document.body.classList.add('game-world');
+  showCity();
+  syncPause();
 }
 
 function showMap() {
@@ -2178,6 +2208,7 @@ function renderMenu() {
     body = `
       <p class="menu-sub">${esc(name)} · Level ${level} · Rs ${city?.exploration.interiorStore.wallet ?? 0}</p>
       ${menuBtn('resume', 'Resume')}
+      ${menuBtn('map-mode', 'Map mode')}
       ${menuBtn('save', 'Save Game')}
       ${menuBtn('load', 'Load Game')}
       ${menuBtn('map', `Map (${keyLabel(gameSettings.bindings.map)})`)}

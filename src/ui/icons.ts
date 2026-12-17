@@ -44,6 +44,10 @@ const SHAPES = {
   go: '<path d="M4 12h15m-6-6 6 6-6 6"/><path d="M3 5h4M3 19h4"/>',
   check: '<path d="m4 12 5 5L20 6"/>',
   loader: '<path d="M12 3a9 9 0 1 1-9 9"/>',
+  square: '<rect x="4" y="5" width="16" height="14" rx="1.5"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3m-9 0 1 14h10l1-14"/>',
+  target: '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>',
+  building: '<path d="M4 21V5h7v16M11 21V9h9v12M4 21h17M7 8h1m-1 4h1m-1 4h1m7-6h1m-1 4h1m-1 4h1"/>',
 } as const;
 
 export type IconName = keyof typeof SHAPES;
