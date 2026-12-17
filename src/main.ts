@@ -456,24 +456,29 @@ function showArenaLoad(name: string) {
   hideArenaLoad();
   const el = document.createElement('div');
   el.style.cssText =
-    'position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#10151d;color:#eef2f6;font-family:system-ui,sans-serif;transition:opacity .45s ease;';
+    'position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:radial-gradient(ellipse 70% 60% at 50% 40%, rgba(125,21,38,.22), transparent 70%), #050505;color:#fff;font-family:Rajdhani,system-ui,sans-serif;transition:opacity .45s ease;';
   const kicker = document.createElement('div');
   kicker.textContent = 'KANCHANPUR WORLD';
-  kicker.style.cssText = 'font-size:12px;letter-spacing:.35em;color:#8fa3b8;';
+  kicker.style.cssText =
+    'font-family:Orbitron,Rajdhani,sans-serif;font-size:11px;letter-spacing:.42em;color:#e05263;';
   const title = document.createElement('div');
   title.textContent = name;
-  title.style.cssText = 'font-size:26px;font-weight:700;text-align:center;padding:0 16px;';
+  title.style.cssText =
+    'font-family:Orbitron,Rajdhani,sans-serif;font-size:clamp(20px,3vw,30px);font-weight:700;text-align:center;padding:0 16px;letter-spacing:.02em;';
   arenaStageEl = document.createElement('div');
   arenaStageEl.textContent = 'Loading arena data';
-  arenaStageEl.style.cssText = 'font-size:14px;color:#c4d2e0;min-height:18px;';
+  arenaStageEl.style.cssText = 'font-size:14px;color:#a3a3a3;min-height:18px;';
   const track = document.createElement('div');
-  track.style.cssText = 'width:min(420px,80vw);height:10px;border-radius:5px;background:#232d3a;overflow:hidden;';
+  track.style.cssText =
+    'width:min(420px,80vw);height:6px;border-radius:999px;background:rgba(255,255,255,.10);overflow:hidden;box-shadow:inset 0 1px 2px rgba(0,0,0,.6);';
   arenaFillEl = document.createElement('div');
-  arenaFillEl.style.cssText = 'height:100%;width:2%;border-radius:5px;background:#e8a33d;transition:width .25s ease;';
+  arenaFillEl.style.cssText =
+    'height:100%;width:2%;border-radius:999px;background:linear-gradient(90deg,#7d1526,#c04a60);box-shadow:0 0 14px rgba(192,74,96,.55);transition:width .25s ease;';
   track.append(arenaFillEl);
   arenaPctEl = document.createElement('div');
   arenaPctEl.textContent = '2%';
-  arenaPctEl.style.cssText = 'font-size:12px;color:#8fa3b8;';
+  arenaPctEl.style.cssText =
+    "font-family:'JetBrains Mono',ui-monospace,monospace;font-size:12px;color:#a3a3a3;letter-spacing:.08em;";
   el.append(kicker, title, arenaStageEl, track, arenaPctEl);
   document.body.append(el);
   arenaEl = el;
