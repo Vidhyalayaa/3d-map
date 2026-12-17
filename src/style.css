@@ -472,3 +472,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 .menu-kicker { color: #e05263; }
 .menu-btn { border: 1px solid rgba(255, 255, 255, .10); background: rgba(255, 255, 255, .03); }
 .menu-btn:hover:not(:disabled), .menu-btn:focus-visible { background: rgba(125, 21, 38, .28); border-color: rgba(192, 74, 96, .6); }
+
+/* Explore panel and touch pad: maroon edge, soft press. */
+.explore-panel { border-left: 2px solid rgba(192, 74, 96, .5); }
+.explore-touch button { background: rgba(255, 255, 255, .04); border-radius: 10px; }
+.explore-touch button:active { background: rgba(125, 21, 38, .45); }
