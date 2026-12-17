@@ -3010,9 +3010,9 @@ async function boot() {
       // A shared location link still opens straight into walk at that spot.
       scene.exploration.start('walk',scene.worldData??seed,scene.worldRoadPaths,undefined,{x:preferred.x,z:preferred.z});
     } else {
-      // Open on the map overview. Walk, ride and fly start only when the
-      // user picks them from the toolbar.
-      scene.resetView();
+      // Open on the map overview, top-down like a map. Walk, ride and fly
+      // start only when the user picks them from the toolbar.
+      scene.topView();
     }
     if(scene.exploration.mode==='walk'&&scene.playerLocation){
       worldHashTracking=true;
