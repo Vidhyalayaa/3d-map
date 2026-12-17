@@ -13,6 +13,7 @@ import { CHARACTER_MODELS, type CharacterModel, type PlayerCharacter } from './s
 import type { ColorMode } from './scene/colorMode';
 import type { QualityMode } from './scene/CityScene';
 import { cardinalDirection } from './scene/navigation';
+import { touchActionButtons } from './scene/touchActions';
 import { compassLabel } from './scene/compass';
 import { reverseGeocode, searchPlaces, type Place } from './services/geocode';
 import { googleKey, setGoogleKey } from './data/googleKey';
@@ -1392,6 +1393,13 @@ function tick(t: number) {
         const label=(mode==='jet'?jetLabels:mode==='helicopter'?heliLabels:defaultLabels)[code];
         if(label && b.dataset.controlLabel!==`${mode}:${label}`){b.dataset.controlLabel=`${mode}:${label}`;b.innerHTML=mode==='helicopter'?icon(heliIcons[code],16)+`<span>${label}</span>`:label;b.setAttribute('aria-label',label);}
       });
+      // R108: context tap buttons (F/G/B + C/E/L/Y gaps), labels per mode.
+      const tapBtns = touchActionButtons(mode);
+      document.querySelectorAll<HTMLButtonElement>('[data-tap]').forEach(b => {
+        const spec = tapBtns.find(t => t.code === b.dataset.tap);
+        b.hidden = !spec;
+        if (spec && b.dataset.controlLabel !== `${mode}:${spec.label}`) { b.dataset.controlLabel = `${mode}:${spec.label}`; b.textContent = spec.label; b.setAttribute('aria-label', spec.aria); }
+      });
       $('explore-help').textContent = riding?'Drag the circle: forward accelerates, back brakes/reverses, sideways steers · Right-drag or Ctrl + left-drag to orbit the camera · Space brake · WASD also works · Scroll zooms camera · Exit to walk':mode === 'race' ? 'W / ↑ accelerate · S / ↓ brake/reverse · A/D steer · Right-drag or Ctrl + left-drag to orbit the camera · Space handbrake · Scroll zooms camera · Drive through gates in order · Esc exit' : mode === 'drive' ? 'W accelerate · S brake/reverse · A/D steer · Space handbrake · G engine · B gear selector P-R-N-D-M · [ ] manual shift · Q/E indicators · Y hazard · U trunk · J glovebox · K lock · L light bar (emergency) · C cockpit/chase camera · V switch seat · F get out · R repair (stopped) · T errand · I inventory/save · Drag to look around the interior' : mode === 'walk' ? 'Drag the circle to walk · Release to stop · Drag the scene to look · Scroll/pinch zooms (pace slows up close) · WASD also works · Shift run · C switch view · F get in a parked/stopped vehicle · K lock your vehicle · U trunk · O hire/buy at a workshop · E greet/interact · Hold E search · J buy/sell · P pick up/drop · Z throw · M give · R repair · T errand · I inventory/save' : mode === 'jet' ? 'G engine · W/S throttle · Q/E steer/rudder · A/D bank · ↑/↓ nose up/down · L gear · B flaps · Space brake/airbrake · Shift full throttle · Hold R to level · C cockpit/chase/outside · F get out when stopped · Esc exit' : 'C camera (cockpit/passenger/outside) · Drag to look around · G engine start/stop · Lift first · W accelerate / S brake and reverse · A/D strafe · Q/E turn · ↑/↓ collective · Release to coast and descend gently · Shift boost · Land on open ground, F get out · Esc exit';
     }
     document.querySelectorAll<HTMLButtonElement>('[data-explore]').forEach(b => {
@@ -1425,21 +1433,17 @@ const walkControls=new HelicopterControls($('walk-joystick'),axes=>city?.explora
 const helicopterControls=new HelicopterControls($('helicopter-cyclic'),axes=>city?.exploration.setHelicopterCyclic(axes.forward,axes.lateral));
 $('helicopter-help').innerHTML=icon('info',16);
 $('helicopter-help').addEventListener('click',()=>{const open=$('explore-panel').classList.toggle('show-flight-help');$('helicopter-help').setAttribute('aria-expanded',String(open));});
-const helicopterCrash=$<HTMLDialogElement>('helicopter-crash');
 let shownHelicopterCrash=false;
 async function startAirportHelicopter(){
-  helicopterCrash.close();shownHelicopterCrash=false;
+  shownHelicopterCrash=false;
   const airport={name:MAHENDRANAGAR_AIRPORT.name,lon:MAHENDRANAGAR_AIRPORT.lon,lat:MAHENDRANAGAR_AIRPORT.lat};
   pinDestination(airport);await travelDestination(false,airport,true);
 }
 async function startAirportAircraft(){
-  helicopterCrash.close();shownHelicopterCrash=false;
+  shownHelicopterCrash=false;
   const airport={name:MAHENDRANAGAR_AIRPORT.name,lon:MAHENDRANAGAR_AIRPORT.lon,lat:MAHENDRANAGAR_AIRPORT.lat};
   pinDestination(airport);await travelDestination(false,airport,false,true);
 }
-$('helicopter-retry').addEventListener('click',()=>void (city?.exploration.mode==='jet'?startAirportAircraft():startAirportHelicopter()));
-$('helicopter-leave').addEventListener('click',()=>{helicopterCrash.close();city?.exploration.exit();});
-helicopterCrash.addEventListener('cancel',()=>city?.exploration.exit());
 // ---------- 3D toolbar ----------
 
 document.querySelectorAll<HTMLButtonElement>('[data-explore]').forEach(button => {
@@ -1507,6 +1511,13 @@ $('explore-restart').addEventListener('click', () => {
 document.querySelectorAll<HTMLButtonElement>('[data-hold]').forEach(button => {
   button.addEventListener('pointerdown', e => { button.setPointerCapture(e.pointerId); city?.exploration.hold(button.dataset.hold!, true); });
   for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) button.addEventListener(event, () => city?.exploration.hold(button.dataset.hold!, false));
+});
+// R108: tap buttons fire on pointerdown (multi-touch friendly, no
+// drag-look interference — buttons sit above canvas and capture).
+document.querySelectorAll<HTMLButtonElement>('[data-tap]').forEach(button => {
+  button.addEventListener('pointerdown', e => { e.preventDefault(); button.setPointerCapture(e.pointerId); button.classList.add('tap-pressed'); city?.exploration.tapAction(button.dataset.tap!); });
+  for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) button.addEventListener(event, () => button.classList.remove('tap-pressed'));
+  button.addEventListener('click', e => { if (e.detail === 0) city?.exploration.tapAction(button.dataset.tap!); }); // keyboard activation
 });
 
 function updateHud() {

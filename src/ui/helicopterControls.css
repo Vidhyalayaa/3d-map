@@ -47,7 +47,7 @@ button.heli-cyclic-pad.is-active { cursor: grabbing; border-color: #b8a7ff; box-
 #city-view[data-player-mode="helicopter"][data-helicopter-view="cockpit"] .explore-panel { top: 138px; bottom: auto; }
 @media (max-width:600px) { #city-view[data-player-mode="helicopter"][data-helicopter-view="cockpit"] .explore-panel { top: 124px; } }
 /* Walking uses the same spring-centred circular input, without the arrow pad. */
-#city-view[data-player-mode="walk"] .explore-panel { width: 276px; display: grid; grid-template-columns: 112px 1fr; grid-template-areas: "header header" "joystick help"; gap: 10px; padding: 12px; bottom: 110px; }
+#city-view[data-player-mode="walk"] .explore-panel { width: 276px; display: grid; grid-template-columns: 112px 1fr; grid-template-areas: "header header" "joystick help" "actions actions"; gap: 10px; padding: 12px; bottom: 110px; }
 #city-view[data-player-mode="walk"] .explore-heading { grid-area: header; gap: 6px; }
 #city-view[data-player-mode="walk"] .explore-heading b { font-size: 10px; line-height: 1.5; }
 #city-view[data-player-mode="walk"] .explore-heading .ghost { width: 28px; height: 28px; min-width: 28px; padding: 5px; font-size: 0; gap: 0; }
@@ -55,7 +55,7 @@ button.heli-cyclic-pad.is-active { cursor: grabbing; border-color: #b8a7ff; box-
 #city-view[data-player-mode="walk"] .explore-heading .ui-icon { width: 15px; height: 15px; }
 #city-view[data-player-mode="walk"] #walk-joystick { grid-area: joystick; }
 #city-view[data-player-mode="walk"] #explore-help { grid-area: help; margin: 0; font-size: 10px; line-height: 1.8; align-self: center; }
-#city-view[data-player-mode="walk"] .explore-touch { display: none; }
+#city-view[data-player-mode="walk"] .explore-touch { grid-area: actions; display: flex; }
 #walk-joystick .heli-cyclic { padding: 0; margin: 0; border: 0; background: none; gap: 6px; }
 #walk-joystick .heli-cyclic-heading { justify-content: center; }
 #walk-joystick .heli-cyclic-heading strong { color: #b4c5d5; font-size: 9px; text-transform: uppercase; letter-spacing: .1em; }
@@ -84,3 +84,9 @@ button.heli-cyclic-pad.is-active { cursor: grabbing; border-color: #b8a7ff; box-
 #ride-joystick .heli-cyclic-knob { width: 32px; height: 32px; }
 #ride-joystick .heli-cyclic-knob span { width: 10px; height: 10px; }
 @media(max-width:600px) { #city-view:is([data-player-mode="tuktuk"],[data-player-mode="bike"]) .explore-panel { width: 260px; bottom: 96px; left: 8px; grid-template-columns: 104px 1fr; gap: 8px; } }
+
+/* R108 context tap buttons (F/G/B/C/E/L/Y): thumb row, pressed state. */
+.explore-touch button[data-tap] { flex: 1 1 auto; padding: 7px 10px; font-size: 11px; }
+.explore-touch button.tap-pressed { background: #b1a4ff55; }
+#city-view[data-player-mode="helicopter"] .explore-touch button[data-tap] { min-height: 38px; font-size: 10px; }
+#city-view:is([data-player-mode="tuktuk"],[data-player-mode="bike"]) .explore-touch button[data-tap] { width: auto; }

@@ -381,9 +381,14 @@ export function flatPolygon(rings: XZ[][], y: number, color: THREE.ColorRepresen
 }
 
 export function merge(geoms: THREE.BufferGeometry[]): THREE.BufferGeometry | null {
-  const list = geoms.filter((g) => g.attributes.position.count > 0);
-  if (!list.length) return null;
+  const filtered = geoms.filter((g) => g.attributes.position.count > 0);
+  if (!filtered.length) return null;
+  // R108: mergeGeometries refuses mixed indexed/non-indexed lists;
+  // normalise (guarded, so no toNonIndexed warning) when mixed.
+  const mixed = filtered.some((g) => !!g.index) && filtered.some((g) => !g.index);
+  const list = mixed ? filtered.map((g) => (g.index ? g.toNonIndexed() : g)) : filtered;
   const m = mergeGeometries(list, false);
   for (const g of list) g.dispose();
+  if (mixed) for (const g of filtered) if (!list.includes(g)) g.dispose();
   return m;
 }

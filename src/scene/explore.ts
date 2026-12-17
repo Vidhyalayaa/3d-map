@@ -826,19 +826,10 @@ export class Explore {
         return;
       }
       if (this.mode === 'map' || editable()) return;
-      if(e.code==='KeyC'&&this.helicopter){e.preventDefault();if(!e.repeat)this.toggleHelicopterView();return;}
-      if(e.code==='KeyC'&&this.mode==='jet'){e.preventDefault();if(!e.repeat)this.toggleAircraftView();return;}
-      if(e.code==='KeyC'&&this.mode==='walk'){e.preventDefault();if(!e.repeat){this.walkView=this.walkView==='third'?'first':'third';this.walkSnap=true;}return;}
-      if(e.code==='KeyC'&&(this.mode==='drive'||this.mode==='race')){e.preventDefault();if(!e.repeat)this.driveView=this.driveView==='cockpit'?'chase':'cockpit';return;}
-      if(e.code==='KeyF'&&this.mode==='walk'){e.preventDefault();if(!e.repeat)this.tryEnterVehicle(e.shiftKey?'passenger':'driver');return;}
-      if(e.code==='KeyF'&&this.mode==='drive'){e.preventDefault();if(!e.repeat)this.tryExitVehicle();return;}
-      if(e.code==='KeyF'&&this.mode==='helicopter'){e.preventDefault();if(!e.repeat)this.tryExitHelicopter();return;}
-      if(e.code==='KeyF'&&this.mode==='jet'){e.preventDefault();if(!e.repeat)this.tryExitAircraft();return;}
-      if(e.code==='KeyG'&&this.mode==='jet'){e.preventDefault();if(!e.repeat&&this.aircraft){this.aircraft.setEngine(!this.aircraft.engineOn);this.status=this.aircraft.engineFailed?'Engine failed — glide to a landing, flare before touchdown':this.aircraft.engineOn?'Engine started — W throttle, taxi to the runway centreline':'Engine off';}return;}
-      if(e.code==='KeyL'&&this.mode==='jet'){e.preventDefault();if(!e.repeat&&this.aircraft){const down=!this.aircraft.gearDown;const ok=this.aircraft.setGear(down);this.status=ok?(down?'Gear down':'Gear up'):'Gear stays down on the ground';if(ok)this.onAircraftCue?.('servo');}return;}
-      if(e.code==='KeyB'&&this.mode==='jet'){e.preventDefault();if(!e.repeat&&this.aircraft){const f=this.aircraft.cycleFlaps();this.status=`Flaps ${Math.round(f*100)}%`;this.onAircraftCue?.('servo');}return;}
-      if(e.code==='KeyG'&&this.mode==='helicopter'){e.preventDefault();if(!e.repeat&&this.helicopter){this.helicopter.setEngine(!this.helicopter.engineOn);this.status=this.helicopter.engineFailed?'Engine failed — autorotate down, flare with collective near the ground':this.helicopter.engineOn?'Engine started — rotor spooling up':'Engine off — rotor spooling down';}return;}
-      if(e.code==='KeyG'&&this.mode==='drive'){e.preventDefault();if(!e.repeat&&this.entry?.toggleEngine())this.status=this.entry.engineOn?'Engine started':'Engine off';return;}
+      // R108: tap actions shared with touch buttons (tapAction).
+      if(['KeyC','KeyG','KeyL'].includes(e.code)&&!e.repeat&&this.tapAction(e.code)){e.preventDefault();return;}
+      if(e.code==='KeyF'){e.preventDefault();if(!e.repeat){if(this.mode==='walk'&&e.shiftKey)this.tryEnterVehicle('passenger');else this.tapAction('KeyF');}return;}
+      if(e.code==='KeyB'&&this.mode==='jet'){e.preventDefault();if(!e.repeat)this.tapAction('KeyB');return;}
       if(e.code==='KeyV'&&this.mode==='drive'){e.preventDefault();if(!e.repeat)this.entry?.switchSeat();return;}
       // Round 78 vehicle keys (drive): Q/E indicators, Y hazard,
       // B selector P-R-N-D-M, [ ] manual shift, L light bar,
@@ -847,8 +838,8 @@ export class Explore {
       if(this.mode==='drive'&&!e.repeat){
         if(e.code==='KeyQ'){e.preventDefault();this.indicator=this.indicator===-1?0:-1;this.indicatorAge=0;return;}
         if(e.code==='KeyE'){e.preventDefault();this.indicator=this.indicator===1?0:1;this.indicatorAge=0;return;}
-        if(e.code==='KeyY'){e.preventDefault();this.indicator=this.indicator==='hazard'?0:'hazard';this.indicatorAge=0;return;}
-        if(e.code==='KeyB'){e.preventDefault();this.cycleSelector();return;}
+        if(e.code==='KeyY'){e.preventDefault();this.tapAction('KeyY');return;}
+        if(e.code==='KeyB'){e.preventDefault();this.tapAction('KeyB');return;}
         if(e.code==='BracketLeft'){e.preventDefault();if(this.entry&&manualShift(this.gearbox,this.entry.vehicle.kind,-1))this.onVehicleCue?.('gear-shift');return;}
         if(e.code==='BracketRight'){e.preventDefault();if(this.entry&&manualShift(this.gearbox,this.entry.vehicle.kind,1))this.onVehicleCue?.('gear-shift');return;}
         if(e.code==='KeyL'){e.preventDefault();this.lightBarOn=!this.lightBarOn;this.status=this.entry?.vehicle.kind==='emergency'?(this.lightBarOn?'Light bar on':'Light bar off'):'Headlights come on automatically at night';return;}
@@ -871,8 +862,7 @@ export class Explore {
         // Round 79 hold-vs-tap: holding E searches a container in
         // reach; a quick tap keeps the old interact/greet action.
         if(this.beginSearch())return;
-        const line=(this.tryLadderAttach()?null:this.tryInteriorInteract()??this.onInteract?.());
-        if(line){this.talkMessage=line;this.talkMessageT=4.5;}}return;}
+        this.tapAction('KeyE');}return;}
       if(e.code==='KeyX'&&this.mode==='walk'){e.preventDefault();if(!e.repeat)this.crouched=!this.crouched;return;}
       if(e.code==='KeyR'&&(this.mode==='walk'||this.mode==='drive')){e.preventDefault();if(!e.repeat)this.tryRepair();return;}
       if(e.code==='KeyT'&&(this.mode==='walk'||this.mode==='drive')){e.preventDefault();if(!e.repeat)this.toggleErrand();return;}
@@ -1028,6 +1018,49 @@ export class Explore {
       this.indicator = this.indicator === want ? 0 : want; this.indicatorAge = 0; return;
     }
     if (pressed) this.keys.add(code); else this.keys.delete(code);
+  }
+
+  /** R108: one tap action, shared by keyboard and touch buttons so
+   * the two can never drift. Returns true when handled. */
+  tapAction(code: string): boolean {
+    if (code === 'KeyC') {
+      if (this.helicopter) { this.toggleHelicopterView(); return true; }
+      if (this.mode === 'jet') { this.toggleAircraftView(); return true; }
+      if (this.mode === 'walk') { this.walkView = this.walkView === 'third' ? 'first' : 'third'; this.walkSnap = true; return true; }
+      if (this.mode === 'drive' || this.mode === 'race') { this.driveView = this.driveView === 'cockpit' ? 'chase' : 'cockpit'; return true; }
+      return false;
+    }
+    if (code === 'KeyF') {
+      if (this.mode === 'walk') { this.tryEnterVehicle('driver'); return true; }
+      if (this.mode === 'drive') { this.tryExitVehicle(); return true; }
+      if (this.mode === 'helicopter') { this.tryExitHelicopter(); return true; }
+      if (this.mode === 'jet') { this.tryExitAircraft(); return true; }
+      return false;
+    }
+    if (code === 'KeyG') {
+      if (this.mode === 'jet' && this.aircraft) { this.aircraft.setEngine(!this.aircraft.engineOn); this.status = this.aircraft.engineFailed ? 'Engine failed — glide to a landing, flare before touchdown' : this.aircraft.engineOn ? 'Engine started — W throttle, taxi to the runway centreline' : 'Engine off'; return true; }
+      if (this.mode === 'helicopter' && this.helicopter) { this.helicopter.setEngine(!this.helicopter.engineOn); this.status = this.helicopter.engineFailed ? 'Engine failed — autorotate down, flare with collective near the ground' : this.helicopter.engineOn ? 'Engine started — rotor spooling up' : 'Engine off — rotor spooling down'; return true; }
+      if (this.mode === 'drive' && this.entry?.toggleEngine()) { this.status = this.entry.engineOn ? 'Engine started' : 'Engine off'; return true; }
+      return false;
+    }
+    if (code === 'KeyB') {
+      if (this.mode === 'jet' && this.aircraft) { const f = this.aircraft.cycleFlaps(); this.status = `Flaps ${Math.round(f * 100)}%`; this.onAircraftCue?.('servo'); return true; }
+      if (this.mode === 'drive') { this.cycleSelector(); return true; }
+      return false;
+    }
+    if (code === 'KeyL' && this.mode === 'jet' && this.aircraft) {
+      const down = !this.aircraft.gearDown; const ok = this.aircraft.setGear(down);
+      this.status = ok ? (down ? 'Gear down' : 'Gear up') : 'Gear stays down on the ground';
+      if (ok) this.onAircraftCue?.('servo');
+      return true;
+    }
+    if (code === 'KeyY' && this.mode === 'drive') { this.indicator = this.indicator === 'hazard' ? 0 : 'hazard'; this.indicatorAge = 0; return true; }
+    if (code === 'KeyE' && this.mode === 'walk') {
+      const line = (this.tryLadderAttach() ? null : this.tryInteriorInteract() ?? this.onInteract?.());
+      if (line) { this.talkMessage = line; this.talkMessageT = 4.5; }
+      return true;
+    }
+    return false;
   }
 
   /** How close the walk view is (1 = default framing): finer look and
