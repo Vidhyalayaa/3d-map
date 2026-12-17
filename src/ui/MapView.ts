@@ -1,4 +1,7 @@
 import { type GeoJSONSource, LngLat, Map as MapLibreMap, Marker, NavigationControl, ScaleControl, setWorkerUrl } from 'maplibre-gl';
+import * as maplibregl from 'maplibre-gl';
+import MaplibreGeocoder from '@maplibre/maplibre-gl-geocoder';
+import '@maplibre/maplibre-gl-geocoder/dist/maplibre-gl-geocoder.css';
 import 'maplibre-gl/dist/maplibre-gl.css';
 // Let Vite bundle MapLibre's module worker (its default URL lookup breaks after bundling).
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
@@ -7,12 +10,35 @@ setWorkerUrl(workerUrl);
 import { DEFAULT_LOCATION } from '../config';
 import type { BBox } from '../data/types';
 import { bboxAround } from '../geo/projection';
+import { searchPlaces } from '../services/geocode';
 
 import { OFM_STYLE } from '../data/openfreemap';
 
 /** OpenFreeMap dark style (OSM data, no key, no rate limit — #17). */
 const STYLE = OFM_STYLE;
 const EMPTY: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
+
+/** Adapter so the official MapLibre geocoder control uses the site's own
+ *  Nominatim search instead of a keyed provider. */
+const geocoderApi = {
+  forwardGeocode: async (config: { query: string; limit?: number }) => {
+    const places = await searchPlaces(config.query);
+    return {
+      type: 'FeatureCollection',
+      features: places.slice(0, config.limit ?? 5).map((p) => ({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [p.lon, p.lat] },
+        place_name: p.name,
+        properties: { name: p.name },
+        text: p.name,
+        center: [p.lon, p.lat],
+        place_type: ['place'],
+        bbox: p.bbox ? [p.bbox[2], p.bbox[0], p.bbox[3], p.bbox[1]] : undefined,
+      })),
+    };
+  },
+  backwardGeocode: async () => ({ type: 'FeatureCollection', features: [] }),
+};
 
 /** 2D map where the user searches a place and drags a rectangle to choose the area. */
 export class MapView {
@@ -35,6 +61,17 @@ export class MapView {
     this.map = new MapLibreMap({ container, style, center, zoom, attributionControl: { compact: true } });
     this.map.addControl(new NavigationControl({ showCompass: true }), 'bottom-right');
     this.map.addControl(new ScaleControl({ unit: 'metric' }), 'bottom-left');
+    // Official MapLibre search control, backed by the site's own geocoder.
+    this.map.addControl(
+      new MaplibreGeocoder(geocoderApi as never, {
+        maplibregl,
+        marker: true,
+        showResultsWhileTyping: true,
+        collapsed: false,
+        placeholder: 'Search places…',
+      } as never),
+      'top-left',
+    );
     // Prefer English names on the basemap, falling back to Latin-script and native names.
     this.map.on('style.load', () => {
       for (const layer of this.map.getStyle().layers ?? []) {

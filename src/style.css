@@ -693,3 +693,13 @@ body.game-world #btn-back { display: none; }
   color: var(--muted);
   z-index: 3;
 }
+
+/* The official MapLibre geocoder replaces the hand-written map search box. */
+#map-view .search { display: none; }
+.maplibregl-ctrl-geocoder { font-family: inherit; border-radius: 12px; background: rgba(10, 10, 10, .88); border: 1px solid rgba(255, 255, 255, .10); }
+.maplibregl-ctrl-geocoder--input { color: var(--text); }
+.maplibregl-ctrl-geocoder--input::placeholder { color: var(--muted); }
+.maplibregl-ctrl-geocoder .suggestions { background: #141414; border-radius: 12px; }
+.maplibregl-ctrl-geocoder .suggestions > li > a { color: var(--text); }
+.maplibregl-ctrl-geocoder .suggestions > li > a:hover { background: rgba(125, 21, 38, .25); }
+.maplibregl-ctrl-geocoder--icon { fill: var(--muted); }
