@@ -914,6 +914,15 @@ function showCity() {
   // The preview build has no map pane.
   setLayout('city');
 }
+/** Leave the 3D game world and use the site as a plain navigation map. */
+function enterMapMode() {
+  closeMenu();
+  document.body.classList.remove('game-world');
+  showMap();
+  void ensureMapView();
+  if (city) city.gamePaused = true;
+}
+
 function showMap() {
   closeBuildingInfo();
   setLayout(wide() && city ? 'split' : 'map');
@@ -2151,6 +2160,8 @@ function renderMenu() {
     body = `
       <p class="menu-sub">Real Mahendranagar, Kanchanpur — built with Three.js from map data. Walk, drive, swim, fly.</p>
       <p class="menu-sub">${esc(name)} · Level ${level} · ${titleForLevel(level)}</p>
+      ${menuBtn('game-mode', 'Game mode · walk, drive, fly')}
+      ${menuBtn('map-mode', 'Map mode · open the district map')}
       ${menuBtn('continue', hasStarted ? 'Continue' : slot ? `Continue (${esc(slotSummary(saveStorage, slot))})` : 'Start exploring')}
       ${menuBtn('new-game', 'New Game')}
       ${menuBtn('load', 'Load Game')}
@@ -2424,7 +2435,9 @@ menuOverlay.addEventListener('click', (e) => {
     const slot = latestSlot();
     if (!hasStarted && slot) loadSlot(slot);
     else closeMenu();
-  } else if (act === 'resume') closeMenu();
+  } else if (act === 'game-mode') closeMenu();
+  else if (act === 'map-mode') enterMapMode();
+  else if (act === 'resume') closeMenu();
   else if (act === 'back') menuBack();
   else if (act === 'quit-main') { menuState = menuTransition(menuState, { type: 'quit-to-main' }); renderMenu(); }
   else if (act === 'new-game') openMenu('slots', 'new');
