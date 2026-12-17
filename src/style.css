@@ -545,3 +545,22 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 .top-actions button:hover, .top-actions a:hover { background: rgba(125, 21, 38, .25); }
 .world-search { height: 32px; border-radius: 999px; max-width: 480px; }
 @media (max-width: 720px) { .topbar { inset: 8px 8px auto; height: 44px; } }
+
+/* Toolbar: icon over label, uniform chips, maroon active state. */
+#city-view .toolbar { gap: 2px; padding: 6px; border-radius: 999px; }
+#city-view .toolbar button {
+  flex-direction: column;
+  gap: 2px;
+  min-width: 52px;
+  min-height: 50px;
+  padding: 6px 8px;
+  font-size: 9px;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  border-radius: 14px;
+  color: var(--muted);
+}
+#city-view .toolbar button .ui-icon { width: 18px; height: 18px; }
+#city-view .toolbar button:hover { color: #fff; }
+#city-view .toolbar button.on { color: #ffd8dd; background: rgba(125, 21, 38, .28); border-color: rgba(192, 74, 96, .5); }
+#city-view .toolbar button:disabled { opacity: .4; }
