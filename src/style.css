@@ -527,3 +527,21 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 @media (max-width: 720px) {
   .brand { text-transform: none; letter-spacing: 0; }
 }
+
+/* Header: slim floating bar, quiet chrome, pill controls. */
+.topbar {
+  height: 46px;
+  inset: 12px 12px auto;
+  border-radius: 999px;
+  padding: 0 10px 0 14px;
+  background: rgba(10, 10, 10, .72);
+  border: 1px solid rgba(255, 255, 255, .08);
+  backdrop-filter: blur(20px) saturate(1.2);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .35);
+}
+.topbar .logo { width: 26px; height: 26px; border-radius: 999px; font-size: 13px; background: linear-gradient(135deg, #7d1526, #3a0a12); box-shadow: none; }
+.brand { font-size: 12px; letter-spacing: .14em; gap: 8px; }
+.top-actions button, .top-actions a { height: 32px; min-width: 32px; padding: 0 10px; border-radius: 999px; border-color: rgba(255, 255, 255, .10); background: rgba(255, 255, 255, .04); }
+.top-actions button:hover, .top-actions a:hover { background: rgba(125, 21, 38, .25); }
+.world-search { height: 32px; border-radius: 999px; max-width: 480px; }
+@media (max-width: 720px) { .topbar { inset: 8px 8px auto; height: 44px; } }
