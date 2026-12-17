@@ -614,11 +614,21 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
   font-family: Rajdhani, system-ui, sans-serif;
   transition: opacity .45s ease;
 }
-.arena-load.leaving { opacity: 0; pointer-events: none; }
-.arena-kicker { font-family: Orbitron, Rajdhani, sans-serif; font-size: 11px; letter-spacing: .42em; color: #e05263; animation: arena-rise .7s ease both; }
-.arena-title { font-family: Orbitron, Rajdhani, sans-serif; font-size: clamp(20px, 3vw, 30px); font-weight: 700; text-align: center; padding: 0 16px; letter-spacing: .02em; animation: arena-rise .7s .08s ease both; }
+.arena-load.leaving { opacity: 0; transform: scale(1.02); pointer-events: none; }
+.arena-kicker { font-family: Orbitron, Rajdhani, sans-serif; font-size: 11px; letter-spacing: .42em; color: #e05263; }
+.arena-kicker span { display: inline-block; animation: arena-letter .5s cubic-bezier(.2, .7, .2, 1) both; }
+.arena-title { font-family: Orbitron, Rajdhani, sans-serif; font-size: clamp(20px, 3vw, 30px); font-weight: 700; text-align: center; padding: 0 16px; letter-spacing: .02em; animation: arena-title .9s .15s cubic-bezier(.2, .7, .2, 1) both; }
 .arena-stage { font-size: 14px; color: #a3a3a3; min-height: 18px; animation: arena-rise .7s .16s ease both; }
 .arena-track { width: min(420px, 80vw); height: 6px; border-radius: 999px; background: rgba(255, 255, 255, .10); overflow: hidden; box-shadow: inset 0 1px 2px rgba(0, 0, 0, .6); }
-.arena-fill { height: 100%; width: 2%; border-radius: 999px; background: linear-gradient(90deg, #7d1526, #c04a60); box-shadow: 0 0 14px rgba(192, 74, 96, .55); transition: width .35s ease; animation: loader-shine 1.8s ease-in-out infinite; }
+.arena-fill { height: 100%; width: 2%; border-radius: 999px; background: linear-gradient(90deg, #7d1526, #c04a60, #ff8a9c, #c04a60, #7d1526); background-size: 200% 100%; box-shadow: 0 0 14px rgba(192, 74, 96, .55); transition: width .35s ease; animation: arena-sheen 2.6s linear infinite; }
 .arena-pct { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12px; color: #a3a3a3; letter-spacing: .08em; }
 @keyframes arena-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+
+/* Loader motion: letters, scan sweep, title blur, living sheen. */
+.arena-load { overflow: hidden; }
+.arena-scan { position: absolute; left: 0; right: 0; height: 120px; background: linear-gradient(180deg, transparent, rgba(192, 74, 96, .10), transparent); animation: arena-scan 3.4s ease-in-out infinite; pointer-events: none; }
+@keyframes arena-letter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes arena-scan { 0% { transform: translateY(-140%); opacity: 0; } 35% { opacity: 1; } 100% { transform: translateY(140%); opacity: 0; } }
+@keyframes arena-title { from { opacity: 0; filter: blur(8px); transform: translateY(10px) scale(.98); } to { opacity: 1; filter: blur(0); transform: none; } }
+@keyframes arena-sheen { from { background-position: 200% 0; } to { background-position: 0 0; } }

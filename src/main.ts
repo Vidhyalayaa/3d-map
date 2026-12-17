@@ -459,9 +459,14 @@ function showArenaLoad(name: string) {
   arenaShown = 2;
   const el = document.createElement('div');
   el.className = 'arena-load';
+  const scan = document.createElement('div');
+  scan.className = 'arena-scan';
   const kicker = document.createElement('div');
   kicker.className = 'arena-kicker';
-  kicker.textContent = 'KANCHANPUR WORLD';
+  // Letters rise one by one, so the entrance has its own rhythm.
+  kicker.innerHTML = [...'KANCHANPUR WORLD']
+    .map((ch, i) => `<span style="animation-delay:${i * 38}ms">${ch === ' ' ? '&nbsp;' : ch}</span>`)
+    .join('');
   const title = document.createElement('div');
   title.className = 'arena-title';
   title.textContent = name;
@@ -476,7 +481,7 @@ function showArenaLoad(name: string) {
   arenaPctEl = document.createElement('div');
   arenaPctEl.className = 'arena-pct';
   arenaPctEl.textContent = '2%';
-  el.append(kicker, title, arenaStageEl, track, arenaPctEl);
+  el.append(scan, kicker, title, arenaStageEl, track, arenaPctEl);
   document.body.append(el);
   arenaEl = el;
 }
