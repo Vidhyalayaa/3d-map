@@ -571,3 +571,10 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
 .cam-tools button:hover { background: rgba(255, 255, 255, .08); }
 .timebar { border-radius: 999px; padding: 8px 12px; }
 .play { border-radius: 999px; width: 32px; height: 32px; }
+
+/* Touch pads and the key-help line are for touch screens only.
+   With a mouse and keyboard they are clutter people already know. */
+@media (pointer: fine) {
+  .explore-touch { display: none; }
+  #explore-help { display: none; }
+}
