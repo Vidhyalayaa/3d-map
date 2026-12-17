@@ -230,7 +230,7 @@ main[data-layout="split"] .map-bottom { flex-wrap: wrap; }
 a.link-btn { color: var(--text); text-decoration: none; display: inline-flex; align-items: center; }
 
 /* Map-first floating chrome, inspired by Tiny Warsaw. */
-:root { --accent: #b1a4ff; --accent-2: #b1a4ff; --panel: rgba(21, 27, 40, .9); --radius: 18px; }
+:root { --accent: #7d1526; --accent-2: #9a2233; --panel: rgba(10, 10, 10, .86); --radius: 18px; }
 .topbar { position: absolute; z-index: 8; inset: 16px 16px auto; height: 52px; padding: 0 14px; border: 1px solid var(--line); border-radius: 18px; background: rgba(21,27,40,.88); backdrop-filter: blur(18px); box-shadow: 0 8px 32px #0003; }
 .topbar .tagline { display: none; }
 .logo { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: var(--accent); color: #182034; }
