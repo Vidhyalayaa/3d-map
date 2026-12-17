@@ -398,3 +398,9 @@ body.hud-hidden .world-status, body.hud-hidden .area-info-trigger { display: non
   #hud-level { left: 8px; bottom: 150px; }
   .menu-panel { padding: 16px; }
 }
+
+/* Typography: Orbitron for headings and brand, terminal mono for numbers. */
+h1, h2, h3, .brand, .menu-panel h2, .menu-panel h3, #i-title { font-family: Orbitron, Rajdhani, sans-serif; }
+.menu-kicker, .eyebrow, .attrib, .ticks { font-family: 'Share Tech Mono', ui-monospace, monospace; letter-spacing: .08em; }
+.clock b, .progress .big, .performance-panel dd, .map-course { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+.font-cursive-note { font-family: 'Dancing Script', cursive; }
