@@ -1472,6 +1472,34 @@ document.querySelectorAll<HTMLButtonElement>('[data-explore]').forEach(button =>
     else { city.exploration.start(mode, city.worldData ?? city.data, city.worldRoadPaths); $('building-info').hidden = true; }
   });
 });
+// Keep the toolbar readable: the six play modes and traffic stay out,
+// the secondary tools move behind a More button (same elements, same handlers).
+{
+  const toolbar = document.querySelector('#city-view .toolbar');
+  if (toolbar) {
+    const more = document.createElement('button');
+    more.id = 'btn-more';
+    more.type = 'button';
+    more.title = 'More tools';
+    more.setAttribute('aria-expanded', 'false');
+    more.innerHTML = '<span aria-hidden="true" style="font-size:18px;line-height:1">⋯</span><span>More</span>';
+    const panel = document.createElement('div');
+    panel.id = 'more-tools';
+    panel.hidden = true;
+    for (const id of ['btn-mono', 'btn-quality', 'btn-pixel', 'btn-rain', 'btn-sound', 'btn-space', 'btn-shot', 'btn-glb', 'btn-performance']) {
+      const button = document.getElementById(id);
+      if (button) panel.append(button);
+    }
+    toolbar.append(more);
+    // Outside the scrolling toolbar, or its overflow clips the popover.
+    document.getElementById('city-view')?.append(panel);
+    more.addEventListener('click', () => {
+      panel.hidden = !panel.hidden;
+      more.setAttribute('aria-expanded', String(!panel.hidden));
+      more.classList.toggle('on', !panel.hidden);
+    });
+  }
+}
 $('explore-exit').addEventListener('click', () => city?.exploration.exit());
 
 // Merge integration: the Settings button opens Pradip's character
