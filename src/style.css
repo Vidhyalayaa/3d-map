@@ -404,3 +404,14 @@ h1, h2, h3, .brand, .menu-panel h2, .menu-panel h3, #i-title { font-family: Orbi
 .menu-kicker, .eyebrow, .attrib, .ticks { font-family: 'Share Tech Mono', ui-monospace, monospace; letter-spacing: .08em; }
 .clock b, .progress .big, .performance-panel dd, .map-course { font-family: 'JetBrains Mono', ui-monospace, monospace; }
 .font-cursive-note { font-family: 'Dancing Script', cursive; }
+
+/* Buttons: one shape, maroon primary, quiet ghost. */
+button.ghost, a.link-btn, button.primary, .toolbar button, .draw-tools button, .cam-tools button, .menu-btn {
+  border-radius: 10px;
+  transition: background .15s ease, border-color .15s ease, color .15s ease, transform .15s ease;
+}
+button.primary { background: var(--accent); color: #fff; border: 1px solid #c04a60; }
+button.primary:hover:not(:disabled) { background: #9a2233; }
+button.ghost:hover, a.link-btn:hover, .toolbar button:hover, .draw-tools button:hover, .cam-tools button:hover {
+  background: rgba(125, 21, 38, .22); border-color: rgba(192, 74, 96, .5); color: #fff;
+}
