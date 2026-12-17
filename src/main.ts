@@ -919,6 +919,8 @@ function enterMapMode() {
   closeMenu();
   document.body.classList.remove('game-world');
   showMap();
+  // Full map only: the 3D view and its game toolbar stay out of the way.
+  setLayout('map');
   void ensureMapView();
   if (city) city.gamePaused = true;
 }
