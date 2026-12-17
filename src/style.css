@@ -578,3 +578,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-
   .explore-touch { display: none; }
   #explore-help { display: none; }
 }
+
+/* Same-specificity override: mode rules re-show the pad, this wins by order. */
+@media (pointer: fine) {
+  #city-view[data-player-mode] .explore-touch { display: none; }
+}
