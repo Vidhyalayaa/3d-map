@@ -535,6 +535,8 @@ const SURFACES = {
     // hash, and sun-warmed up-facing leaves over cool shaded
     // undersides (fake translucency feel). Parametric variation,
     // never a per-tree species claim.
+    // ROUND 112 leaf-size variation per tree (mirrors stylised).
+    p *= 0.72 + vFolHash * 0.62;
     float leaf = rNoise(p) * 0.45 + rNoise(p * 2.7) * 0.35 + rNoise(p * 6.1) * 0.2;
     float sparkle = rNoise(p * 13.0);
     diffuseColor.rgb *= 0.66 + 0.6 * leaf;
@@ -583,6 +585,22 @@ const SURFACES = {
       float limb = smoothstep(0.62, 0.9, rNoise(vec2(dot(vWPos.xz, vec2(0.83, 0.55)) * 1.6 + vFolHash * 41.0, vWPos.y * 0.35)));
       diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.42, 0.38, 0.30), limb * folUnder * 0.55);
     }
+    // ROUND 112 new-growth flush on up-facing crown tops +
+    // fruiting subset + wind leaf shimmer (mirror stylised).
+    float flush = smoothstep(0.45, 0.9, vWNormal.y)
+      * smoothstep(0.5, 0.82, rNoise(p * 0.7 + vFolHash * 67.0));
+    diffuseColor.rgb = mix(diffuseColor.rgb,
+      diffuseColor.rgb * vec3(1.24, 1.18, 0.72), flush * 0.4 * (1.0 - uWet * 0.5));
+    float fruitH = fract(vFolHash * 13.73 + 0.523);
+    float fruit = smoothstep(0.88, 0.95, fruitH)
+      * smoothstep(0.45, 0.8, rNoise(p * 0.55 + fruitH * 53.0))
+      * step(0.92, rHash(floor(vWPos.xz * 6.5) + floor(vWPos.y * 6.5)))
+      * rAA(vWPos.x * 6.5) * (1.0 - smoothstep(0.3, 0.75, vWNormal.y))
+      * (1.0 - uWet * 0.6);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.85, 0.55, 0.18), fruit * 0.65);
+    float shimmer = rNoise(p * 2.0 + uTime * 2.2 + vFolHash * 29.0);
+    diffuseColor.rgb *= 1.0 + (shimmer - 0.5) * 0.08
+      * clamp(1.0 - length(vViewPosition) / 350.0, 0.0, 1.0);
     if (uWet > 0.001) diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.70, 0.84, 0.64), uWet * 0.6);
     rRough = mix(0.85, 0.5, uWet);
     rH = leaf * 0.35 + sparkle * 0.12;
@@ -594,6 +612,22 @@ const SURFACES = {
     float grain = mix(0.5, rNoise(vec2((vWPos.x - vWPos.z) * 14.0, vWPos.y * 7.0)), rAA((vWPos.x - vWPos.z) * 14.0));
     diffuseColor.rgb *= 0.62 + 0.45 * fiss + 0.18 * grain;
     diffuseColor.rgb *= mix(0.72, 1.0, smoothstep(0.0, 0.7, vWPos.y));
+    // ROUND 112 bark character (mirrors stylised): moss low on
+    // the shaded flank, pale lichen patches, dark knot holes.
+    float moss = (1.0 - smoothstep(0.15, 1.35, vWPos.y))
+      * smoothstep(0.4, 0.75, rNoise(vec2((vWPos.x - vWPos.z) * 2.6, vWPos.y * 2.6)))
+      * smoothstep(0.1, 0.6, -vWNormal.z);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.30, 0.12),
+      moss * (0.4 + uWet * 0.35));
+    float lichen = smoothstep(0.62, 0.85, rNoise(vec2((vWPos.x + vWPos.z) * 7.0, vWPos.y * 3.2) + 31.0))
+      * smoothstep(0.25, 0.9, vWPos.y);
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.66, 0.55), lichen * 0.45);
+    vec2 knotCell = vec2(floor((vWPos.x + vWPos.z) * 3.4), floor(vWPos.y * 1.6));
+    float knot = step(0.93, rHash(knotCell + 47.0))
+      * (1.0 - smoothstep(0.10, 0.24,
+        length((vec2(fract((vWPos.x + vWPos.z) * 3.4), fract(vWPos.y * 1.6)) - 0.5) * vec2(1.0, 1.7))))
+      * smoothstep(0.5, 1.1, vWPos.y);
+    diffuseColor.rgb *= 1.0 - knot * 0.5;
     // ROUND 95 rain-soaked bark darkens, wettest at the root flare.
     diffuseColor.rgb *= 1.0 - uWet * mix(0.34, 0.18, smoothstep(0.0, 2.2, vWPos.y));
     rRough = mix(0.95, 0.6, uWet);
@@ -723,7 +757,7 @@ export function surfaceMaterial(orig: THREE.Material, surface: Surface, o: Surfa
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\nnormal = rBump(-vViewPosition, normal, rH * rFade());`);
       addFade(shader);
     };
-    mat.customProgramCacheKey = () => `real95-${surface}${bz ? 'Bz' : ''}${ml ? 'Ml' : ''}${bs ? 'Bs' : ''}${mu ? 'Mu' : ''}${da ? 'Da' : ''}${aoU ? 'AOS' : ''}${dampU ? 'WDWR' : ''}${surface === 'greens' ? 'DW' : ''}`;
+    mat.customProgramCacheKey = () => `real112-${surface}${bz ? 'Bz' : ''}${ml ? 'Ml' : ''}${bs ? 'Bs' : ''}${mu ? 'Mu' : ''}${da ? 'Da' : ''}${aoU ? 'AOS' : ''}${dampU ? 'WDWR' : ''}${surface === 'greens' ? 'DW' : ''}`;
   // ROUND 89: real textures under the procedural real-mode surface.
   const texKind: Partial<Record<Surface, TexKindName>> = {
     asphalt: 'asphalt', pavers: 'plaster', greens: 'dirt', soil: 'soil',

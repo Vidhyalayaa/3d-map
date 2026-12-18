@@ -105,7 +105,7 @@ describe('R111 — shader increments', () => {
     const mat = new THREE.MeshStandardMaterial();
     patchHairStrands(mat, 5);
     expect(compile(mat).fragmentShader).toContain('partLine');
-    expect(mat.customProgramCacheKey()).toContain('r111');
+    expect(mat.customProgramCacheKey()).toContain('r112'); // R112 grey flecks bumped the key
   });
 
   it('frond subset: ~20% gate, shader streaks, key bumped', () => {

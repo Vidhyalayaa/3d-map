@@ -193,6 +193,23 @@ export function fidgetAt(time: number, life: LifeVariation): { headTilt: number;
 }
 
 /**
+ * ROUND 112 idle glance-down (pure): every ~17 s a seeded subset
+ * briefly drops the gaze (checking footing / a phone-less glance
+ * at the ground) instead of holding the horizon forever. 0..1
+ * envelope, caller scales by idle. Hostile-safe.
+ */
+export function glanceDownAt(time: number, life: LifeVariation): number {
+  if (!Number.isFinite(time) || !life || !Number.isFinite(life.fidgetSeed)) return 0;
+  const slot = Math.floor(time / 17);
+  const gate = lifeHash(life.fidgetSeed + slot * 173);
+  if (gate < 0.45) return 0;
+  const start = slot * 17 + 3 + gate * 9;
+  const local = time - start;
+  if (local < 0 || local > 1.8) return 0;
+  return Math.sin((local / 1.8) * Math.PI);
+}
+
+/**
  * ROUND 99 slope pitch (pure): ground pitch along facing from
  * ahead/behind heights, clamped to a walkable ±0.4 rad. Feet
  * were flat on every slope/kerb ramp before (single smoothed
@@ -343,13 +360,16 @@ export function closeUpPose(
     // bend + carry angle instead of hanging dead straight.
     chestYaw: Math.sin(gait) * 0.055 * moving * profile.armSwing,
     headPitch: -breath * breathAmp * 0.4 - runFactor * 0.04 + gazePitch
-      + Math.sin(gait * 2 + 0.6) * 0.014 * moving * bounce - slope * 0.18 * moving,
+      + Math.sin(gait * 2 + 0.6) * 0.014 * moving * bounce - slope * 0.18 * moving
+      + (life ? glanceDownAt(time, life) * 0.16 * idle : 0), // ROUND 112 glance-down
     headYaw: gaze - Math.sin(gait) * 0.02 * moving,
     headRoll: (headTilt - shoulderDrop * 0.35) + fidget.headTilt * idle,
     shoulderL: -swingL * swingAmp * asymL,
     shoulderR: -swingR * swingAmp * asymR,
-    armRollL: 0.05 + 0.02 * moving,
-    armRollR: -0.05 - 0.02 * moving,
+    // ROUND 112 breathing shoulder rise: arms lift a hint on
+    // the inhale at rest (chest pitch alone read as nodding).
+    armRollL: 0.05 + 0.02 * moving + breath * 0.012 * idle,
+    armRollR: -0.05 - 0.02 * moving - breath * 0.012 * idle,
     elbowL: -0.07 * idle - fidget.armLift * idle - 0.12 * moving * Math.max(0, swingL) * asymL - 0.05 * moving,
     elbowR: -0.07 * idle - 0.12 * moving * Math.max(0, swingR) * asymR - 0.05 * moving,
     kneeL: kneeAmp * asymL * Math.pow(Math.max(0, Math.sin(gait - 0.7)), 1.5),

@@ -143,6 +143,11 @@ export function createHuman(p: HumanParams): THREE.Group {
     part(beltM, .11 * wf, .045 * s, .06 * s, 0, -.067 * s, .075 * s, foot);
     part(shoeM, .105 * wf, .065 * s, .17 * s, 0, -.035 * s, -.02 * s, foot);
     part(shoeM, .105 * wf, .05 * s, .09 * s, 0, -.045 * s, -.115 * s, foot);
+    // ROUND 112 shoe detail: toe cap + two lace strips (plain
+    // two-box shoes read as blocks at street distance).
+    part(mat('#2c2620', .6), .107 * wf, .04 * s, .035 * s, 0, -.05 * s, -.145 * s, foot);
+    part(soleM, .07 * wf, .012 * s, .02 * s, 0, -.004 * s, -.055 * s, foot);
+    part(soleM, .07 * wf, .012 * s, .02 * s, 0, -.008 * s, -.095 * s, foot);
     knee.add(foot);
     hip.add(knee);
     root.add(hip);
@@ -212,6 +217,17 @@ export function createHuman(p: HumanParams): THREE.Group {
   part(dark, .032 * hs, .032 * hs, .01, .05 * hs, .085 * hs, -.104 * hs, head);
   part(hairM, .048 * hs, .013 * hs, .01, -.05 * hs, .128 * hs, -.105 * hs, head); // brows
   part(hairM, .048 * hs, .013 * hs, .01, .05 * hs, .128 * hs, -.105 * hs, head);
+  // ROUND 112 face completion: eyelash lines, mouth + lower lip,
+  // cheek shading (eyes/brows/nose alone read unfinished close-up;
+  // the rigged cast has carried these since R86).
+  const lipM = mat(p.female ? '#9a4a44' : '#85503f', .55);
+  const cheekM = mat(shade(p.skin, .92), .8);
+  for (const side of [-1, 1] as const) {
+    part(dark, .04 * hs, .008 * hs, .008, side * .05 * hs, .105 * hs, -.105 * hs, head); // lash line
+    part(cheekM, .045 * hs, .04 * hs, .01, side * .068 * hs, .02 * hs, -.098 * hs, head); // cheek
+  }
+  part(mat(shade(p.female ? '#9a4a44' : '#85503f', .62), .6), .05 * hs, .008 * hs, .01, 0, -.018 * hs, -.104 * hs, head); // mouth line
+  part(lipM, .042 * hs, .014 * hs, .012, 0, -.032 * hs, -.102 * hs, head); // lower lip
   const longHair = p.hair === 'long';
   if (p.hair !== 'bald') {
     part(hairM, .215 * hs, longHair ? .30 * hs : .15 * hs, .04 * hs, 0, (longHair ? 0 : .075) * hs, .095 * hs, head); // back
@@ -258,6 +274,11 @@ export function createHuman(p: HumanParams): THREE.Group {
     part(skin, .075 * wf, .26 * s, .075 * wf, 0, -.155 * s, 0, elbow);
     part(skin, .07 * wf, .095 * s, .075 * wf, 0, -.325 * s, 0, elbow); // hand
     part(skin, .03, .06 * s, .035, -side * .048 * wf, -.30 * s, -.01, elbow); // thumb
+    // ROUND 112 finger grooves on the hand block (mitten before).
+    const grooveM = mat(shade(p.skin, .8), .8);
+    for (const gz of [-.018, .012]) {
+      part(grooveM, .072 * wf, .05 * s, .006, 0, -.345 * s, gz, elbow);
+    }
     shoulder.add(elbow);
     body.add(shoulder);
   }
@@ -314,10 +335,15 @@ export function animateHuman(root: THREE.Group, phase: number, blend: number, ru
   footL.rotation.x = roll(s);
   footR.rotation.x = roll(-s);
 
-  armL.rotation.x = -s * armAmp * blend;
-  armR.rotation.x = s * armAmp * blend;
-  armL.rotation.z = .08;
-  armR.rotation.z = -.08;
+  // ROUND 112 per-person gait asymmetry (seeded by height/build —
+  // mirror-perfect swing was the robotic tell) + breathing
+  // shoulder rise at rest.
+  const asym = p ? Math.sin(p.height * 37.7 + p.build * 91.3) * .07 : 0;
+  const breathW = Math.sin(performance.now() / 1000 * 1.6);
+  armL.rotation.x = -s * armAmp * (1 + asym) * blend;
+  armR.rotation.x = s * armAmp * (1 - asym) * blend;
+  armL.rotation.z = .08 + breathW * .012 * (1 - blend);
+  armR.rotation.z = -.08 - breathW * .012 * (1 - blend);
   const elbowBase = lerp(.22, 1.02, run);
   foreL.rotation.x = .12 + (elbowBase + Math.max(0, -s) * .3) * blend;
   foreR.rotation.x = .12 + (elbowBase + Math.max(0, s) * .3) * blend;
@@ -330,9 +356,12 @@ export function animateHuman(root: THREE.Group, phase: number, blend: number, ru
   const rest = 1 - blend;
   const tNow = performance.now() / 1000;
   body.position.x = Math.sin(tNow * .45) * .02 * rest;
-  body.rotation.z = Math.sin(tNow * .45) * .015 * rest;
+  // ROUND 112 pelvis roll through stance while walking (roll was
+  // rest-only, so the gait read stiff from the front).
+  body.rotation.z = Math.sin(tNow * .45) * .015 * rest + Math.cos(phase) * .022 * blend;
   if (head) {
     head.rotation.y = (Math.sin(tNow * .31) * .3 + Math.sin(tNow * .13) * .15) * rest;
+    head.rotation.z = Math.sin(tNow * .21 + 1.7) * .035 * rest; // R112 idle head tilt
     head.rotation.x = lerp(.03, .16, run) * blend * .65 + Math.sin(phase * 2) * .035 * blend + stoop * .8;
     const baseY = (p ? p.height / 1.775 : 1) * 1.545;
     head.position.y = baseY + Math.abs(Math.sin(phase)) * .012 * blend;

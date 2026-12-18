@@ -59,7 +59,9 @@ describe('R109 — seeded face/hand proportions', () => {
       const g = x.mesh.geometry;
       return s + (g.index ? g.index.count / 3 : g.getAttribute('position').count / 3);
     }, 0);
-    expect(tris(g5)).toBe(tris(g6)); // proportion scales only, zero new tris
+    // Proportion scales only (R109); ROUND 112 seeded stubble may
+    // add its jaw band (84 tris) on one seed but not the other.
+    expect(Math.abs(tris(g5) - tris(g6))).toBeLessThanOrEqual(84);
     const headSum = (accs: typeof g5) => {
       const p = accs.find((x) => x.anchor === 'head')!.mesh.geometry.getAttribute('position');
       let v = 0;

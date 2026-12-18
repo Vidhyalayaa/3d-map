@@ -138,7 +138,10 @@ describe('R86 — gait / idle / greeting polish per profile', () => {
     expect(greetingEnvelope(0)).toBe(0);
     const done = closeUpPose({ time: 3, speed: 0, phase: 0, greeting: null }, p);
     expect(Math.abs(done.shoulderL)).toBeLessThan(0.01);
-    expect(done.armRollL).toBeCloseTo(0.05, 6); // ROUND 91 natural carry angle at rest
+    // ROUND 91 natural carry angle at rest; ROUND 112 breathing
+    // shoulder rise moves it ±0.012 around 0.05.
+    expect(done.armRollL).toBeGreaterThan(0.05 - 0.012);
+    expect(done.armRollL).toBeLessThan(0.05 + 0.012);
   });
 
   it('nod and beckon differ from wave; child gait bounces, elder restrained', () => {

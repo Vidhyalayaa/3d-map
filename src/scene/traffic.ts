@@ -2691,7 +2691,7 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
             diffuseColor.rgb = mix(diffuseColor.rgb,
               vec3(0.26, 0.20, 0.15), brakeDust * 0.55);
             float beadLine = onCap
-              * (1.0 - smoothstep(0.0, 0.012, abs(rad - ${'${f(P.wheelR * 0.66)}'})));
+              * (1.0 - smoothstep(0.0, 0.012, abs(rad - ${f(P.wheelR * 0.66)})));
             diffuseColor.rgb *= 1.0 - 0.28 * beadLine * micro;
           }
         }`,

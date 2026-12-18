@@ -170,6 +170,8 @@ export interface CastVariation {
   towel: boolean;
   beads: boolean;
   necklace: boolean;
+  /** ROUND 112 jaw stubble (adult/older men only; ~45% seeded). */
+  stubble: boolean;
   /** Gait/idle phase offset (seconds) so neighbours never sync. */
   phase: number;
 }
@@ -211,6 +213,8 @@ export function castVariation(a: NepaliArchetype, seed: number): CastVariation {
     towel: has('towel') && h(12) < 0.4,
     beads: has('beads') && h(14) < 0.5,
     necklace: has('necklace') && h(15) < 0.5,
+    // ROUND 112: salt 16 — earlier fields byte-identical.
+    stubble: !!arch && !arch.female && (arch.age === 'adult' || arch.age === 'older') && h(16) < 0.45,
     phase: h(13) * 1.33,
   };
 }

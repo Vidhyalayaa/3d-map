@@ -838,6 +838,8 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
  */
 export function crownMorphProfile(x: number, z: number): {
   phaseA: number; phaseB: number; ampScale: number; squash: number;
+  /** ROUND 112 crown lean direction/amount (unit-ish, |v| ≤ 1). */
+  leanX: number; leanZ: number;
 } {
   const fin = (v: number) => (Number.isFinite(v) ? v : 0);
   const h = (salt: number) => {
@@ -846,11 +848,15 @@ export function crownMorphProfile(x: number, z: number): {
     t ^= t >>> 13; t = Math.imul(t, 0x5bd1e995) >>> 0; t ^= t >>> 15;
     return (t >>> 0) / 4294967296;
   };
+  const leanAng = h(5) * Math.PI * 2;
+  const leanAmt = h(6); // ROUND 112: most crowns near-plumb, some lean
   return {
     phaseA: h(1) * Math.PI * 2,
     phaseB: h(2) * Math.PI * 2,
     ampScale: 0.55 + h(3) * 0.45,
     squash: 0.95 + h(4) * 0.1,
+    leanX: Math.cos(leanAng) * leanAmt,
+    leanZ: Math.sin(leanAng) * leanAmt,
   };
 }
 
@@ -913,6 +919,14 @@ export function patchCrownSway(mat: THREE.Material, base = 2.2, span = 3.5, amp 
             transformed += (morphD / max(morphR, 0.001)) * morphLobe
               * ${crownMorphAmp(span).toFixed(3)} * (0.55 + 0.45 * morphH2) * morphW;
             transformed.y = morphCentreY + morphD.y * (0.95 + morphH1 * 0.1);
+            // ROUND 112 crown lean: the canopy mass drifts a
+            // seeded direction with height (crownMorphProfile
+            // leanX/leanZ mirror) — old Terai crowns rarely sit
+            // plumb over the trunk. Base stays registered.
+            float morphLeanW = clamp(morphD.y / ${Math.max(span * 0.5, 0.05).toFixed(3)} + 0.35, 0.0, 1.0);
+            float morphLeanAng = morphH1 * 6.28318;
+            transformed.xz += vec2(cos(morphLeanAng), sin(morphLeanAng))
+              * morphH2 * ${crownMorphAmp(span).toFixed(3)} * 0.8 * morphLeanW * morphLeanW;
           }
           #endif
           float swayW = clamp((transformed.y - ${base.toFixed(2)}) / ${span.toFixed(2)}, 0.0, 1.0);
@@ -942,7 +956,7 @@ export function patchCrownSway(mat: THREE.Material, base = 2.2, span = 3.5, amp 
         }`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|sway${base}/${span}/${amp}|morph110`;
+  mat.customProgramCacheKey = () => `${prevKey}|sway${base}/${span}/${amp}|morph110-lean112`;
   mat.needsUpdate = true;
 }
 
@@ -1019,6 +1033,17 @@ export function frondProfile(instX: number, instZ: number): { frond: boolean; h:
   return { frond: h > 0.8, h };
 }
 
+/** R112 JS mirror of the fruiting-crown hash gate in
+ *  patchFoliageTone: ~12% of crowns carry warm fruit dots
+ *  (generic Terai fruiting character, like the R109 blossom). */
+export function fruitProfile(instX: number, instZ: number): { fruiting: boolean; h: number } {
+  const x = Number.isFinite(instX) ? instX : 0;
+  const z = Number.isFinite(instZ) ? instZ : 0;
+  let h = Math.sin(x * 0.523 * 127.1 + z * 0.523 * 311.7 + 17.3) * 43758.5453;
+  h = h - Math.floor(h);
+  return { fruiting: h > 0.88, h };
+}
+
 export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, strength = 1, grad = 0.35, edge = 0) {
   if (mat.userData.foliageTonePatched) return;
   mat.userData.foliageTonePatched = true;
@@ -1038,6 +1063,8 @@ export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, st
     shader.uniforms.uGlitterDir = visualUniforms.uGlitterDir;
     shader.uniforms.uGlitterAmt = visualUniforms.uGlitterAmt;
     shader.uniforms.uWet = visualUniforms.uWet; // ROUND 95 wet foliage
+    shader.uniforms.uTime = visualUniforms.uTime; // ROUND 112 leaf shimmer
+    shader.uniforms.uWind = visualUniforms.uWind;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vFolWorld;\nvarying vec3 vFolLocal;\nvarying vec2 vFolInst;\nvarying float vFolUp;\nvarying vec3 vFolView;\nvarying vec3 vFolNView;')
       .replace(
@@ -1058,7 +1085,7 @@ export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, st
         }`,
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vFolWorld;\nvarying vec3 vFolLocal;\nvarying vec2 vFolInst;\nvarying float vFolUp;\nvarying vec3 vFolView;\nvarying vec3 vFolNView;\nuniform vec3 uGlitterDir;\nuniform float uGlitterAmt;\nuniform float uWet;\n${FOL_NOISE}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vFolWorld;\nvarying vec3 vFolLocal;\nvarying vec2 vFolInst;\nvarying float vFolUp;\nvarying vec3 vFolView;\nvarying vec3 vFolNView;\nuniform vec3 uGlitterDir;\nuniform float uGlitterAmt;\nuniform float uWet;\nuniform float uTime;\nuniform float uWind;\n${FOL_NOISE}`)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -1084,7 +1111,10 @@ export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, st
           float folClump = folNoise(vFolWorld.xz * 1.35 + vFolWorld.y * 0.9 + folH * 23.0);
           // QUALITY ROUND 2: leaf-cluster noise fades to its mean when its
           // period goes sub-pixel (no sparkle from the air).
-          float folLeaf = mix(0.5, folNoise(vFolWorld.xz * 4.2 + vFolWorld.y * 2.6 + folH * 41.0), clamp(1.0 - max(fwidth(vFolWorld.x), fwidth(vFolWorld.z)) * 4.2 * 1.4, 0.0, 1.0));
+          // ROUND 112 leaf-size variation: cluster scale varies
+          // per tree (small-leaf neem-like vs broad mango-like).
+          float folLeafScale = 0.72 + folH * 0.62;
+          float folLeaf = mix(0.5, folNoise(vFolWorld.xz * 4.2 * folLeafScale + vFolWorld.y * 2.6 * folLeafScale + folH * 41.0), clamp(1.0 - max(fwidth(vFolWorld.x), fwidth(vFolWorld.z)) * 4.2 * folLeafScale * 1.4, 0.0, 1.0));
           diffuseColor.rgb *= 1.0 + (folClump - 0.5) * 0.36 * ${f(strength)};
           diffuseColor.rgb *= 1.0 + (folLeaf - 0.5) * 0.24 * folFade * ${f(strength)};
           // REALISM ROUND 3: dry condition — a per-instance hash subset
@@ -1132,7 +1162,7 @@ export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, st
               + length(vFolLocal.xz) * 2.2);
             float folDroop = smoothstep(-0.2, 0.7, vFolUp);
             diffuseColor.rgb *= 1.0 + folFrond * folDroop * folFade
-              * (folStreak - 0.5) * 0.30 * ${'${f(strength)}'};
+              * (folStreak - 0.5) * 0.30 * ${f(strength)};
             diffuseColor.rgb = mix(diffuseColor.rgb,
               diffuseColor.rgb * vec3(1.10, 1.12, 0.80),
               folFrond * folDroop * folFade * 0.35);
@@ -1160,10 +1190,57 @@ export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, st
           if (uWet > 0.001) diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.70, 0.84, 0.64), uWet * 0.6);
           float folHgt = clamp((vFolLocal.y - ${f(base)}) / ${f(span)}, 0.0, 1.0);
           diffuseColor.rgb *= mix(1.0 - 0.24 * ${f(grad)}, 1.0 + 0.13 * ${f(grad)}, folHgt);
+          ${span > 1 ? `
+          // ROUND 112 new-growth tips: pale yellow-green flush
+          // on the crown top where fresh leaves open (patchy at
+          // clump scale, rain-deepened like the rest).
+          float folFlush = smoothstep(0.72, 0.97, folHgt)
+            * smoothstep(0.5, 0.82, folNoise(vFolWorld.xz * 1.8 + vFolWorld.y * 1.2 + folH * 67.0));
+          diffuseColor.rgb = mix(diffuseColor.rgb,
+            diffuseColor.rgb * vec3(1.24, 1.18, 0.72),
+            folFlush * folFade * 0.45 * ${f(strength)} * (1.0 - uWet * 0.5));
+          // ROUND 112 fruiting subset (fruitProfile mirror):
+          // warm amber fruit dots clustered in the lower-mid
+          // crown of a hash minority — generic fruiting
+          // character, AA/distance faded, rain dims.
+          float folFruitH = folHash2(vFolInst * 0.523 + 17.3);
+          float folFruit = smoothstep(0.88, 0.95, folFruitH)
+            * smoothstep(0.45, 0.8, folNoise(vFolWorld.xz * 1.4 + vFolWorld.y * 1.0 + folFruitH * 53.0))
+            * step(0.92, folHash2(floor(vFolWorld.xz * 6.5) + floor(vFolWorld.y * 6.5)))
+            * smoothstep(0.08, 0.3, folHgt) * (1.0 - smoothstep(0.55, 0.8, folHgt))
+            * (1.0 - uWet * 0.6);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.85, 0.55, 0.18),
+            folFruit * folFade * 0.65 * ${f(strength)});` : ''}
+          ${span < 0.6 ? `
+          // ROUND 112 grass character: a hash subset of tufts
+          // runs dry/straw and pale seed heads tip the blades
+          // (tufts were uniformly fresh green).
+          float folStrawH = folHash2(vFolInst * 0.611 + 23.9);
+          float folStraw = smoothstep(0.72, 0.9, folStrawH) * (1.0 - uWet * 0.8);
+          diffuseColor.rgb = mix(diffuseColor.rgb,
+            diffuseColor.rgb * vec3(1.3, 1.12, 0.58), folStraw * 0.55);
+          float folSeed = smoothstep(0.78, 0.98, folHgt)
+            * step(0.55, folHash2(vFolInst * 0.733 + 5.1));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.78, 0.70, 0.45),
+            folSeed * folFade * 0.5 * (1.0 - uWet * 0.6));` : ''}
+          ${base > 6 ? `
+          // ROUND 112 palm dead-frond skirt: the lowest fronds
+          // dry brown under the green crown (base 6.4 = palms).
+          float folSkirt = (1.0 - smoothstep(0.05, 0.42, folHgt))
+            * (0.55 + 0.45 * folNoise(vFolWorld.xz * 2.2 + vFolWorld.y));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.45, 0.34, 0.18),
+            folSkirt * 0.7 * ${f(strength)});` : ''}
+          // ROUND 112 wind leaf shimmer: close crowns flicker a
+          // hint as leaves turn in gusts (brightness only, leaf
+          // scale, wind-scaled, distance-faded — no sparkle).
+          float folShimmer = folNoise(vFolWorld.xz * 5.0 + vFolWorld.y * 3.0
+            + uTime * (1.6 + uWind * 3.0) + folH * 29.0);
+          diffuseColor.rgb *= 1.0 + (folShimmer - 0.5) * 0.10
+            * clamp(uWind * 2.2, 0.15, 1.0) * folFade * ${f(strength)};
         }`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|foliage${base}/${span}/${strength}/${grad}/${edge}|folback95|bloom109|frond111`;
+  mat.customProgramCacheKey = () => `${prevKey}|foliage${base}/${span}/${strength}/${grad}/${edge}|folback95|bloom109|frond111|veg112`;
   mat.needsUpdate = true;
 }
 
@@ -1216,6 +1293,26 @@ export function patchRootFlare(mat: THREE.Material) {
  * bands' instance colours), vertical fissure streaks + fine grain in
  * object space, and ground grime near the soil line. Tonal only.
  */
+/** R112 JS mirror of the bark-character hash gates in
+ *  patchBarkTone: mossy-base, lichen-patch and vine-creeper
+ *  subsets (shares the shader gates produce, approx). */
+export function barkCharacter(instX: number, instZ: number): {
+  moss: boolean; lichen: boolean; vine: boolean;
+} {
+  const x = Number.isFinite(instX) ? instX : 0;
+  const z = Number.isFinite(instZ) ? instZ : 0;
+  const h = (salt: number, off: number) => {
+    let v = Math.sin(x * salt * 127.1 + z * salt * 311.7 + off) * 43758.5453;
+    v = v - Math.floor(v);
+    return v;
+  };
+  return {
+    moss: h(0.417, 11.9) > 0.55,
+    lichen: h(0.531, 27.4) > 0.62,
+    vine: h(0.649, 39.2) > 0.82,
+  };
+}
+
 export function patchBarkTone(mat: THREE.Material) {
   if (mat.userData.barkTonePatched) return;
   patchRootFlare(mat); // ROUND 95 buttress root flare at the soil line
@@ -1228,6 +1325,23 @@ export function patchBarkTone(mat: THREE.Material) {
     shader.uniforms.uWet = visualUniforms.uWet; // ROUND 95 wet bark
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vBarkLocal;\nvarying vec2 vBarkInst;')
+      // ROUND 112 bamboo node bulge: green-stem instances swell
+      // a hint at each culm node (rings were paint-only before).
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        {
+          #ifdef USE_INSTANCING_COLOR
+            float nodeStem = smoothstep(0.02, 0.1, instanceColor.g - instanceColor.r);
+            if (nodeStem > 0.001) {
+              float nodeCulm = fract(position.y * 2.6);
+              float nodeBulge = smoothstep(0.0, 0.07, nodeCulm)
+                * (1.0 - smoothstep(0.07, 0.16, nodeCulm));
+              transformed.xz *= 1.0 + nodeStem * nodeBulge * 0.07;
+            }
+          #endif
+        }`,
+      )
       .replace(
         '#include <project_vertex>',
         `#include <project_vertex>
@@ -1271,10 +1385,51 @@ export function patchBarkTone(mat: THREE.Material) {
             diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * (0.92 + 0.16 * sheath), barkStem * 0.7);
             diffuseColor.rgb *= 1.0 - barkStem * ring * 0.38;
           }
+          // ROUND 112 bark character (barkCharacter mirror):
+          // moss/algae low on one flank, pale lichen patches,
+          // dark knot holes, and a vine-creeper subset — trunks
+          // were fissure noise + grime only. Green stems exempt.
+          float barkChar = 1.0 - barkStem;
+          if (barkChar > 0.001) {
+            float barkAng = atan(vBarkLocal.z, vBarkLocal.x);
+            float mossH = barkHash2(vBarkInst * 0.417 + 11.9);
+            float mossSide = 0.5 + 0.5 * sin(barkAng + mossH * 6.28318);
+            float moss = smoothstep(0.55, 0.75, mossH)
+              * (1.0 - smoothstep(0.15, 1.35, vBarkLocal.y))
+              * smoothstep(0.35, 0.85, mossSide)
+              * smoothstep(0.4, 0.75, barkNoise(vec2(barkAng * 2.2, vBarkLocal.y * 2.6) + barkH * 23.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.30, 0.12),
+              moss * barkChar * (0.45 + uWet * 0.35));
+            float lichH = barkHash2(vBarkInst * 0.531 + 27.4);
+            float lichen = smoothstep(0.62, 0.8, lichH)
+              * smoothstep(0.62, 0.85, barkNoise(vec2(dot(vBarkLocal.xz, vec2(0.8, 0.6)) * 7.0, vBarkLocal.y * 3.2) + lichH * 31.0))
+              * smoothstep(0.25, 0.9, vBarkLocal.y);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.66, 0.55),
+              lichen * barkChar * 0.55);
+            // Knot holes: sparse dark elongated spots.
+            vec2 knotCell = vec2(floor(barkAng * 2.4 + barkH * 9.0), floor(vBarkLocal.y * 1.6));
+            float knotH = barkHash2(knotCell + barkH * 47.0);
+            vec2 knotF = vec2(fract(barkAng * 2.4 + barkH * 9.0), fract(vBarkLocal.y * 1.6));
+            float knot = step(0.93, knotH)
+              * (1.0 - smoothstep(0.10, 0.24, length((knotF - 0.5) * vec2(1.0, 1.7))))
+              * smoothstep(0.5, 1.1, vBarkLocal.y);
+            diffuseColor.rgb *= 1.0 - knot * barkChar * 0.55;
+            // Vine creeper subset: wavy vertical green streak
+            // climbing one flank, leafy speckle along it.
+            float vineH = barkHash2(vBarkInst * 0.649 + 39.2);
+            float vineAng = sin(vBarkLocal.y * 1.9 + vineH * 40.0) * 0.55 + vineH * 6.28318;
+            float vineD = abs(sin((barkAng - vineAng) * 0.5));
+            float vine = smoothstep(0.82, 0.92, vineH)
+              * (1.0 - smoothstep(0.06, 0.20, vineD))
+              * smoothstep(0.1, 0.7, vBarkLocal.y)
+              * (0.55 + 0.45 * barkNoise(vec2(barkAng * 6.0, vBarkLocal.y * 5.0) + vineH * 19.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.14, 0.34, 0.12),
+              vine * barkChar * 0.8);
+          }
         }`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|barkTone95`;
+  mat.customProgramCacheKey = () => `${prevKey}|barkTone95-char112`;
   mat.needsUpdate = true;
 }
 

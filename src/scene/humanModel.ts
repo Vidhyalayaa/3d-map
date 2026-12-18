@@ -146,18 +146,27 @@ export function hairPartingX(seed: number): number {
   return (frac - 0.5) * 0.09;
 }
 
-export function patchHairStrands(mat: THREE.MeshStandardMaterial, seed = 0): void {
+/** ROUND 112 JS mirror: share of strands reading grey at a given
+ * greyMix (salt-and-pepper flecks; uniform blend alone read as
+ * dyed-flat grey). 0 at greyMix 0, ~0.55 fully grey. */
+export function greyFleckShare(greyMix: number): number {
+  const g = Number.isFinite(greyMix) ? Math.min(1, Math.max(0, greyMix)) : 0;
+  return g * 0.55;
+}
+
+export function patchHairStrands(mat: THREE.MeshStandardMaterial, seed = 0, greyMix = 0): void {
   if (mat.userData.hairStrands) return;
   mat.userData.hairStrands = true;
   const prev = mat.onBeforeCompile.bind(mat);
   mat.onBeforeCompile = (shader, r) => {
     prev(shader, r);
     shader.uniforms.uHairSeed = { value: Number.isFinite(seed) ? seed : 0 }; // ROUND 109 de-clone
+    shader.uniforms.uHairGrey = { value: greyFleckShare(greyMix) }; // ROUND 112 flecks
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vHairObj;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvHairObj = position;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vHairObj;\nuniform float uHairSeed;
+      .replace('#include <common>', `#include <common>\nvarying vec3 vHairObj;\nuniform float uHairSeed;\nuniform float uHairGrey;
         float hairHash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
         float hairNoise(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
           return mix(mix(hairHash(i), hairHash(i + vec2(1, 0)), u.x), mix(hairHash(i + vec2(0, 1)), hairHash(i + vec2(1, 1)), u.x), u.y); }`)
@@ -168,6 +177,13 @@ export function patchHairStrands(mat: THREE.MeshStandardMaterial, seed = 0): voi
           float strand = hairNoise(vec2((vHairObj.x + vHairObj.z) * 420.0 + uHairSeed, vHairObj.y * 36.0 + uHairSeed * 0.61));
           float clump = hairNoise(vec2((vHairObj.x - vHairObj.z) * 60.0 + uHairSeed * 0.43, vHairObj.y * 18.0));
           diffuseColor.rgb *= 1.0 + (strand - 0.5) * 0.34 * strandAA + (clump - 0.5) * 0.22;
+          // ROUND 112 salt-and-pepper: individual strands read
+          // grey in proportion to age (greyFleckShare mirror) —
+          // the R99 uniform blend alone read as flat dyed grey.
+          float greyFleck = step(1.0 - uHairGrey,
+            hairHash(vec2(floor((vHairObj.x + vHairObj.z) * 420.0 + uHairSeed), 7.31)));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.60, 0.56),
+            greyFleck * strandAA * 0.75);
           // ROUND 111 hair parting: a seeded scalp line on the
           // crown (side varies per person, hairPartingX mirror),
           // darkened with a pale scalp hint at its centre so the
@@ -192,7 +208,7 @@ export function patchHairStrands(mat: THREE.MeshStandardMaterial, seed = 0): voi
         }
         #include <opaque_fragment>`);
   };
-  mat.customProgramCacheKey = () => 'cast-hair-strands-r111';
+  mat.customProgramCacheKey = () => 'cast-hair-strands-r112';
   mat.roughness = Math.max(mat.roughness, 0.78);
 }
 
@@ -204,7 +220,16 @@ export function patchHairStrands(mat: THREE.MeshStandardMaterial, seed = 0): voi
  * plus soft fold shading bands. Clothing clones + accessory
  * material (low strength there: face/hands share that mesh).
  */
-export function patchCastFabric(mat: THREE.MeshStandardMaterial, strength = 0.5, foldPhase = 0, fadeAmt = 0): void {
+/** ROUND 112 JS mirror: hem-dust weight at bind height y (metres,
+ * rig clothing only) — Terai dust cakes trouser hems/shoe tops,
+ * fading out by knee height. 1 at the soil line, 0 above 0.34 m. */
+export function hemDustAt(y: number): number {
+  if (!Number.isFinite(y)) return 0;
+  const t = Math.min(1, Math.max(0, 1 - y / 0.34));
+  return t * t;
+}
+
+export function patchCastFabric(mat: THREE.MeshStandardMaterial, strength = 0.5, foldPhase = 0, fadeAmt = 0, dust = 0): void {
   if (mat.userData.castFabric) return;
   mat.userData.castFabric = strength;
   const prev = mat.onBeforeCompile.bind(mat);
@@ -213,11 +238,12 @@ export function patchCastFabric(mat: THREE.MeshStandardMaterial, strength = 0.5,
     shader.uniforms.uCastFabric = { value: textureFor('fabric') };
     shader.uniforms.uFabPhase = { value: foldPhase };
     shader.uniforms.uFabFade = { value: Number.isFinite(fadeAmt) ? Math.min(0.3, Math.max(0, fadeAmt)) : 0 };
+    shader.uniforms.uFabDust = { value: Number.isFinite(dust) ? Math.min(1, Math.max(0, dust)) : 0 }; // ROUND 112
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vFabObj;\nvarying vec3 vFabNorm;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFabObj = position;\nvFabNorm = normal;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vFabObj;\nvarying vec3 vFabNorm;\nuniform sampler2D uCastFabric;\nuniform float uFabPhase;\nuniform float uFabFade;')
+      .replace('#include <common>', `#include <common>\nvarying vec3 vFabObj;\nvarying vec3 vFabNorm;\nuniform sampler2D uCastFabric;\nuniform float uFabPhase;\nuniform float uFabFade;\nuniform float uFabDust;\n        float fabHash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         {
           vec3 fabW = pow(abs(normalize(vFabNorm)), vec3(4.0));
@@ -244,10 +270,20 @@ export function patchCastFabric(mat: THREE.MeshStandardMaterial, strength = 0.5,
           float fadePatch = 0.5 + 0.5 * sin(vFabObj.y * 5.0 + uFabPhase * 3.1 + sin(vFabObj.x * 7.0) * 1.7);
           float fabLum = dot(diffuseColor.rgb, vec3(0.333));
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(fabLum) * 1.05, uFabFade * fadePatch);
+          // ROUND 112 hem dust (rig clothing only, uFabDust):
+          // patchy Terai dust browning the lowest cloth, gone by
+          // knee height (hemDustAt mirror). Accessory cloth passes
+          // dust 0 — its local coords are anchor-relative.
+          if (uFabDust > 0.001) {
+            float dustT = clamp(1.0 - vFabObj.y / 0.34, 0.0, 1.0);
+            float dustPatch = 0.45 + 0.55 * fabHash(floor(vFabObj.xz * 24.0) + floor(vFabObj.y * 24.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.34, 0.24),
+              dustT * dustT * dustPatch * 0.5 * uFabDust);
+          }
         }`);
   };
   const weave = mat.userData.clothWeave ? '-weave' : '';
-  mat.customProgramCacheKey = () => `cast-fabric-${strength}${weave}`;
+  mat.customProgramCacheKey = () => `cast-fabric-${strength}${weave}-r112`;
 }
 
 /**
@@ -261,6 +297,24 @@ export function patchCastFabric(mat: THREE.MeshStandardMaterial, strength = 0.5,
  * boxes around the authored face detail; glasses frames
  * (z < -0.068k) and hair/topi geometry sit outside them.
  */
+/**
+ * ROUND 112 JS mirror of the teeth-detail shader mask (head-anchor
+ * coords in units of k): tooth-separation stripe weight and gum-line
+ * weight at (x, y). Teeth were single flat boxes — one white slab
+ * when talk opened the mouth. Hostile-safe.
+ */
+export function teethDetailAt(x: number, y: number): { stripe: number; gum: number } {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return { stripe: 0, gum: 0 };
+  const c01 = (v: number) => Math.min(1, Math.max(0, v));
+  const xBand = c01((0.016 - Math.abs(x)) / 0.002);
+  const yBand = c01((y - 0.028) / 0.002) * c01((0.050 - y) / 0.002);
+  const frac = ((x / 0.0052) % 1 + 1) % 1;
+  const stripe = xBand * yBand * Math.max(0, 1 - Math.min(frac, 1 - frac) / 0.16);
+  const gum = c01((0.015 - Math.abs(x)) / 0.002)
+    * c01((y - 0.0455) / 0.0015) * c01((0.050 - y) / 0.0015);
+  return { stripe, gum };
+}
+
 export function patchFaceLife(mat: THREE.MeshStandardMaterial, k: number): { value: THREE.Vector3 } {
   const uniform = { value: new THREE.Vector3(0, 0, 0) }; // blink, mouth, brow
   if (mat.userData.faceLife) return mat.userData.faceLife as { value: THREE.Vector3 };
@@ -300,6 +354,29 @@ export function patchFaceLife(mat: THREE.MeshStandardMaterial, k: number): { val
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFaceObj = position;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vFaceObj;\nuniform float uFaceK;')
+      // ROUND 112 teeth detail: separation stripes + gum line on
+      // the teeth boxes (teethDetailAt mirror), z-masked to the
+      // teeth front faces so lips/cavity/tongue are untouched.
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        {
+          vec3 tp = vFaceObj / max(uFaceK, 0.001);
+          float teethZ = smoothstep(-0.056, -0.0545, tp.z)
+            * (1.0 - smoothstep(-0.0512, -0.0498, tp.z));
+          if (teethZ > 0.001) {
+            float txBand = clamp((0.016 - abs(tp.x)) / 0.002, 0.0, 1.0);
+            float tyBand = clamp((tp.y - 0.028) / 0.002, 0.0, 1.0)
+              * clamp((0.050 - tp.y) / 0.002, 0.0, 1.0);
+            float tFrac = fract(tp.x / 0.0052);
+            float tStripe = txBand * tyBand
+              * max(0.0, 1.0 - min(tFrac, 1.0 - tFrac) / 0.16);
+            diffuseColor.rgb *= 1.0 - 0.38 * tStripe * teethZ;
+            float tGum = clamp((0.015 - abs(tp.x)) / 0.002, 0.0, 1.0)
+              * clamp((tp.y - 0.0455) / 0.0015, 0.0, 1.0)
+              * clamp((0.050 - tp.y) / 0.0015, 0.0, 1.0);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.55, 0.28, 0.26),
+              tGum * teethZ * 0.8);
+          }
+        }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         {
           vec3 rp = vFaceObj / max(uFaceK, 0.001);
@@ -309,7 +386,7 @@ export function patchFaceLife(mat: THREE.MeshStandardMaterial, k: number): { val
           roughnessFactor = mix(roughnessFactor, 0.36, lipM);
         }`);
   };
-  mat.customProgramCacheKey = () => `${prevKey()}-face93-lip99`;
+  mat.customProgramCacheKey = () => `${prevKey()}-face93-lip99-teeth112`;
   return uniform;
 }
 
@@ -346,7 +423,7 @@ export function patchEyeWetness(mat: THREE.MeshStandardMaterial): void {
  * vertex shader — zero triangles, zero draw calls. Backpack
  * (z > 0.12k) and upper chest stay put.
  */
-export function patchClothSway(mat: THREE.MeshStandardMaterial, k: number, phase: number): { value: number } {
+export function patchClothSway(mat: THREE.MeshStandardMaterial, k: number, phase: number, mode: 'drape' | 'hair' = 'drape'): { value: number } {
   const uniform = { value: 0 };
   if (mat.userData.clothSway) return mat.userData.clothSway as { value: number };
   mat.userData.clothSway = uniform;
@@ -361,13 +438,21 @@ export function patchClothSway(mat: THREE.MeshStandardMaterial, k: number, phase
       .replace('#include <common>', '#include <common>\nuniform float uSwayTime;\nuniform float uSwayK;\nuniform float uSwayPhase;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         {
+          ${mode === 'hair' ? `
+          // ROUND 112 ponytail/bun sway: hair behind the head
+          // (z > 0.07k) lags and swings below the tie; face,
+          // fringe and covered-head geometry stay registered.
+          float swayDepth = smoothstep(0.20, 0.02, position.y / max(uSwayK, 0.001))
+            * smoothstep(0.07, 0.11, position.z / max(uSwayK, 0.001));
+          transformed.x += sin(uSwayTime * 1.9 + uSwayPhase + position.y * 4.0) * 0.014 * uSwayK * swayDepth;
+          transformed.z += cos(uSwayTime * 1.55 + uSwayPhase * 1.3) * 0.006 * uSwayK * swayDepth;` : `
           float swayDepth = smoothstep(0.02, -0.42, position.y / max(uSwayK, 0.001))
             * (1.0 - smoothstep(0.10, 0.16, position.z / max(uSwayK, 0.001)));
           transformed.x += sin(uSwayTime * 2.1 + uSwayPhase + position.y * 3.0) * 0.011 * uSwayK * swayDepth;
-          transformed.z += cos(uSwayTime * 1.7 + uSwayPhase * 1.3) * 0.007 * uSwayK * swayDepth;
+          transformed.z += cos(uSwayTime * 1.7 + uSwayPhase * 1.3) * 0.007 * uSwayK * swayDepth;`}
         }`);
   };
-  mat.customProgramCacheKey = () => `${prevKey()}-sway99`;
+  mat.customProgramCacheKey = () => `${prevKey()}-sway99-${mode}112`;
   return uniform;
 }
 
@@ -631,6 +716,17 @@ export function buildArchetypeAccessories(
       add('head', aBox(0.026 * k, 0.01 * k, 0.01 * k, sx * 0.016 * k, 0.056 * k, -0.066 * k, hair, 0, sx * 0.28));
     }
   }
+  // ROUND 112 jaw stubble (seeded adult/older men): a short-beard
+  // shadow band over chin + jaw angles, skin/hair mix so it reads
+  // as growth, not a solid beard block. Lips/mouth stay clear.
+  if (v.stubble) {
+    const stub = `#${new THREE.Color(skin).lerp(new THREE.Color(hair), 0.55).getHexString()}`;
+    add('head', aEllipsoid(0.030 * k, 1.05, 0.62, 0.55, 0, 0.008 * k, -0.048 * k, stub)); // chin band
+    for (const sx of [-1, 1]) {
+      add('head', aEllipsoid(0.024 * k, 0.6, 0.85, 0.65, sx * 0.066 * k, 0.022 * k, -0.030 * k, stub)); // jaw angle
+      add('head', aBox(0.010 * k, 0.045 * k, 0.012 * k, sx * 0.082 * k, 0.055 * k, -0.018 * k, stub)); // sideburn-to-jaw link
+    }
+  }
   if (v.glasses) {
     const frame = seed % 2 ? '#2b2118' : metal;
     for (const sx of [-1, 1]) {
@@ -742,7 +838,11 @@ export function buildArchetypeAccessories(
       add(anchor, seg(0.0085, 0.0105, 0.036 * fl, -0.152 - 0.037 * fl, 0.08 + handCurl * 0.30)); // distal, curled
       add(anchor, aBall(0.0095 * k, sx * 0.02 * k, (-0.152 - 0.056 * fl) * k, (dz + 0.004) * k, skin)); // fingertip
       add(anchor, aBox(0.004 * k, 0.005 * k, 0.016 * k, sx * 0.031 * k, -0.136 * k, dz * k, skinDark)); // knuckle crease
+      // ROUND 112 second-joint crease + nail cuticle strip (one
+      // crease + flat nail read as a mitten at inspection range).
+      add(anchor, aBox(0.004 * k, 0.004 * k, 0.014 * k, sx * 0.029 * k, (-0.152 - 0.034 * fl) * k, (dz + 0.003) * k, skinDark));
       add(anchor, aBox(0.005 * k, 0.018 * k, 0.013 * k, sx * 0.028 * k, (-0.152 - 0.05 * fl) * k, (dz + 0.004) * k, '#d9bda6')); // fingernail
+      add(anchor, aBox(0.005 * k, 0.004 * k, 0.014 * k, sx * 0.028 * k, (-0.152 - 0.040 * fl) * k, (dz + 0.004) * k, skinSoft)); // cuticle
     });
   }
   if (v.watch) {
@@ -1025,6 +1125,7 @@ export function buildArchetypeAccessories(
     const accMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide });
     patchCastFabric(accMat, 0.18, life.foldPhase, life.fadeAmt); // R91 grain; R93 fold phase; R99 fade
     if (anchor === 'chest' || anchor === 'hips') patchClothSway(accMat, k, life.foldPhase); // ROUND 99 drape sway
+    if (anchor === 'head') patchClothSway(accMat, k, life.foldPhase, 'hair'); // ROUND 112 ponytail sway
     if (anchor === 'head') patchFaceLife(accMat, k); // ROUND 93 blink/mouth/brow
     const mesh = new THREE.Mesh(geo, accMat);
     mesh.name = `cast-${a.id}-${anchor}`;
@@ -1142,11 +1243,11 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
       const cloned = mat.clone() as THREE.MeshStandardMaterial;
       const part = tpl.partByMaterial.get(mat.name);
       // REALISM ROUND 3: woven-cloth breakup on clothing clones only.
-      if (part) { patchClothWeave(cloned); patchCastFabric(cloned, 0.5, life?.foldPhase ?? 0, life?.fadeAmt ?? 0); }
+      if (part) { patchClothWeave(cloned); patchCastFabric(cloned, 0.5, life?.foldPhase ?? 0, life?.fadeAmt ?? 0, 1); } // R112 hem dust
       if (part) partMaterials[part].push({ material: cloned, original: cloned.color.clone() });
       // PEOPLE REALISM ROUND: wrap-lit skin on the cast's skin clones.
       if (tpl.skinMaterials.has(mat.name)) { patchSkinSoft(cloned, fvBody?.skinSeed ?? 0); skinEntries.push({ material: cloned, original: cloned.color.clone() }); }
-      if (tpl.hairMaterials.has(mat.name)) { patchHairStrands(cloned, fvBody?.hairSeed ?? 0); hairEntries.push({ material: cloned, original: cloned.color.clone() }); }
+      if (tpl.hairMaterials.has(mat.name)) { patchHairStrands(cloned, fvBody?.hairSeed ?? 0, life?.greyMix ?? 0); hairEntries.push({ material: cloned, original: cloned.color.clone() }); } // R112 grey flecks
       // Stage 4 material pass (R86: every archetype body): the
       // template ships metallic 0.4 / roughness 0.42 on every
       // material, which reads as plastic at inspection range.
@@ -1337,6 +1438,9 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
         upperArmR?.rotateX(-0.30 + Math.sin(t * 2.7 * tr) * 0.16 * emphasis);
         lowerArmR?.rotateX(-0.55 + Math.sin(t * 3.4 * tr + 1) * 0.28 * emphasis);
         upperArmL?.rotateX(-0.12 + Math.sin(t * 2.1 * tr + 2) * 0.08);
+        // ROUND 112 talk head bob synced to the mouth envelope
+        // (head was still while the mouth/arms performed).
+        if (headBone && life) headBone.rotateX(mouthAmount(t, life, 1) * 0.035);
       } else if (gesture === 'phone') {
         upperArmR?.rotateX(-0.52);
         lowerArmR?.rotateX(-1.12 + Math.sin(t * 0.9) * 0.05);
