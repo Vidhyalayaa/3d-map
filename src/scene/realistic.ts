@@ -559,6 +559,14 @@ const SURFACES = {
     // ROUND 87: dry-leaf speckle + deep underside (mirrors stylised).
     float folSpeck = step(0.94, rHash(floor(vWPos.xz * 7.0) + floor(vWPos.y * 7.0))) * rAA(vWPos.x * 7.0);
     diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.35, 1.15, 0.55), folSpeck * 0.55);
+    // ROUND 109 flowering subset (mirrors stylised foliage patch).
+    float bloomH = fract(vFolHash * 11.17 + 0.419);
+    float bloom = smoothstep(0.86, 0.94, bloomH)
+      * smoothstep(0.55, 0.85, rNoise(p * 0.62 + bloomH * 47.0))
+      * step(0.90, rHash(floor(vWPos.xz * 6.0) + floor(vWPos.y * 6.0)))
+      * rAA(vWPos.x * 6.0) * (1.0 - uWet * 0.7);
+    diffuseColor.rgb = mix(diffuseColor.rgb,
+      mix(vec3(0.92, 0.82, 0.62), vec3(0.88, 0.58, 0.55), step(0.93, bloomH)), bloom * 0.5);
     diffuseColor.rgb *= mix(0.88, 1.0, smoothstep(-0.9, 0.1, vWNormal.y));
     // ROUND 91: leaf-cluster self-shadow — deep cool pockets
     // between clusters and a shaded grazing rim, so real crowns
@@ -1720,7 +1728,13 @@ export class Realism {
           return fol;
         }
         case 'trunks':
+        case 'palm-trunks': // ROUND 109: palms fell to plain before
           return surfaceMaterial(m, 'bark');
+        case 'palm-crowns': { // ROUND 109 fronds: foliage + sway
+          const fol = surfaceMaterial(m, 'foliage', { envMapIntensity: 0.6 });
+          patchCrownSway(fol, (m.userData.crownSwayBase as number) ?? 6.4, (m.userData.crownSwaySpan as number) ?? 1.6, (m.userData.crownSwayAmp as number) ?? 0.11);
+          return fol;
+        }
         case 'vehicles':
         case 'pedestrians': {
           // Keep painted / fixed parts apart (tint attribute, #28).

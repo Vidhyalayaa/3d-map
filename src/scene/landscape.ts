@@ -1365,6 +1365,33 @@ export function crownArchetype(x: number, z: number): CrownArchetype {
   return h < 40 ? 'spreading' : h < 75 ? 'round' : 'slender';
 }
 
+/** ROUND 109 palm per-instance variation (position hash, no rng
+ * draws): lean, height/width scale, frond + bark tint multipliers.
+ * Generic Terai palm character, never a per-tree species claim. */
+export function palmVariation(x: number, z: number): {
+  lean: number; leanDir: number; heightScale: number; widthScale: number;
+  frondTint: [number, number, number]; barkTint: [number, number, number];
+} {
+  const fin = (v: number) => (Number.isFinite(v) ? v : 0);
+  const h = hashString(`r109palm:${Math.round(fin(x) * 2)},${Math.round(fin(z) * 2)}`);
+  const f = (shift: number) => {
+    let t = (h ^ Math.imul(shift + 1, 0x9e3779b1)) >>> 0;
+    t = Math.imul(t ^ (t >>> 16), 0x45d9f3b) >>> 0;
+    t = Math.imul(t ^ (t >>> 16), 0x45d9f3b) >>> 0;
+    return (((t ^ (t >>> 16)) >>> 0) % 1000) / 1000;
+  };
+  const frond = 0.82 + f(4) * 0.36;
+  const bark = 0.8 + f(6) * 0.42;
+  return {
+    lean: f(0) * 0.055,
+    leanDir: f(1) * Math.PI * 2,
+    heightScale: 0.88 + f(2) * 0.3,
+    widthScale: 0.9 + f(3) * 0.24,
+    frondTint: [frond * (0.92 + f(5) * 0.22), frond, frond * (0.85 + f(5) * 0.2)],
+    barkTint: [bark, bark * (0.94 + f(7) * 0.1), bark * (0.88 + f(7) * 0.12)],
+  };
+}
+
 function buildTrees(spots: [number, number, number, boolean?][], r: () => number, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null): THREE.Group | null {
   if (!spots.length) return null;
   const g = new THREE.Group();
@@ -1517,15 +1544,34 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
   // Palms (Terai realism): tall bare trunk + frond crown for the palm subset;
   const palmIdx = spots.map((_, i) => i).filter((i) => isPalm[i]);
   if (palmIdx.length) {
+    // ROUND 109 palm variation: palms were the one tree kind left
+    // out of every vegetation pass — identical frond colour, flat
+    // trunk tone, uniform scale, no lean, no wind sway, no foliage
+    // tone. Position-hash variation (no rng draws, so established
+    // draws/chautari placement are untouched), same two instanced
+    // meshes, zero new tris/calls.
     const palmTrunkGeo = new THREE.CylinderGeometry(0.13, 0.22, 7.6, 6).translate(0, 3.8, 0);
-    const palmTrunks = new THREE.InstancedMesh(palmTrunkGeo, new THREE.MeshLambertMaterial({ color: '#7a6a52' }), palmIdx.length);
-    const palmCrowns = new THREE.InstancedMesh(palmCrownGeometry(), new THREE.MeshLambertMaterial({ color: '#3d6b35', flatShading: true }), palmIdx.length);
+    const palmTrunkMat = new THREE.MeshLambertMaterial({ color: '#7a6a52' });
+    patchBarkTone(palmTrunkMat);
+    patchTextureDetail(palmTrunkMat, 'bark');
+    const palmTrunks = new THREE.InstancedMesh(palmTrunkGeo, palmTrunkMat, palmIdx.length);
+    const palmCrownMat = new THREE.MeshLambertMaterial({ color: '#3d6b35', flatShading: true });
+    patchCrownSway(palmCrownMat, 6.4, 1.6, 0.11); // fronds ride the gust model
+    patchFoliageTone(palmCrownMat, 6.4, 1.6, 0.85, 0.5, 0); // no rim discard: fronds are thin
+    const palmCrowns = new THREE.InstancedMesh(palmCrownGeometry(), palmCrownMat, palmIdx.length);
+    const palmTint = new THREE.Color();
     palmIdx.forEach((si, j) => {
       const [x, z, k] = spots[si];
+      const pv = palmVariation(x, z);
+      const yawQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), si * 2.399963);
+      const leanQ = new THREE.Quaternion().setFromAxisAngle(
+        new THREE.Vector3(Math.sin(pv.leanDir), 0, Math.cos(pv.leanDir)), pv.lean);
       const mm = new THREE.Matrix4().compose(new THREE.Vector3(x, 0, z),
-        new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), si * 2.399963),
-        new THREE.Vector3(k, k, k));
+        yawQ.multiply(leanQ),
+        new THREE.Vector3(k * pv.widthScale, k * pv.heightScale, k * pv.widthScale));
       palmTrunks.setMatrixAt(j, mm); palmCrowns.setMatrixAt(j, mm);
+      palmTrunks.setColorAt(j, palmTint.setRGB(pv.barkTint[0], pv.barkTint[1], pv.barkTint[2]));
+      palmCrowns.setColorAt(j, palmTint.setRGB(pv.frondTint[0], pv.frondTint[1], pv.frondTint[2]));
     });
     palmTrunks.name = 'palm-trunks'; palmCrowns.name = 'palm-crowns';
     palmTrunks.castShadow = palmCrowns.castShadow = true;

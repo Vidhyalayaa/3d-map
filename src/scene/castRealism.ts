@@ -310,3 +310,66 @@ export function lifeVariation(a: NepaliArchetype, seed: number): LifeVariation {
     fadeAmt: h(38) * 0.22,
   };
 }
+
+/**
+ * ROUND 109 — seeded face/hand proportion variation. Audit gap:
+ * R86–R99 authored rich face/hand detail, but every neighbour of
+ * an archetype shared the identical nose width, lip fullness,
+ * brow weight, cheek/chin form, ear size and finger lengths
+ * (only skin/hair/accessory/phase differed), and the skin-pore /
+ * hair-strand shader noise is sampled in bind object space, so
+ * every clone of a rig carried the identical pore/strand pattern.
+ * These seeded scales (same hash family, salts 41+, no shared RNG
+ * stream, earlier fields byte-identical) make neighbours differ
+ * in the features themselves. Ranges are deliberately narrow —
+ * everyday human variation, never caricature; children narrower.
+ */
+export interface FaceVariation {
+  /** Nose bridge/base/alae width scale. */
+  noseW: number;
+  /** Lip width scale. */
+  lipW: number;
+  /** Lip fullness (thickness) scale. */
+  lipFull: number;
+  /** Brow thickness/length scale (on top of profile browThick). */
+  browScale: number;
+  /** Cheek shading fullness scale. */
+  cheek: number;
+  /** Chin projection scale. */
+  chin: number;
+  /** Ear size scale. */
+  earScale: number;
+  /** Eye-feature spacing offset, metres at k=1 (brow/lid/lash x). */
+  eyeGap: number;
+  /** Per-finger length jitter (index..little), L then R hand. */
+  fingerJitterL: readonly number[];
+  fingerJitterR: readonly number[];
+  /** Shader noise seed offsets so pore/strand patterns de-clone. */
+  skinSeed: number;
+  hairSeed: number;
+}
+
+export function faceVariation(a: NepaliArchetype, seed: number): FaceVariation {
+  const arch = a && CAST_PROFILES[a.id] ? a : null;
+  const safeSeed = Number.isFinite(seed) ? seed : 0;
+  const s = Math.floor(Math.abs(safeSeed)) * 12 + (arch ? (ARCHETYPE_INDEX.get(arch.id) ?? 0) : 0) * 7919;
+  const h = (salt: number) => hash01(s * 17 + salt * 1013);
+  const child = arch?.age === 'child';
+  const spread = child ? 0.55 : 1; // children: softer variation
+  const around = (salt: number, amt: number) => 1 + (h(salt) * 2 - 1) * amt * spread;
+  const fingers = (base: number) => [0, 1, 2, 3].map((i) => around(base + i, 0.07));
+  return {
+    noseW: around(41, 0.16),
+    lipW: around(42, 0.13),
+    lipFull: around(43, 0.22),
+    browScale: around(44, child ? 0.1 : 0.28),
+    cheek: around(45, 0.25),
+    chin: around(46, 0.2),
+    earScale: around(47, 0.14),
+    eyeGap: (h(48) * 2 - 1) * 0.0022 * spread,
+    fingerJitterL: fingers(49),
+    fingerJitterR: fingers(53),
+    skinSeed: h(57) * 37.7,
+    hairSeed: h(58) * 53.3,
+  };
+}

@@ -7,7 +7,7 @@ import { CHARACTER_MODELS, type CharacterModel } from './characterModels';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { GestureKind, NepaliArchetype } from './nepaliCast';
 import { blinkAmount, closeUpPose, greetingEnvelope, listenerNod, mouthAmount, seatBlendStep, strideTimeScale } from './closeUpCharacter';
-import { CAST_PROFILES, castVariation, greyBlendHex, lifeVariation } from './castRealism';
+import { CAST_PROFILES, castVariation, faceVariation, greyBlendHex, lifeVariation } from './castRealism';
 import { textureFor } from './texturePipeline';
 export { CHARACTER_MODELS, type CharacterModel } from './characterModels';
 
@@ -80,13 +80,16 @@ export function patchClothWeave(mat: THREE.MeshStandardMaterial): void {
  * plastic under the sun. Applied to per-body skin material clones
  * only; guarded — a no-op if the three lighting chunk differs.
  */
-export function patchSkinSoft(mat: THREE.MeshStandardMaterial): void {
+export function patchSkinSoft(mat: THREE.MeshStandardMaterial, seed = 0): void {
   if (mat.userData.skinSoft) return;
   mat.userData.skinSoft = true;
   const DOTNL = 'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );';
   const prev = mat.onBeforeCompile.bind(mat);
   mat.onBeforeCompile = (shader, r) => {
     prev(shader, r);
+    // ROUND 109: per-person noise seed — bind-space pore/tone
+    // noise was identical on every clone of a rig.
+    shader.uniforms.uSkinSeed = { value: Number.isFinite(seed) ? seed : 0 };
     if (shader.fragmentShader.includes(DOTNL)) {
       shader.fragmentShader = shader.fragmentShader.replace(DOTNL, 'float dotNL = saturate( ( dot( geometryNormal, directLight.direction ) + 0.35 ) / 1.35 );');
     }
@@ -98,7 +101,7 @@ export function patchSkinSoft(mat: THREE.MeshStandardMaterial): void {
       .replace('#include <common>', '#include <common>\nvarying vec3 vSkinObj;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSkinObj = position;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vSkinObj;
+      .replace('#include <common>', `#include <common>\nvarying vec3 vSkinObj;\nuniform float uSkinSeed;
         float skinHash(vec3 p) { p = fract(p * 0.3183099 + vec3(0.1, 0.2, 0.3)); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
         float skinNoise(vec3 p) { vec3 i = floor(p), f = fract(p); vec3 u = f * f * (3.0 - 2.0 * f);
           return mix(mix(mix(skinHash(i), skinHash(i + vec3(1,0,0)), u.x), mix(skinHash(i + vec3(0,1,0)), skinHash(i + vec3(1,1,0)), u.x), u.y),
@@ -107,8 +110,8 @@ export function patchSkinSoft(mat: THREE.MeshStandardMaterial): void {
         {
           float poreFw = max(fwidth(vSkinObj.x), fwidth(vSkinObj.y));
           float poreAA = clamp(1.0 - poreFw * 260.0, 0.0, 1.0);
-          float pore = skinNoise(vSkinObj * 260.0);
-          float tone = skinNoise(vSkinObj * 34.0);
+          float pore = skinNoise(vSkinObj * 260.0 + uSkinSeed);
+          float tone = skinNoise(vSkinObj * 34.0 + uSkinSeed * 0.37);
           diffuseColor.rgb *= 1.0 + (pore - 0.5) * 0.07 * poreAA + (tone - 0.5) * 0.06;
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.05, 0.94, 0.88), smoothstep(0.6, 0.9, tone) * 0.35);
         }`)
@@ -119,7 +122,7 @@ export function patchSkinSoft(mat: THREE.MeshStandardMaterial): void {
       // instead of ending in a hard plastic silhouette. Capped
       // low; subsurface-ish wrap, not a glow effect.
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        roughnessFactor = clamp(roughnessFactor + (skinNoise(vSkinObj * 34.0) - 0.5) * 0.14, 0.5, 0.92);`)
+        roughnessFactor = clamp(roughnessFactor + (skinNoise(vSkinObj * 34.0 + uSkinSeed * 0.37) - 0.5) * 0.14, 0.5, 0.92);`)
       .replace('#include <opaque_fragment>', `
         {
           float skinFres = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 3.0);
@@ -136,17 +139,18 @@ export function patchSkinSoft(mat: THREE.MeshStandardMaterial): void {
  * bind object space (vertical flow + fine breakup), matte, so
  * hair stops reading as a smooth plastic cap. Per-body clones only.
  */
-export function patchHairStrands(mat: THREE.MeshStandardMaterial): void {
+export function patchHairStrands(mat: THREE.MeshStandardMaterial, seed = 0): void {
   if (mat.userData.hairStrands) return;
   mat.userData.hairStrands = true;
   const prev = mat.onBeforeCompile.bind(mat);
   mat.onBeforeCompile = (shader, r) => {
     prev(shader, r);
+    shader.uniforms.uHairSeed = { value: Number.isFinite(seed) ? seed : 0 }; // ROUND 109 de-clone
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vHairObj;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvHairObj = position;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vHairObj;
+      .replace('#include <common>', `#include <common>\nvarying vec3 vHairObj;\nuniform float uHairSeed;
         float hairHash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
         float hairNoise(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
           return mix(mix(hairHash(i), hairHash(i + vec2(1, 0)), u.x), mix(hairHash(i + vec2(0, 1)), hairHash(i + vec2(1, 1)), u.x), u.y); }`)
@@ -154,8 +158,8 @@ export function patchHairStrands(mat: THREE.MeshStandardMaterial): void {
         {
           float strandFw = max(fwidth(vHairObj.x), fwidth(vHairObj.z));
           float strandAA = clamp(1.0 - strandFw * 420.0, 0.0, 1.0);
-          float strand = hairNoise(vec2((vHairObj.x + vHairObj.z) * 420.0, vHairObj.y * 36.0));
-          float clump = hairNoise(vec2((vHairObj.x - vHairObj.z) * 60.0, vHairObj.y * 18.0));
+          float strand = hairNoise(vec2((vHairObj.x + vHairObj.z) * 420.0 + uHairSeed, vHairObj.y * 36.0 + uHairSeed * 0.61));
+          float clump = hairNoise(vec2((vHairObj.x - vHairObj.z) * 60.0 + uHairSeed * 0.43, vHairObj.y * 18.0));
           diffuseColor.rgb *= 1.0 + (strand - 0.5) * 0.34 * strandAA + (clump - 0.5) * 0.22;
         }`)
       // ROUND 99 hair sheen: roughness breaks up with the clump
@@ -163,7 +167,7 @@ export function patchHairStrands(mat: THREE.MeshStandardMaterial): void {
       // halo real hair shows against light (was flat matte cap
       // shading, roughness floored at 0.78 everywhere).
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        roughnessFactor = clamp(roughnessFactor - hairNoise(vec2(vHairObj.x * 60.0, vHairObj.y * 18.0)) * 0.22, 0.45, 0.95);`)
+        roughnessFactor = clamp(roughnessFactor - hairNoise(vec2(vHairObj.x * 60.0 + uHairSeed * 0.43, vHairObj.y * 18.0)) * 0.22, 0.45, 0.95);`)
       .replace('#include <opaque_fragment>', `
         {
           float hairFres = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 3.0);
@@ -539,6 +543,7 @@ export function buildArchetypeAccessories(
   // Seeded variation (castRealism) makes neighbours differ.
   const v = castVariation(a, seed);
   const life = lifeVariation(a, seed); // ROUND 93 seeded micro-variation
+  const fv = faceVariation(a, seed); // ROUND 109 seeded face/hand proportions
   const p = CAST_PROFILES[a.id];
   const skin = v.skinHex, skinDark = darken(skin, 0.86), skinSoft = darken(skin, 0.94);
   const hair = greyBlendHex(v.hairHex, life.greyMix), accent = v.accent; // ROUND 99 age-grey
@@ -550,16 +555,16 @@ export function buildArchetypeAccessories(
   // ---- Face (all archetypes): nose, lips, ears, brow ridge,
   // eyelid crease over the rig's own eyes/brows, cheek/jaw
   // shading; elders gain wrinkles, women seeded bindi/earrings.
-  add('head', aBox(0.018 * k * fs, 0.055 * k, 0.02 * k, 0, 0.105 * k, -0.066 * k, skin, 0.3)); // nose bridge
-  add('head', aBall(0.016 * k * fs, 0, 0.082 * k, -0.072 * k, skin)); // nose tip
-  add('head', aBox(0.034 * k * fs, 0.012 * k, 0.016 * k, 0, 0.072 * k, -0.066 * k, skin)); // nose base
-  add('head', aBox(0.026 * k * fs, 0.006 * k, 0.01 * k, 0, 0.066 * k, -0.064 * k, skinDark)); // nostril shadow
+  add('head', aBox(0.018 * k * fs * fv.noseW, 0.055 * k, 0.02 * k, 0, 0.105 * k, -0.066 * k, skin, 0.3)); // nose bridge (R109 width)
+  add('head', aBall(0.016 * k * fs * (0.7 + fv.noseW * 0.3), 0, 0.082 * k, -0.072 * k, skin)); // nose tip
+  add('head', aBox(0.034 * k * fs * fv.noseW, 0.012 * k, 0.016 * k, 0, 0.072 * k, -0.066 * k, skin)); // nose base
+  add('head', aBox(0.026 * k * fs * fv.noseW, 0.006 * k, 0.01 * k, 0, 0.066 * k, -0.064 * k, skinDark)); // nostril shadow
   // ROUND 93 nose form: nostril wings (alae) so the nose is not
   // a bridge+tip peg in profile close-up.
-  for (const sx of [-1, 1]) add('head', aEllipsoid(0.011 * k, 0.8, 0.65, 0.7, sx * 0.017 * k * fs, 0.070 * k, -0.066 * k, skin));
-  add('head', aBox(0.042 * k * fs, 0.011 * k, 0.012 * k, 0, 0.045 * k, -0.064 * k, p.lip)); // upper lip
-  add('head', aBox(0.032 * k * fs, 0.009 * k, 0.01 * k, 0, 0.035 * k, -0.062 * k, p.lip)); // lower lip
-  add('head', aBox(0.036 * k * fs, 0.004 * k, 0.008 * k, 0, 0.040 * k, -0.066 * k, darken(p.lip, 0.62))); // mouth line
+  for (const sx of [-1, 1]) add('head', aEllipsoid(0.011 * k * fv.noseW, 0.8, 0.65, 0.7, sx * 0.017 * k * fs * fv.noseW, 0.070 * k, -0.066 * k, skin));
+  add('head', aBox(0.042 * k * fs * fv.lipW, 0.011 * k * fv.lipFull, 0.012 * k, 0, 0.045 * k, -0.064 * k, p.lip)); // upper lip (R109)
+  add('head', aBox(0.032 * k * fs * fv.lipW, 0.009 * k * fv.lipFull, 0.01 * k, 0, 0.035 * k, -0.062 * k, p.lip)); // lower lip
+  add('head', aBox(0.036 * k * fs * fv.lipW, 0.004 * k, 0.008 * k, 0, 0.040 * k, -0.066 * k, darken(p.lip, 0.62))); // mouth line
   // ROUND 99 mouth interior: talk dropped the lower lip over
   // bare head skin (no teeth/cavity/tongue — R93 stated limit).
   // Cavity + upper/lower teeth + tongue sit behind the lips
@@ -569,28 +574,28 @@ export function buildArchetypeAccessories(
   add('head', aBox(0.030 * k * fs, 0.009 * k, 0.005 * k, 0, 0.0435 * k, -0.050 * k, '#e8e0d0')); // upper teeth
   add('head', aBox(0.026 * k * fs, 0.007 * k, 0.005 * k, 0, 0.0335 * k, -0.049 * k, '#ddd2bc')); // lower teeth
   add('head', aEllipsoid(0.013 * k, 1, 0.45, 0.6, 0, 0.030 * k, -0.047 * k, '#8a4a44')); // tongue
-  add('head', aEllipsoid(0.026 * k, 0.9, 0.55, 0.5, 0, 0.012 * k, -0.052 * k, skinSoft)); // chin shading
+  add('head', aEllipsoid(0.026 * k, 0.9, 0.55, 0.5 * fv.chin, 0, 0.012 * k, -0.052 * k, skinSoft)); // chin shading (R109 projection)
   for (const sx of [-1, 1]) {
-    add('head', aEllipsoid(0.02 * k, 0.45, 1, 0.7, sx * 0.092 * k, 0.11 * k, -0.005 * k, skin)); // ear
+    add('head', aEllipsoid(0.02 * k * fv.earScale, 0.45, 1, 0.7, sx * 0.092 * k, 0.11 * k, -0.005 * k, skin)); // ear (R109 size)
     add('head', aEllipsoid(0.012 * k, 0.3, 0.7, 0.45, sx * 0.098 * k, 0.11 * k, -0.008 * k, skinDark)); // inner ear
     // ROUND 99 ear form: helix rim segments, tragus and lobe
     // (ear was two smooth ellipsoids — a featureless nub).
     add('head', aBox(0.008 * k, 0.034 * k, 0.014 * k, sx * 0.100 * k, 0.128 * k, 0.002 * k, skin, 0.25));
     add('head', aBox(0.008 * k, 0.028 * k, 0.012 * k, sx * 0.100 * k, 0.098 * k, 0.008 * k, skin, -0.3));
     add('head', aBox(0.008 * k, 0.016 * k, 0.010 * k, sx * 0.099 * k, 0.108 * k, -0.020 * k, skinSoft)); // tragus
-    add('head', aEllipsoid(0.011 * k, 0.55, 0.85, 0.65, sx * 0.094 * k, 0.078 * k, -0.004 * k, skin)); // lobe
-    add('head', aBox(0.038 * k * fs, 0.008 * k * p.browThick, 0.01 * k, sx * 0.032 * k, 0.15 * k, -0.06 * k, hair, 0, -sx * 0.12)); // brow ridge
-    add('head', aBox(0.034 * k * fs, 0.006 * k, 0.008 * k, sx * 0.032 * k, 0.133 * k, -0.063 * k, skin)); // eyelid crease
-    add('head', aBox(0.03 * k * fs, 0.004 * k, 0.006 * k, sx * 0.032 * k, 0.118 * k, -0.061 * k, skinSoft)); // under-eye shading
-    add('head', aEllipsoid(0.03 * k, 0.8, 0.6, 0.35, sx * 0.056 * k, 0.072 * k, -0.052 * k, skinSoft)); // cheek shading
+    add('head', aEllipsoid(0.011 * k * fv.earScale, 0.55, 0.85, 0.65, sx * 0.094 * k, 0.078 * k, -0.004 * k, skin)); // lobe
+    add('head', aBox(0.038 * k * fs * (0.8 + fv.browScale * 0.2), 0.008 * k * p.browThick * fv.browScale, 0.01 * k, sx * (0.032 + fv.eyeGap) * k, 0.15 * k, -0.06 * k, hair, 0, -sx * 0.12)); // brow ridge (R109 weight/spacing)
+    add('head', aBox(0.034 * k * fs, 0.006 * k, 0.008 * k, sx * (0.032 + fv.eyeGap) * k, 0.133 * k, -0.063 * k, skin)); // eyelid crease
+    add('head', aBox(0.03 * k * fs, 0.004 * k, 0.006 * k, sx * (0.032 + fv.eyeGap) * k, 0.118 * k, -0.061 * k, skinSoft)); // under-eye shading
+    add('head', aEllipsoid(0.03 * k, 0.8 * fv.cheek, 0.6, 0.35 * fv.cheek, sx * 0.056 * k, 0.072 * k, -0.052 * k, skinSoft)); // cheek shading (R109 fullness)
     // ROUND 91 face form: eyelash line over the rig eye, temple
     // hollow and jaw-angle shading so the head reads sculpted,
     // not a smooth egg, at inspection range.
-    add('head', aBox(0.032 * k * fs, 0.004 * k, 0.006 * k, sx * 0.032 * k, 0.127 * k, -0.064 * k, '#241a12'));
+    add('head', aBox(0.032 * k * fs, 0.004 * k, 0.006 * k, sx * (0.032 + fv.eyeGap) * k, 0.127 * k, -0.064 * k, '#241a12'));
     // ROUND 93 eyelid shell: tucked above the eye at rest, the
     // face-life vertex shader sweeps it down over the rig eye
     // on blink (patchFaceLife). Skin tone, matte.
-    add('head', aBox(0.034 * k * fs, 0.019 * k, 0.007 * k, sx * 0.032 * k, 0.137 * k, -0.0635 * k, skin));
+    add('head', aBox(0.034 * k * fs, 0.019 * k, 0.007 * k, sx * (0.032 + fv.eyeGap) * k, 0.137 * k, -0.0635 * k, skin));
     add('head', aEllipsoid(0.024 * k, 0.5, 0.85, 0.55, sx * 0.08 * k, 0.145 * k, -0.038 * k, skinSoft)); // temple
     add('head', aEllipsoid(0.022 * k, 0.55, 0.7, 0.6, sx * 0.068 * k, 0.028 * k, -0.03 * k, skinSoft)); // jaw angle
     if (a.female) add('head', aBall(0.008 * k, sx * 0.094 * k, 0.082 * k, -0.006 * k, gold)); // earring
@@ -708,9 +713,9 @@ export function buildArchetypeAccessories(
     // longest, little finger shortest), knuckle crease shading and
     // nail — replaces knuckle balls + separation strips, fewer
     // tris and a real finger silhouette at close range.
-    const fingerLen = [0.92, 1.0, 0.96, 0.78];
+    const fingerLen = [0.92, 1.0, 0.96, 0.78]; // ROUND 109: seeded per-finger jitter below
     fingerDz.forEach((dz, fi) => {
-      const fl = fingerLen[fi];
+      const fl = fingerLen[fi] * (anchor === 'wristL' ? fv.fingerJitterL[fi] : fv.fingerJitterR[fi]);
       const seg = (rt: number, rb: number, h: number, y: number, curl: number) =>
         coloured(new THREE.CylinderGeometry(rt * k, rb * k, h * k, 5, 1, true)
           .rotateX(curl).translate(sx * 0.02 * k, y * k, dz * k), skin);
@@ -1098,6 +1103,7 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
     : [];
   let gesturePhase = 0;
   const life = archetype ? lifeVariation(archetype, seed) : null; // ROUND 93
+  const fvBody = archetype ? faceVariation(archetype, seed) : null; // ROUND 109 shader seeds
   let seated = false;
   let seatBlend = 0; // ROUND 99 eased sit/stand transition
   let greetClock: number | null = null;
@@ -1122,8 +1128,8 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
       if (part) { patchClothWeave(cloned); patchCastFabric(cloned, 0.5, life?.foldPhase ?? 0, life?.fadeAmt ?? 0); }
       if (part) partMaterials[part].push({ material: cloned, original: cloned.color.clone() });
       // PEOPLE REALISM ROUND: wrap-lit skin on the cast's skin clones.
-      if (tpl.skinMaterials.has(mat.name)) { patchSkinSoft(cloned); skinEntries.push({ material: cloned, original: cloned.color.clone() }); }
-      if (tpl.hairMaterials.has(mat.name)) { patchHairStrands(cloned); hairEntries.push({ material: cloned, original: cloned.color.clone() }); }
+      if (tpl.skinMaterials.has(mat.name)) { patchSkinSoft(cloned, fvBody?.skinSeed ?? 0); skinEntries.push({ material: cloned, original: cloned.color.clone() }); }
+      if (tpl.hairMaterials.has(mat.name)) { patchHairStrands(cloned, fvBody?.hairSeed ?? 0); hairEntries.push({ material: cloned, original: cloned.color.clone() }); }
       // Stage 4 material pass (R86: every archetype body): the
       // template ships metallic 0.4 / roughness 0.42 on every
       // material, which reads as plastic at inspection range.

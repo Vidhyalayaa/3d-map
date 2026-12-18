@@ -30,7 +30,7 @@ import { clipCityToBBox } from '../data/clip';
 import { smoothTurnRate, WALK } from './motion';
 import { ARCHETYPE_BY_ID, eyeHeightFor, EYE_HEIGHT, jumpStep, JUMP_VELOCITY, PLAYER_HEIGHT, type NepaliArchetypeId } from './nepaliCast';
 import { buildRoads, roadSurfaceKind, type RoadSurfaceKind } from './roads';
-import { VehicleEntry, entryPrompt, DRIVE_PROFILES, type DriveKind, type EnterableVehicle, type SeatId } from './vehicleDrive';
+import { VehicleEntry, entryPrompt, DRIVE_PROFILES, type DriveKind, type DriveSurface, type EnterableVehicle, type SeatId } from './vehicleDrive';
 import { createDriveVehicle, updateDriveVehicle } from './driveVehicles';
 import {
   POWERTRAINS, acquireVehicle, blinkAt, engineHzFor, entryLegality,
@@ -53,7 +53,7 @@ import {
   type SaveGame, type VehicleDamage, type WantedState,
 } from './damage';
 import { DamageFx, applyDamageVisual } from './damageFx';
-import { feelFor, feelShakeOffset, fovForSpeed, shakeAmplitude, shiftJerkMul } from './rideFeel';
+import { dustSpraySmoke, feelFor, feelShakeOffset, fovForSpeed, shakeAmplitude, shiftJerkMul } from './rideFeel';
 import { assessCrash, boomDelaySeconds, crashFireAt, shakeOffset, type CrashKind, type CrashPlan } from './crashBlast';
 import {
   LootState, SearchSession, carryBlockLine, carryBlocks, carryPaceFactor,
@@ -409,7 +409,7 @@ export class Explore {
   private envMud = new MudCoat();
   private playerSteps = new FootstepTracker();
   private npcSteps = new Map<number, FootstepTracker>();
-  private envEmitAcc = { dust: 0, mud: 0, spray: 0, leaf: 0, foot: 0 };
+  private envEmitAcc = { dust: 0, mud: 0, spray: 0, leaf: 0, foot: 0, smoke: 0 }; // ROUND 109 tyre smoke
   private envTime = 0;
   private mudTintBase = new WeakMap<THREE.Material, THREE.Color>();
   private mudTintApplied = -1;
@@ -2115,7 +2115,7 @@ export class Explore {
     this.vehicle.position.y+=car.bumpM; // R102 road bump heave
     this.vehicle.rotation.set(car.pitch,car.yaw,car.roll,'YXZ');
     updateDriveVehicle(this.vehicle,{steering:car.steering,speed:car.speed,brake:car.accel<-2,reverse:car.speed<-.1,indicator:Math.abs(car.steering)>.12?(car.steering>0?1:-1):0,engineOn:true,doorOpen:0,time:this.elapsed},dt);
-    this.noteVehicleEnv('car',car.position.x,car.position.z,car.yaw,car.speed,car.steering,car.accel<-2,handbrake,car.accel,dt);
+    this.noteVehicleEnv('car',car.position.x,car.position.z,car.yaw,car.speed,car.steering,car.accel<-2,handbrake,car.accel,dt,{throttle:Math.max(0,throttle),spin:car.wheelspin01,drift:car.drift01,slip:car.slip}); // ROUND 109
     this.objects.children.forEach(o=>{if(o.userData.checkpoint!=null)o.visible=o.userData.checkpoint>this.progress;});
     if(this.driveView==='cockpit')this.cockpitCamera(car.position,car.yaw,DRIVE_PROFILES.car.seats.driver,dt);
     else this.chase(car.position,car.yaw,8+Math.min(4,Math.abs(car.speed)*.1),3.5,dt,snap,this.rideCameraYaw,this.rideCameraHeight);
@@ -2155,7 +2155,7 @@ export class Explore {
     vehicle.position.copy(ride.position);vehicle.position.y+=ride.bumpM;vehicle.rotation.set(-ride.pitch,ride.yaw,ride.lean+ride.riderRoll,'YXZ'); // R102 wheelie/dive + rider shift
     const steering=vehicle.getObjectByName('steering');if(steering)steering.rotation.y=-ride.steering;
     vehicle.traverse(o=>{if(o.type==='Group'&&o.name.startsWith('wheel-'))o.rotation.x-=ride.speed*dt/(Number(vehicle.userData.wheelRadius)||(kind==='bike'?.32:.29));});
-    this.noteVehicleEnv(kind==='bike'?'moto':'tempu',ride.position.x,ride.position.z,ride.yaw,ride.speed,ride.steering,!!k('Space'),false,0,dt);
+    this.noteVehicleEnv(kind==='bike'?'moto':'tempu',ride.position.x,ride.position.z,ride.yaw,ride.speed,ride.steering,!!k('Space'),false,0,dt,{throttle:Math.max(0,Math.min(1,ride.accel/4)),spin:ride.rearSlide01,drift:ride.rearSlide01,slip:ride.rearSlide01*0.3}); // ROUND 109
     this.chase(ride.position,ride.yaw,kind==='bike'?5.5:7,kind==='bike'?2.7:3.7,dt,snap,this.rideCameraYaw,this.rideCameraHeight);
     this.applyGroundFeelCamera(ride.speed,ride.accel,ride.shake01,feelFor(kind==='bike'?'moto':'tempu').fovSpeed,dt);
     this.status=`${kind==='bike'?'Motorbike':'Tuk-tuk'} · ${Math.round(Math.abs(ride.speed)*3.6)} km/h${ride.speed<-.1?' · Reverse':''}${surface.onRoad?'':' · Off-road'}${ride.collided?' · Barrier: brake or reverse':''}${this.errandStatus()}${this.waitingForWorld?' · Loading nearby streets…':''} · Drag to look`;
@@ -3153,7 +3153,8 @@ export class Explore {
     }
     // Round 83 tire marks / dust / mud / puddle spray / body mud.
     this.noteVehicleEnv(entry.vehicle.kind, car.position.x, car.position.z, car.yaw,
-      car.speed, car.steering, throttle < 0 && car.speed > .1, !!k('Space'), car.accel, dt);
+      car.speed, car.steering, throttle < 0 && car.speed > .1, !!k('Space'), car.accel, dt,
+      { throttle: Math.max(0, throttle), spin: car.wheelspin01, drift: car.drift01, slip: car.slip }); // ROUND 109
     const P = DRIVE_PROFILES[entry.vehicle.kind];
     if (this.driveView === 'cockpit') {
       this.cockpitCamera(car.position, car.yaw, P.seats[entry.seat], dt);
@@ -3376,10 +3377,10 @@ export class Explore {
   // ---------- ROUND 83: environment interactions ----------
 
   /** Ground kind under a point (data surface + wetness + water). */
-  private groundKindAt(x: number, z: number): { kind: GroundKind; height: number } {
+  private groundKindAt(x: number, z: number): { kind: GroundKind; height: number; surface: DriveSurface } {
     const surf = this.roadSurface(new THREE.Vector3(x, 0, z));
     const inWater = !!this.waterIndex?.sample(x, z) && surf.height <= 0.3;
-    return { kind: classifyGround(surf.surface, this.weatherWet, inWater), height: surf.height };
+    return { kind: classifyGround(surf.surface, this.weatherWet, inWater), height: surf.height, surface: surf.surface };
   }
 
   /** Soft-ground check for footstep audio (dirt/mud vs asphalt). */
@@ -3429,9 +3430,10 @@ export class Explore {
    *  the player vehicle (car/bike/bus/truck/tempu/moto kinds). */
   private noteVehicleEnv(kind: DriveKind, x: number, z: number, yaw: number,
     speed: number, steer: number, brake: boolean, handbrake: boolean,
-    accel: number, dt: number) {
+    accel: number, dt: number,
+    feel?: { throttle?: number; spin?: number; drift?: number; slip?: number }) {
     const P = DRIVE_PROFILES[kind];
-    const { kind: ground, height } = this.groundKindAt(x, z);
+    const { kind: ground, height, surface } = this.groundKindAt(x, z);
     const slip = slipIntensity({ speed, steer, brake, handbrake, accel, wet: this.weatherWet });
     const cos = Math.cos(yaw), sin = Math.sin(yaw);
     const halfTrack = kind === 'moto' ? 0 : P.width * 0.42;
@@ -3446,8 +3448,8 @@ export class Explore {
         { slip, ground, wet: this.weatherWet, width: wheelWidth });
     });
     // Emission accumulators (rate -> whole particles).
-    const emit = (key: 'dust' | 'mud' | 'spray', rate: number,
-      particle: 'dust' | 'mud' | 'spray', strength: number) => {
+    const emit = (key: 'dust' | 'mud' | 'spray' | 'smoke', rate: number,
+      particle: 'dust' | 'mud' | 'spray' | 'smoke', strength: number) => {
       this.envEmitAcc[key] += rate * dt;
       while (this.envEmitAcc[key] >= 1) {
         this.envEmitAcc[key] -= 1;
@@ -3458,9 +3460,20 @@ export class Explore {
           sin * speed * 0.35, 0.3, cos * speed * 0.35, strength);
       }
     };
-    emit('dust', dustRate(ground, this.weatherWet, speed), 'dust', Math.min(1.6, Math.abs(speed) / 9));
+    // ROUND 109: dustSpraySmoke (R102 helper, previously test-only)
+    // now drives the work-dependent part of emission — wheelspin /
+    // drift / slip kick up dust on loose ground, spray on wet, and
+    // pale tyre smoke on dry asphalt, on top of the R83 ground-rate
+    // baseline (which knew only ground + wet + speed).
+    const dss = dustSpraySmoke({
+      throttle: feel?.throttle ?? 0, speedMs: speed, surface,
+      wet: this.weatherWet, slipRad: feel?.slip ?? 0,
+      spin: feel?.spin ?? 0, drift: feel?.drift ?? 0,
+    });
+    emit('dust', dustRate(ground, this.weatherWet, speed) + dss.dust * 34, 'dust', Math.min(1.6, Math.abs(speed) / 9));
     emit('mud', mudSprayRate(ground, this.weatherWet, speed), 'mud', Math.min(1.5, Math.abs(speed) / 8));
-    emit('spray', puddleSprayRate(ground, this.weatherWet, speed), 'spray', Math.min(1.7, Math.abs(speed) / 8));
+    emit('spray', puddleSprayRate(ground, this.weatherWet, speed) + dss.spray * 26, 'spray', Math.min(1.7, Math.abs(speed) / 8));
+    emit('smoke', dss.smoke * 30, 'smoke', Math.min(1.4, 0.5 + Math.abs(speed) / 12));
     // Body mud builds on wet soft ground, rain washes it off.
     const before = this.envMud.amount;
     this.envMud.update(dt, ground, this.weatherWet, speed, this.weatherRain);

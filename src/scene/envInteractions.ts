@@ -480,7 +480,7 @@ export class RipplePool {
 // Pooled particles (dust / mud / spray / leaves / debris)
 // ------------------------------------------------------------------
 
-export type EnvParticleKind = 'dust' | 'mud' | 'spray' | 'leaf' | 'debris';
+export type EnvParticleKind = 'dust' | 'mud' | 'spray' | 'leaf' | 'debris' | 'smoke'; // ROUND 109 tyre smoke
 export const ENV_PARTICLE_CAP = 900;
 
 const PARTICLE_STYLE: Record<EnvParticleKind, {
@@ -491,6 +491,8 @@ const PARTICLE_STYLE: Record<EnvParticleKind, {
   spray: { rgb: [0.78, 0.88, 0.94], gravity: -7.5, drag: 0.35, life: 0.65, up: 2.6, spread: 2.0 },
   leaf: { rgb: [0.35, 0.52, 0.22], gravity: -1.1, drag: 1.6, life: 2.6, up: 0.4, spread: 0.8 },
   debris: { rgb: [0.55, 0.44, 0.3], gravity: -8, drag: 0.3, life: 0.9, up: 2.4, spread: 2.2 },
+  // ROUND 109 tyre smoke: pale grey, rises and hangs (drift/spin).
+  smoke: { rgb: [0.62, 0.62, 0.64], gravity: 0.55, drag: 1.4, life: 1.15, up: 0.5, spread: 0.7 },
 };
 
 /** One Points cloud for every environment particle. Deterministic

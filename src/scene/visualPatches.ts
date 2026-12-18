@@ -1022,6 +1022,19 @@ export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, st
           // as leaf mass, not one green surface.
           float folSpeck = mix(0.04, step(0.94, folHash2(floor(vFolWorld.xz * 7.0) + floor(vFolWorld.y * 7.0))), clamp(1.0 - max(fwidth(vFolWorld.x), fwidth(vFolWorld.z)) * 7.0 * 1.4, 0.0, 1.0));
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.35, 1.15, 0.55), folSpeck * folFade * 0.55 * ${f(strength)});
+          // ROUND 109 flowering subset: a hash minority of crowns
+          // carries pale blossom speckle clusters (generic Terai
+          // flowering-tree character, parametric like the R3 dry
+          // patches — never a per-tree species claim). Clustered
+          // at clump scale, AA/distance faded, rain knocks the
+          // blossom read down like the dry patches.
+          float folBloomH = folHash2(vFolInst * 0.419 + 31.7);
+          float folBloom = smoothstep(0.86, 0.94, folBloomH)
+            * smoothstep(0.55, 0.85, folNoise(vFolWorld.xz * 1.6 + vFolWorld.y * 1.1 + folBloomH * 47.0))
+            * step(0.90, folHash2(floor(vFolWorld.xz * 6.0) + floor(vFolWorld.y * 6.0)))
+            * (1.0 - uWet * 0.7);
+          vec3 folBloomCol = mix(vec3(0.92, 0.82, 0.62), vec3(0.88, 0.58, 0.55), step(0.93, folBloomH));
+          diffuseColor.rgb = mix(diffuseColor.rgb, folBloomCol, folBloom * folFade * 0.5 * ${f(strength)});
           diffuseColor.rgb *= mix(0.88, 1.0, smoothstep(-0.9, 0.1, vFolUp));
           // ROUND 95 crown interior depth (stylised mirror of the
           // R91 real-mode cluster pockets): deep cool pockets
@@ -1049,7 +1062,7 @@ export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, st
         }`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|foliage${base}/${span}/${strength}/${grad}/${edge}|folback95`;
+  mat.customProgramCacheKey = () => `${prevKey}|foliage${base}/${span}/${strength}/${grad}/${edge}|folback95|bloom109`;
   mat.needsUpdate = true;
 }
 

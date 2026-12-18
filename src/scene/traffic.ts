@@ -4,6 +4,7 @@ import { MovingObstacleIndex, shouldYieldToPlayerAt, type TrafficPlayer } from '
 import { vehiclePathOffset } from './trafficSide';
 import type { DriveKind, EnterableVehicle } from './vehicleDrive';
 import { parkedLocked } from './vehicleSystems';
+import { bicyclePedal } from './rideFeel'; // ROUND 109 pedal effort/cadence/coast
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { rng } from '../data/rand';
 import { visualUniforms } from './colorMode';
@@ -103,8 +104,12 @@ interface Vehicle {
   roll: number;
   pitch: number;
   accel: number;
-  /** Pedal phase (radians) for bicycles, advanced by distance travelled. */
+  /** Pedal phase (radians) for bicycles. ROUND 109: advanced by
+   * cadence while pedalling, eased to level cranks while coasting. */
   pedal: number;
+  /** ROUND 109 pedal leg-swing amplitude 0..1 (aAnim.x) + effort. */
+  pedalAmp: number;
+  pedalEffort: number;
   /** Animation Round 2: wheel angle (radians), advanced by distance / radius. */
   wheel: number;
   /** Animation Round 2: current suspension bounce offset (m). Recomputed
@@ -1148,7 +1153,13 @@ export function applyTint(mat: THREE.Material, cloth = false) {
             float faceFw = max(fwidth(vClothPos.x), fwidth(vClothPos.y));
             float faceFade = clamp(1.0 - faceFw * 55.0, 0.0, 1.0);
             if (vClothTint < 0.5 && vClothPos.z > 0.105 && vClothPos.y > 1.46 && vClothPos.y < 1.74 && abs(vClothPos.x) < 0.125) {
-              float eyeD = length(vec2((abs(vClothPos.x) - 0.045) * 1.6, vClothPos.y - 1.605));
+              // ROUND 109 per-instance face layout: eye spacing/
+              // height, mouth width and brow height vary by hash
+              // (every walker shared one face layout before).
+              float eyeX109 = 0.045 + (fract(vClothHash * 7.13) - 0.5) * 0.008;
+              float eyeY109 = 1.605 + (fract(vClothHash * 13.71) - 0.5) * 0.010;
+              float mouthW109 = 0.024 * (0.85 + fract(vClothHash * 29.31) * 0.3);
+              float eyeD = length(vec2((abs(vClothPos.x) - eyeX109) * 1.6, vClothPos.y - eyeY109));
               float eye = 1.0 - smoothstep(0.008, 0.016, eyeD);
               // ROUND 93 instanced walkers blink: per-instance
               // period/phase from the cloth hash, eyes close to a
@@ -1157,24 +1168,24 @@ export function applyTint(mat: THREE.Material, cloth = false) {
               float blinkPeriod = 2.8 + vClothHash * 2.6;
               float blinkLocal = mod(uTime + vClothHash * 23.0, blinkPeriod);
               float blink = smoothstep(0.0, 0.09, blinkLocal) * (1.0 - smoothstep(0.16, 0.32, blinkLocal));
-              float lash = (1.0 - smoothstep(0.003, 0.007, abs(vClothPos.y - 1.602)))
-                * (1.0 - smoothstep(0.016, 0.026, abs(abs(vClothPos.x) - 0.045)));
+              float lash = (1.0 - smoothstep(0.003, 0.007, abs(vClothPos.y - (eyeY109 - 0.003))))
+                * (1.0 - smoothstep(0.016, 0.026, abs(abs(vClothPos.x) - eyeX109)));
               eye = mix(eye, lash * 0.9, blink);
-              float brow = (1.0 - smoothstep(0.006, 0.013, abs(vClothPos.y - 1.652)))
-                * (1.0 - smoothstep(0.02, 0.032, abs(abs(vClothPos.x) - 0.045)));
+              float brow = (1.0 - smoothstep(0.006, 0.013, abs(vClothPos.y - (eyeY109 + 0.047))))
+                * (1.0 - smoothstep(0.02, 0.032, abs(abs(vClothPos.x) - eyeX109)));
               float nose = (1.0 - smoothstep(0.006, 0.014, abs(vClothPos.x)))
-                * step(1.525, vClothPos.y) * step(vClothPos.y, 1.60);
-              float mouth = (1.0 - smoothstep(0.004, 0.009, abs(vClothPos.y - 1.505)))
-                * (1.0 - smoothstep(0.014, 0.024, abs(vClothPos.x)));
-              float cheek = (1.0 - smoothstep(0.02, 0.05, length(vec2(abs(vClothPos.x) - 0.07, vClothPos.y - 1.55))));
+                * step(eyeY109 - 0.08, vClothPos.y) * step(vClothPos.y, eyeY109 - 0.005);
+              float mouth = (1.0 - smoothstep(0.004, 0.009, abs(vClothPos.y - (eyeY109 - 0.10))))
+                * (1.0 - smoothstep(mouthW109 * 0.58, mouthW109, abs(vClothPos.x)));
+              float cheek = (1.0 - smoothstep(0.02, 0.05, length(vec2(abs(vClothPos.x) - (eyeX109 + 0.025), vClothPos.y - (eyeY109 - 0.055)))));
               diffuseColor.rgb *= 1.0 - faceFade * (eye * 0.75 + brow * 0.65 + nose * 0.22 + mouth * 0.45 + cheek * 0.08);
               // ROUND 99 walker eye catchlight + lip tint: eyes
               // were flat dark dots, mouth a dark line only.
-              float catchD = length(vec2((abs(vClothPos.x) - 0.037) * 1.6, vClothPos.y - 1.613));
+              float catchD = length(vec2((abs(vClothPos.x) - (eyeX109 - 0.008)) * 1.6, vClothPos.y - (eyeY109 + 0.008)));
               float catch99 = (1.0 - smoothstep(0.002, 0.006, catchD)) * (1.0 - blink);
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.94, 0.96), faceFade * catch99 * 0.85);
-              float lip = (1.0 - smoothstep(0.006, 0.012, abs(vClothPos.y - 1.496)))
-                * (1.0 - smoothstep(0.016, 0.026, abs(vClothPos.x)));
+              float lip = (1.0 - smoothstep(0.006, 0.012, abs(vClothPos.y - (eyeY109 - 0.109))))
+                * (1.0 - smoothstep(mouthW109 * 0.67, mouthW109 * 1.08, abs(vClothPos.x)));
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.20, 0.16), faceFade * lip * 0.55);
             }
             if (vClothTint > 0.5 && vClothTint < 1.5 && vClothPos.z > 0.13 && vClothPos.y > 0.88 && vClothPos.y < 1.45) {
@@ -1188,6 +1199,17 @@ export function applyTint(mat: THREE.Material, cloth = false) {
               float crease = 1.0 - smoothstep(0.003, 0.009, abs(abs(vClothPos.x) - 0.09));
               diffuseColor.rgb *= 1.0 + faceFade * crease * 0.16;
             }
+            // ROUND 109 walker hands: the bare forearm fin ended
+            // in a featureless skin paddle. Finger separation
+            // grooves + knuckle shading in the lower fin band
+            // suggest fingers at street range, zero triangles.
+            if (vClothTint < 0.5 && abs(vClothPos.x) > 0.20 && vClothPos.y > 0.88 && vClothPos.y < 1.04 && diffuseColor.r > diffuseColor.b * 1.3) {
+              float handU = (abs(vClothPos.x) - 0.28) + vClothPos.z;
+              float groove = smoothstep(0.35, 0.5, abs(fract(handU * 52.0) - 0.5) * 2.0);
+              float fingerBand = smoothstep(1.01, 0.97, vClothPos.y) * smoothstep(0.885, 0.915, vClothPos.y);
+              float knuckle = 1.0 - smoothstep(0.004, 0.010, abs(vClothPos.y - 0.995));
+              diffuseColor.rgb *= 1.0 - faceFade * (groove * fingerBand * 0.34 + knuckle * 0.18);
+            }
           }`,
         );
       // PEOPLE REALISM ROUND: wrap lighting for people — direct light
@@ -1200,7 +1222,7 @@ export function applyTint(mat: THREE.Material, cloth = false) {
       }
     }
   };
-  mat.customProgramCacheKey = () => 'tinted-' + mat.type + (cloth ? '-cloth-r86' : '');
+  mat.customProgramCacheKey = () => 'tinted-' + mat.type + (cloth ? '-cloth-r86-r109' : '');
   return mat;
 }
 
@@ -1236,6 +1258,43 @@ export const walkPhaseFor = (dist: number) => dist * WALK_RAD_PER_M;
  *  metre (≈72 rpm at the 4 m/s bicycle cruise). */
 export const PEDAL_RAD_PER_M = Math.PI * 2 * 0.3;
 export const pedalPhaseFor = (dist: number) => dist * PEDAL_RAD_PER_M;
+
+/**
+ * ROUND 109 bicycle pedal state (wires the R102 bicyclePedal
+ * helper, previously test-only): riders pedal under power, coast
+ * with level cranks when braking or rolling downhill, and pedal
+ * harder (bigger leg swing) with speed/grade effort. Before this
+ * legs turned at a fixed distance gear ratio in every state —
+ * pedalling through braking and downhill alike.
+ */
+export function bicyclePedalState(speed: number, accel: number, grade: number): {
+  pedalling: boolean; effort: number; cadenceRpm: number; amp: number;
+} {
+  const sp = Number.isFinite(speed) ? Math.max(0, speed) : 0;
+  const ac = Number.isFinite(accel) ? accel : 0;
+  const gr = Number.isFinite(grade) ? Math.max(-0.35, Math.min(0.35, grade)) : 0;
+  const pedalling = sp > 0.4 && ac > -0.4 && !(gr < -0.025 && sp > 2.5 && ac < 0.25);
+  const bp = bicyclePedal(sp, gr, pedalling);
+  return {
+    pedalling,
+    effort: bp.effort,
+    cadenceRpm: bp.cadenceRpm,
+    amp: pedalling ? Math.min(1, 0.3 + bp.effort * 0.85) * Math.min(1, sp / 2.5) : 0.1,
+  };
+}
+
+/** Signed grade (rise/run) of a road path at distance d, dir-aware. */
+export function gradeAtPath(path: { heights: number[]; dist: number[] }, d: number, dir: number): number {
+  const { heights, dist } = path;
+  if (!heights?.length || dist.length < 2 || !Number.isFinite(d)) return 0;
+  let lo = 0, hi = dist.length - 1;
+  const dd = Math.max(0, Math.min(dist[hi], d));
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (dist[mid] <= dd) lo = mid; else hi = mid; }
+  const seg = dist[hi] - dist[lo];
+  if (!(seg > 0.01)) return 0;
+  const g = ((heights[hi] ?? 0) - (heights[lo] ?? 0)) / seg;
+  return Number.isFinite(g) ? Math.max(-0.35, Math.min(0.35, g * (dir < 0 ? -1 : 1))) : 0;
+}
 
 /** Body roll for a turn: two-wheelers lean INTO the turn, four-wheelers roll
  *  slightly OUT. Sign: positive yawRate turns the nose toward +X (yaw grows);
@@ -4115,7 +4174,7 @@ export class Traffic {
         const bodyKey = bodyKeyOf(kind, skin, variant);
         const slot = perKey.get(bodyKey) ?? 0;
         perKey.set(bodyKey, slot + 1);
-        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, brakeHold: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100, wheel: (((this.vehicles.length + 1) * 2246822519) >>> 10) % 628 / 100, bounceY: 0, latCur: 0, filterOff: 0, steer: 0, variant, parkState: 0, parkT: 0, parkStopD: 0, parkSpotD: 0, nextParkAt: 25 + (((this.vehicles.length + 1) * 3266489917) >>> 9) % 140, parkCapable: kind === 'car' && (((this.vehicles.length + 1) * 2246822519) >>> 10) % 4 === 0, ind: 0, door: 0, stopState: 0, stopD: 0, stopT: 0, nextStopAfter: 0, passengers: [], owner: -1 });
+        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, brakeHold: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100, pedalAmp: 0.6, pedalEffort: 0, wheel: (((this.vehicles.length + 1) * 2246822519) >>> 10) % 628 / 100, bounceY: 0, latCur: 0, filterOff: 0, steer: 0, variant, parkState: 0, parkT: 0, parkStopD: 0, parkSpotD: 0, nextParkAt: 25 + (((this.vehicles.length + 1) * 3266489917) >>> 9) % 140, parkCapable: kind === 'car' && (((this.vehicles.length + 1) * 2246822519) >>> 10) % 4 === 0, ind: 0, door: 0, stopState: 0, stopD: 0, stopT: 0, nextStopAfter: 0, passengers: [], owner: -1 });
         this.placeInLane(this.vehicles[this.vehicles.length - 1]);
         this.vehicles[this.vehicles.length - 1].latCur = this.vehicles[this.vehicles.length - 1].lateral;
       }
@@ -5313,7 +5372,19 @@ export class Traffic {
           else if (easedLat < v.latCur) v.latCur = Math.max(easedLat, Math.min(this.latLo[i], v.latCur));
         }
         if (dist !== 0) { v.d += dist * v.dir; posFresh = false; }
-        if (v.kind === 'bicycle') v.pedal += pedalPhaseFor(dist);
+        if (v.kind === 'bicycle') {
+          // ROUND 109: cadence/effort/coast from bicyclePedalState
+          // (grade from the path heights) instead of a fixed gear.
+          const ps = bicyclePedalState(v.speed, v.accel, gradeAtPath(p, v.d, v.dir));
+          v.pedalEffort = ps.effort;
+          v.pedalAmp = THREE.MathUtils.damp(v.pedalAmp, ps.amp, 4, Math.max(effDt, 0.001));
+          if (ps.pedalling) v.pedal += (ps.cadenceRpm / 60) * Math.PI * 2 * effDt;
+          else {
+            // Coast: cranks ease to level (nearest half-turn).
+            const level = Math.round(v.pedal / Math.PI) * Math.PI;
+            v.pedal += (level - v.pedal) * Math.min(1, effDt * 3);
+          }
+        }
         v.wheel += wheelPhaseFor(dist, WHEEL_R[v.kind]);
       }
       if (v.d > p.length || v.d < 0) {
@@ -5432,7 +5503,7 @@ export class Traffic {
       // Vehicle Round 1: ride height 0.05 → 0.04 — tyres sit closer to the
       // road surface (worst-case bounce still keeps the contact patch at
       // or above the surface point: 0.04 − 1.6·0.018 ≈ 0.011 m).
-      t.position.copy(this.pos).setY(this.pos.y + 0.04 + (v.kind === 'bicycle' ? Math.abs(Math.sin(v.pedal)) * 0.015 : 0) + v.bounceY);
+      t.position.copy(this.pos).setY(this.pos.y + 0.04 + (v.kind === 'bicycle' ? Math.abs(Math.sin(v.pedal)) * 0.015 * v.pedalAmp : 0) + v.bounceY); // ROUND 109 effort bob
       t.rotation.set(v.pitch, v.yaw, v.roll);
       // R94: far cars carry their variant envelope scale on the
       // pooled average-envelope geometry (see carFarScale).
@@ -5482,7 +5553,7 @@ export class Traffic {
       const animAttr = this.bodyAnim.get(packKey);
       if (animAttr) {
         const arr = animAttr.array as Float32Array;
-        if (v.kind === 'bicycle') arr[k * 3] = Math.min(1, v.speed / 4);
+        if (v.kind === 'bicycle') arr[k * 3] = v.pedalAmp; // ROUND 109 effort/coast amplitude
         // Completion Round 3: door hinge angle (aAnim.x, cars only;
         // negative opens the +x door outward — see applyLimbMotion).
         else if (v.kind === 'car') arr[k * 3] = -v.door * 0.7;
