@@ -1930,6 +1930,21 @@ export function vehicleVariationR85(seed: number): {
 }
 
 /**
+ * ROUND 110 brake-caliper profile (JS mirror of the wheel-shader
+ * constants): the caliper sits fixed to the hub carrier at the
+ * rear-upper quadrant (vehicle-space direction, so it does not
+ * rotate with the spokes/disc pattern), plain dark grey on most
+ * vehicles and dull red on a hash subset — generic hardware, no
+ * logos/text. `v` is the shader's per-instance vVehVar2 in 0..1;
+ * hostile values sanitise to the plain-grey majority.
+ */
+export function caliperProfile(v: number): { red: boolean; dirUp: number; dirFwd: number } {
+  const t = Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0;
+  const len = Math.hypot(0.35, 1);
+  return { red: t >= 0.72, dirUp: 0.35 / len, dirFwd: -1 / len };
+}
+
+/**
  * Vehicle Round 1: fragment-shader vehicle detail at zero triangle cost —
  * glass with sky gradient, frames and interior silhouettes (seat backs,
  * headrests, dashboard band; bus window pillars + seat rows); painted
@@ -1955,6 +1970,9 @@ export function vehicleVariationR85(seed: number): {
  * also on the material (moving traffic) — when false (parked vehicles)
  * this patch declares the limb/pivot/pivotX attributes itself; the
  * geometry always carries them.
+ *
+ * ROUND 110: brake caliper fixed at the rear-upper quadrant behind
+ * the spokes + vented/swept/rust-ring disc detail (caliperProfile).
  *
  * Vehicle Completion additions: per-variant constants for the four car
  * bodies; blinking turn indicators (front/side/rear, plus moto plate
@@ -2595,6 +2613,30 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
             // Brake disc visible in the gaps between spokes.
             float disc = onCap * smoothstep(${f(P.wheelR * 0.2)}, ${f(P.wheelR * 0.28)}, rad) * (1.0 - smoothstep(${f(P.wheelR * 0.5)}, ${f(P.wheelR * 0.58)}, rad)) * (1.0 - spoke);
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.17, 0.17, 0.18), disc * 0.85);
+            // ROUND 110 disc close-up: vent slots around the disc
+            // face, fine swept grooves from the pads, and a rusty
+            // outer ring the pads never touch (rustier on the
+            // high-vVehVar — older/dirtier — subset). Micro-faded
+            // so distant wheels stay clean; no lettering invented.
+            float discVent = smoothstep(0.35, 0.5, abs(fract(ang * 4.7746) - 0.5));
+            diffuseColor.rgb *= 1.0 - disc * discVent * 0.28 * micro;
+            diffuseColor.rgb *= 1.0 - disc * (0.5 + 0.5 * sin(rad * 240.0)) * 0.10 * micro;
+            float discRust = onCap * (1.0 - spoke)
+              * smoothstep(${f(P.wheelR * 0.46)}, ${f(P.wheelR * 0.54)}, rad)
+              * (1.0 - smoothstep(${f(P.wheelR * 0.56)}, ${f(P.wheelR * 0.62)}, rad));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.19, 0.12),
+              discRust * (0.25 + 0.55 * vVehVar) * micro);
+            // ROUND 110 brake caliper: fixed to the carrier at the
+            // rear-upper quadrant (vehicle-space mask, so it stays
+            // put while the disc/spoke pattern reads as rotating),
+            // painted before the rim mask so spokes pass in front.
+            // Plain grey majority, dull-red hash subset, no logos.
+            float calAng = dot(wc / max(rad, 0.001), normalize(vec2(0.35, -1.0)));
+            float caliper = onCap * smoothstep(0.84, 0.93, calAng)
+              * smoothstep(${f(P.wheelR * 0.30)}, ${f(P.wheelR * 0.37)}, rad)
+              * (1.0 - smoothstep(${f(P.wheelR * 0.52)}, ${f(P.wheelR * 0.59)}, rad));
+            vec3 calCol = mix(vec3(0.16, 0.16, 0.17), vec3(0.42, 0.10, 0.08), step(0.72, vVehVar2));
+            diffuseColor.rgb = mix(diffuseColor.rgb, calCol * (0.8 + 0.4 * fres), caliper * 0.9);
             float rimZone = smoothstep(${f(P.wheelR * 0.18)}, ${f(P.wheelR * 0.24)}, rad) * (1.0 - smoothstep(${f(P.wheelR * 0.58)}, ${f(P.wheelR * 0.64)}, rad));
             float rimRing = 1.0 - smoothstep(0.0, 0.035, abs(rad - ${f(P.wheelR * 0.62)}));
             float hub = 1.0 - smoothstep(${f(P.wheelR * 0.14)}, ${f(P.wheelR * 0.2)}, rad);
@@ -2651,7 +2693,7 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
         totalEmissiveRadiance += vehGlow;`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|vehdetail-r96/${kind}/${limbs ? 1 : 0}/${variant}`;
+  mat.customProgramCacheKey = () => `${prevKey}|vehdetail-r96-r110/${kind}/${limbs ? 1 : 0}/${variant}`;
   return mat;
 }
 

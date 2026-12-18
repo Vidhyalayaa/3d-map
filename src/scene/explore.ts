@@ -65,6 +65,7 @@ import {
   type ContainerKind, type ContainerOwnership, type VenueKind,
 } from './lootEconomy';
 import { LocationPin } from './locationPin';
+import type { TouchContext } from './touchActions';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   WaterIndex, SwimState, SplashPool, LadderClimb, findMantle, mantlePose,
@@ -344,6 +345,20 @@ export class Explore {
   private nightFactor = 0;
   private alarmCueT = 0;
   private offerIndex = 0;
+  /** R110: a workshop hire offer is on screen (set by cycleOffer,
+   *  cleared on a successful confirm, a failed cycle, or stop()),
+   *  so touch can show the Rent button only while it means
+   *  something. Walking out of hire range hides it via
+   *  touchContext()'s nearWorkshop check. */
+  private offerShown = false;
+  /** R110: cached nearWorkshop probe for touchContext() —
+   *  findPlace scans the repair-place pool, so it runs at most
+   *  twice a second instead of every frame. */
+  private workshopProbe: { at: number; near: boolean } | null = null;
+  /** R110: touch "Pack" button / KeyI tap action. main.ts owns the
+   *  inventory overlay, so it wires this to the same toggle the
+   *  inventory key binding uses. */
+  onInventoryRequest?: () => void;
   onVehicleCue?: (kind: 'indicator-click' | 'gear-shift' | 'alarm' | 'lock' | 'door') => void; // R98: door thunk wired (kind was dead)
   setNightFactor(n: number) { this.nightFactor = Math.min(1, Math.max(0, n)); }
   private hasKey(title: VehicleTitle = this.title): boolean {
@@ -843,20 +858,21 @@ export class Explore {
         if(e.code==='BracketLeft'){e.preventDefault();if(this.entry&&manualShift(this.gearbox,this.entry.vehicle.kind,-1))this.onVehicleCue?.('gear-shift');return;}
         if(e.code==='BracketRight'){e.preventDefault();if(this.entry&&manualShift(this.gearbox,this.entry.vehicle.kind,1))this.onVehicleCue?.('gear-shift');return;}
         if(e.code==='KeyL'){e.preventDefault();this.lightBarOn=!this.lightBarOn;this.status=this.entry?.vehicle.kind==='emergency'?(this.lightBarOn?'Light bar on':'Light bar off'):'Headlights come on automatically at night';return;}
-        if(e.code==='KeyK'){e.preventDefault();this.tryToggleLock();return;}
-        if(e.code==='KeyU'){e.preventDefault();this.tryToggleTrunk();return;}
+        // R110: K/U shared with touch via tapAction.
+        if(e.code==='KeyK'){e.preventDefault();this.tapAction('KeyK');return;}
+        if(e.code==='KeyU'){e.preventDefault();this.tapAction('KeyU');return;}
         if(e.code==='KeyJ'){e.preventDefault();this.gloveboxTransfer(e.shiftKey);return;}
       }
       if(this.mode==='walk'&&!e.repeat){
-        if(e.code==='KeyK'){e.preventDefault();this.tryToggleLock();return;}
-        if(e.code==='KeyU'){e.preventDefault();this.tryToggleTrunk();return;}
-        if(e.code==='KeyO'){e.preventDefault();this.cycleOffer();return;}
+        // R110: K/U/O/Enter shared with touch via tapAction;
+        // Shift+Enter still buys (touch Enter only rents).
+        if(e.code==='KeyK'){e.preventDefault();this.tapAction('KeyK');return;}
+        if(e.code==='KeyU'){e.preventDefault();this.tapAction('KeyU');return;}
+        if(e.code==='KeyO'){e.preventDefault();this.tapAction('KeyO');return;}
         if(e.code==='KeyJ'){e.preventDefault();this.cycleCatalogue(e.shiftKey);return;}
         if(e.code==='KeyM'){e.preventDefault();this.giveToNpc(e.shiftKey);return;}
         if(e.code==='KeyZ'){e.preventDefault();this.throwCarried();return;}
-        if(e.code==='Enter'){e.preventDefault();
-          if(this.catalogue&&!e.shiftKey)this.confirmCatalogue();
-          else this.confirmOffer(e.shiftKey?'buy':'rent');return;}
+        if(e.code==='Enter'){e.preventDefault();this.tapAction('Enter',{shift:e.shiftKey});return;}
       }
       if(e.code==='KeyE'&&this.mode==='walk'){e.preventDefault();if(!e.repeat){
         // Round 79 hold-vs-tap: holding E searches a container in
@@ -864,8 +880,11 @@ export class Explore {
         if(this.beginSearch())return;
         this.tapAction('KeyE');}return;}
       if(e.code==='KeyX'&&this.mode==='walk'){e.preventDefault();if(!e.repeat)this.crouched=!this.crouched;return;}
-      if(e.code==='KeyR'&&(this.mode==='walk'||this.mode==='drive')){e.preventDefault();if(!e.repeat)this.tryRepair();return;}
-      if(e.code==='KeyT'&&(this.mode==='walk'||this.mode==='drive')){e.preventDefault();if(!e.repeat)this.toggleErrand();return;}
+      // R110: R/T shared with touch via tapAction. (KeyI stays in
+      // main.ts, which owns the overlay + the remappable binding;
+      // the touch Pack button reaches it via onInventoryRequest.)
+      if(e.code==='KeyR'&&(this.mode==='walk'||this.mode==='drive')){e.preventDefault();if(!e.repeat)this.tapAction('KeyR');return;}
+      if(e.code==='KeyT'&&(this.mode==='walk'||this.mode==='drive')){e.preventDefault();if(!e.repeat)this.tapAction('KeyT');return;}
       if(e.code==='KeyP'&&this.mode==='walk'){e.preventDefault();if(!e.repeat){
         if(e.shiftKey)this.storeToTrunk();else this.pickupDropped();}return;}
       if (['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyR','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','Space'].includes(e.code)) { e.preventDefault(); this.keys.add(e.code); }
@@ -1021,8 +1040,15 @@ export class Explore {
   }
 
   /** R108: one tap action, shared by keyboard and touch buttons so
-   * the two can never drift. Returns true when handled. */
-  tapAction(code: string): boolean {
+   * the two can never drift. Returns true when handled.
+   * R110 adds the deeper actions: K lock, U trunk, O workshop
+   * catalogue, Enter rent/confirm, R repair, T errand, I pack.
+   * `shift` is keyboard-only: Shift+Enter buys the shown vehicle,
+   * while a touch Enter tap only rents (or confirms an open
+   * buy/sell catalogue), so a stray tap cannot spend the buy
+   * price. Actions that refuse (no key, moving, too far) still
+   * count as handled — they explain themselves via showNotice. */
+  tapAction(code: string, opts?: { shift?: boolean }): boolean {
     if (code === 'KeyC') {
       if (this.helicopter) { this.toggleHelicopterView(); return true; }
       if (this.mode === 'jet') { this.toggleAircraftView(); return true; }
@@ -1060,7 +1086,70 @@ export class Explore {
       if (line) { this.talkMessage = line; this.talkMessageT = 4.5; }
       return true;
     }
+    // R110 deeper actions (keyboard handlers route here too).
+    if (code === 'KeyK' && (this.mode === 'walk' || this.mode === 'drive')) {
+      this.tryToggleLock(); return true;
+    }
+    if (code === 'KeyU' && (this.mode === 'walk' || this.mode === 'drive')) {
+      this.tryToggleTrunk(); return true;
+    }
+    if (code === 'KeyO' && this.mode === 'walk') {
+      this.cycleOffer(); return true;
+    }
+    if (code === 'Enter' && this.mode === 'walk') {
+      // Exact pre-R110 keyboard semantics: an open buy/sell
+      // catalogue confirms on plain Enter; Shift+Enter always
+      // means buy the workshop vehicle. Touch passes no shift,
+      // so it rents / confirms the catalogue, never buys.
+      if (this.catalogue && !opts?.shift) this.confirmCatalogue();
+      else this.confirmOffer(opts?.shift ? 'buy' : 'rent');
+      return true;
+    }
+    if (code === 'KeyR' && (this.mode === 'walk' || this.mode === 'drive')) {
+      this.tryRepair(); return true;
+    }
+    if (code === 'KeyT' && (this.mode === 'walk' || this.mode === 'drive')) {
+      this.toggleErrand(); return true;
+    }
+    if (code === 'KeyI' && (this.mode === 'walk' || this.mode === 'drive')) {
+      if (!this.onInventoryRequest) return false;
+      this.onInventoryRequest(); return true;
+    }
     return false;
+  }
+
+  /** R110: relevance context for the touch thumb row
+   *  (touchActionButtons). Cheap enough to call every frame:
+   *  the only scan, findPlace('workshop'), is throttled to
+   *  twice a second; everything else is a field read. */
+  touchContext(): TouchContext {
+    const walk = this.mode === 'walk';
+    let nearWorkshop = false;
+    if (walk && this.walkEye && this.findPlace) {
+      const now = performance.now();
+      if (!this.workshopProbe || now - this.workshopProbe.at >= 500) {
+        const workshop = this.findPlace('workshop', this.walkEye.x, this.walkEye.z);
+        this.workshopProbe = {
+          at: now,
+          near: !!workshop
+            && Math.hypot(workshop.x - this.walkEye.x, workshop.z - this.walkEye.z) <= 70,
+        };
+      }
+      nearWorkshop = this.workshopProbe.near;
+    } else {
+      this.workshopProbe = null;
+    }
+    return {
+      hasVehicle: this.mode === 'drive'
+        || (walk && (this.parkedDrive != null || this.hasKey())),
+      nearWorkshop,
+      damaged: repairCost(this.damageState) > 0
+        || (this.parkedDrive != null && repairCost(this.parkedDrive.damage) > 0),
+      // The offer is remembered while you stay in hire range;
+      // walking away hides Rent, walking back restores it.
+      offerActive: walk && this.offerShown && nearWorkshop,
+      errandActive: !!this.errand,
+    };
   }
 
   /** How close the walk view is (1 = default framing): finer look and
@@ -2854,6 +2943,7 @@ export class Explore {
     if (this.mode !== 'walk' || !this.walkEye) return false;
     const workshop = this.findPlace?.('workshop', this.walkEye.x, this.walkEye.z) ?? null;
     if (!workshop || Math.hypot(workshop.x - this.walkEye.x, workshop.z - this.walkEye.z) > 70) {
+      this.offerShown = false; // R110: no live offer to rent
       this.showNotice(workshop
         ? `Vehicle hire is at ${workshop.name} — walk there first.`
         : 'No workshop or garage nearby to hire a vehicle from.');
@@ -2861,6 +2951,7 @@ export class Explore {
     }
     const kind = Explore.OFFER_KINDS[this.offerIndex % Explore.OFFER_KINDS.length];
     this.offerIndex++;
+    this.offerShown = true; // R110: Rent button appears
     const pt = POWERTRAINS[kind];
     const label = DRIVE_PROFILES[kind].label;
     this.showNotice(
@@ -2873,7 +2964,13 @@ export class Explore {
   confirmOffer(mode: 'buy' | 'rent'): boolean {
     if (this.mode !== 'walk' || !this.walkEye) return false;
     const kind = Explore.OFFER_KINDS[(this.offerIndex - 1 + Explore.OFFER_KINDS.length) % Explore.OFFER_KINDS.length];
-    return this.acquireAtWorkshop(kind, mode);
+    const ok = this.acquireAtWorkshop(kind, mode);
+    // R110: a completed hire retires the offer (Rent hides). A
+    // refused one (no funds/space, already have a vehicle) keeps
+    // it, so fixing the problem and tapping Rent again retries
+    // the same vehicle instead of cycling to the next kind.
+    if (ok) this.offerShown = false;
+    return ok;
   }
 
   /** Legally buy/rent at the nearest real workshop/garage POI.
@@ -4918,7 +5015,7 @@ export class Explore {
     const geometries=new Set<THREE.BufferGeometry>(),materials=new Set<THREE.Material>();
     this.objects.traverse(o=>{const m=o as THREE.Mesh;if(m.geometry)geometries.add(m.geometry);if(m.material){if(Array.isArray(m.material))m.material.forEach(x=>materials.add(x));else materials.add(m.material);}});
     this.cockpit?.userData.dispose?.();geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());this.objects.clear();
-    this.errandPin.hide();this.search=null;this.lootPromptText='';
+    this.errandPin.hide();this.search=null;this.lootPromptText='';this.offerShown=false;this.workshopProbe=null;
     if(this.carriedMesh)this.carriedMesh.visible=false;
     if(this.worldItemMesh)this.worldItemMesh.visible=false;
     this.propGroup.visible=false;

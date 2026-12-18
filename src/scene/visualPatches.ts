@@ -818,16 +818,56 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
 }
 
 /**
+ * ROUND 110 crown silhouette de-clone (JS mirror of the morph family
+ * in patchCrownSway's vertex shader, same convention as
+ * vehicleVariationR85): every broadleaf crown shares ONE geometry, so
+ * colour/lean/scale variation still left 721 identical silhouettes.
+ * The shader displaces each instance's vertices radially with a
+ * position-seeded 3+5-lobe pattern plus a small vertical squash, so
+ * no two crowns/bushes/tufts/palm crowns share an outline. Render-
+ * side only: instance matrices and snapshot data untouched, zero new
+ * triangles/draw calls. Hostile coordinates sanitised.
+ */
+export function crownMorphProfile(x: number, z: number): {
+  phaseA: number; phaseB: number; ampScale: number; squash: number;
+} {
+  const fin = (v: number) => (Number.isFinite(v) ? v : 0);
+  const h = (salt: number) => {
+    let t = (Math.imul(Math.round(fin(x) * 2) + salt * 7919, 2654435761)
+      ^ Math.imul(Math.round(fin(z) * 2) - salt * 104729, 40503)) >>> 0;
+    t ^= t >>> 13; t = Math.imul(t, 0x5bd1e995) >>> 0; t ^= t >>> 15;
+    return (t >>> 0) / 4294967296;
+  };
+  return {
+    phaseA: h(1) * Math.PI * 2,
+    phaseB: h(2) * Math.PI * 2,
+    ampScale: 0.55 + h(3) * 0.45,
+    squash: 0.95 + h(4) * 0.1,
+  };
+}
+
+/** Peak morph displacement (m) for a foliage span; crowns ~0.16 m. */
+export function crownMorphAmp(span: number): number {
+  const s = Number.isFinite(span) ? Math.abs(span) : 0;
+  return Math.min(s * 0.045, 0.16);
+}
+
+/**
  * Gentle wind sway for instanced foliage (tree crowns, bushes): the top of each
  * crown leans a few centimetres on a slow sine, phased per instance from its
  * position so a street of trees never moves in lockstep. `base`/`span` map local
  * height to the sway weight; `amp` is the peak lean in metres. Amplitude is small
  * enough that the (unpatched, on-demand) shadow map never visibly disagrees.
+ * ROUND 110: the same vertex block first applies the per-instance
+ * silhouette morph (crownMorphProfile) — riding this patch means
+ * stylised, real (realistic.ts re-applies sway) and serialised
+ * foliage all de-clone with no new flags crossing the worker.
  */
 export function patchCrownSway(mat: THREE.Material, base = 2.2, span = 3.5, amp = 0.07) {
   if (mat.userData.crownSwayPatched) return;
   mat.userData.crownSwayPatched = true;
   mat.userData.crownSway = 1;
+  mat.userData.crownMorph = 1; // ROUND 110 silhouette de-clone
   mat.userData.crownSwayBase = base;
   mat.userData.crownSwaySpan = span;
   mat.userData.crownSwayAmp = amp;
@@ -843,6 +883,30 @@ export function patchCrownSway(mat: THREE.Material, base = 2.2, span = 3.5, amp 
         '#include <begin_vertex>',
         `#include <begin_vertex>
         {
+          // ROUND 110 silhouette morph: radial 3+5-lobe displacement
+          // seeded by instance origin + slight vertical squash about
+          // the foliage centre (base + 0.57*span). Centre vertices
+          // stay put (weight by radius); non-instanced foliage is
+          // untouched. Static, so no shimmer at any zoom; the
+          // unpatched shadow pass keeps the base silhouette (same
+          // precedent as the sway below, offset <= 0.16 m).
+          #ifdef USE_INSTANCING
+          {
+            vec2 morphSeed = instanceMatrix[3].xz;
+            float morphH1 = fract(sin(dot(morphSeed, vec2(12.9898, 78.233))) * 43758.5453);
+            float morphH2 = fract(sin(dot(morphSeed, vec2(26.651, 41.317))) * 24634.6345);
+            float morphCentreY = ${(base + span * 0.57).toFixed(3)};
+            vec3 morphD = transformed - vec3(0.0, morphCentreY, 0.0);
+            float morphR = length(morphD);
+            float morphAng = atan(morphD.z, morphD.x);
+            float morphLobe = sin(morphAng * 3.0 + morphH1 * 6.28318) * 0.62
+              + sin(morphAng * 5.0 - morphH2 * 6.28318 + morphD.y * 0.9) * 0.38;
+            float morphW = clamp(morphR / ${Math.max(span * 0.5, 0.05).toFixed(3)}, 0.0, 1.0);
+            transformed += (morphD / max(morphR, 0.001)) * morphLobe
+              * ${crownMorphAmp(span).toFixed(3)} * (0.55 + 0.45 * morphH2) * morphW;
+            transformed.y = morphCentreY + morphD.y * (0.95 + morphH1 * 0.1);
+          }
+          #endif
           float swayW = clamp((transformed.y - ${base.toFixed(2)}) / ${span.toFixed(2)}, 0.0, 1.0);
           swayW *= swayW;
           float swayPhase = 0.0;
@@ -870,7 +934,7 @@ export function patchCrownSway(mat: THREE.Material, base = 2.2, span = 3.5, amp 
         }`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|sway${base}/${span}/${amp}`;
+  mat.customProgramCacheKey = () => `${prevKey}|sway${base}/${span}/${amp}|morph110`;
   mat.needsUpdate = true;
 }
 

@@ -1753,12 +1753,24 @@ export class Realism {
           return surfaceMaterial(m, 'plain', { roughness: 0.4, metalness: 0.7 });
         case 'detail-bushes':
         case 'detail-plot-shrubs':
-        case 'detail-lane-tufts': {
+        case 'detail-lane-tufts':
+        case 'detail-micro-tufts': { // ROUND 110: was concrete in real mode
           // Vegetation Round 1: shrubs/tufts are foliage, not concrete
           // (they fell into the detail-* default before); keep their
           // stylised-view wind sway (params ride in the source userData).
           const fol = surfaceMaterial(m, 'foliage', { envMapIntensity: 0.6 });
           patchCrownSway(fol, (m.userData.crownSwayBase as number) ?? 2.2, (m.userData.crownSwaySpan as number) ?? 3.5, (m.userData.crownSwayAmp as number) ?? 0.07);
+          return fol;
+        }
+        case 'park-shrubs':
+        case 'park-roses': {
+          // ROUND 110: Central Park hedge/rose instanced meshes had
+          // no foliage treatment in real mode (plain default, cloned
+          // silhouettes). Foliage surface + sway/morph de-clones
+          // them like every other shrub; geometry/counts untouched.
+          const fol = surfaceMaterial(m, 'foliage', { envMapIntensity: 0.6 });
+          if (mesh.name === 'park-shrubs') patchCrownSway(fol, -0.1, 1.0, 0.03);
+          else patchCrownSway(fol, -0.05, 0.8, 0.02);
           return fol;
         }
         case 'detail-grass-patches':
