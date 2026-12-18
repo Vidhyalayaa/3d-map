@@ -1,15 +1,15 @@
 :root {
-  --bg: #0d0f17;
-  --panel: rgba(20, 23, 34, 0.86);
-  --panel-solid: #161a26;
-  --line: rgba(255, 255, 255, 0.08);
-  --text: #e9ecf3;
-  --muted: #8b92a5;
-  --accent: #ff7a45;
-  --accent-2: #ffb347;
+  --bg: #050505;
+  --panel: rgba(10, 10, 10, 0.82);
+  --panel-solid: #141414;
+  --line: rgba(255, 255, 255, 0.1);
+  --text: #ffffff;
+  --muted: #a3a3a3;
+  --accent: #7d1526;
+  --accent-2: #9a2233;
   --ok: #2ecc71;
   --radius: 12px;
-  font-family: Inter, 'Segoe UI', system-ui, -apple-system, sans-serif;
+  font-family: Rajdhani, 'Segoe UI', system-ui, -apple-system, sans-serif;
   color: var(--text);
   background: var(--bg);
 }
@@ -230,21 +230,21 @@ main[data-layout="split"] .map-bottom { flex-wrap: wrap; }
 a.link-btn { color: var(--text); text-decoration: none; display: inline-flex; align-items: center; }
 
 /* Map-first floating chrome, inspired by Tiny Warsaw. */
-:root { --accent: #b1a4ff; --accent-2: #b1a4ff; --panel: rgba(21, 27, 40, .9); --radius: 18px; }
+:root { --accent: #7d1526; --accent-2: #9a2233; --panel: rgba(10, 10, 10, .86); --radius: 18px; }
 .topbar { position: absolute; z-index: 8; inset: 16px 16px auto; height: 52px; padding: 0 14px; border: 1px solid var(--line); border-radius: 18px; background: rgba(21,27,40,.88); backdrop-filter: blur(18px); box-shadow: 0 8px 32px #0003; }
 .topbar .tagline { display: none; }
-.logo { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: var(--accent); color: #182034; }
+.logo { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: var(--accent); color: #ffffff; }
 #map-view .search { top: 80px; }
 #map-view .draw-tools { top: 80px; }
 #city-view .toolbar { top: auto; bottom: 20px; left: 50%; right: auto; transform: translateX(-50%); max-width: calc(100% - 32px); overflow-x: auto; padding: 8px; border-radius: 22px; gap: 6px; flex-wrap: nowrap; }
 #city-view .toolbar button { min-height: 42px; flex-shrink: 0; border-radius: 13px; background: transparent; border-color: transparent; white-space: nowrap; }
 #city-view .toolbar button:hover { background: #ffffff12; }
-#city-view .toolbar button.on { background: #b1a4ff22; border-color: #b1a4ff66; }
+#city-view .toolbar button.on { background: #7d152622; border-color: #7d152666; }
 #city-view .timebar { left: 50%; right: auto; bottom: 98px; transform: translateX(-50%); width: min(560px, calc(100% - 32px)); border-radius: 18px; padding: 9px 14px; }
 #city-view .clock { min-width: 110px; }
 #city-view .cam-tools { right: 18px; border-radius: 18px; }
 #city-view .area-info-trigger { position: absolute; top: 82px; left: 18px; padding: 11px 16px; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); }
-#city-view dialog.info { position: fixed; inset: 0; margin: auto; width: min(480px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 48px); overflow-y: auto; padding: 24px; color: var(--text); background: #1b2232; border: 1px solid #ffffff20; border-radius: 24px; box-shadow: 0 28px 100px #0008; line-height: 1.65; }
+#city-view dialog.info { position: fixed; inset: 0; margin: auto; width: min(480px, calc(100vw - 32px)); max-width: none; max-height: calc(100dvh - 48px); overflow-y: auto; padding: 24px; color: var(--text); background: #141414; border: 1px solid #ffffff20; border-radius: 24px; box-shadow: 0 28px 100px #0008; line-height: 1.65; }
 #city-view dialog.info::backdrop { background: #080e1d88; backdrop-filter: blur(5px); }
 .area-info-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .eyebrow { font-size: 10px; letter-spacing: .18em; color: var(--accent); font-weight: 700; }
@@ -273,7 +273,7 @@ main[data-layout="split"] #city-view .toolbar { flex-wrap: nowrap; justify-conte
 .explore-panel p { color: var(--muted); line-height: 1.8; margin: 10px 0; }
 .explore-touch { display: flex; gap: 6px; }
 .explore-touch button { background: #ffffff0a; border: 1px solid var(--line); border-radius: 9px; min-width: 40px; min-height: 40px; touch-action: none; }
-.explore-touch button:active { background: #b1a4ff55; }
+.explore-touch button:active { background: #7d152655; }
 .explore-panel { width: min(480px, calc(100% - 36px)); }
 .explore-heading b { flex: 1; font-variant-numeric: tabular-nums; }
 .explore-heading .ghost { padding: 6px 9px; font-size: 11px; }
@@ -293,7 +293,7 @@ body.game-world .world-status { position: absolute; top: 82px; left: 50%; transf
 body.game-world .world-status button { pointer-events: auto; margin-left: 8px; }
 .world-minimap { position: absolute; top: 82px; right: 18px; width: 135px; padding: 8px; text-align: center; }
 .world-minimap svg { width: 100%; display: block; height: 135px; }
-.world-minimap path { fill: #8b9fdb22; stroke: #b1a4ff; stroke-width: 1.5; }
+.world-minimap path { fill: #7d152622; stroke: #c04a60; stroke-width: 1.5; }
 .world-minimap circle { fill: #9cf6be; stroke: #fff; stroke-width: 1; }
 .world-minimap small { color: var(--muted); font-size: 10px; }
 @media(max-width:720px) { .world-minimap { top: 76px; right: 8px; width: 80px; } .world-minimap svg { height: 80px; } body.game-world .world-status { top: 72px; max-width: 44vw; padding: 8px; } }
@@ -303,13 +303,13 @@ body.game-world .world-status button { pointer-events: auto; margin-left: 8px; }
 .topbar { gap: 18px; }
 .world-search { position: relative; display: flex; align-items: center; flex: 1; max-width: 520px; height: 36px; margin-inline: auto; border-radius: 12px; border: 1px solid #ffffff16; background: #ffffff07; }
 .world-search input { min-width: 0; width: 100%; background: none; border: 0; padding: 9px 12px; color: var(--text); font: inherit; font-size: 13px; outline: 0; }
-.world-search:focus-within { border-color: #b1a4ff99; box-shadow: 0 0 0 3px #b1a4ff12; }
+.world-search:focus-within { border-color: #c04a6099; box-shadow: 0 0 0 3px #7d152612; }
 .world-search>button { border: 0; background: none; padding: 7px 10px; }
-.world-search-panel { position: absolute; top: 44px; left: 0; right: 0; background: #1b2232; padding: 8px; z-index: 12; max-height: min(440px,70vh); overflow-y: auto; }
+.world-search-panel { position: absolute; top: 44px; left: 0; right: 0; background: #141414; padding: 8px; z-index: 12; max-height: min(440px,70vh); overflow-y: auto; }
 .world-search-panel p { font-size: 12px; color: var(--muted); margin: 7px 8px 10px; }
 .world-search-panel ul { padding: 0; margin: 0; list-style: none; }
 .world-search-panel li button { display: flex; width: 100%; gap: 10px; text-align: left; padding: 12px 10px; background: none; border: 0; border-radius: 10px; align-items: center; }
-.world-search-panel li button:hover, .world-search-panel li button:focus-visible { background: #b1a4ff16; }
+.world-search-panel li button:hover, .world-search-panel li button:focus-visible { background: #7d152616; }
 .world-search-panel li span { display: flex; min-width: 0; flex-direction: column; gap: 4px; }
 .world-search-panel strong { font-size: 13px; font-weight: 500; }
 .world-search-panel small { display: block; color: var(--muted); font-size: 11px; line-height: 1.4; margin: 4px 8px; }
@@ -323,8 +323,8 @@ body.game-world .world-status button { pointer-events: auto; margin-left: 8px; }
 .destination-actions { display: flex; gap: 8px; margin-top: 13px; }
 .world-minimap #world-target { fill: #ffb08a; stroke: #fff; }
 .poi-label::before, .building-info .bi-addr::before { content: none; }
-.road-label { background: #172030bb; color: #d8e2ef; border: 1px solid #ffffff14; font-size: 10px; padding: 3px 7px; }
-.destination-label { background: #b1a4ff; color: #151a2a; font-weight: 600; border: 1px solid #ddd5ff; }
+.road-label { background: #141414dd; color: #e5e5e5; border: 1px solid #ffffff14; font-size: 10px; padding: 3px 7px; }
+.destination-label { background: #7d1526; color: #ffffff; font-weight: 600; border: 1px solid #c04a60; }
 #city-view[data-player-mode="jet"] .destination-card, #city-view[data-player-mode="race"] .destination-card, #city-view[data-player-mode="helicopter"] .destination-card { top: auto; bottom: 168px; }
 @media(max-width:720px) {
   .topbar { gap: 8px; }
@@ -335,8 +335,8 @@ body.game-world .world-status button { pointer-events: auto; margin-left: 8px; }
   .destination-card { top: 116px; left: 8px; width: min(320px,calc(100% - 100px)); }
 }
 .poi-label { background: rgba(22,29,43,.9); border: 1px solid #ffffff26; border-radius: 8px; box-shadow: 0 3px 12px #0003; }
-.poi-label.road-label { background: #172030c9; color: #d8e2ef; font-size: 10px; }
-.poi-label.destination-label { background: #b1a4ff; color: #151a2a; font-weight: 600; }
+.poi-label.road-label { background: #141414e6; color: #e5e5e5; font-size: 10px; }
+.poi-label.destination-label { background: #7d1526; color: #ffffff; font-weight: 600; }
 
 /* The locator stays north-up; its arrow follows ground movement, not the chase camera. */
 .world-minimap .map-cardinal { fill: #d9e3f2; font: 700 19px system-ui,sans-serif; text-anchor: middle; dominant-baseline: middle; }
@@ -363,7 +363,7 @@ body.hud-hidden .world-status, body.hud-hidden .area-info-trigger { display: non
 .menu-kicker { font-size: 10px; letter-spacing: .3em; color: var(--muted); }
 .menu-sub { color: var(--muted); font-size: 13px; line-height: 1.55; margin: 6px 0; }
 .menu-btn { display: block; width: 100%; text-align: left; margin: 6px 0; padding: 11px 14px; font-size: 15px; border-radius: 12px; }
-.menu-btn:hover:not(:disabled), .menu-btn:focus-visible { background: rgba(177, 164, 255, .18); border-color: var(--accent); }
+.menu-btn:hover:not(:disabled), .menu-btn:focus-visible { background: rgba(125, 21, 38, .25); border-color: var(--accent); }
 .menu-btn:disabled { opacity: .45; cursor: not-allowed; }
 .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 5px 0; font-size: 14px; }
 .setting-row input[type="range"] { width: 170px; accent-color: var(--accent); }
@@ -398,3 +398,333 @@ body.hud-hidden .world-status, body.hud-hidden .area-info-trigger { display: non
   #hud-level { left: 8px; bottom: 150px; }
   .menu-panel { padding: 16px; }
 }
+
+/* Typography: Orbitron for headings and brand, terminal mono for numbers. */
+h1, h2, h3, .brand, .menu-panel h2, .menu-panel h3, #i-title { font-family: Orbitron, Rajdhani, sans-serif; }
+.menu-kicker, .eyebrow, .attrib, .ticks { font-family: 'Share Tech Mono', ui-monospace, monospace; letter-spacing: .08em; }
+.clock b, .progress .big, .performance-panel dd, .map-course { font-family: 'JetBrains Mono', ui-monospace, monospace; }
+.font-cursive-note { font-family: 'Dancing Script', cursive; }
+
+/* Buttons: one shape, maroon primary, quiet ghost. */
+button.ghost, a.link-btn, button.primary, .toolbar button, .draw-tools button, .cam-tools button, .menu-btn {
+  border-radius: 10px;
+  transition: background .15s ease, border-color .15s ease, color .15s ease, transform .15s ease;
+}
+button.primary { background: var(--accent); color: #fff; border: 1px solid #c04a60; }
+button.primary:hover:not(:disabled) { background: #9a2233; }
+button.ghost:hover, a.link-btn:hover, .toolbar button:hover, .draw-tools button:hover, .cam-tools button:hover {
+  background: rgba(125, 21, 38, .22); border-color: rgba(192, 74, 96, .5); color: #fff;
+}
+
+/* Form fields: dark surfaces, maroon focus ring, maroon text selection. */
+.world-search, #t-date, .setting-row select, .setting-row input[type="text"], .offline select, .offline input, .preview-select {
+  background: rgba(255, 255, 255, .05);
+  border: 1px solid rgba(255, 255, 255, .12);
+  color: var(--text);
+  border-radius: 10px;
+}
+input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible, a:focus-visible {
+  outline: 2px solid #c04a60;
+  outline-offset: 2px;
+}
+::selection { background: rgba(125, 21, 38, .55); color: #fff; }
+
+/* Surfaces: black glass, soft maroon edge light, consistent radius. */
+.card, .menu-panel, .world-search-panel, #city-view dialog.info {
+  background: rgba(10, 10, 10, .88);
+  border: 1px solid rgba(255, 255, 255, .10);
+  border-radius: var(--radius);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 10px 36px rgba(0, 0, 0, .5), inset 0 1px 0 rgba(255, 255, 255, .04);
+}
+.topbar { border-radius: 16px; }
+
+/* HUD chips: black glass with a maroon edge. */
+#hud-objective, #hud-event, #hud-toast, #hud-level, #hud-minimap {
+  background: rgba(10, 10, 10, .85);
+  border: 1px solid rgba(255, 255, 255, .10);
+  border-radius: 12px;
+  backdrop-filter: blur(12px);
+}
+#hud-objective { border-left: 2px solid var(--accent); }
+#hud-toast { border-color: rgba(192, 74, 96, .45); }
+
+/* Map labels: dark pill chips, maroon destination label. */
+.poi-label {
+  background: rgba(10, 10, 10, .88);
+  border: 1px solid rgba(255, 255, 255, .14);
+  border-radius: 999px;
+  color: #fff;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, .45);
+}
+
+/* Minimap: maroon course readout and compass. */
+.world-minimap { border-radius: 14px; }
+.world-minimap .map-cardinal { fill: #e5e5e5; }
+.world-minimap .map-cardinal.north { fill: #e05263; }
+.world-minimap #world-direction path { fill: #e5e5e5; stroke: #050505; }
+.world-minimap #world-direction.moving path { fill: #e05263; }
+.world-minimap .map-course { color: #e05263; }
+
+/* Game menu: black glass, maroon kicker, quiet rows. */
+.menu-panel { background: rgba(10, 10, 10, .96); border: 1px solid rgba(255, 255, 255, .10); border-radius: 20px; }
+.menu-panel h2 { color: #fff; }
+.menu-kicker { color: #e05263; }
+.menu-btn { border: 1px solid rgba(255, 255, 255, .10); background: rgba(255, 255, 255, .03); }
+.menu-btn:hover:not(:disabled), .menu-btn:focus-visible { background: rgba(125, 21, 38, .28); border-color: rgba(192, 74, 96, .6); }
+
+/* Explore panel and touch pad: maroon edge, soft press. */
+.explore-panel { border-left: 2px solid rgba(192, 74, 96, .5); }
+.explore-touch button { background: rgba(255, 255, 255, .04); border-radius: 10px; }
+.explore-touch button:active { background: rgba(125, 21, 38, .45); }
+
+/* Loading progress: maroon bar, readable step states. */
+.bar { background: rgba(255, 255, 255, .08); }
+#p-bar, .off-selected .bar div { background: linear-gradient(90deg, #7d1526, #c04a60); }
+.steps li.active i { border-color: #c04a60; }
+.steps li.done i { border-color: #c04a60; background: #c04a60; }
+
+/* Tabs, offline list and split handles follow the same accents. */
+.tabs { border-top-color: rgba(255, 255, 255, .10); background: #0a0a0a; }
+.tabs button.on { color: #e05263; }
+.off-list li:hover, .off-list li.on { background: rgba(125, 21, 38, .28); }
+#splitter:hover, #splitter.drag { background: #c04a60; }
+.sel-handle { border-color: #c04a60; }
+.sel-handle.centre { background: #c04a60; }
+
+/* Camera tools, play button and sliders. */
+.cam-tools button[aria-pressed="true"] { background: rgba(125, 21, 38, .32); color: #ffd8dd; }
+.play { background: var(--accent); color: #fff; }
+.slider input { accent-color: #c04a60; }
+.setting-row input[type="range"] { accent-color: #c04a60; }
+
+/* Scrollbars and reduced motion. */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #2b2b2b; border-radius: 8px; }
+::-webkit-scrollbar-thumb:hover { background: #7d1526; }
+@media (prefers-reduced-motion: reduce) {
+  * { transition-duration: .01ms !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+}
+
+/* Brand lockup: engraved caps with a maroon seal. */
+.brand { font-family: Orbitron, Rajdhani, sans-serif; letter-spacing: .06em; text-transform: uppercase; font-size: 13px; }
+.brand .logo { background: linear-gradient(135deg, #7d1526, #3a0a12); border: 1px solid rgba(192, 74, 96, .4); box-shadow: 0 0 18px rgba(125, 21, 38, .35); }
+.tagline { color: var(--muted); text-transform: none; letter-spacing: 0; font-family: Rajdhani, sans-serif; }
+
+/* Destination card, area info and compass. */
+.destination-card { border-left: 2px solid rgba(192, 74, 96, .5); }
+.area-info-trigger { border-color: rgba(192, 74, 96, .35); }
+.area-info-trigger:hover { border-color: rgba(192, 74, 96, .7); color: #fff; }
+.eyebrow { color: #e05263; }
+.compass { color: #fff; }
+.compass small { color: var(--muted); }
+.world-status { color: #d8d8d8; }
+
+/* Final pass: soft maroon ambience behind the floating chrome. */
+.topbar { box-shadow: 0 8px 32px rgba(0, 0, 0, .45), 0 0 0 1px rgba(125, 21, 38, .08); }
+.card:hover { border-color: rgba(255, 255, 255, .16); }
+@media (max-width: 720px) {
+  .brand { text-transform: none; letter-spacing: 0; }
+}
+
+/* Header: slim floating bar, quiet chrome, pill controls. */
+.topbar {
+  height: 46px;
+  inset: 12px 12px auto;
+  border-radius: 999px;
+  padding: 0 10px 0 14px;
+  background: rgba(10, 10, 10, .72);
+  border: 1px solid rgba(255, 255, 255, .08);
+  backdrop-filter: blur(20px) saturate(1.2);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .35);
+}
+.topbar .logo { width: 26px; height: 26px; border-radius: 999px; font-size: 13px; background: linear-gradient(135deg, #7d1526, #3a0a12); box-shadow: none; }
+.brand { font-size: 12px; letter-spacing: .14em; gap: 8px; }
+.top-actions button, .top-actions a { height: 32px; min-width: 32px; padding: 0 10px; border-radius: 999px; border-color: rgba(255, 255, 255, .10); background: rgba(255, 255, 255, .04); }
+.top-actions button:hover, .top-actions a:hover { background: rgba(125, 21, 38, .25); }
+.world-search { height: 32px; border-radius: 999px; max-width: 480px; }
+@media (max-width: 720px) { .topbar { inset: 8px 8px auto; height: 44px; } }
+
+/* Toolbar: icon over label, uniform chips, maroon active state. */
+#city-view .toolbar { gap: 2px; padding: 6px; border-radius: 999px; }
+#city-view .toolbar button {
+  flex-direction: column;
+  gap: 2px;
+  min-width: 52px;
+  min-height: 50px;
+  padding: 6px 8px;
+  font-size: 9px;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  border-radius: 14px;
+  color: var(--muted);
+}
+#city-view .toolbar button .ui-icon { width: 18px; height: 18px; }
+#city-view .toolbar button:hover { color: #fff; }
+#city-view .toolbar button.on { color: #ffd8dd; background: rgba(125, 21, 38, .28); border-color: rgba(192, 74, 96, .5); }
+#city-view .toolbar button:disabled { opacity: .4; }
+
+/* Camera rail and time bar: quiet, evenly spaced, pill shaped. */
+.cam-tools { padding: 6px; border-radius: 999px; gap: 2px; }
+.cam-tools button { width: 32px; height: 32px; border-radius: 999px; border-color: transparent; }
+.cam-tools button:hover { background: rgba(255, 255, 255, .08); }
+.timebar { border-radius: 999px; padding: 8px 12px; }
+.play { border-radius: 999px; width: 32px; height: 32px; }
+
+/* Touch pads and the key-help line are for touch screens only.
+   With a mouse and keyboard they are clutter people already know. */
+@media (pointer: fine) {
+  #explore-help { display: none; }
+}
+
+/* Bottom toolbar: wide and airy instead of a squeezed pill. */
+#city-view .toolbar {
+  width: min(1264px, calc(100% - 16px));
+  max-width: none;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 12px;
+}
+#city-view .toolbar button { min-width: 62px; min-height: 54px; font-size: 10px; }
+#city-view .toolbar .compass { min-width: 64px; }
+@media (max-width: 720px) {
+  #city-view .toolbar { width: calc(100% - 16px); justify-content: flex-start; gap: 6px; }
+  #city-view .toolbar button { min-width: 56px; }
+}
+
+/* Slow shine on the loading bar so a long load feels alive. */
+@keyframes loader-shine {
+  0%, 100% { filter: brightness(1); }
+  50% { filter: brightness(1.45); }
+}
+
+/* World loading screen: staged entrance, glowing maroon bar. */
+.arena-load {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  background: radial-gradient(ellipse 70% 60% at 50% 40%, rgba(125, 21, 38, .22), transparent 70%), #050505;
+  color: #fff;
+  font-family: Rajdhani, system-ui, sans-serif;
+  transition: opacity .45s ease;
+}
+.arena-load.leaving { opacity: 0; transform: scale(1.02); pointer-events: none; }
+.arena-kicker { font-family: Orbitron, Rajdhani, sans-serif; font-size: 11px; letter-spacing: .42em; color: #e05263; }
+.arena-kicker span { display: inline-block; animation: arena-letter .5s cubic-bezier(.2, .7, .2, 1) both; }
+.arena-title { font-family: Orbitron, Rajdhani, sans-serif; font-size: clamp(20px, 3vw, 30px); font-weight: 700; text-align: center; padding: 0 16px; letter-spacing: .02em; animation: arena-title .9s .15s cubic-bezier(.2, .7, .2, 1) both; }
+.arena-stage { font-size: 14px; color: #a3a3a3; min-height: 18px; animation: arena-rise .7s .16s ease both; }
+.arena-track { width: min(420px, 80vw); height: 6px; border-radius: 999px; background: rgba(255, 255, 255, .10); overflow: hidden; box-shadow: inset 0 1px 2px rgba(0, 0, 0, .6); }
+.arena-fill { height: 100%; width: 2%; border-radius: 999px; background: linear-gradient(90deg, #7d1526, #c04a60, #ff8a9c, #c04a60, #7d1526); background-size: 200% 100%; box-shadow: 0 0 14px rgba(192, 74, 96, .55); transition: width .35s ease; animation: arena-sheen 2.6s linear infinite; }
+.arena-pct { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12px; color: #a3a3a3; letter-spacing: .08em; }
+@keyframes arena-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+
+/* Loader motion: letters, scan sweep, title blur, living sheen. */
+.arena-load { overflow: hidden; }
+.arena-scan { position: absolute; left: 0; right: 0; height: 120px; background: linear-gradient(180deg, transparent, rgba(192, 74, 96, .10), transparent); animation: arena-scan 3.4s ease-in-out infinite; pointer-events: none; }
+@keyframes arena-letter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes arena-scan { 0% { transform: translateY(-140%); opacity: 0; } 35% { opacity: 1; } 100% { transform: translateY(140%); opacity: 0; } }
+@keyframes arena-title { from { opacity: 0; filter: blur(8px); transform: translateY(10px) scale(.98); } to { opacity: 1; filter: blur(0); transform: none; } }
+@keyframes arena-sheen { from { background-position: 200% 0; } to { background-position: 0 0; } }
+
+/* Secondary tools live behind a More button so the toolbar stays readable. */
+body.game-world #btn-back { display: none; }
+#more-tools {
+  position: absolute;
+  bottom: 100px;
+  right: 18px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  width: min(320px, calc(100vw - 32px));
+  padding: 10px;
+  border-radius: 16px;
+  background: rgba(10, 10, 10, .92);
+  border: 1px solid rgba(255, 255, 255, .10);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 10px 36px rgba(0, 0, 0, .5);
+}
+#more-tools[hidden] { display: none; }
+/* These buttons are moved out of .toolbar, so they need the toolbar's
+   dark chip styling here or they fall back to the browser's light
+   button background with white text on top of it. */
+#more-tools > button {
+  min-width: 0;
+  min-height: 54px;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 7px 6px;
+  border: 1px solid rgba(255, 255, 255, .10);
+  border-radius: 13px;
+  background: rgba(255, 255, 255, .05);
+  color: #e8e8e8;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  white-space: nowrap;
+  transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+#more-tools > button .ui-icon { width: 18px; height: 18px; flex: none; }
+#more-tools > button:hover { background: rgba(125, 21, 38, .22); border-color: rgba(192, 74, 96, .5); color: #fff; }
+#more-tools > button.on { color: #ffd8dd; background: rgba(125, 21, 38, .38); border-color: rgba(192, 74, 96, .65); }
+#more-tools > button:disabled { opacity: .4; cursor: not-allowed; }
+#btn-more.on { color: #ffd8dd; background: rgba(125, 21, 38, .28); border-color: rgba(192, 74, 96, .5); }
+
+/* On-screen sticks are for touch screens. With a mouse and keyboard
+   people drive with their own controls, so hide them on desktop. */
+@media (pointer: fine) {
+  #explore-panel #walk-joystick,
+  #explore-panel #ride-joystick,
+  #explore-panel #helicopter-cyclic { display: none; }
+}
+
+/* Return from map mode to the game. */
+#btn-to-game {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 5;
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: rgba(10, 10, 10, .85);
+  border: 1px solid rgba(192, 74, 96, .45);
+  color: #fff;
+  backdrop-filter: blur(12px);
+}
+#btn-to-game:hover { background: rgba(125, 21, 38, .35); }
+
+/* Map mode: fade the map in once its tiles are ready. */
+#map-view { transition: opacity .45s ease; }
+#map-view.map-entering { opacity: 0; }
+#map-loading {
+  position: absolute;
+  left: 50%;
+  top: 16px;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(10, 10, 10, .8);
+  border: 1px solid rgba(255, 255, 255, .10);
+  font-size: 12px;
+  color: var(--muted);
+  z-index: 3;
+}
+
+/* The official MapLibre geocoder replaces the hand-written map search box. */
+#map-view .search { display: none; }
+.maplibregl-ctrl-geocoder { font-family: inherit; border-radius: 12px; background: rgba(10, 10, 10, .88); border: 1px solid rgba(255, 255, 255, .10); }
+.maplibregl-ctrl-geocoder--input { color: var(--text); }
+.maplibregl-ctrl-geocoder--input::placeholder { color: var(--muted); }
+.maplibregl-ctrl-geocoder .suggestions { background: #141414; border-radius: 12px; }
+.maplibregl-ctrl-geocoder .suggestions > li > a { color: var(--text); }
+.maplibregl-ctrl-geocoder .suggestions > li > a:hover { background: rgba(125, 21, 38, .25); }
+.maplibregl-ctrl-geocoder--icon { fill: var(--muted); }

@@ -95,3 +95,9 @@ button.heli-cyclic-pad.is-active { cursor: grabbing; border-color: #b8a7ff; box-
 .explore-touch button.tap-pressed { background: #b1a4ff55; }
 #city-view[data-player-mode="helicopter"] .explore-touch button[data-tap] { min-height: 38px; font-size: 10px; }
 #city-view:is([data-player-mode="tuktuk"],[data-player-mode="bike"]) .explore-touch button[data-tap] { width: auto; }
+
+/* Desktop: a mouse and keyboard already work, so hide the touch pad.
+   Same specificity as the mode rules above, wins by order. */
+@media (pointer: fine) {
+  #city-view[data-player-mode] .explore-touch { display: none; }
+}

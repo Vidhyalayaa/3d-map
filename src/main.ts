@@ -71,14 +71,18 @@ let mapViewPromise: Promise<MapView> | null = null;
  * flow actually needs it. World-mode boots never pay for it.
  */
 function ensureMapView(): Promise<MapView> {
-  if (mapView) return Promise.resolve(mapView);
-  mapViewPromise ??= import('./ui/MapView').then((mod) => {
-    mapView = new mod.MapView($('map'), undefined, undefined, 'offline');
+  if (mapView) {
+    (window as unknown as { __mapView?: MapView }).__mapView = mapView;
+    return Promise.resolve(mapView);
+  }
+  if (!mapViewPromise) mapViewPromise = import('./ui/MapView').then((mod) => {
+    mapView = new mod.MapView($('map'), undefined, undefined, PREVIEW ? 'offline' : 'carto');
     mapView.onChange = onBBox;
     mapView.maxKm2 = MAX_KM2;
     mapView.observeResize();
     mapView.map.on('mouseup', () => $('btn-draw').classList.toggle('on', mapView!.isDrawing));
     mapView.map.on('mousedown', () => mapView!.isDrawing && loadAbort?.abort());
+    (window as unknown as { __mapView?: MapView }).__mapView = mapView;
     return mapView;
   });
   return mapViewPromise;
@@ -132,10 +136,12 @@ function controlIcon(id:string,name:IconName,label='') {
 function installIcons() {
   const controls: [string,IconName,string?][] = [
     ['btn-fullscreen','fullscreen'],['btn-area-info','info','Area details'],['btn-area-info-close','close'],
-    ['btn-traffic','traffic'],['btn-sources','layers'],['btn-pixel','pixel','Pixel'],['btn-rain','rain'],['btn-sound','sound'],['btn-space','globe'],
-    ['btn-shot','camera'],['btn-glb','download'],['btn-play','play'],['bi-close','close'],
+    ['btn-traffic','traffic'],['btn-sources','layers'],['btn-pixel','pixel','Pixel'],['btn-rain','rain','Rain'],['btn-sound','sound','Sound'],['btn-space','globe','Space'],
+    ['btn-shot','camera','Photo'],['btn-glb','download','GLB'],['btn-play','play'],['bi-close','close'],
     ['place-submit','search'],['destination-clear','close'],['destination-go','navigation','Travel here'],['destination-focus','pin','View pin'],
-    ['explore-restart','restart','Restart'],['explore-exit','close','Exit']
+    ['explore-restart','restart','Restart'],['explore-exit','close','Exit'],
+    ['btn-draw','square'],['btn-locate','pin'],['btn-center','target'],['btn-clear','trash'],
+    ['btn-offline','download'],['off-close','close'],['btn-back','map']
   ];
   controls.forEach(([id,name,label])=>controlIcon(id,name,label));
   const modes:Record<string,[IconName,string]>={walk:['walk','Walk'],helicopter:['helicopter','Helicopter'],jet:['jet','Jet'],race:['car','Road race'],tuktuk:['tuktuk','Tuk-tuk'],bike:['bike','Motorbike']};
@@ -143,6 +149,10 @@ function installIcons() {
   const cameras:Record<string,IconName>={in:'plus',out:'minus',left:'rotateLeft',right:'rotateRight','drag-rotate':'rotateLeft',top:'topView',reset:'reset'};
   document.querySelectorAll<HTMLButtonElement>('[data-cam]').forEach(b=>{b.innerHTML=icon(cameras[b.dataset.cam!]);b.setAttribute('aria-label',b.title);});
   $('btn-gtraffic').textContent='Get live Google traffic';
+  const mapTab=document.querySelector<HTMLButtonElement>('#tabs [data-tab="map"]');
+  if(mapTab) mapTab.innerHTML=icon('map')+'<span>Map</span>';
+  const cityTab=document.querySelector<HTMLButtonElement>('#tabs [data-tab="city"]');
+  if(cityTab) cityTab.innerHTML=icon('building')+'<span>3D model</span>';
   document.querySelector('.w-icon')!.innerHTML=icon('cloud');
 }
 installIcons();
@@ -451,37 +461,48 @@ let arenaEl: HTMLDivElement | null = null;
 let arenaFillEl: HTMLDivElement | null = null;
 let arenaStageEl: HTMLDivElement | null = null;
 let arenaPctEl: HTMLDivElement | null = null;
+/** Eased percentage shown by the loader, so the bar glides instead of jumping. */
+let arenaShown = 2;
 
 function showArenaLoad(name: string) {
   hideArenaLoad();
+  arenaShown = 2;
   const el = document.createElement('div');
-  el.style.cssText =
-    'position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#10151d;color:#eef2f6;font-family:system-ui,sans-serif;transition:opacity .45s ease;';
+  el.className = 'arena-load';
+  const scan = document.createElement('div');
+  scan.className = 'arena-scan';
   const kicker = document.createElement('div');
-  kicker.textContent = 'KANCHANPUR WORLD';
-  kicker.style.cssText = 'font-size:12px;letter-spacing:.35em;color:#8fa3b8;';
+  kicker.className = 'arena-kicker';
+  // Letters rise one by one, so the entrance has its own rhythm.
+  kicker.innerHTML = [...'KANCHANPUR WORLD']
+    .map((ch, i) => `<span style="animation-delay:${i * 38}ms">${ch === ' ' ? '&nbsp;' : ch}</span>`)
+    .join('');
   const title = document.createElement('div');
+  title.className = 'arena-title';
   title.textContent = name;
-  title.style.cssText = 'font-size:26px;font-weight:700;text-align:center;padding:0 16px;';
   arenaStageEl = document.createElement('div');
+  arenaStageEl.className = 'arena-stage';
   arenaStageEl.textContent = 'Loading arena data';
-  arenaStageEl.style.cssText = 'font-size:14px;color:#c4d2e0;min-height:18px;';
   const track = document.createElement('div');
-  track.style.cssText = 'width:min(420px,80vw);height:10px;border-radius:5px;background:#232d3a;overflow:hidden;';
+  track.className = 'arena-track';
   arenaFillEl = document.createElement('div');
-  arenaFillEl.style.cssText = 'height:100%;width:2%;border-radius:5px;background:#e8a33d;transition:width .25s ease;';
+  arenaFillEl.className = 'arena-fill';
   track.append(arenaFillEl);
   arenaPctEl = document.createElement('div');
+  arenaPctEl.className = 'arena-pct';
   arenaPctEl.textContent = '2%';
-  arenaPctEl.style.cssText = 'font-size:12px;color:#8fa3b8;';
-  el.append(kicker, title, arenaStageEl, track, arenaPctEl);
+  el.append(scan, kicker, title, arenaStageEl, track, arenaPctEl);
   document.body.append(el);
   arenaEl = el;
 }
 
 function arenaStage(f: number, label?: string) {
   if (!arenaEl) return;
-  const pct = Math.max(2, Math.min(100, Math.round(f * 100)));
+  const target = Math.max(2, Math.min(100, Math.round(f * 100)));
+  // Glide towards the target and never run backwards, so the bar feels
+  // calm instead of snapping between steps.
+  arenaShown = Math.max(arenaShown, arenaShown + (target - arenaShown) * 0.18);
+  const pct = Math.max(2, Math.min(100, Math.round(arenaShown)));
   if (arenaFillEl) arenaFillEl.style.width = `${pct}%`;
   if (arenaPctEl) arenaPctEl.textContent = `${pct}%`;
   if (label && arenaStageEl) arenaStageEl.textContent = label;
@@ -491,8 +512,7 @@ function hideArenaLoad() {
   if (!arenaEl) return;
   const el = arenaEl;
   arenaEl = null;
-  el.style.opacity = '0';
-  el.style.pointerEvents = 'none';
+  el.classList.add('leaving');
   setTimeout(() => el.remove(), 500);
 }
 
@@ -904,6 +924,58 @@ function showCity() {
   // The preview build has no map pane.
   setLayout('city');
 }
+/** Leave the 3D game world and use the site as a plain navigation map. */
+function enterMapMode() {
+  // Read the player spot before the 3D exploration stops and clears it.
+  const player = city?.exploration.position;
+  closeMenu();
+  document.body.classList.remove('game-world');
+  showMap();
+  // Full map only: the 3D view and its game toolbar stay out of the way.
+  setLayout('map');
+  // The map was created while hidden, so its canvas may still be 0x0.
+  void ensureMapView().then((mv) => {
+    mv.resize();
+    if (player) {
+      const [lon, lat] = worldProjection.unproject(player.x, player.z);
+      mv.flyTo(lon, lat, 'You are here', 16);
+    }
+    mv.map.triggerRepaint();
+    const reveal = () => {
+      document.getElementById('map-view')?.classList.remove('map-entering');
+      document.getElementById('map-loading')?.remove();
+    };
+    if (mv.map.loaded()) reveal();
+    else mv.map.once('idle', reveal);
+  });
+  if (city) city.gamePaused = true;
+  // Fade the map in once its first tiles are on screen, with a small hint.
+  const view = document.getElementById('map-view');
+  view?.classList.add('map-entering');
+  if (view && !document.getElementById('map-loading')) {
+    const hint = document.createElement('div');
+    hint.id = 'map-loading';
+    hint.textContent = 'Loading map…';
+    view.append(hint);
+  }
+  if (!document.getElementById('btn-to-game')) {
+    const back = document.createElement('button');
+    back.id = 'btn-to-game';
+    back.className = 'ghost';
+    back.textContent = 'Back to game';
+    back.addEventListener('click', () => enterGameMode());
+    document.getElementById('map-view')?.append(back);
+  }
+}
+
+/** Return from the plain map to the 3D world without reloading. */
+function enterGameMode() {
+  document.getElementById('btn-to-game')?.remove();
+  document.body.classList.add('game-world');
+  showCity();
+  syncPause();
+}
+
 function showMap() {
   closeBuildingInfo();
   setLayout(wide() && city ? 'split' : 'map');
@@ -1459,6 +1531,10 @@ async function startAirportAircraft(){
 document.querySelectorAll<HTMLButtonElement>('[data-explore]').forEach(button => {
   button.addEventListener('click', () => {
     if (!city?.data) return;
+    // Picking a mode is a clear intent to play: close any open menu first,
+    // otherwise the menu keeps the game paused and the keys seem dead.
+    userChoseMode = true;
+    if (menuState.screen !== 'none') closeMenu();
     const mode = button.dataset.explore as 'walk' | 'helicopter' | 'jet' | 'race' | 'tuktuk' | 'bike';
     if (mode==='helicopter'&&city.exploration.mode==='helicopter')city.exploration.toggleHelicopterView();
     else if (mode==='jet'&&city.exploration.mode==='jet')city.exploration.toggleAircraftView();
@@ -1468,6 +1544,34 @@ document.querySelectorAll<HTMLButtonElement>('[data-explore]').forEach(button =>
     else { city.exploration.start(mode, city.worldData ?? city.data, city.worldRoadPaths); $('building-info').hidden = true; }
   });
 });
+// Keep the toolbar readable: the six play modes and traffic stay out,
+// the secondary tools move behind a More button (same elements, same handlers).
+{
+  const toolbar = document.querySelector('#city-view .toolbar');
+  if (toolbar) {
+    const more = document.createElement('button');
+    more.id = 'btn-more';
+    more.type = 'button';
+    more.title = 'More tools';
+    more.setAttribute('aria-expanded', 'false');
+    more.innerHTML = '<span aria-hidden="true" style="font-size:18px;line-height:1">⋯</span><span>More</span>';
+    const panel = document.createElement('div');
+    panel.id = 'more-tools';
+    panel.hidden = true;
+    for (const id of ['btn-mono', 'btn-quality', 'btn-pixel', 'btn-rain', 'btn-sound', 'btn-space', 'btn-shot', 'btn-glb', 'btn-performance']) {
+      const button = document.getElementById(id);
+      if (button) panel.append(button);
+    }
+    toolbar.append(more);
+    // Outside the scrolling toolbar, or its overflow clips the popover.
+    document.getElementById('city-view')?.append(panel);
+    more.addEventListener('click', () => {
+      panel.hidden = !panel.hidden;
+      more.setAttribute('aria-expanded', String(!panel.hidden));
+      more.classList.toggle('on', !panel.hidden);
+    });
+  }
+}
 $('explore-exit').addEventListener('click', () => city?.exploration.exit());
 
 // Merge integration: the Settings button opens Pradip's character
@@ -1857,6 +1961,8 @@ function saveGameState() {
 }
 let menuState: MenuState = { screen: 'none', returnTo: 'none', slotMode: 'load' };
 let hasStarted = false;
+/** Set when a play mode is picked before the welcome menu opens. */
+let userChoseMode = false;
 let characterForNewGame = false;
 let newGameSlot: number | null = null;
 let confirmSlot: number | null = null;
@@ -2117,6 +2223,8 @@ function renderMenu() {
     body = `
       <p class="menu-sub">Real Mahendranagar, Kanchanpur — built with Three.js from map data. Walk, drive, swim, fly.</p>
       <p class="menu-sub">${esc(name)} · Level ${level} · ${titleForLevel(level)}</p>
+      ${menuBtn('game-mode', 'Game mode · walk, drive, fly')}
+      ${menuBtn('map-mode', 'Map mode · open the district map')}
       ${menuBtn('continue', hasStarted ? 'Continue' : slot ? `Continue (${esc(slotSummary(saveStorage, slot))})` : 'Start exploring')}
       ${menuBtn('new-game', 'New Game')}
       ${menuBtn('load', 'Load Game')}
@@ -2129,6 +2237,7 @@ function renderMenu() {
     body = `
       <p class="menu-sub">${esc(name)} · Level ${level} · Rs ${city?.exploration.interiorStore.wallet ?? 0}</p>
       ${menuBtn('resume', 'Resume')}
+      ${menuBtn('map-mode', 'Map mode')}
       ${menuBtn('save', 'Save Game')}
       ${menuBtn('load', 'Load Game')}
       ${menuBtn('map', `Map (${keyLabel(gameSettings.bindings.map)})`)}
@@ -2390,7 +2499,9 @@ menuOverlay.addEventListener('click', (e) => {
     const slot = latestSlot();
     if (!hasStarted && slot) loadSlot(slot);
     else closeMenu();
-  } else if (act === 'resume') closeMenu();
+  } else if (act === 'game-mode') closeMenu();
+  else if (act === 'map-mode') enterMapMode();
+  else if (act === 'resume') closeMenu();
   else if (act === 'back') menuBack();
   else if (act === 'quit-main') { menuState = menuTransition(menuState, { type: 'quit-to-main' }); renderMenu(); }
   else if (act === 'new-game') openMenu('slots', 'new');
@@ -2525,6 +2636,10 @@ window.addEventListener('keydown', (e) => {
       } else if (menuState.screen !== 'recovery') menuBack();
     }
     return;
+  }
+  if (e.code === 'Escape' && !document.body.classList.contains('game-world') && !document.querySelector('dialog[open]')) {
+    const back = document.getElementById('btn-to-game');
+    if (back) { e.preventDefault(); back.click(); return; }
   }
   if (e.code === 'Escape' && !invOverlay.hidden) {
     e.preventDefault(); e.stopImmediatePropagation();
@@ -3006,7 +3121,14 @@ async function boot() {
       }
     }
     const preferred=scene.worldCoordinate(initialLocation.lon,initialLocation.lat);
-    scene.exploration.start('walk',scene.worldData??seed,scene.worldRoadPaths,undefined,restoreLocation?{x:preferred.x,z:preferred.z}:undefined);
+    if (restoreLocation) {
+      // A shared location link still opens straight into walk at that spot.
+      scene.exploration.start('walk',scene.worldData??seed,scene.worldRoadPaths,undefined,{x:preferred.x,z:preferred.z});
+    } else {
+      // Open on the map overview, top-down like a map. Walk, ride and fly
+      // start only when the user picks them from the toolbar.
+      scene.topView();
+    }
     if(scene.exploration.mode==='walk'&&scene.playerLocation){
       worldHashTracking=true;
       writeWorldLocationHash(scene.playerLocation,true);
@@ -3015,7 +3137,9 @@ async function boot() {
     if (!BENCH) {
       hasStarted = false;
       if (!gameState.missions.some((m) => m.state === 'active')) advanceTutorial();
-      openMenu('main');
+      // A mode picked while the world was still loading wins over the
+      // welcome menu, which would otherwise pause the game on top of it.
+      if (!userChoseMode) openMenu('main');
     }
     window.addEventListener('pagehide',()=>worldStreamer?.dispose(),{once:true});
   } catch(error) {

@@ -1286,6 +1286,30 @@ export class Explore {
         paths.forEach((p,i)=>{if(p.road.cls==='path'||p.road.tunnel)return;for(const point of p.pts){const d=(point[0]-entry.x)**2+(point[1]-entry.z)**2;if(d<best){best=d;startIndex=i;}}});
       }
       this.route = buildRaceRoute(paths,startIndex);
+      // Keep the course drivable: a data road can run through a building
+      // collider, so the car would meet a wall it cannot pass. Densify the
+      // line and slide every blocked sample sideways to the nearest clear
+      // spot. Bounded search, only where something is actually blocked.
+      if (this.worldInside) {
+        const dense: THREE.Vector3[] = [];
+        for (let i = 1; i < this.route.length; i++) {
+          const a = this.route[i - 1], b = this.route[i];
+          const steps = Math.max(1, Math.ceil(a.distanceTo(b) / 6));
+          for (let k = 0; k < steps; k++) dense.push(a.clone().lerp(b, k / steps));
+        }
+        dense.push(this.route[this.route.length - 1].clone());
+        for (const p of dense) {
+          if (!this.blocked(p.x, p.z, 1.5, 0.8)) continue;
+          search: for (let rad = 1; rad <= 8; rad++) {
+            for (let a = 0; a < 12; a++) {
+              const ang = (a / 12) * Math.PI * 2;
+              const x = p.x + Math.cos(ang) * rad, z = p.z + Math.sin(ang) * rad;
+              if (!this.blocked(x, z, 1.5, 0.8)) { p.set(x, p.y, z); break search; }
+            }
+          }
+        }
+        this.route = dense;
+      }
       this.distances = [0];
       for (let i=1; i<this.route.length; i++) this.distances.push(this.distances[i-1]+this.route[i].distanceTo(this.route[i-1]));
       if (this.route.length < 2) { this.stop(); this.status = 'No connected driving course here. Choose an area with roads.'; return; }

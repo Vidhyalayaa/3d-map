@@ -4,6 +4,9 @@
   "description": "Vẽ một khu trên bản đồ, dựng thành mô hình thành phố 3D low-poly từ dữ liệu OpenStreetMap.",
   "license": "MIT",
   "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
@@ -16,7 +19,10 @@
     "wards": "node tools/wards.mjs"
   },
   "dependencies": {
+    "@geoman-io/maplibre-geoman-free": "^0.10.10",
     "@mapbox/vector-tile": "^3.0.0",
+    "@maplibre/maplibre-gl-directions": "^0.10.1",
+    "@maplibre/maplibre-gl-geocoder": "^1.10.0",
     "3d-tiles-renderer": "^0.5.3",
     "maplibre-gl": "^6.16.0",
     "pbf": "^5.1.2",
