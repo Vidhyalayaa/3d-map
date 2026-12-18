@@ -35,3 +35,55 @@ export const QUALITY_PRESETS: Record<QualityPreset, PresetSpec> = {
 export function presetFor(q: QualityPreset): PresetSpec {
   return QUALITY_PRESETS[q] ?? QUALITY_PRESETS.high;
 }
+
+/**
+ * ROUND 114 — adaptive-quality hysteresis (pure state machine).
+ * adaptPixelRatio alone could yo-yo: one 56 fps probe steps the
+ * ratio up (canvas resize = visible hitch), the next 39 fps probe
+ * steps it back down. This gate requires sustained evidence:
+ * - step DOWN only after 2 consecutive bad probes (fps < 40),
+ *   unless fps < 18 (genuinely struggling: act at once);
+ * - step UP only after 6 consecutive good probes (fps > 55);
+ * - after any change, an 8-probe cooldown blocks the opposite
+ *   direction (same-direction down-steps still allowed when bad
+ *   probes persist, so weak devices reach their floor).
+ * Probes are the existing ~1 s FPS windows. Hostile fps holds.
+ */
+export interface AdaptState {
+  badProbes: number;
+  goodProbes: number;
+  /** Probes since the last applied change (cooldown clock). */
+  sinceChange: number;
+  lastDirection: 'down' | 'up' | 'none';
+}
+
+export const ADAPT_INITIAL: AdaptState = {
+  badProbes: 0, goodProbes: 0, sinceChange: 99, lastDirection: 'none',
+};
+
+export function adaptDecision(
+  stateIn: AdaptState, fpsIn: number,
+): { state: AdaptState; action: 'down' | 'up' | 'hold' } {
+  const state: AdaptState = {
+    badProbes: Math.max(0, Math.floor(stateIn?.badProbes) || 0),
+    goodProbes: Math.max(0, Math.floor(stateIn?.goodProbes) || 0),
+    sinceChange: Math.min(99, Math.max(0, Math.floor(stateIn?.sinceChange) || 0) + 1),
+    lastDirection: stateIn?.lastDirection === 'down' || stateIn?.lastDirection === 'up'
+      ? stateIn.lastDirection : 'none',
+  };
+  if (!Number.isFinite(fpsIn) || fpsIn <= 0) return { state, action: 'hold' };
+  if (fpsIn < 40) { state.badProbes++; state.goodProbes = 0; }
+  else if (fpsIn > 55) { state.goodProbes++; state.badProbes = 0; }
+  else { state.badProbes = 0; state.goodProbes = 0; }
+  const cooldown = state.sinceChange < 8;
+  if (state.badProbes > 0 && (fpsIn < 18 || state.badProbes >= 2)
+    && !(cooldown && state.lastDirection === 'up')) {
+    state.badProbes = 0; state.sinceChange = 0; state.lastDirection = 'down';
+    return { state, action: 'down' };
+  }
+  if (state.goodProbes >= 6 && !(cooldown && state.lastDirection === 'down')) {
+    state.goodProbes = 0; state.sinceChange = 0; state.lastDirection = 'up';
+    return { state, action: 'up' };
+  }
+  return { state, action: 'hold' };
+}

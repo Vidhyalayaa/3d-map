@@ -33,6 +33,10 @@ export const visualUniforms = {
    *  orange, overcast grey, mono tint — instead of hardcoded blue. */
   uSkyHorizon: { value: new THREE.Color('#d8e2ea') },
   uSkyZenith: { value: new THREE.Color('#84aacd') },
+  /** ROUND 114: patchy ground mist + dusk fireflies (envSystems
+   * amounts, driven per frame by CityScene; ground-tone shader). */
+  uMist: { value: 0 },
+  uFirefly: { value: 0 },
 };
 
 const LUMA = new THREE.Vector3(0.299, 0.587, 0.114);

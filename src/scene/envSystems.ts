@@ -1,0 +1,143 @@
+/**
+ * ROUND 114 — environment + systems deep detail, pure helpers +
+ * shared GLSL.
+ *
+ * Audit (vs R87/R92/R95/R98/R111): sun disc/limb/aureole, cloud
+ * layer + drifting cloud shadows, water foam/flow/glitter, rain
+ * streaks + splash rings, mud cracks/pebble speckle, bird/cricket
+ * wildlife, horn/indicator, adaptive pixel ratio and damped
+ * camera all already exist. Genuinely missing, built here:
+ * - Rainbow: wet ground + low sun + broken cloud never produced
+ *   the antisolar arc (primary ~42 deg, faint secondary ~51 deg).
+ * - Heat haze: Terai midday had no horizon shimmer band.
+ * - Ground mist: fog was a uniform range pull; no patchy low
+ *   mist drifting over fields/water at dawn/dusk or in fog state.
+ * - Fireflies: dusk greens had no insect sparkle (crickets were
+ *   audio-only).
+ * - Frog chorus lives in ambientAudio.wildlifePlan (water-gated).
+ * - Adaptive-quality hysteresis lives in qualityPresets.ts.
+ *
+ * All amounts are 0..1, hostile-safe, and exactly 0 in the states
+ * where the effect must not show (rainbow/heat at night, rainbow
+ * in mono, fireflies by day), so existing looks are unchanged
+ * outside their windows. Zero new geometry/draw calls: sky-dome
+ * and ground-tone fragment terms + shared uniforms only.
+ * Ground truth: Mahendranagar Terai — no snow, no invented
+ * species/places; generic parametric atmosphere only.
+ */
+
+const clamp01 = (v: number) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
+const sunY = (v: number) => (Number.isFinite(v) ? Math.min(1, Math.max(-1, v)) : -1);
+const smooth = (a: number, b: number, v: number) => {
+  const t = clamp01((v - a) / (b - a));
+  return t * t * (3 - 2 * t);
+};
+
+/**
+ * Rainbow strength: needs rain-wet air/ground, sun low but up
+ * (arc geometry dies once sin(alt) passes ~0.5), broken cloud
+ * (sun must break through while rain still falls nearby — full
+ * overcast or a bone-clear sky both kill it), daylight, colour
+ * mode. Peaks with sun sin(alt) ~0.12, wet ~1, cloud ~0.45.
+ */
+export function rainbowAmount(
+  sunDirYIn: number, wetIn: number, cloudIn: number, nightIn: number, monoIn: number,
+): number {
+  const y = sunY(sunDirYIn);
+  const wet = clamp01(wetIn);
+  const cloud = clamp01(cloudIn);
+  const night = clamp01(nightIn);
+  const mono = clamp01(monoIn);
+  const sunBand = smooth(0.01, 0.09, y) * (1 - smooth(0.34, 0.52, y));
+  const cloudBand = smooth(0.08, 0.32, cloud) * (1 - smooth(0.72, 0.95, cloud));
+  return clamp01(sunBand * cloudBand * smooth(0.35, 0.85, wet) * (1 - night) * (1 - mono));
+}
+
+/**
+ * Heat-haze strength: high dry sun, clear air. Terai midday
+ * shimmer over hot ground/roads; gone when wet, overcast, low
+ * sun or night. Mono keeps a whisper (it is a luminance effect).
+ */
+export function heatHazeAmount(
+  sunDirYIn: number, wetIn: number, cloudIn: number, nightIn: number,
+): number {
+  const y = sunY(sunDirYIn);
+  return clamp01(
+    smooth(0.45, 0.8, y)
+    * (1 - smooth(0.05, 0.45, clamp01(wetIn)))
+    * (1 - smooth(0.25, 0.7, clamp01(cloudIn)))
+    * (1 - clamp01(nightIn)),
+  );
+}
+
+/**
+ * Patchy ground-mist strength: low sun (dawn/dusk) over wet
+ * ground, or the fog weather state at any daylight hour. Deep
+ * night keeps a trace near water-wet ground; midday dry = 0.
+ */
+export function mistAmount(
+  sunDirYIn: number, wetIn: number, fogIn: number, nightIn: number,
+): number {
+  const y = sunY(sunDirYIn);
+  const wet = clamp01(wetIn);
+  const fog = clamp01(fogIn);
+  const night = clamp01(nightIn);
+  const lowSun = Math.exp(-(((y - 0.03) / 0.17) ** 2));
+  const dawnMist = lowSun * smooth(0.15, 0.7, wet) * (1 - night * 0.55);
+  return clamp01(Math.max(dawnMist, fog * (0.35 + 0.65 * smooth(0.1, 0.6, wet)) * (1 - night * 0.4)));
+}
+
+/**
+ * Firefly strength: dusk shoulder into early night, humid/wet
+ * greens strongest, heavy rain suppresses, day = 0. Peak is a
+ * shader speckle gate, not a brightness claim.
+ */
+export function fireflyAmount(nightIn: number, wetIn: number, rainIn: number): number {
+  const night = clamp01(nightIn);
+  const dusk = smooth(0.25, 0.55, night) * (1 - smooth(0.92, 1, night) * 0.45);
+  return clamp01(dusk * (0.45 + 0.55 * clamp01(wetIn)) * (1 - smooth(0.45, 0.9, clamp01(rainIn))));
+}
+
+/**
+ * Shared rainbow GLSL (stylised dome + real scattering sky):
+ * primary bow at 42 deg from the antisolar point, secondary at
+ * 51 deg with reversed spectrum and ~1/3 strength, Alexander's
+ * dark band between them left untouched. Spectral ramp is a
+ * cosine palette across the bow width; horizon fade keeps the
+ * feet of the arc in the haze. `rainbowAmount` gates `amt`.
+ */
+export const RAINBOW_GLSL = `
+vec3 r114Rainbow(vec3 d, vec3 sunDir, float amt) {
+  if (amt <= 0.001) return vec3(0.0);
+  float cosA = clamp(dot(d, -sunDir), -1.0, 1.0);
+  float ang = degrees(acos(cosA));
+  float horizon = smoothstep(-0.01, 0.06, d.y);
+  if (horizon <= 0.001) return vec3(0.0);
+  vec3 col = vec3(0.0);
+  // Primary bow: red outside (42.4 deg), violet inside (40.6 deg).
+  float t1 = (ang - 40.6) / 1.8;
+  float band1 = smoothstep(0.0, 0.18, t1) * (1.0 - smoothstep(0.82, 1.0, t1));
+  vec3 spec1 = 0.5 + 0.5 * cos(6.28318 * (vec3(0.0, 0.33, 0.67) + t1 * 0.85));
+  col += spec1 * band1 * 0.16;
+  // Secondary bow: reversed, wider, fainter.
+  float t2 = (ang - 50.4) / 2.6;
+  float band2 = smoothstep(0.0, 0.2, t2) * (1.0 - smoothstep(0.8, 1.0, t2));
+  vec3 spec2 = 0.5 + 0.5 * cos(6.28318 * (vec3(0.0, 0.33, 0.67) + (1.0 - t2) * 0.85));
+  col += spec2 * band2 * 0.05;
+  return col * amt * horizon;
+}`;
+
+/**
+ * Shared heat-haze GLSL for the sky dome horizon band: a rising
+ * shimmer wobble of the horizon colour (refraction mirage read),
+ * strongest just above the horizon, animated by uTime. Pure
+ * colour wobble — no geometry distortion, no new pass.
+ */
+export const HEAT_HAZE_GLSL = `
+vec3 r114HeatHaze(vec3 c, vec3 d, float amt, float t) {
+  if (amt <= 0.001) return c;
+  float band = smoothstep(0.16, 0.015, d.y) * smoothstep(-0.02, 0.01, d.y);
+  float wob = sin(d.x * 90.0 + t * 2.6 + sin(d.z * 70.0 - t * 1.9) * 2.0)
+    * sin(d.z * 110.0 - t * 3.1);
+  return c + vec3(0.035, 0.03, 0.02) * wob * band * amt;
+}`;

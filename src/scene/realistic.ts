@@ -7,6 +7,7 @@ import type { VehicleKind } from './trafficModel';
 import { lin3, patchCrownSway, patchRootFlare } from './visualPatches';
 import { ENV_PATCH, patchEnvDetail } from './envRealism';
 import { MOON_DISC_GLSL } from './natureRealism';
+import { RAINBOW_GLSL } from './envSystems'; // ROUND 114
 import { patchTextureDetail, type TexKindName } from './texturePipeline';
 import { GROUND_AO_DECLS, groundAOSampleGLSL, type GroundAOUniforms, WATER_DAMP_DECLS, waterDampSampleGLSL, waterDampRoughGLSL, type WaterDampUniforms } from './groundAO';
 
@@ -29,6 +30,9 @@ export const realUniforms = {
   /** Sky colours mirrored by window glass (cheap planar reflection). */
   uSkyTop: { value: new THREE.Color('#5b8fd0') },
   uSkyHorizon: { value: new THREE.Color('#cfe0f0') },
+  /** ROUND 114: rainbow amount (envSystems.rainbowAmount,
+   * driven per frame by CityScene; real-sky arc). */
+  uRainbow: { value: 0 },
 };
 
 const NOISE = /* glsl */ `
@@ -1524,7 +1528,8 @@ export function applyNightSkyPatch(sky: Sky) {
   u.uMoonIllum = { value: 0 }; // ROUND 95 terminator phase
   u.uMoonSunDir = { value: new THREE.Vector3(0, -1, 0) };
   u.uTime = realUniforms.uTime;
-  sky.material.fragmentShader = 'uniform float uStars;\nuniform vec3 uMoonDir;\nuniform float uMoonAmt;\nuniform float uMoonIllum;\nuniform vec3 uMoonSunDir;\nuniform float uTime;\nfloat starHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }\n' + MOON_DISC_GLSL + '\n' + sky.material.fragmentShader;
+  u.uRainbow = realUniforms.uRainbow; // ROUND 114
+  sky.material.fragmentShader = 'uniform float uStars;\nuniform vec3 uMoonDir;\nuniform float uMoonAmt;\nuniform float uMoonIllum;\nuniform vec3 uMoonSunDir;\nuniform float uTime;\nuniform float uRainbow;\nfloat starHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }\n' + MOON_DISC_GLSL + '\n' + RAINBOW_GLSL + '\n' + sky.material.fragmentShader;
   sky.material.fragmentShader = sky.material.fragmentShader.replace('#include <tonemapping_fragment>', `vec3 skyCol = mix(uBg, min(gl_FragColor.rgb * 0.2, vec3(1.1)), uFade);
         vec3 sp = direction * 160.0;
         float sh = starHash(floor(sp));
@@ -1534,6 +1539,9 @@ export function applyNightSkyPatch(sky: Sky) {
         skyCol += vec3(0.9, 0.95, 1.0) * star * uStars * smoothstep(0.02, 0.25, direction.y) * 0.8;
         float md = max(dot(direction, uMoonDir), 0.0);
         skyCol += vec3(0.92, 0.95, 1.0) * (moonDisc(direction, uMoonDir, uMoonSunDir, uMoonIllum) * 0.85 + pow(md, 350.0) * 0.25 * uMoonIllum) * uMoonAmt; // ROUND 95 crescent terminator
+        // ROUND 114: antisolar rainbow arc (wet + low sun + broken
+        // cloud; amount gated CPU-side, 0 outside its window).
+        skyCol += r114Rainbow(direction, normalize(uMoonSunDir), uRainbow); // uMoonSunDir carries the sun dir (set in update)
         // REALISM ROUND 8: interleaved-gradient dither (±1/255) breaks
         // 8-bit banding in the Preetham gradient at dawn/dusk (mirrors
         // the stylised dome in CityScene).
@@ -1946,7 +1954,7 @@ export class Realism {
     u.uMoonIllum.value = moonIllum;
     (u.uMoonSunDir.value as THREE.Vector3).copy(sunDir);
     u.uMoonAmt.value = moonDir ? night * THREE.MathUtils.smoothstep(moonDir.y, -0.02, 0.08) * (1 - cloud * 0.85) : 0;
-    this.sky.visible = u.uFade.value > 0.001 || u.uStars.value > 0.001 || u.uMoonAmt.value > 0.001;
+    this.sky.visible = u.uFade.value > 0.001 || u.uStars.value > 0.001 || u.uMoonAmt.value > 0.001 || realUniforms.uRainbow.value > 0.001; // ROUND 114 rainbow keeps sky alive
   }
 
   dispose() {

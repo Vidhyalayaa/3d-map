@@ -37,9 +37,10 @@ import type { AmbientAudio } from './ambientAudio';
 import type { WorldAudio } from './worldAudio';
 import { spatialPan } from './worldAudio'; // R98 pass-by pan
 import { WeatherSystem, cloudDrift, lampFlickerFactor, type WeatherState } from './weather';
-import { presetFor, type QualityPreset } from './qualityPresets';
-import { exposureFor, gradeFor, GRADE_FRAGMENT, bloomFor, shadowBiasFor, fogRangeFor, sunDiscAmount, starAmount, backingCapFor } from './lightingGrade';
+import { presetFor, adaptDecision, ADAPT_INITIAL, type AdaptState, type QualityPreset } from './qualityPresets'; // ROUND 114 hysteresis
+import { exposureFor, gradeFor, grainFor, GRADE_FRAGMENT, bloomFor, shadowBiasFor, fogRangeFor, sunDiscAmount, starAmount, backingCapFor } from './lightingGrade';
 import { skyGradient, cloudLobes, cloudTint, RAIN_VERTEX, RAIN_FRAGMENT, MOON_DISC_GLSL } from './natureRealism';
+import { rainbowAmount, heatHazeAmount, mistAmount, fireflyAmount, RAINBOW_GLSL, HEAT_HAZE_GLSL } from './envSystems'; // ROUND 114
 import { setTextureQuality } from './texturePipeline';
 import { lighting, sunState, type SunState } from './sun';
 import { Traffic } from './traffic';
@@ -575,6 +576,7 @@ export class CityScene {
   private pixelRatio = this.maxPixelRatio;
   private quality: QualityMode = 'high';
   private fpsWindow = { start: performance.now(), frames: 0 };
+  private adaptState: AdaptState = { ...ADAPT_INITIAL }; // ROUND 114 hysteresis
   /** Skip rendering (used by the benchmark to measure pure build cost). */
   paused = false;
   /** Round 80: a menu screen is open — the world stays visible
@@ -768,6 +770,7 @@ export class CityScene {
         tDiffuse: { value: null },
         uSaturation: { value: 0.92 }, uContrast: { value: 1.04 },
         uLift: { value: 0.004 }, uVignette: { value: 0.2 },
+        uGrain: { value: 0 }, uTime: { value: 0 }, // ROUND 114 night grain
       },
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: GRADE_FRAGMENT,
@@ -795,10 +798,14 @@ export class CityScene {
         uTime: { value: 0 },
         // Round 81 lightning flash (capped, photosensitivity-safe).
         uFlash: { value: 0 },
+        uRainbow: { value: 0 }, // ROUND 114
+        uHeat: { value: 0 }, // ROUND 114
       },
       vertexShader: 'varying vec3 vDir; void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: `uniform vec3 uZenith, uHorizon, uGround, uSunDir, uSunTint, uMoonDir; uniform float uSunAmt; uniform float uNight; uniform float uMoonAmt; uniform float uMoonIllum; uniform float uTime; uniform float uFlash; varying vec3 vDir;
+      fragmentShader: `uniform vec3 uZenith, uHorizon, uGround, uSunDir, uSunTint, uMoonDir; uniform float uSunAmt; uniform float uNight; uniform float uMoonAmt; uniform float uMoonIllum; uniform float uTime; uniform float uFlash; uniform float uRainbow; uniform float uHeat; varying vec3 vDir;
         ${MOON_DISC_GLSL}
+        ${RAINBOW_GLSL}
+        ${HEAT_HAZE_GLSL}
         float starHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
         void main() {
           vec3 d = normalize(vDir);
@@ -836,6 +843,11 @@ export class CityScene {
           // Round 81: lightning lifts the whole sky briefly; the
           // peak is capped in weather.ts, never a strobe.
           c += vec3(0.82, 0.88, 1.0) * uFlash * (0.35 + 0.65 * smoothstep(-0.05, 0.6, d.y));
+          // ROUND 114: antisolar rainbow (wet + low sun + broken
+          // cloud) and Terai midday heat-haze horizon shimmer;
+          // both amounts gated CPU-side, 0 outside their windows.
+          c += r114Rainbow(d, uSunDir, uRainbow);
+          c = r114HeatHaze(c, d, uHeat, uTime);
           gl_FragColor = vec4(c, 1.0);
         }`,
     });
@@ -1486,6 +1498,7 @@ export class CityScene {
     gu.uContrast.value = gr.contrast;
     gu.uLift.value = gr.lift;
     gu.uVignette.value = gr.vignette;
+    gu.uGrain.value = grainFor(s.night, colorModeUniforms.uMono.value); // ROUND 114
     this.applyStreetGlow();
     if (this.buildingUniforms) this.buildingUniforms.uNight.value = s.night;
     // OVERHAUL PHASE 8 (§20): lamps come on earlier under dark weather.
@@ -2227,6 +2240,17 @@ export class CityScene {
     // AAA Stage 6 (A4): same smoothed wetness for colour/mono
     // road puddles + merged-detail wet sheen.
     visualUniforms.uWet.value = realUniforms.uWet.value;
+    // ROUND 114 environment amounts (envSystems): rainbow/heat on
+    // the sky dome (+ real-sky rainbow), mist/fireflies on the
+    // ground, grain clock on the grade pass. All 0 outside their
+    // windows, so clear midday / deep night looks are unchanged.
+    const r114Rainbow = rainbowAmount(this.sunDir.y, visualUniforms.uWet.value, this.cloud, this.night, colorModeUniforms.uMono.value);
+    this.skyDomeMat.uniforms.uRainbow.value = r114Rainbow;
+    realUniforms.uRainbow.value = r114Rainbow;
+    this.skyDomeMat.uniforms.uHeat.value = heatHazeAmount(this.sunDir.y, visualUniforms.uWet.value, this.cloud, this.night);
+    visualUniforms.uMist.value = mistAmount(this.sunDir.y, visualUniforms.uWet.value, this.weather.fog, this.night);
+    visualUniforms.uFirefly.value = fireflyAmount(this.night, visualUniforms.uWet.value, this.weather.rain);
+    this.gradePass.uniforms.uTime.value = realUniforms.uTime.value;
     // REALISM ROUND 7: ambient-audio environment feed (~2 Hz, only
     // while the sound runs — a single boolean check when off, so the
     // bench is unaffected). Water proximity from the camera XZ to the
@@ -2564,7 +2588,13 @@ export class CityScene {
     // the quality setting (auto/high/ultra) is unit-testable. The old inline
     // version sank to 1.0 and only recovered above 58 fps, leaving HiDPI
     // screens permanently soft.
-    const next = adaptPixelRatio(this.pixelRatio, this.fps, this.quality, Math.min(this.maxPixelRatio, presetFor(this.quality).pixelCap));
+    // ROUND 114: hysteresis gate — sustained evidence + cooldown
+    // before any resize, so the ratio cannot yo-yo (resize hitch).
+    const decision = adaptDecision(this.adaptState, this.fps);
+    this.adaptState = decision.state;
+    const next = decision.action === 'hold'
+      ? this.pixelRatio
+      : adaptPixelRatio(this.pixelRatio, this.fps, this.quality, Math.min(this.maxPixelRatio, presetFor(this.quality).pixelCap));
     if (next !== this.pixelRatio) {
       this.pixelRatio = next;
       this.resize();

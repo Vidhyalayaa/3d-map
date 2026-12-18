@@ -212,6 +212,8 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
     // rain splash rings (shared uniforms, serialize-safe).
     shader.uniforms.uWet = visualUniforms.uWet;
     shader.uniforms.uTime = visualUniforms.uTime;
+    shader.uniforms.uMist = visualUniforms.uMist; // ROUND 114
+    shader.uniforms.uFirefly = visualUniforms.uFirefly; // ROUND 114
     if (bazaarCentre) {
       shader.uniforms.uBazaarCentre = { value: new THREE.Vector2(bazaarCentre[0], bazaarCentre[1]) };
       shader.uniforms.uBazaarRadius = { value: BAZAAR_RADIUS };
@@ -254,7 +256,7 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
       .replace('#include <common>', `#include <common>\n${WORLD_POS}${bazaarCentre ? '\nvarying vec2 vBzLocal;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;' : ''}${lanes ? '\nvarying vec2 vMlLocal;' : ''}${busStationZone ? '\nvarying vec2 vBsLocal;' : ''}${municipalZone ? '\nvarying vec2 vMuLocal;' : ''}${districtAdminZone ? '\nvarying vec2 vDaLocal;' : ''}`)
       .replace('#include <project_vertex>', `#include <project_vertex>\nvVpWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;${bazaarCentre ? '\nvBzLocal = transformed.xz;' : ''}${busParkCentre ? '\nvBpLocal = transformed.xz;' : ''}${hospitalCentre ? '\nvHsLocal = transformed.xz;' : ''}${templeCentre ? '\nvTmLocal = transformed.xz;' : ''}${campusCentre ? '\nvCmLocal = transformed.xz;' : ''}${lanes ? '\nvMlLocal = transformed.xz;' : ''}${busStationZone ? '\nvBsLocal = transformed.xz;' : ''}${municipalZone ? '\nvMuLocal = transformed.xz;' : ''}${districtAdminZone ? '\nvDaLocal = transformed.xz;' : ''}`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${WORLD_POS}\nuniform float uWet;\nuniform float uTime;\n${NOISE}\n${GROUND_AO_DECLS}\n${WATER_DAMP_DECLS}${bazaarCentre ? '\nvarying vec2 vBzLocal;\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;\nuniform vec2 uBusParkCentre;\nuniform float uBusParkRadius;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;\nuniform vec2 uHospitalCentre;\nuniform float uHospitalRadius;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;\nuniform vec2 uTempleCentre;\nuniform float uTempleRadius;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;\nuniform vec2 uCampusCentre;\nuniform float uCampusRadius;' : ''}${lanes ? '\nvarying vec2 vMlLocal;\nuniform vec2 uLanesMin;\nuniform vec2 uLanesMax;' : ''}${busStationZone ? '\nvarying vec2 vBsLocal;\nuniform vec2 uBsMin;\nuniform vec2 uBsMax;' : ''}${municipalZone ? '\nvarying vec2 vMuLocal;\nuniform vec2 uMuMin;\nuniform vec2 uMuMax;\nuniform vec3 uMuCity;\nuniform vec3 uMuMulti;' : ''}${districtAdminZone ? '\nvarying vec2 vDaLocal;\nuniform vec2 uDaMin;\nuniform vec2 uDaMax;' : ''}`)
+      .replace('#include <common>', `#include <common>\n${WORLD_POS}\nuniform float uWet;\nuniform float uTime;\nuniform float uMist;\nuniform float uFirefly;\n${NOISE}\n${GROUND_AO_DECLS}\n${WATER_DAMP_DECLS}${bazaarCentre ? '\nvarying vec2 vBzLocal;\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;\nuniform vec2 uBusParkCentre;\nuniform float uBusParkRadius;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;\nuniform vec2 uHospitalCentre;\nuniform float uHospitalRadius;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;\nuniform vec2 uTempleCentre;\nuniform float uTempleRadius;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;\nuniform vec2 uCampusCentre;\nuniform float uCampusRadius;' : ''}${lanes ? '\nvarying vec2 vMlLocal;\nuniform vec2 uLanesMin;\nuniform vec2 uLanesMax;' : ''}${busStationZone ? '\nvarying vec2 vBsLocal;\nuniform vec2 uBsMin;\nuniform vec2 uBsMax;' : ''}${municipalZone ? '\nvarying vec2 vMuLocal;\nuniform vec2 uMuMin;\nuniform vec2 uMuMax;\nuniform vec3 uMuCity;\nuniform vec3 uMuMulti;' : ''}${districtAdminZone ? '\nvarying vec2 vDaLocal;\nuniform vec2 uDaMin;\nuniform vec2 uDaMax;' : ''}`)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -613,12 +615,37 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
               * (1.0 - splashPhase) * step(0.55, splashH);
             diffuseColor.rgb += vec3(0.10, 0.11, 0.11) * splashRing * splashFade * uWet * (1.0 - greenish * 0.75);
           }
+          // ROUND 114: patchy ground mist drifting over low/wet
+          // ground (dawn/dusk + fog state; uMist from envSystems.
+          // mistAmount) — two slow noise layers so banks pool and
+          // tear instead of a uniform fog wash. Distance-faded so
+          // aerial views keep their read.
+          if (uMist > 0.001) {
+            vec2 mistP = gp * 0.012 + vec2(uTime * 0.008, uTime * 0.003);
+            float mistN = vpFbm(mistP) * 0.65 + vpFbm(mistP * 2.7 + 41.0) * 0.35;
+            float mistM = smoothstep(0.52, 0.82, mistN) * uMist;
+            mistM *= clamp(1.15 - length(vViewPosition) / 900.0, 0.0, 1.0);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.82, 0.85, 0.86), mistM * 0.42);
+          }
+          // ROUND 114: dusk fireflies over greens — sparse seeded
+          // cells, each a soft point with its own slow blink phase
+          // (uFirefly from envSystems.fireflyAmount). Inspection
+          // range only; AA-faded so they never alias into noise.
+          if (uFirefly > 0.001 && greenish > 0.05) {
+            float ffFade = clamp(1.0 - length(vViewPosition) / 140.0, 0.0, 1.0) * vpCellAA(gp * 1.4);
+            vec2 ffCell = floor(gp * 1.4);
+            float ffH = vpHash(ffCell + 911.0);
+            vec2 ffLocal = fract(gp * 1.4) - 0.5;
+            float ffBlink = pow(max(sin(uTime * (0.7 + ffH) + ffH * 43.0), 0.0), 6.0);
+            float ffDot = (1.0 - smoothstep(0.02, 0.16, length(ffLocal))) * step(0.965, ffH);
+            diffuseColor.rgb += vec3(0.55, 0.75, 0.25) * ffDot * ffBlink * ffFade * uFirefly * greenish;
+          }
           ${groundAOSampleGLSL('gp')}
           ${waterDampSampleGLSL('gp')}
         }`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|groundToneWDS95${bazaarCentre ? 'Bz' : ''}${busParkCentre ? 'Bp' : ''}${hospitalCentre ? 'Hs' : ''}${templeCentre ? 'Tm' : ''}${campusCentre ? 'Cm' : ''}${lanes ? 'Ml' : ''}${busStationZone ? 'Bs' : ''}${municipalZone ? 'Mu' : ''}${districtAdminZone ? 'Da' : ''}`;
+  mat.customProgramCacheKey = () => `${prevKey}|groundToneR114${bazaarCentre ? 'Bz' : ''}${busParkCentre ? 'Bp' : ''}${hospitalCentre ? 'Hs' : ''}${templeCentre ? 'Tm' : ''}${campusCentre ? 'Cm' : ''}${lanes ? 'Ml' : ''}${busStationZone ? 'Bs' : ''}${municipalZone ? 'Mu' : ''}${districtAdminZone ? 'Da' : ''}`;
   mat.needsUpdate = true;
 }
 

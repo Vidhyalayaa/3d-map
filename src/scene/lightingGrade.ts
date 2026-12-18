@@ -73,6 +73,7 @@ export function gradeFor(nightIn: number, monoIn: number): GradeParams {
 /** Final-pass fragment shader (runs after OutputPass, sRGB space). */
 export const GRADE_FRAGMENT = `uniform sampler2D tDiffuse;
 uniform float uSaturation; uniform float uContrast; uniform float uLift; uniform float uVignette;
+uniform float uGrain; uniform float uTime;
 varying vec2 vUv;
 void main() {
   vec4 c = texture2D(tDiffuse, vUv);
@@ -83,8 +84,24 @@ void main() {
   // Interleaved-gradient dither breaks 8-bit banding in sky/fog gradients.
   float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   c.rgb += (ign - 0.5) / 255.0;
+  // ROUND 114: whisper of animated film grain after dark (uGrain
+  // from grainFor; 0 by day) — breaks the flat digital night
+  // without touching daylight sharpness. Luminance-only, capped
+  // well under the dither-visible range in bright areas.
+  if (uGrain > 0.0001) {
+    float gHash = fract(sin(dot(gl_FragCoord.xy + fract(uTime) * 371.0, vec2(12.9898, 78.233))) * 43758.5453);
+    c.rgb += (gHash - 0.5) * uGrain * (1.0 - luma * 0.7);
+  }
   gl_FragColor = c;
 }`;
+
+/** ROUND 114: night film-grain amount (0 by day, capped 0.02;
+ * mono slightly less — the architectural look stays clean). */
+export function grainFor(nightIn: number, monoIn: number): number {
+  const night = clamp01(nightIn);
+  const mono = clamp01(monoIn);
+  return 0.02 * night * night * (1 - mono * 0.5);
+}
 
 /** Smooth bloom (no threshold step at night = 0.5). */
 export function bloomFor(nightIn: number): { strength: number; threshold: number } {

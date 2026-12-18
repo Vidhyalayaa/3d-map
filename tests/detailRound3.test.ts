@@ -372,6 +372,6 @@ describe('DETAIL ROUND 3 — ground moisture shader', () => {
     // pinned in realismRound7.test.ts). REALISM ROUND 10 re-pin: the
     // shared uGroundAOSun sun-stretch uniform (groundAO.ts, one object
     // for all ground materials) joins them. No OTHER uniforms may appear.
-    expect(Object.keys(shader.uniforms).sort()).toEqual(['uGroundAO', 'uGroundAOBounds', 'uGroundAOStrength', 'uGroundAOSun', 'uTime', 'uWaterDamp', 'uWaterDampBounds', 'uWaterDampStrength', 'uWet'] /* ROUND 95 re-pin: shared uWet/uTime for wet grass + splash rings */);
+    expect(Object.keys(shader.uniforms).sort()).toEqual(['uFirefly', 'uGroundAO', 'uGroundAOBounds', 'uGroundAOStrength', 'uGroundAOSun', 'uMist', 'uTime', 'uWaterDamp', 'uWaterDampBounds', 'uWaterDampStrength', 'uWet'] /* ROUND 114 re-pin: shared uMist/uFirefly for ground mist + dusk fireflies (R95 uWet/uTime) */);
   });
 });

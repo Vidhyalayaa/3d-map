@@ -110,7 +110,7 @@ export function gainsForEnvironment(waterProximity01: number, dayFactor01: numbe
   };
 }
 
-export type WildlifeKind = 'bird' | 'cricket' | 'none';
+export type WildlifeKind = 'bird' | 'cricket' | 'frog' | 'none';
 
 /**
  * ROUND 98 wildlife plan (pure): which creatures sound, how loud
@@ -119,12 +119,24 @@ export type WildlifeKind = 'bird' | 'cricket' | 'none';
  * crickets, silence in rain or high above the town. Hostile
  * inputs read as a dry street-level day.
  */
-export function wildlifePlan(dayFactor01: number, rain01 = 0, altitude01 = 0):
+export function wildlifePlan(dayFactor01: number, rain01 = 0, altitude01 = 0, water01 = 0):
   { kind: WildlifeKind; peak: number; intervalS: number } {
   const day = clamp01(dayFactor01);
   const rain = clamp01(rain01);
   const alt = clamp01(altitude01);
+  const water = clamp01(water01);
   const shelter = (1 - rain) * (1 - alt * 0.85);
+  // ROUND 114: frog chorus at the water's edge from dusk into
+  // night — Terai ponds/riverbanks. Unlike birds/crickets, light
+  // to moderate rain encourages calling; only a downpour (rain
+  // near 1) or altitude silences them. Near water they take the
+  // slot from crickets; away from water nothing changes.
+  if (day < 0.35 && water > 0.45 && alt < 0.5) {
+    const chorus = water * (1 - alt * 0.85) * (1 - Math.max(0, rain - 0.65) * 3.2);
+    if (chorus > 0.08) {
+      return { kind: 'frog', peak: 0.026 * Math.min(1, chorus), intervalS: 4.5 - 1.5 * Math.min(1, chorus) };
+    }
+  }
   if (shelter <= 0.05) return { kind: 'none', peak: 0, intervalS: 30 };
   if (day > 0.35) {
     // Shoulder boost: most vocal near dawn/dusk (day ~0.45).
@@ -386,7 +398,7 @@ export class AmbientAudio {
    *  while sound is off. Seeded variation; peak from the plan. */
   private scheduleWildlife(t: number): void {
     if (!this.ctx || !this.nodes || t < this.nextWildAt) return;
-    const plan = wildlifePlan(this.env.dayFactor, this.env.rain01 ?? 0, this.env.altitude ?? 0);
+    const plan = wildlifePlan(this.env.dayFactor, this.env.rain01 ?? 0, this.env.altitude ?? 0, this.env.waterProximity); // ROUND 114 frog chorus near water
     const v = chirpVariation(this.wildSeed++);
     this.nextWildAt = t + plan.intervalS * (0.55 + v.durMul * 0.7);
     if (plan.kind === 'none' || plan.peak <= 0.001) return;
@@ -408,6 +420,25 @@ export class AmbientAudio {
           osc.connect(g); g.connect(master);
           osc.start(at); osc.stop(at + dur + 0.05);
           at += dur + 0.07;
+        }
+      } else if (plan.kind === 'frog') {
+        // ROUND 114 frog croak: low pulsed descending tone, a
+        // short train of 3-5 croaks (seeded), peak from the plan.
+        let at = t + 0.05;
+        const croaks = 3 + (v.notes % 3);
+        for (let i = 0; i < croaks; i++) {
+          const osc = ctx.createOscillator(); osc.type = 'sine';
+          const f0 = 210 * v.freqMul;
+          const dur = 0.16 * v.durMul;
+          osc.frequency.setValueAtTime(f0, at);
+          osc.frequency.exponentialRampToValueAtTime(f0 * 0.72, at + dur);
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(0, at);
+          g.gain.linearRampToValueAtTime(plan.peak, at + 0.03);
+          g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+          osc.connect(g); g.connect(master);
+          osc.start(at); osc.stop(at + dur + 0.05);
+          at += dur + 0.14;
         }
       } else {
         // Cricket: short high pulses in a train.

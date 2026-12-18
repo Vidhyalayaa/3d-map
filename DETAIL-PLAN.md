@@ -3856,3 +3856,16 @@ stitch, lamp ageing, reflective tape, tyre/rim wear; mosquito-mesh
 panes, meter/conduit, repaint patches, terrace tiles, tin seams;
 ghost lane line, kerb litter, cement spill; AC/tank/solar wear.
 QC: hidden_files/REALISM-R113-VEHICLES-BUILDINGS-QC.md.
+
+Round 114 (2026-12-18): environment + systems deep detail
+(round 3 of 3 sequential R112-114). Audit: sun disc/aureole,
+cloud shadows, water foam/glitter, splash rings, mud cracks,
+bird/cricket, horn/indicator, adaptive ratio, damped camera
+already existed. Built missing only, shader/pure-logic zero
+tris/calls: antisolar rainbow (primary+secondary, wet+low sun+
+broken cloud; colour/mono dome + real sky), Terai heat-haze
+horizon shimmer, patchy drifting ground mist (dawn/dusk wet +
+fog state), dusk fireflies over greens, night film grain in
+grade pass, frog chorus near water (rain-tolerant), adaptive-
+quality hysteresis (sustained evidence + cooldown, no yo-yo
+resize). QC: hidden_files/REALISM-R114-ENVIRONMENT-SYSTEMS-QC.md.
