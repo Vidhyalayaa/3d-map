@@ -163,6 +163,26 @@ const LANDMARK_KINDS = new Set([
 const RETAIL_KINDS = new Set(['retail', 'commercial', 'shop', 'supermarket', 'kiosk', 'mall', 'department_store', 'convenience']);
 
 /** Public buildings, national landmarks and big buildings are modelled exactly from their data (#22). */
+/** ROUND 113 facade-age gates (JS mirror of the shader hashes on
+ *  the per-building random fraction, both building shaders):
+ *  mosquito-mesh windows, a meter/conduit run, repaint patches and
+ *  red-oxide terrace tiles each appear on a seeded subset only.
+ *  Hostile values sanitise to the plain majority. */
+export function facadeAgeProfile(rnd: number): {
+  meshWindows: boolean; meterRun: boolean; repaintPatch: boolean;
+  terraceTiles: boolean;
+} {
+  const t = Number.isFinite(rnd) ? Math.min(1, Math.max(0, rnd)) : 0;
+  const h = (n: number) => {
+    const x = Math.sin(t * 127.1 + n * 311.7) * 43758.5453;
+    return x - Math.floor(x);
+  };
+  return {
+    meshWindows: h(1) >= 0.55, meterRun: h(2) >= 0.45,
+    repaintPatch: h(3) >= 0.6, terraceTiles: h(4) >= 0.62,
+  };
+}
+
 export function isLandmark(b: Building, area: number): boolean {
   if (LANDMARK_KINDS.has(b.kind) || b.archetype === 'civic' || b.archetype === 'temple' || b.archetype === 'church') return true;
   if (b.height > 40 || area > 2500) return true;
@@ -873,6 +893,30 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
             float p1Crack = (1.0 - smoothstep(0.0, 0.018, p1CrackN)) * smoothstep(0.45, 0.75, fbm3(vec2(u2, vWPos.y) * 0.12 + seedOff + 709.0));
             float p1CrackFade = clamp(1.0 - length(vWPos - cameraPosition) / 140.0, 0.0, 1.0);
             diffuseColor.rgb *= 1.0 - 0.20 * p1Crack * p1CrackFade * (1.0 - winMask);
+            // ROUND 113 facade furniture/wear (mirrors real mode):
+            // mosquito-mesh screen over the panes on a subset,
+            // plain meter box + conduit run at the ground floor,
+            // and a repaint patch rectangle in a fresher tone.
+            // Parametric dressing only, never lettering.
+            float meshOn = step(0.55, h21(vec2(rndB * 113.0, 4.7)));
+            float meshAA = clamp(1.0 - max(fwidth(u2), fwidth(vWPos.y)) * 55.0 * 1.4, 0.0, 1.0);
+            float meshGrid = step(0.5, fract(u2 * 55.0)) * step(0.5, fract(vWPos.y * 55.0));
+            diffuseColor.rgb *= 1.0 - 0.22 * winMask * meshOn * meshGrid * meshAA;
+            float meterOn = step(0.45, h21(vec2(rndB * 127.0, 8.3)));
+            float meterU = fract(u2 / 7.0 + rndB * 3.1) * 7.0;
+            float meterBox = step(0.25, meterU) * step(meterU, 0.62)
+              * step(1.15, vWPos.y) * step(vWPos.y, 1.72) * meterOn;
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.17, 0.18),
+              meterBox * (1.0 - winMask) * 0.9);
+            float conduit = (1.0 - smoothstep(0.0, 0.025, abs(meterU - 0.44)))
+              * step(1.72, vWPos.y) * meterOn;
+            diffuseColor.rgb *= 1.0 - 0.35 * conduit * (1.0 - winMask);
+            float repaintOn = step(0.6, h21(vec2(rndB * 131.0, 2.1)));
+            vec2 rp = vec2(fract(u2 / 9.0 + rndB * 5.7), fract(vWPos.y / 6.6 + rndB * 2.3));
+            float repaint = step(0.15, rp.x) * step(rp.x, 0.55)
+              * step(0.2, rp.y) * step(rp.y, 0.62) * repaintOn;
+            diffuseColor.rgb = mix(diffuseColor.rgb,
+              diffuseColor.rgb * 1.16 + vec3(0.025), repaint * (1.0 - winMask) * 0.8);
           } else if (bN.y > 0.97) {
             diffuseColor.rgb *= 0.8 + 0.3 * fbm3(vWPos.xz * 0.3 + seedOff);
             // Damp stains pooling on flat concrete roofs.
@@ -913,6 +957,16 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
                 * smoothstep(0.0, 0.8, drainRel.y) * (1.0 - smoothstep(0.8, 1.6, drainRel.y)) * drainFade;
               diffuseColor.rgb *= 1.0 - 0.18 * drainTail;
             }
+            // ROUND 113 red-oxide terrace tiles on a subset of flat
+            // roofs (the chequered tile finish common on Terai
+            // terraces), AA-faded; plain roofs untouched.
+            float terraceOn = step(0.62, h21(vec2(rndB * 137.0, 6.9)));
+            vec2 tt = vWPos.xz / 0.32;
+            float ttAA = clamp(1.0 - max(fwidth(tt.x), fwidth(tt.y)) * 1.6, 0.0, 1.0);
+            float ttCheck = mod(floor(tt.x) + floor(tt.y), 2.0);
+            vec3 ttCol = mix(vec3(0.42, 0.20, 0.13), vec3(0.52, 0.27, 0.17), ttCheck)
+              * (0.85 + 0.3 * fbm3(vWPos.xz * 0.5 + seedOff));
+            diffuseColor.rgb = mix(diffuseColor.rgb, ttCol, terraceOn * ttAA * 0.75);
           } else {
             // Pitched roofs: corrugated tin / tile rows with rust weathering
             // (satellite: blue tin dominant, rust patches and down-slope streaks).
@@ -961,6 +1015,14 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.18, 0.10), screw * 0.7);
               // Algae-darkened lower slope band (splash-back zone).
               diffuseColor.rgb *= 1.0 - 0.10 * screwFade * smoothstep(0.75, 0.95, fbm3(vWPos.xz * 0.2 + seedOff + 733.0));
+              // ROUND 113 horizontal sheet-overlap seams down the
+              // slope + a faded repaint patch on the tin.
+              float overlap = 1.0 - smoothstep(0.0, 0.03, abs(fract(s2 / 1.8) - 0.5) * 1.8);
+              diffuseColor.rgb *= 1.0 - 0.16 * overlap * screwFade * (1.0 - tileM);
+              float tinPatch = smoothstep(0.68, 0.85, fbm3(vWPos.xz * 0.14 + seedOff + 751.0))
+                * step(0.5, h21(vec2(rndB * 139.0, 3.3)));
+              diffuseColor.rgb = mix(diffuseColor.rgb,
+                diffuseColor.rgb * 1.18 + vec3(0.02), tinPatch * (1.0 - tileM) * 0.6);
             }
           }
           // Ambient occlusion where walls meet the ground.

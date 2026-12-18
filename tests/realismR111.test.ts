@@ -132,7 +132,7 @@ describe('R111 — shader increments', () => {
     expect(s.fragmentShader).toContain('brakeDust');
     expect(s.fragmentShader).toContain('beadLine');
     expect(s.fragmentShader).toContain('float caliper');
-    expect(mat.customProgramCacheKey()).toContain('r111');
+    expect(mat.customProgramCacheKey()).toContain('r113');
   });
 
   it('water reflected-bank band + buildings splash zone', () => {

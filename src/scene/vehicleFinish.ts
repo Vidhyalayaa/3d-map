@@ -52,6 +52,19 @@ export function wetRoughness(base: number, wet: number, kind: FinishKind): numbe
   return Math.min(1, Math.max(floor, b * (1 - 0.72 * w)));
 }
 
+/** ROUND 113 wax beading: rain beads on up-facing finished paint
+ *  only, scaled by wetness; vertical/dry panels stay clean. */
+export function beadingAmount(wet: number, normalY: number): number {
+  const w = clamp01(wet);
+  const ny = Math.min(1, Math.max(-1, finite(normalY, 0)));
+  return clamp01(w * Math.max(0, ny) ** 2);
+}
+/** ROUND 113 sun-bleach share for a finish profile: the dirtiest
+ *  (oldest) third bleaches on top panels, fresh paint never does. */
+export function bleachShare(dirt: number): number {
+  return clamp01((clamp01(dirt) - 0.62) / 0.38);
+}
+
 /** Mud splash amount by height above ground (vehicle-space y, metres). */
 export function mudAmount(y: number, dirt: number): number {
   const h = finite(y, 1);
@@ -151,6 +164,18 @@ export function applyVehicleFinish(
             // R106 panel curvature: darker low, highlight roll mid-panel.
             diffuseColor.rgb *= 0.94 + 0.09 * smoothstep(0.15, 0.75, fp.y)
               * (1.0 - smoothstep(0.95, 1.45, fp.y));
+            // ROUND 113 detailed-model age: sun-bleached top panels
+            // on the oldest profiles, wax beading while wet, and
+            // primer stone chips low on the body.
+            float bleachF = smoothstep(0.62, 1.0, finDirt) * pow(max(fn.y, 0.0), 2.0);
+            diffuseColor.rgb = mix(diffuseColor.rgb,
+              diffuseColor.rgb * 1.20 + vec3(0.032, 0.030, 0.024), bleachF * 0.5);
+            float beadF = step(0.90, finNoise(fp.xz * 85.0 + fp.yy * 60.0 + finSeed))
+              * pow(max(fn.y, 0.0), 2.0) * uFinishWet;
+            diffuseColor.rgb += beadF * vec3(0.10, 0.11, 0.12);
+            float primerF = (1.0 - smoothstep(0.30, 0.60, fp.y))
+              * step(0.94, finNoise(fp.yz * 70.0 + fp.xx * 41.0 + finSeed));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.32, 0.31, 0.29), primerF * 0.65);
           } else if (finKind < 1.5) {
             // Glass: dust at edges, rain streaks running down when wet,
             // faint wipe arc cleanliness difference.
@@ -160,18 +185,33 @@ export function applyVehicleFinish(
             diffuseColor.rgb += uFinishWet * 0.05 * smoothstep(0.85, 1.0, streak) * finMicro;
             // R106 glass horizon line: bright reflected band low on pane.
             diffuseColor.rgb += exp(-pow((fp.y - 0.95) / 0.22, 2.0)) * 0.06 * finMicro;
+            // ROUND 113 condensation fog low on the pane while wet
+            // (cabin humidity), clearing in the wiper-swept arc band.
+            float fogF = uFinishWet * (1.0 - smoothstep(0.55, 1.05, fp.y))
+              * (0.5 + 0.5 * finNoise(fp.xy * 34.0 + finSeed));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.55, 0.60, 0.63), fogF * 0.30);
           } else if (finKind < 2.5) {
             // Rubber: dust lodged in the surface, wet sheen darkening.
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.26, 0.20),
               (0.25 + 0.5 * grain) * finDirt * (1.0 - 0.6 * uFinishWet) * 0.5);
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.13, 0.09), mud * 0.4);
             diffuseColor.rgb *= 1.0 - 0.30 * uFinishWet;
+            // ROUND 113 sidewall scuff sheen where the tyre rubs
+            // kerbs (outer shoulder band, seeded patches).
+            float scuffF = smoothstep(0.55, 0.9, abs(fn.x))
+              * smoothstep(0.6, 0.95, finNoise(fp.yz * 26.0 + finSeed));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.36, 0.34, 0.31), scuffF * 0.35);
           } else if (finKind < 3.5) {
             // Metal/chrome: brushed lines, tarnish patches, wet shine.
             float brush = finNoise(vec2(fuv.x * 4.0, fuv.y * 120.0));
             diffuseColor.rgb *= 0.90 + 0.16 * brush;
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.32, 0.30, 0.27), finPatch * finDirt * 0.25);
             diffuseColor.rgb *= 1.0 - 0.12 * uFinishWet;
+            // ROUND 113 rust speckle low on brightwork (exhaust /
+            // bumper chrome on older vehicles).
+            float rustF = (1.0 - smoothstep(0.25, 0.55, fp.y))
+              * step(0.88, finNoise(fp.xy * 55.0 + finSeed)) * finDirt;
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.34, 0.20, 0.12), rustF * 0.55);
           } else if (finKind < 4.5) {
             // Matte plastic trim: sun-fade patchiness, dust, mud.
             diffuseColor.rgb *= 0.92 + 0.14 * finPatch;
@@ -184,6 +224,12 @@ export function applyVehicleFinish(
             diffuseColor.rgb *= 0.90 + 0.16 * weave;
             diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.18 + 0.03, dust * 0.35);
             diffuseColor.rgb *= 1.0 - 0.28 * uFinishWet;
+            // ROUND 113 seat stitch seams + bolster wear sheen so
+            // interiors read as upholstery through the glass.
+            float seamF = 1.0 - smoothstep(0.0, 0.012, abs(fract(fp.x * 3.2 + finSeed * 0.1) - 0.5) / 3.2);
+            diffuseColor.rgb *= 1.0 - 0.30 * seamF;
+            float bolsterF = smoothstep(0.5, 0.9, abs(fn.x)) * (0.4 + 0.6 * finPatch);
+            diffuseColor.rgb *= 1.0 + 0.10 * bolsterF;
           }
         }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
@@ -203,6 +249,6 @@ export function applyVehicleFinish(
         }`);
   };
   mat.customProgramCacheKey = () =>
-    `${prevKey}|vehfinish-r106/${kind}/${prof.seed}/${yOff}`;
+    `${prevKey}|vehfinish-r113/${kind}/${prof.seed}/${yOff}`;
   return mat;
 }

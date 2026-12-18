@@ -135,6 +135,19 @@ export const KERB_SEED_MARK = 100000;
  * on Hospital Link / NH01 junctions) from the per-vertex road distance in aSeed.
  * Zero extra triangles; non-kerb vertices (seed below the mark) are untouched.
  */
+/** ROUND 113 street-wear gates (JS mirror of the shader cell
+ *  hashes): ghost lane markings, kerb litter and cement spills
+ *  each appear on a seeded subset of stretches only — parametric
+ *  dressing, never surveyed wear. Hostile-safe. */
+export function streetWearProfile(h: number): {
+  ghostMarking: boolean; litter: boolean; cementSpill: boolean;
+} {
+  const t = Number.isFinite(h) ? Math.min(1, Math.max(0, h)) : 0;
+  return {
+    ghostMarking: t >= 0.72, litter: t >= 0.5, cementSpill: t >= 0.84,
+  };
+}
+
 export function patchKerbStripes(mat: THREE.Material) {
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
@@ -540,6 +553,31 @@ export function patchRoadWear(mat: THREE.Material, bazaarCentre: XZ | null = nul
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.28, 0.40, 0.19), kerbWeed * (1.0 - pathMask) * crackFade * 0.55);
           float walkSpeck = mix(0.5, roadHash(floor(rp * 12.0) + 457.0), clamp(1.0 - max(fwidth(rp.x), fwidth(rp.y)) * 12.0 * 1.4, 0.0, 1.0));
           diffuseColor.rgb *= 1.0 + (walkSpeck - 0.5) * 0.14 * max(walkMask, concMask) * crackFade;
+          // ROUND 113 street micro-wear (city-wide, parametric):
+          // ghost of an old lane line offset from the current one
+          // on a subset of stretches, pale litter flecks and leaf
+          // litter gathered at the kerb line, cement spill patches,
+          // and dark gum spots on the footpath slabs. AA/distance
+          // faded; no markings/text invented beyond worn paint.
+          float ghostOn = step(0.72, roadHash(floor(rp / 17.0) + 557.0));
+          float ghost = (1.0 - smoothstep(0.0, 0.045, abs(abs(vRoadLat) - 0.20)))
+            * ghostOn * pavedDark * crackFade
+            * (0.4 + 0.6 * roadNoise(rp * 1.7 + 563.0));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.62, 0.58), ghost * 0.35);
+          float kerbBand = smoothstep(0.80, 0.97, abs(vRoadLat));
+          float litterAA = clamp(1.0 - max(fwidth(rp.x), fwidth(rp.y)) * 9.0 * 1.4, 0.0, 1.0);
+          float litter = step(0.94, roadHash(floor(rp * 9.0) + 569.0)) * kerbBand * litterAA;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.72, 0.70, 0.64),
+            litter * crackFade * (1.0 - pathMask) * 0.7);
+          float leafLit = step(0.90, roadHash(floor(rp * 7.0) + 571.0)) * kerbBand * litterAA;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.36, 0.26, 0.14),
+            leafLit * crackFade * (1.0 - pathMask) * 0.55);
+          float cement = smoothstep(0.74, 0.86, roadFbm(rp * 0.20 + 577.0))
+            * step(0.84, roadHash(floor(rp / 13.0) + 587.0));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.58, 0.57, 0.54),
+            cement * pavedDark * crackFade * 0.5);
+          float gum = step(0.96, roadHash(floor(rp * 16.0) + 593.0)) * max(walkMask, concMask);
+          diffuseColor.rgb *= 1.0 - 0.35 * gum * crackFade * litterAA;
           ${bazaarCentre ? `
           // Bazaar core streets: cracked and potholed carriageways, crumbling
           // edges, weeds in the kerb line, wet open drains, dusty tyre tracks
@@ -756,7 +794,7 @@ export function patchRoadWear(mat: THREE.Material, bazaarCentre: XZ | null = nul
         }`,
       );
   };
-  mat.customProgramCacheKey = () => `roadWear${bazaarCentre ? 'Bz' : ''}${busParkCentre ? 'Bp' : ''}${hospitalCentre ? 'Hs' : ''}${templeCentre ? 'Tm' : ''}${campusCentre ? 'Cm' : ''}${lanes ? 'Ml' : ''}${busStationZone ? 'Bs' : ''}${municipalZone ? 'Mu' : ''}${districtAdminZone ? 'Da' : ''}`;
+  mat.customProgramCacheKey = () => `roadWearR113${bazaarCentre ? 'Bz' : ''}${busParkCentre ? 'Bp' : ''}${hospitalCentre ? 'Hs' : ''}${templeCentre ? 'Tm' : ''}${campusCentre ? 'Cm' : ''}${lanes ? 'Ml' : ''}${busStationZone ? 'Bs' : ''}${municipalZone ? 'Mu' : ''}${districtAdminZone ? 'Da' : ''}`;
 }
 /** DETAIL ROUND 2 — grass verge tones (Street View verified as a class: concrete
  *  curb/drain + grass verge on residential lanes; placement parametric, flagged). */

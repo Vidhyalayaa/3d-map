@@ -552,6 +552,14 @@ export function patchEnvDetail(mat: THREE.Material, variant: number) {
               float louvre = smoothstep(0.7, 0.95, fract(eP.y / 0.045));
               diffuseColor.rgb *= 1.0 - louvre * front * envClose * 0.14 * envCellAA(vec2(eP.y / 0.045, 0.0));
               diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.05, 1.02, 0.94), eUp * 0.35 * envClose);
+              // ROUND 113 condensate drip stain below the unit +
+              // rust weep at the casing foot (seeded subset).
+              float drip = (1.0 - smoothstep(0.0, 0.10, abs(vEnvLocal.x)))
+                * (1.0 - smoothstep(0.0, 0.45, vEnvLocal.y)) * step(0.4, eSeed);
+              diffuseColor.rgb *= 1.0 - 0.22 * drip * eVert * envClose;
+              float acRust = (1.0 - smoothstep(0.0, 0.10, vEnvLocal.y))
+                * smoothstep(0.6, 0.9, envNoise(eP.xz * 14.0 + eSeed * 41.0));
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.17, 0.10), acRust * eVert * envClose * 0.5);
             } else if (k > 20.5 && k < 21.5) {
               // Black plastic water tank: moulded ribs + lid rim +
               // sun-fade sheen on top.
@@ -560,6 +568,15 @@ export function patchEnvDetail(mat: THREE.Material, variant: number) {
               diffuseColor.rgb *= 1.0 + 0.35 * eUp * envClose;
               float lid = smoothstep(0.88, 0.96, vEnvLocal.y);
               diffuseColor.rgb *= 1.0 + 0.18 * lid * eVert * envClose;
+              // ROUND 113 algae/dust tide-line low on the tank and
+              // chalky UV fade streaks down the barrel.
+              float tide = (1.0 - smoothstep(0.08, 0.30, vEnvLocal.y))
+                * (0.5 + 0.5 * envNoise(eP.xz * 6.0 + eSeed * 43.0));
+              diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.75, 0.92, 0.72),
+                tide * eVert * envClose * 0.55);
+              float chalk = smoothstep(0.62, 0.92, envNoise(vec2(eWall.x * 7.0, eSeed * 47.0)));
+              diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.25 + vec3(0.03),
+                chalk * eVert * envClose * 0.4);
             } else if (k > 21.5 && k < 22.5) {
               // Stainless tank: welded bands along the barrel + brushed sheen.
               float band = smoothstep(0.46, 0.5, abs(fract(vEnvLocal.x * 2.2 + 0.5) - 0.5));
@@ -572,6 +589,13 @@ export function patchEnvDetail(mat: THREE.Material, variant: number) {
               float grid = smoothstep(0.0, 0.06, min(min(cf.x, 1.0 - cf.x), min(cf.y, 1.0 - cf.y)));
               diffuseColor.rgb *= mix(1.0, mix(1.5, 0.92, grid), eUp * envClose * envCellAA(cell));
               diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.1, 1.05, 0.95), smoothstep(0.55, 0.9, envFbm(eP.xz * 1.2 + eSeed * 31.0)) * eUp * 0.3 * envClose);
+              // ROUND 113 dust runnels down the tilted glass (rain
+              // channels through the dust film) + frame bolt dots.
+              float runnel = smoothstep(0.68, 0.95, envNoise(vec2(vEnvLocal.x * 22.0 + eSeed * 53.0, vEnvLocal.z * 2.0)));
+              diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.72,
+                runnel * eUp * envClose * 0.45);
+              float bolt = step(0.93, envHash(floor(vec2(vEnvLocal.x, vEnvLocal.z) * 9.0) + eSeed * 59.0));
+              diffuseColor.rgb *= 1.0 - 0.3 * bolt * eUp * envClose;
             } else if (k > 23.5 && k < 24.5) {
               // Satellite dish: radial ribs + rim shading.
               float rib = 0.5 + 0.5 * sin(atan(vEnvLocal.x, vEnvLocal.z + 0.001) * 9.0);
@@ -584,6 +608,6 @@ export function patchEnvDetail(mat: THREE.Material, variant: number) {
           }
         }`);
   };
-  mat.customProgramCacheKey = () => `${prevKey}|envDetail${variant}`;
+  mat.customProgramCacheKey = () => `${prevKey}|envDetailR113-${variant}`;
   mat.needsUpdate = true;
 }

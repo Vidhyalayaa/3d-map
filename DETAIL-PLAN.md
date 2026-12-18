@@ -3847,3 +3847,12 @@ band/shoulder/sky on traffic paint, horizon+curvature+orange-peel on
 detailed finish, arch depth gradient, sharper clearcoat, rain visors,
 mirror indicators, bumper rubbing strips, door edge guards, sill
 scuffs. QC: hidden_files/REALISM-R106-VEHICLES-QC.md.
+
+Round 113 (2026-12-18): vehicles + buildings/streets deep detail
+(round 2 of 3 sequential R112-114). Shader-only age/wear/interior/
+furniture cues: seatbelt/visors/parcel shelf, bleach/beading/chips,
+mudflaps, plain bus route board, truck tarpaulin, tempu canopy
+stitch, lamp ageing, reflective tape, tyre/rim wear; mosquito-mesh
+panes, meter/conduit, repaint patches, terrace tiles, tin seams;
+ghost lane line, kerb litter, cement spill; AC/tank/solar wear.
+QC: hidden_files/REALISM-R113-VEHICLES-BUILDINGS-QC.md.

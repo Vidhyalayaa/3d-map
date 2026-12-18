@@ -119,7 +119,7 @@ describe('R87 — detail meshes', () => {
     expect(shader.vertexShader).toContain('aDetailKind');
     expect(shader.fragmentShader).toContain('Roller shutter');
     expect(shader.fragmentShader).toContain('PLAIN signboard');
-    expect(m.customProgramCacheKey()).toContain('envDetail1');
+    expect(m.customProgramCacheKey()).toContain('envDetailR113-1');
   });
 
   it('kind attribute + patch survive the worker serialize boundary', () => {

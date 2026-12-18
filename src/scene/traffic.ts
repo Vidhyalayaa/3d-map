@@ -1944,6 +1944,24 @@ export function caliperProfile(v: number): { red: boolean; dirUp: number; dirFwd
   return { red: t >= 0.72, dirUp: 0.35 / len, dirFwd: -1 / len };
 }
 
+/** ROUND 113 vehicle-age profile (JS mirror of the shader hash
+ *  gates on vVehVar/vVehVar2): sun-bleached top panels, yellowed /
+ *  condensation-fogged headlamp lenses, kerb-rashed rim lips and
+ *  shoulder-worn tyres each appear on a seeded subset only, so a
+ *  street of vehicles mixes fresh and tired examples. Hostile
+ *  values sanitise to the fresh majority. */
+export function vehicleAgeProfile(v: number, v2: number): {
+  bleached: boolean; lampYellow: boolean; lampFog: boolean;
+  kerbRash: boolean; shoulderWear: boolean;
+} {
+  const t = Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0;
+  const u = Number.isFinite(v2) ? Math.min(1, Math.max(0, v2)) : 0;
+  return {
+    bleached: t >= 0.68, lampYellow: u >= 0.62, lampFog: t >= 0.8,
+    kerbRash: u >= 0.7, shoulderWear: t >= 0.55,
+  };
+}
+
 /**
  * Vehicle Round 1: fragment-shader vehicle detail at zero triangle cost —
  * glass with sky gradient, frames and interior silhouettes (seat backs,
@@ -2175,6 +2193,15 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
               // fitment; parametric, no markings).
               float sunStrip = step(0.45, vVehVar) * smoothstep(0.80, 0.86, gy);
               shade *= 1.0 - 0.35 * sunStrip;
+              // ROUND 113 interior through the windscreen: twin sun
+              // visors folded at the top corners and dashboard vent
+              // slits. Plain shapes only, micro-faded.
+              float visor = step(0.86, gy) * step(gy, 0.97)
+                * step(0.18, abs(vp.x)) * step(abs(vp.x), 0.62);
+              shade *= 1.0 - 0.42 * visor * micro;
+              float vent = step(0.06, vp.y - ${f(P.glassY0)}) * step(vp.y - ${f(P.glassY0)}, 0.16)
+                * step(0.5, fract(abs(vp.x) * 9.0)) * step(abs(vp.x), 0.55);
+              shade *= 1.0 - 0.30 * vent * micro;
               ${driverX !== 0 && limbs ? `
               // Driver (moving traffic only — parked vehicles stay empty):
               // steering-wheel ring + head/shoulders silhouette.
@@ -2183,12 +2210,23 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
               float dHead = 1.0 - smoothstep(0.07, 0.11, length(vec2(vp.x - ${f(driverX)}, vp.y - ${f(P.glassY0 + 0.44)})));
               float dSh = step(abs(vp.x - ${f(driverX)}), 0.19) * step(${f(P.glassY0 + 0.06)}, vp.y) * step(vp.y, ${f(P.glassY0 + 0.36)});
               shade *= 1.0 - (0.6 * swheel + 0.62 * max(dHead, dSh)) * micro;
-              vehKeep = max(vehKeep, max(swheel, max(dHead, dSh)));` : ''}
+              vehKeep = max(vehKeep, max(swheel, max(dHead, dSh)));
+              // ROUND 113 seatbelt: diagonal strap shoulder-to-hip
+              // across the driver silhouette, kept on the pane.
+              float beltD = abs((vp.x - ${f(driverX)}) * 0.8 + (vp.y - ${f(P.glassY0 + 0.22)}) * 0.6);
+              float belt = (1.0 - smoothstep(0.018, 0.034, beltD))
+                * step(${f(P.glassY0 + 0.05)}, vp.y) * step(vp.y, ${f(P.glassY0 + 0.42)});
+              shade *= 1.0 - 0.55 * belt * micro;
+              vehKeep = max(vehKeep, belt);` : ''}
             }
             if (vn.z < -0.5) {
               // Rear glass: two headrest bumps seen from behind.
               float rh = (1.0 - smoothstep(0.09, 0.19, abs(abs(vp.x) - ${f(Math.abs(driverX) || 0.38)}))) * smoothstep(${f(P.headrestY0 - 0.04)}, ${f(P.headrestY0 + 0.04)}, vp.y) * (1.0 - smoothstep(${f(P.headrestY1 - 0.05)}, ${f(P.headrestY1 + 0.05)}, vp.y));
               shade *= 1.0 - 0.45 * rh * micro;
+              // ROUND 113 parcel-shelf band under the rear glass,
+              // so the rear pane has furniture depth.
+              float shelf = 1.0 - smoothstep(0.0, 0.14, vp.y - ${f(P.glassY0)});
+              shade *= 1.0 - 0.38 * shelf * micro;
             }
             if (abs(vn.x) > 0.5) {
               shade *= 1.0 - 0.30 * (1.0 - smoothstep(0.0, 0.35, vp.y - ${f(P.glassY0)}));
@@ -2316,6 +2354,19 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
             // Underbody contact shading: the lowest band of the body sits
             // in its own shadow (with GTAO this grounds the vehicle).
             diffuseColor.rgb *= 1.0 - 0.22 * (1.0 - smoothstep(0.28, 0.5, vp.y));
+            // ROUND 113 age/wear: sun-bleached roof/bonnet on the
+            // older subset, wax water-beading speckle on up-facing
+            // paint while wet, primer-grey stone chips low on the
+            // flanks. Micro-faded, no markings invented.
+            float bleach = step(0.68, vVehVar) * pow(max(vn.y, 0.0), 2.0);
+            diffuseColor.rgb = mix(diffuseColor.rgb,
+              diffuseColor.rgb * 1.22 + vec3(0.035, 0.032, 0.026), bleach * 0.55);
+            float bead = step(0.90, vehNoise(vp.xz * 85.0 + vp.yy * 60.0))
+              * pow(max(vn.y, 0.0), 2.0) * uVehWet;
+            diffuseColor.rgb += bead * vec3(0.10, 0.11, 0.12) * micro;
+            float primer = (1.0 - smoothstep(0.32, 0.62, vp.y))
+              * step(0.93, vehNoise(vp.yz * 70.0 + vp.xx * 41.0)) * step(0.5, vVehVar2);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.32, 0.31, 0.29), primer * 0.7 * micro);
             if (abs(vn.x) > 0.5) {
               ${P.door ? `
               // Completion Round 3: open-door aperture — while the
@@ -2381,6 +2432,14 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
               float sInd = step(abs(vp.z - ${f(P.indicatorZ)}), 0.05) * step(abs(vp.y - ${f(P.sillY > 0 ? P.sillY - 0.22 : 0.72)}), 0.028);
               diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.5, 0.26, 0.05), vec3(1.15, 0.52, 0.06), indOn), sInd * 0.85 * micro);
               vehGlow += sInd * indOn * vec3(1.0, 0.45, 0.05) * (0.35 + uVehNight * 0.9) * micro;` : ''}
+              ${P.wheelZ.length ? `
+              // ROUND 113 mudflap: dark rubber flap hanging behind
+              // the rearmost wheel on the flank.
+              float flap = step(${f(P.wheelZ[P.wheelZ.length - 1] - 0.62)}, vp.z)
+                * step(vp.z, ${f(P.wheelZ[P.wheelZ.length - 1] - 0.40)})
+                * step(0.06, vp.y) * step(vp.y, 0.42);
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.045, 0.042, 0.04), flap * 0.92 * micro);
+              ` : ''}
               ${kind === 'bus' || kind === 'truck' ? `
               // R85: amber side marker lamps along the flank;
               // bus luggage-door outlines / truck side-guard rail.
@@ -2390,18 +2449,47 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
               ${kind === 'bus' ? `
               float lugD = abs(fract((vp.z + 4.4) / 2.2 + 0.5) - 0.5) * 2.2;
               float lug = max(1.0 - smoothstep(0.0, 0.02, lugD), 1.0 - smoothstep(0.0, 0.02, abs(vp.y - 1.25))) * step(0.45, vp.y) * step(vp.y, 1.3) * step(vp.z, 3.4);
-              diffuseColor.rgb *= 1.0 - 0.32 * lug * micro;` : `
+              diffuseColor.rgb *= 1.0 - 0.32 * lug * micro;
+              // ROUND 113 plain side route board by the front door
+              // (blank panel + frame, never lettering) and a rub
+              // rail along the lower flank.
+              float routeBd = step(3.85, vp.z) * step(vp.z, 4.75)
+                * step(1.28, vp.y) * step(vp.y, 1.58);
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.72, 0.70, 0.64), routeBd * 0.85 * micro);
+              float routeFr = routeBd * max(1.0 - smoothstep(0.0, 0.02, min(vp.z - 3.85, 4.75 - vp.z)),
+                1.0 - smoothstep(0.0, 0.02, min(vp.y - 1.28, 1.58 - vp.y)));
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.10), routeFr * 0.8 * micro);
+              diffuseColor.rgb *= 1.0 - 0.28 * (1.0 - smoothstep(0.0, 0.025, abs(vp.y - 0.42))) * micro;` : `
               float guard = (1.0 - smoothstep(0.0, 0.03, abs(vp.y - 0.55))) * step(vp.z, 1.4);
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16), guard * 0.8 * micro);
               float rib = (0.5 + 0.5 * sin(vp.z * 24.0)) * step(vp.z, 1.4) * step(0.9, vp.y);
-              diffuseColor.rgb *= 1.0 - 0.10 * rib * micro;`}` : ''}
+              diffuseColor.rgb *= 1.0 - 0.10 * rib * micro;
+              // ROUND 113 cargo tarpaulin character on the upper
+              // box: horizontal seam, diagonal tie ropes and a
+              // dustier sun-faded tarp tone above the side rail.
+              float tarp = step(vp.z, 1.4) * step(1.85, vp.y);
+              diffuseColor.rgb = mix(diffuseColor.rgb,
+                diffuseColor.rgb * vec3(0.92, 0.90, 0.84) + vec3(0.02), tarp * 0.5);
+              float tarpSeam = tarp * (1.0 - smoothstep(0.0, 0.02, abs(vp.y - 2.55)));
+              diffuseColor.rgb *= 1.0 - 0.30 * tarpSeam * micro;
+              float rope = tarp * (1.0 - smoothstep(0.0, 0.03,
+                abs(fract((vp.z + vp.y * 0.55) / 1.3) - 0.5) * 1.3));
+              diffuseColor.rgb *= 1.0 - 0.34 * rope * micro;`}` : ''}
               ${kind === 'tempu' ? `
               // R85 tempu: side panel seam, bench-back top edge and
               // canopy drip trim on the open flank.
               float tSeam = max(1.0 - smoothstep(0.0, 0.014, abs(vp.y - 0.62)), 1.0 - smoothstep(0.0, 0.014, abs(vp.z + 0.2)));
               diffuseColor.rgb *= 1.0 - 0.3 * tSeam * micro;
               float bench = step(0.95, vp.y) * step(vp.y, 1.12) * step(vp.z, -0.55);
-              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.08, 0.07, 0.06), bench * 0.7 * micro);` : ''}
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.08, 0.07, 0.06), bench * 0.7 * micro);
+              // ROUND 113 canopy canvas: stitched seam + sun-faded
+              // tone on the canopy flank above the open side.
+              float canopy = step(1.55, vp.y) * step(vp.z, 0.9);
+              float stitch = canopy * step(0.5, fract(vp.z * 14.0))
+                * (1.0 - smoothstep(0.0, 0.02, abs(vp.y - 1.68)));
+              diffuseColor.rgb *= 1.0 - 0.35 * stitch * micro;
+              diffuseColor.rgb = mix(diffuseColor.rgb,
+                diffuseColor.rgb * 1.14 + vec3(0.02), canopy * step(0.6, vVehVar) * 0.5);` : ''}
             }
             ${P.hood || P.trunk ? `
             if (vn.y > 0.5) {
@@ -2436,6 +2524,15 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
               float facet = step(0.5, fract(abs(vp.x) * 14.0)) * step(0.5, fract(vp.y * 14.0));
               diffuseColor.rgb += lamp * facet * vec3(0.035) * micro * (0.5 + fres);
               vehGlow += lamp * vec3(1.0, 0.95, 0.78) * uVehNight * 1.35;
+              // ROUND 113 lamp ageing: yellowed lens on the older
+              // subset, condensation fog low in the housing on the
+              // damp subset — fresh lamps untouched.
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.52, 0.44, 0.26),
+                lamp * step(0.62, vVehVar2) * 0.38 * micro);
+              float cond = lamp * step(0.8, vVehVar)
+                * (1.0 - smoothstep(${f(P.lampY0)}, ${f((P.lampY0 + P.lampY1) / 2)}, vp.y))
+                * (0.5 + 0.5 * vehNoise(vp.xy * 60.0));
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.66, 0.68), cond * 0.45 * micro);
               float ind = step(${f(P.lampX1)}, abs(vp.x)) * step(abs(vp.x), ${f(P.lampX1 + 0.07)}) * step(${f(P.lampY0)}, vp.y) * step(vp.y, ${f(P.lampY1)});
               diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.45, 0.22, 0.04), vec3(1.15, 0.52, 0.06), indOn), ind * 0.9);
               vehGlow += ind * indOn * vec3(1.0, 0.45, 0.05) * (0.35 + uVehNight * 0.9);
@@ -2472,6 +2569,12 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
               diffuseColor.rgb *= 1.0 - tail * 0.14 * tailRib * micro;
               diffuseColor.rgb *= 1.0 - tail * (1.0 - smoothstep(0.0, 0.012, abs(vp.y - ${f((P.tailY0 + P.tailY1) / 2)}))) * 0.35 * micro;
               vehGlow += tail * vec3(1.0, 0.07, 0.05) * uVehNight * 0.9;
+              // ROUND 113 reverse-light segment (pale inner block
+              // of the tail cluster) + plain plate-lamp night glow.
+              float revSeg = tail * step(abs(vp.x), ${f(P.tailX0 + 0.14)});
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.64, 0.62), revSeg * 0.85 * micro);
+              float plateLamp = step(abs(vp.x), 0.20) * step(0.56, vp.y) * step(vp.y, 0.62);
+              vehGlow += plateLamp * vec3(0.9, 0.88, 0.75) * uVehNight * 0.35 * micro;
               // Vehicle Completion: rear indicator segment outboard of
               // the taillight, blinking with the front/side lenses.
               float rInd = step(${f(P.tailX1)}, abs(vp.x)) * step(abs(vp.x), ${f(P.tailX1 + 0.08)}) * step(${f(P.tailY0)}, vp.y) * step(vp.y, ${f(P.tailY1)});
@@ -2492,6 +2595,15 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
               float plateRecessR = step(abs(vp.x), 0.27) * step(0.42, vp.y) * step(vp.y, 0.58);
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05), plateRecessR * 0.5 * micro);
               diffuseColor.rgb *= 1.0 - 0.3 * (1.0 - smoothstep(0.0, 0.012, abs(vp.y - 0.46))) * micro;
+              ${kind === 'bus' || kind === 'truck' ? `
+              // ROUND 113 plain reflective tape strip low on the
+              // rear (segmented red/pale, no lettering).
+              float tape = step(0.52, vp.y) * step(vp.y, 0.60) * step(0.35, abs(vp.x));
+              vec3 tapeCol = mix(vec3(0.55, 0.06, 0.05), vec3(0.75, 0.74, 0.70),
+                step(0.5, fract(vp.x * 2.2)));
+              diffuseColor.rgb = mix(diffuseColor.rgb, tapeCol, tape * 0.85 * micro);
+              vehGlow += tape * tapeCol * uVehNight * 0.55 * micro;
+              ` : ''}
               ${P.exhaustX ? `
               // Vehicle Round 2: exhaust outlet (dark bore + metal rim)
               // with a soot streak above it.
@@ -2539,11 +2651,24 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
             float knee = (1.0 - smoothstep(0.1, 0.22, length(vec2(vp.z - 0.05, vp.y - 0.95)))) * micro;
             diffuseColor.rgb *= 1.0 - 0.3 * knee;
             float chain = (1.0 - smoothstep(0.012, 0.03, abs(vp.y - 0.34))) * step(-0.62, vp.z) * step(vp.z, 0.1);
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.12), chain * 0.85);` : `
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.12), chain * 0.85);
+            // ROUND 113 chrome fork stanchion sheen on the flank.
+            float fork = (1.0 - smoothstep(0.015, 0.04, abs((vp.z - 0.62) * 0.94 + (vp.y - 0.32) * 0.34)))
+              * step(0.35, vp.y) * step(vp.y, 1.0);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.55, 0.57, 0.60) * (0.7 + 0.6 * fres), fork * 0.8 * micro);` : `
             float chainB = (1.0 - smoothstep(0.01, 0.025, abs(vp.y - 0.36))) * step(-0.55, vp.z) * step(vp.z, 0.05);
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.1), chainB * 0.85);
             float ringB = 1.0 - smoothstep(0.0, 0.02, abs(length(vec2(vp.z - 0.02, vp.y - 0.38)) - 0.11));
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.3, 0.31, 0.33), ringB * 0.8 * micro);`}
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.3, 0.31, 0.33), ringB * 0.8 * micro);
+            // ROUND 113 rear mudguard edge highlight + spoke-ring
+            // glints inside the wheel circles (micro only).
+            float guardB = (1.0 - smoothstep(0.0, 0.025,
+              abs(length(vec2(vp.z + 0.55, vp.y - 0.34)) - 0.40))) * step(0.34, vp.y);
+            diffuseColor.rgb *= 1.0 + 0.20 * guardB * micro;
+            float spokeB = max(
+              1.0 - smoothstep(0.0, 0.012, abs(length(vec2(vp.z - 0.55, vp.y - 0.34)) - 0.20)),
+              1.0 - smoothstep(0.0, 0.012, abs(length(vec2(vp.z + 0.55, vp.y - 0.34)) - 0.20)));
+            diffuseColor.rgb *= 1.0 + 0.14 * spokeB * micro;`}
           }
           // REALISM ROUND 86: rider close-up shading (zero tris).
           ${kind === 'moto' ? `
@@ -2693,6 +2818,18 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
             float beadLine = onCap
               * (1.0 - smoothstep(0.0, 0.012, abs(rad - ${f(P.wheelR * 0.66)})));
             diffuseColor.rgb *= 1.0 - 0.28 * beadLine * micro;
+            // ROUND 113 tyre/rim wear: tread wear-indicator bars
+            // in the main grooves, paler shoulder wear on the
+            // older subset, kerb-rash scuff arc on the rim lip.
+            float wearBar = (1.0 - onCap) * mainGroove
+              * smoothstep(0.42, 0.5, abs(fract(ang * 1.9099) - 0.5));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.30, 0.31), wearBar * 0.6 * micro);
+            float shWear = (1.0 - onCap) * smoothstep(0.80, 0.98, bandT) * step(0.55, vVehVar);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.34, 0.32, 0.29), shWear * 0.35 * micro);
+            float rash = onCap * step(0.7, vVehVar2)
+              * (1.0 - smoothstep(0.0, 0.02, abs(rad - ${f(P.wheelR * 0.62)})))
+              * smoothstep(0.55, 0.95, vehNoise(vec2(ang * 2.4, vVehVar * 31.0)));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.58, 0.59, 0.60), rash * 0.8 * micro);
           }
         }`,
       )
@@ -2704,7 +2841,7 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
         totalEmissiveRadiance += vehGlow;`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|vehdetail-r96-r111/${kind}/${limbs ? 1 : 0}/${variant}`;
+  mat.customProgramCacheKey = () => `${prevKey}|vehdetail-r96-r113/${kind}/${limbs ? 1 : 0}/${variant}`;
   return mat;
 }
 

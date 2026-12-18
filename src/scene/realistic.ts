@@ -1291,6 +1291,26 @@ export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMateri
               vec3 bandCol = mix(vec3(0.08, 0.38, 0.40), vec3(0.42, 0.12, 0.14), step(0.45, rHash(vec2(rnd * 71.0, 3.9))));
               bandCol = mix(bandCol, vec3(0.62, 0.42, 0.14), step(0.8, rHash(vec2(rnd * 71.0, 3.9))));
               base = mix(base, bandCol * (0.85 + 0.3 * rFbm(vec2(u, y) * 0.4 + rnd * 50.0)), band * 0.75 * (1.0 - winMask));
+              // ROUND 113 facade furniture/wear (mirrors stylised):
+              // mosquito-mesh panes, plain meter box + conduit,
+              // repaint patch. Parametric only, never lettering.
+              float meshOn = step(0.55, rHash(vec2(rnd * 113.0, 4.7)));
+              float meshGrid = step(0.5, fract(u * 55.0)) * step(0.5, fract(y * 55.0));
+              base *= 1.0 - 0.22 * winMask * meshOn * meshGrid * rAA(u * 55.0);
+              float meterOn = step(0.45, rHash(vec2(rnd * 127.0, 8.3)));
+              float meterU = fract(u / 7.0 + rnd * 3.1) * 7.0;
+              float meterBox = step(0.25, meterU) * step(meterU, 0.62)
+                * step(1.15, y) * step(y, 1.72) * meterOn;
+              base = mix(base, vec3(0.05, 0.055, 0.06), meterBox * (1.0 - winMask) * 0.9);
+              rRough = mix(rRough, 0.55, meterBox);
+              float conduit = (1.0 - smoothstep(0.0, 0.025, abs(meterU - 0.44)))
+                * step(1.72, y) * meterOn;
+              base *= 1.0 - 0.35 * conduit * (1.0 - winMask);
+              float repaintOn = step(0.6, rHash(vec2(rnd * 131.0, 2.1)));
+              vec2 rp = vec2(fract(u / 9.0 + rnd * 5.7), fract(y / 6.6 + rnd * 2.3));
+              float repaint = step(0.15, rp.x) * step(rp.x, 0.55)
+                * step(0.2, rp.y) * step(rp.y, 0.62) * repaintOn;
+              base = mix(base, base * 1.16 + vec3(0.012), repaint * (1.0 - winMask) * 0.8);
             }
           }
         } else if (bN.y > 0.97) {
@@ -1315,6 +1335,14 @@ export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMateri
           float roofTint = rHash(vec2(floor(vSeed * 5.0), 7.7));
           base = mix(base, base * vec3(1.07, 0.98, 0.86), step(0.62, roofTint) * 0.5);
           base = mix(base, base * vec3(0.91, 0.97, 1.06), (1.0 - step(0.30, roofTint)) * 0.5);
+          // ROUND 113 red-oxide terrace tiles on a subset of flat
+          // roofs (mirrors stylised), AA-faded.
+          float terraceOn = step(0.62, rHash(vec2(rnd * 137.0, 6.9)));
+          vec2 tt = p / 0.32;
+          float ttCheck = mod(floor(tt.x) + floor(tt.y), 2.0);
+          vec3 ttCol = mix(vec3(0.16, 0.055, 0.03), vec3(0.24, 0.085, 0.045), ttCheck)
+            * (0.85 + 0.3 * rFbm(p * 0.5 + rnd * 60.0));
+          base = mix(base, ttCol, terraceOn * rAA(tt.x) * 0.75);
           rRough = mix(0.95, 0.3, uWet);
           rH = rNoise(p * 6.0) * 0.03;
         } else {
@@ -1352,6 +1380,13 @@ export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMateri
             base = mix(base, vec3(0.42, 0.22, 0.12), rust * 0.6) * (0.88 + 0.12 * wave) * (0.92 + 0.14 * sheet) * mix(0.82, 1.0, seam);
             // Painted sheet is a dielectric; bare zinc where the paint is gone.
             rMetal = mix(0.15, 0.05, rust); rRough = mix(0.42, 0.85, rust);
+            // ROUND 113 horizontal sheet-overlap seams + faded
+            // repaint patch on the tin (mirrors stylised).
+            float overlap = 1.0 - smoothstep(0.0, 0.03, abs(fract(s / 1.8) - 0.5) * 1.8);
+            base *= 1.0 - 0.16 * overlap * rAA(s / 1.8);
+            float tinPatch = smoothstep(0.68, 0.85, rFbm(vWPos.xz * 0.14 + rnd * 751.0))
+              * step(0.5, rHash(vec2(rnd * 139.0, 3.3)));
+            base = mix(base, base * 1.18 + vec3(0.01), tinPatch * 0.6);
             rH = wave * 0.03;
           }
         }
@@ -1370,7 +1405,7 @@ export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMateri
       );
     addFade(shader);
   };
-  mat.customProgramCacheKey = () => 'real-buildingsI11';
+  mat.customProgramCacheKey = () => 'real-buildingsR113';
   patchTextureDetail(mat, 'plaster', { roof: 'rooftile', wall: 'brick' }); // ROUND 89
   return mat;
 }
