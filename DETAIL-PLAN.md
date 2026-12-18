@@ -3869,3 +3869,14 @@ fog state), dusk fireflies over greens, night film grain in
 grade pass, frog chorus near water (rain-tolerant), adaptive-
 quality hysteresis (sustained evidence + cooldown, no yo-yo
 resize). QC: hidden_files/REALISM-R114-ENVIRONMENT-SYSTEMS-QC.md.
+
+Round 115 (2026-12-18): weakest-area deep detail — faces,
+vegetation, ground light, tyres. Audit: teeth/lips/eyes-wet,
+crown cluster/frond/fruit, ground mist/fireflies, tyre scuff
+already existed. Built missing only, shader/pure-logic zero
+tris/calls: face micro-detail (nostril openings, philtrum,
+chin crease, nasolabial fold), eye lower-waterline glint,
+leaf-vein streaks + wet backlit dew glint, canopy sun-fleck
+dapple drifting over green ground in direct sun, tyre
+sidewall moulding rings (no lettering) + contact dust ring.
+QC: hidden_files/REALISM-R115-WEAKEST-AREAS-QC.md.

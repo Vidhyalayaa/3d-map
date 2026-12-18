@@ -315,6 +315,36 @@ export function teethDetailAt(x: number, y: number): { stripe: number; gum: numb
   return { stripe, gum };
 }
 
+/**
+ * ROUND 115 JS mirror of the face micro-detail shader masks
+ * (head-anchor coords in units of k): nostril openings, philtrum
+ * shadow, chin crease and the soft nasolabial fold every face
+ * carries (wrinkle lines were elder-only geometry; the fold
+ * itself was missing on young faces). Hostile-safe.
+ */
+export function faceDetailAt(x: number, y: number): {
+  nostril: number; philtrum: number; chinCrease: number; fold: number;
+} {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) {
+    return { nostril: 0, philtrum: 0, chinCrease: 0, fold: 0 };
+  }
+  const c01 = (v: number) => Math.min(1, Math.max(0, v));
+  const ax = Math.abs(x);
+  const nostril = c01(1 - Math.abs(ax - 0.0095) / 0.0045)
+    * c01(1 - Math.abs(y - 0.0635) / 0.0035);
+  const philtrum = c01(1 - Math.abs(ax - 0.0042) / 0.0022)
+    * c01((y - 0.050) / 0.002) * c01((0.062 - y) / 0.002);
+  const chinCrease = c01((0.020 - ax) / 0.004)
+    * c01(1 - Math.abs(y - 0.021) / 0.0025);
+  // Fold runs from nose wing (0.020, 0.066) down-out to mouth
+  // corner (0.030, 0.040): distance to that segment, soft band.
+  const t = c01((0.066 - y) / 0.026);
+  const foldX = 0.020 + 0.010 * t;
+  const fold = c01(1 - Math.abs(ax - foldX) / 0.004)
+    * c01((y - 0.038) / 0.003) * c01((0.068 - y) / 0.003);
+  return { nostril, philtrum, chinCrease, fold };
+}
+
 export function patchFaceLife(mat: THREE.MeshStandardMaterial, k: number): { value: THREE.Vector3 } {
   const uniform = { value: new THREE.Vector3(0, 0, 0) }; // blink, mouth, brow
   if (mat.userData.faceLife) return mat.userData.faceLife as { value: THREE.Vector3 };
@@ -376,6 +406,30 @@ export function patchFaceLife(mat: THREE.MeshStandardMaterial, k: number): { val
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.55, 0.28, 0.26),
               tGum * teethZ * 0.8);
           }
+          // ROUND 115 face micro-detail (faceDetailAt mirror):
+          // nostril openings, philtrum shadow, chin crease and
+          // the soft nasolabial fold, front-face z-masked so
+          // hair/glasses/cavity geometry is untouched. Tonal
+          // only — the face was smooth-shaded between features.
+          float faceZ = smoothstep(-0.078, -0.072, tp.z)
+            * (1.0 - smoothstep(-0.052, -0.046, tp.z));
+          if (faceZ > 0.001) {
+            float ax115 = abs(tp.x);
+            float nostril115 = clamp(1.0 - abs(ax115 - 0.0095) / 0.0045, 0.0, 1.0)
+              * clamp(1.0 - abs(tp.y - 0.0635) / 0.0035, 0.0, 1.0);
+            float philtrum115 = clamp(1.0 - abs(ax115 - 0.0042) / 0.0022, 0.0, 1.0)
+              * clamp((tp.y - 0.050) / 0.002, 0.0, 1.0)
+              * clamp((0.062 - tp.y) / 0.002, 0.0, 1.0);
+            float chin115 = clamp((0.020 - ax115) / 0.004, 0.0, 1.0)
+              * clamp(1.0 - abs(tp.y - 0.021) / 0.0025, 0.0, 1.0);
+            float foldT = clamp((0.066 - tp.y) / 0.026, 0.0, 1.0);
+            float fold115 = clamp(1.0 - abs(ax115 - (0.020 + 0.010 * foldT)) / 0.004, 0.0, 1.0)
+              * clamp((tp.y - 0.038) / 0.003, 0.0, 1.0)
+              * clamp((0.068 - tp.y) / 0.003, 0.0, 1.0);
+            float shade115 = nostril115 * 0.55 + philtrum115 * 0.16
+              + chin115 * 0.20 + fold115 * 0.14;
+            diffuseColor.rgb *= 1.0 - shade115 * faceZ;
+          }
         }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         {
@@ -386,7 +440,7 @@ export function patchFaceLife(mat: THREE.MeshStandardMaterial, k: number): { val
           roughnessFactor = mix(roughnessFactor, 0.36, lipM);
         }`);
   };
-  mat.customProgramCacheKey = () => `${prevKey()}-face93-lip99-teeth112`;
+  mat.customProgramCacheKey = () => `${prevKey()}-face93-lip99-teeth112-face115`;
   return uniform;
 }
 
@@ -407,11 +461,16 @@ export function patchEyeWetness(mat: THREE.MeshStandardMaterial): void {
       {
         float eyeFres = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 2.0);
         float catch99 = pow(saturate(dot(normal, normalize(vec3(-0.35, 0.55, 0.75)))), 24.0);
-        outgoingLight += vec3(0.10, 0.11, 0.12) * eyeFres + vec3(0.30) * catch99;
+        // ROUND 115 lower waterline: the tear meniscus along the
+        // lower lid catches a thin bright rim (dry matte eye
+        // bottom read as painted plastic in close-up).
+        float waterline115 = pow(saturate(dot(normal, normalize(vec3(0.0, -0.85, 0.55)))), 18.0);
+        outgoingLight += vec3(0.10, 0.11, 0.12) * eyeFres + vec3(0.30) * catch99
+          + vec3(0.16, 0.18, 0.20) * waterline115;
       }
       #include <opaque_fragment>`);
   };
-  mat.customProgramCacheKey = () => `${prevKey()}-eye99`;
+  mat.customProgramCacheKey = () => `${prevKey()}-eye99-water115`;
   mat.roughness = 0.14;
   mat.metalness = 0;
 }

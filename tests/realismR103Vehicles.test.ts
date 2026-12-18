@@ -59,7 +59,7 @@ describe('R103 finish wiring', () => {
     for (const kind of KINDS) {
       const mat = new THREE.MeshStandardMaterial({ roughness: 0.5 });
       applyVehicleFinish(mat, kind, 7);
-      expect(mat.customProgramCacheKey()).toContain(`vehfinish-r113/${kind}/7`);
+      expect(mat.customProgramCacheKey()).toContain(`vehfinish-r115/${kind}/7`);
       const shader = {
         uniforms: {} as Record<string, unknown>,
         vertexShader: '#include <common>\n#include <begin_vertex>',
@@ -78,7 +78,7 @@ describe('R103 finish wiring', () => {
       let finished = 0;
       v.traverse((o) => {
         const m = (o as THREE.Mesh).material as THREE.Material | undefined;
-        if (m && m.customProgramCacheKey().includes('vehfinish-r113')) finished++;
+        if (m && m.customProgramCacheKey().includes('vehfinish-r115')) finished++;
       });
       expect(finished, kind).toBeGreaterThan(0);
     }
@@ -90,12 +90,12 @@ describe('R103 finish wiring', () => {
       let finished = 0;
       root.traverse((o) => {
         const m = (o as THREE.Mesh).material as THREE.Material | undefined;
-        if (m && m.customProgramCacheKey().includes('vehfinish-r113')) finished++;
+        if (m && m.customProgramCacheKey().includes('vehfinish-r115')) finished++;
       });
       expect(finished).toBeGreaterThan(0);
     }
     const { material } = helicopterMaterial();
-    expect(material.customProgramCacheKey()).toContain('vehfinish-r113/paint/131');
+    expect(material.customProgramCacheKey()).toContain('vehfinish-r115/paint/131');
     expect(material.customProgramCacheKey()).toContain('ambient-helicopter-r104');
   });
 });

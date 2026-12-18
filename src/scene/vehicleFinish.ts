@@ -65,6 +65,15 @@ export function bleachShare(dirt: number): number {
   return clamp01((clamp01(dirt) - 0.62) / 0.38);
 }
 
+/** ROUND 115 sidewall moulding rings: concentric raised rings
+ *  on the tyre shoulder (plain moulding, no lettering invented),
+ *  strongest mid-shoulder, fading at tread and rim. Input is
+ *  normalised shoulder position 0..1. Hostile-safe. */
+export function sidewallRingAmount(shoulder: number): number {
+  const t = clamp01(shoulder);
+  return clamp01(Math.sin(t * Math.PI) ** 2);
+}
+
 /** Mud splash amount by height above ground (vehicle-space y, metres). */
 export function mudAmount(y: number, dirt: number): number {
   const h = finite(y, 1);
@@ -201,6 +210,16 @@ export function applyVehicleFinish(
             float scuffF = smoothstep(0.55, 0.9, abs(fn.x))
               * smoothstep(0.6, 0.95, finNoise(fp.yz * 26.0 + finSeed));
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.36, 0.34, 0.31), scuffF * 0.35);
+            // ROUND 115 sidewall moulding rings + contact dust:
+            // concentric plain rings on the shoulder (no brand
+            // lettering invented) and a pale dust ring low where
+            // the tyre meets Terai dust, washed off when wet.
+            float ringBand = pow(sin(clamp(abs(fn.x), 0.0, 1.0) * 3.14159), 2.0);
+            float ringLine = smoothstep(0.75, 0.98, 0.5 + 0.5 * sin(length(fp.yz) * 90.0 + finSeed));
+            diffuseColor.rgb *= 1.0 + ringLine * ringBand * 0.10;
+            float contactDust = (1.0 - smoothstep(0.02, 0.20, fp.y + ${yOff.toFixed(3)}))
+              * (0.4 + 0.6 * finNoise(fp.xz * 30.0 + finSeed)) * (1.0 - 0.8 * uFinishWet);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.37, 0.28), contactDust * 0.45);
           } else if (finKind < 3.5) {
             // Metal/chrome: brushed lines, tarnish patches, wet shine.
             float brush = finNoise(vec2(fuv.x * 4.0, fuv.y * 120.0));
@@ -249,6 +268,6 @@ export function applyVehicleFinish(
         }`);
   };
   mat.customProgramCacheKey = () =>
-    `${prevKey}|vehfinish-r113/${kind}/${prof.seed}/${yOff}`;
+    `${prevKey}|vehfinish-r115/${kind}/${prof.seed}/${yOff}`;
   return mat;
 }

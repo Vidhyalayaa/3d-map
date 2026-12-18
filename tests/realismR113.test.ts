@@ -110,7 +110,7 @@ describe('R113 — vehicles + buildings/streets deep detail', () => {
       applyVehicleFinish(mat, kind, 7);
       const { fragmentShader } = compile(mat);
       expect(fragmentShader).not.toContain('${');
-      expect(mat.customProgramCacheKey()).toContain('vehfinish-r113');
+      expect(mat.customProgramCacheKey()).toContain('vehfinish-r115');
     }
     const paint = new THREE.MeshStandardMaterial();
     applyVehicleFinish(paint, 'paint', 7);

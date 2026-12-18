@@ -117,6 +117,28 @@ const VINEYARD_GREEN = lin3('#8aa84b'); // SUB_COLORS.vineyard (Realism Round 4)
  * ground reads on the shared strips. Object-space position
  * (`vMuLocal`).
  */
+/**
+ * ROUND 115 JS mirror: canopy dapple strength on the ground —
+ * sun flecks through leaves need direct sun (glitter amount),
+ * fade as wetness closes the sky, never at night (glitter 0).
+ * Hostile-safe, capped well under a lighting change.
+ */
+export function dappleAmount(glitter: number, wet: number): number {
+  const g = Number.isFinite(glitter) ? Math.min(1, Math.max(0, glitter)) : 0;
+  const w = Number.isFinite(wet) ? Math.min(1, Math.max(0, wet)) : 0;
+  return Math.min(0.35, g * (1 - 0.8 * w) * 0.35);
+}
+
+/**
+ * ROUND 115 JS mirror: dew glint on foliage — wet leaves plus
+ * backlight; dry or front-lit crowns stay matte. Hostile-safe.
+ */
+export function dewAmount(wet: number, backlight: number): number {
+  const w = Number.isFinite(wet) ? Math.min(1, Math.max(0, wet)) : 0;
+  const b = Number.isFinite(backlight) ? Math.min(1, Math.max(0, backlight)) : 0;
+  return Math.min(0.5, w * b * 0.5);
+}
+
 export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null, busStationZone: BusStationZone | null = null, municipalZone: MunicipalZone | null = null, districtAdminZone: DistrictAdminZone | null = null) {
   // MAH-002 lanes branch needs the bazaar uniforms for its disc
   // exclusion; the zone is only ever derived when a bazaar centre
@@ -214,6 +236,7 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
     shader.uniforms.uTime = visualUniforms.uTime;
     shader.uniforms.uMist = visualUniforms.uMist; // ROUND 114
     shader.uniforms.uFirefly = visualUniforms.uFirefly; // ROUND 114
+    shader.uniforms.uGlitterAmt = visualUniforms.uGlitterAmt; // ROUND 115 dapple
     if (bazaarCentre) {
       shader.uniforms.uBazaarCentre = { value: new THREE.Vector2(bazaarCentre[0], bazaarCentre[1]) };
       shader.uniforms.uBazaarRadius = { value: BAZAAR_RADIUS };
@@ -256,7 +279,7 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
       .replace('#include <common>', `#include <common>\n${WORLD_POS}${bazaarCentre ? '\nvarying vec2 vBzLocal;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;' : ''}${lanes ? '\nvarying vec2 vMlLocal;' : ''}${busStationZone ? '\nvarying vec2 vBsLocal;' : ''}${municipalZone ? '\nvarying vec2 vMuLocal;' : ''}${districtAdminZone ? '\nvarying vec2 vDaLocal;' : ''}`)
       .replace('#include <project_vertex>', `#include <project_vertex>\nvVpWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;${bazaarCentre ? '\nvBzLocal = transformed.xz;' : ''}${busParkCentre ? '\nvBpLocal = transformed.xz;' : ''}${hospitalCentre ? '\nvHsLocal = transformed.xz;' : ''}${templeCentre ? '\nvTmLocal = transformed.xz;' : ''}${campusCentre ? '\nvCmLocal = transformed.xz;' : ''}${lanes ? '\nvMlLocal = transformed.xz;' : ''}${busStationZone ? '\nvBsLocal = transformed.xz;' : ''}${municipalZone ? '\nvMuLocal = transformed.xz;' : ''}${districtAdminZone ? '\nvDaLocal = transformed.xz;' : ''}`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${WORLD_POS}\nuniform float uWet;\nuniform float uTime;\nuniform float uMist;\nuniform float uFirefly;\n${NOISE}\n${GROUND_AO_DECLS}\n${WATER_DAMP_DECLS}${bazaarCentre ? '\nvarying vec2 vBzLocal;\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;\nuniform vec2 uBusParkCentre;\nuniform float uBusParkRadius;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;\nuniform vec2 uHospitalCentre;\nuniform float uHospitalRadius;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;\nuniform vec2 uTempleCentre;\nuniform float uTempleRadius;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;\nuniform vec2 uCampusCentre;\nuniform float uCampusRadius;' : ''}${lanes ? '\nvarying vec2 vMlLocal;\nuniform vec2 uLanesMin;\nuniform vec2 uLanesMax;' : ''}${busStationZone ? '\nvarying vec2 vBsLocal;\nuniform vec2 uBsMin;\nuniform vec2 uBsMax;' : ''}${municipalZone ? '\nvarying vec2 vMuLocal;\nuniform vec2 uMuMin;\nuniform vec2 uMuMax;\nuniform vec3 uMuCity;\nuniform vec3 uMuMulti;' : ''}${districtAdminZone ? '\nvarying vec2 vDaLocal;\nuniform vec2 uDaMin;\nuniform vec2 uDaMax;' : ''}`)
+      .replace('#include <common>', `#include <common>\n${WORLD_POS}\nuniform float uWet;\nuniform float uTime;\nuniform float uMist;\nuniform float uFirefly;\nuniform float uGlitterAmt;\n${NOISE}\n${GROUND_AO_DECLS}\n${WATER_DAMP_DECLS}${bazaarCentre ? '\nvarying vec2 vBzLocal;\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;\nuniform vec2 uBusParkCentre;\nuniform float uBusParkRadius;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;\nuniform vec2 uHospitalCentre;\nuniform float uHospitalRadius;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;\nuniform vec2 uTempleCentre;\nuniform float uTempleRadius;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;\nuniform vec2 uCampusCentre;\nuniform float uCampusRadius;' : ''}${lanes ? '\nvarying vec2 vMlLocal;\nuniform vec2 uLanesMin;\nuniform vec2 uLanesMax;' : ''}${busStationZone ? '\nvarying vec2 vBsLocal;\nuniform vec2 uBsMin;\nuniform vec2 uBsMax;' : ''}${municipalZone ? '\nvarying vec2 vMuLocal;\nuniform vec2 uMuMin;\nuniform vec2 uMuMax;\nuniform vec3 uMuCity;\nuniform vec3 uMuMulti;' : ''}${districtAdminZone ? '\nvarying vec2 vDaLocal;\nuniform vec2 uDaMin;\nuniform vec2 uDaMax;' : ''}`)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -640,12 +663,30 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
             float ffDot = (1.0 - smoothstep(0.02, 0.16, length(ffLocal))) * step(0.965, ffH);
             diffuseColor.rgb += vec3(0.55, 0.75, 0.25) * ffDot * ffBlink * ffFade * uFirefly * greenish;
           }
+          // ROUND 115 canopy dapple: sun flecks through leaves
+          // drift slowly over green ground in direct sun
+          // (dappleAmount mirror; uGlitterAmt is the shared
+          // sun/moon amount, wet sky closes it down). Two
+          // noise scales so flecks cluster like real canopy
+          // gaps; AA/distance faded, greens only.
+          float dappleAmt = min(0.35, uGlitterAmt * (1.0 - 0.8 * uWet) * 0.35);
+          if (dappleAmt > 0.001 && greenish > 0.05) {
+            vec2 dapP = gp * 0.55 + vec2(uTime * 0.015, uTime * 0.006);
+            float dapN = vpFbm(dapP) * 0.6 + vpNoise(dapP * 3.1 + 71.0) * 0.4;
+            float dapFleck = smoothstep(0.62, 0.92, dapN);
+            float dapFade = clamp(1.0 - length(vViewPosition) / 220.0, 0.0, 1.0)
+              * vpCellAA(gp * 0.55);
+            diffuseColor.rgb *= 1.0 + dapFleck * dappleAmt * greenish * dapFade;
+            diffuseColor.rgb = mix(diffuseColor.rgb,
+              diffuseColor.rgb * vec3(1.08, 1.06, 0.88),
+              dapFleck * dappleAmt * greenish * dapFade);
+          }
           ${groundAOSampleGLSL('gp')}
           ${waterDampSampleGLSL('gp')}
         }`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|groundToneR114${bazaarCentre ? 'Bz' : ''}${busParkCentre ? 'Bp' : ''}${hospitalCentre ? 'Hs' : ''}${templeCentre ? 'Tm' : ''}${campusCentre ? 'Cm' : ''}${lanes ? 'Ml' : ''}${busStationZone ? 'Bs' : ''}${municipalZone ? 'Mu' : ''}${districtAdminZone ? 'Da' : ''}`;
+  mat.customProgramCacheKey = () => `${prevKey}|groundToneR115${bazaarCentre ? 'Bz' : ''}${busParkCentre ? 'Bp' : ''}${hospitalCentre ? 'Hs' : ''}${templeCentre ? 'Tm' : ''}${campusCentre ? 'Cm' : ''}${lanes ? 'Ml' : ''}${busStationZone ? 'Bs' : ''}${municipalZone ? 'Mu' : ''}${districtAdminZone ? 'Da' : ''}`;
   mat.needsUpdate = true;
 }
 
@@ -1257,6 +1298,24 @@ export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, st
             * (0.55 + 0.45 * folNoise(vFolWorld.xz * 2.2 + vFolWorld.y));
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.45, 0.34, 0.18),
             folSkirt * 0.7 * ${f(strength)});` : ''}
+          // ROUND 115 leaf veins: fine directional vein streaks
+          // at inspection range (crowns were cluster-noise only,
+          // no leaf structure close up). AA-faded with the leaf
+          // scale so distant crowns never sparkle.
+          float folVeinAA = clamp(1.0 - max(fwidth(vFolWorld.x), fwidth(vFolWorld.z)) * 26.0, 0.0, 1.0);
+          if (folVeinAA > 0.001) {
+            float folVein = 0.5 + 0.5 * sin((vFolWorld.x * 0.8 + vFolWorld.z * 0.6
+              + vFolWorld.y * 0.45) * 34.0 + folNoise(vFolWorld.xz * 2.4 + folH * 83.0) * 9.0);
+            diffuseColor.rgb *= 1.0 + (folVein - 0.5) * 0.13 * folVeinAA * folFade * ${f(strength)};
+          }
+          // ROUND 115 dew glint: wet crowns backlit by sun/moon
+          // sparkle at leaf scale (dewAmount mirror) — rain
+          // deepened leaves (R95) but never glinted.
+          float folDew = min(0.5, uWet * folBack * 0.5);
+          if (folDew > 0.001) {
+            float folDewCell = step(0.93, folHash2(floor(vFolWorld.xz * 9.0) + floor(vFolWorld.y * 9.0)));
+            diffuseColor.rgb += vec3(0.35, 0.38, 0.40) * folDewCell * folDew * folFade * folVeinAA;
+          }
           // ROUND 112 wind leaf shimmer: close crowns flicker a
           // hint as leaves turn in gusts (brightness only, leaf
           // scale, wind-scaled, distance-faded — no sparkle).
@@ -1267,7 +1326,7 @@ export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, st
         }`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|foliage${base}/${span}/${strength}/${grad}/${edge}|folback95|bloom109|frond111|veg112`;
+  mat.customProgramCacheKey = () => `${prevKey}|foliage${base}/${span}/${strength}/${grad}/${edge}|folback95|bloom109|frond111|veg112|vein115`;
   mat.needsUpdate = true;
 }
 
