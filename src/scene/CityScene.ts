@@ -98,9 +98,14 @@ export function qualityFloor(quality: QualityMode, maxPixelRatio: number): numbe
 export function adaptPixelRatio(current: number, fps: number, quality: QualityMode, maxPixelRatio: number): number {
   const floor = qualityFloor(quality, maxPixelRatio);
   if (quality === 'ultra') return maxPixelRatio;
-  if (fps < 25 && current > floor) return Math.max(floor, current - 0.35);
-  if (fps < 40 && current > floor) return Math.max(floor, current - 0.15);
-  if (fps > 50 && current < maxPixelRatio) return Math.min(maxPixelRatio, current + 0.15);
+  // R111: hostile fps/current never resizes the canvas; steps
+  // quantise to 0.05 so weak devices settle instead of
+  // thrash-resizing every probe (resize = visible hitch).
+  if (!Number.isFinite(current) || !Number.isFinite(fps)) return current;
+  const q = (v: number) => Math.round(v / 0.05) * 0.05;
+  if (fps < 25 && current > floor) return Math.max(floor, q(current - 0.35));
+  if (fps < 40 && current > floor) return Math.max(floor, q(current - 0.15));
+  if (fps > 55 && current < maxPixelRatio) return Math.min(maxPixelRatio, q(current + 0.1));
   return current;
 }
 

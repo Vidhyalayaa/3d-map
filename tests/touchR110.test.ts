@@ -14,20 +14,20 @@ const FULL: TouchContext = {
 
 describe('R110 deeper touch actions', () => {
   it('walk: T/I always, K/U/O/Rent/R only when relevant', () => {
-    expect(codes('walk')).toEqual(['KeyF', 'KeyE', 'KeyC', 'KeyT', 'KeyI']);
+    expect(codes('walk')).toEqual(['KeyF', 'KeyE', 'KeyC', 'KeyX', 'KeyT', 'KeyI']); // +R111 Crouch
     expect(codes('walk', { hasVehicle: true }))
-      .toEqual(['KeyF', 'KeyE', 'KeyC', 'KeyK', 'KeyU', 'KeyT', 'KeyI']);
+      .toEqual(['KeyF', 'KeyE', 'KeyC', 'KeyK', 'KeyU', 'KeyX', 'KeyT', 'KeyI']);
     expect(codes('walk', { nearWorkshop: true })).toContain('KeyO');
     expect(codes('walk', { nearWorkshop: true })).not.toContain('Enter');
     expect(codes('walk', { offerActive: true })).toContain('Enter');
     expect(codes('walk', { damaged: true })).toContain('KeyR');
     expect(codes('walk', FULL)).toEqual(
-      ['KeyF', 'KeyE', 'KeyC', 'KeyK', 'KeyU', 'KeyO', 'Enter', 'KeyR', 'KeyT', 'KeyI']);
+      ['KeyF', 'KeyE', 'KeyC', 'KeyK', 'KeyU', 'KeyO', 'Enter', 'KeyR', 'KeyX', 'KeyT', 'KeyI']);
   });
 
   it('drive: K/U/T/I always, R only when damaged, no workshop buttons', () => {
     expect(codes('drive')).toEqual(
-      ['KeyF', 'KeyG', 'KeyB', 'KeyY', 'KeyC', 'KeyK', 'KeyU', 'KeyT', 'KeyI']);
+      ['KeyF', 'KeyG', 'KeyB', 'KeyY', 'KeyC', 'KeyK', 'KeyU', 'KeyV', 'KeyJ', 'KeyT', 'KeyI']); // +R111 Seat/Glovebox
     expect(codes('drive', { damaged: true })).toContain('KeyR');
     expect(codes('drive', FULL)).not.toContain('KeyO');
     expect(codes('drive', FULL)).not.toContain('Enter');
@@ -173,6 +173,10 @@ describe('R110 deeper touch actions', () => {
       expect(e.touchContext()).toEqual({
         hasVehicle: false, nearWorkshop: true, damaged: false,
         offerActive: false, errandActive: false,
+        // R111 fields: workshop counts as trade venue.
+        carrying: false, pickupNear: false, npcNear: false,
+        tradeNear: true, catalogueOpen: false, trunkReady: false,
+        crouched: false,
       });
       // Second call inside 0.5 s reuses the probe.
       e.touchContext();

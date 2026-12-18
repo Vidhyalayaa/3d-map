@@ -219,6 +219,16 @@ export function stepVariation(rand01: number): { freqMul: number; durMul: number
  *  gain, so full volume + a collision/horn could clip. The limiter
  *  sits after the master gain: below threshold it is transparent
  *  (no loudness change), it only catches peaks. */
+/** ROUND 111 concurrent-cue ceiling (pure): stacked one-shots
+ *  (horn + collision + thunder) summed linearly toward the
+ *  limiter; each extra concurrent cue now scales by
+ *  1/sqrt(1+n) so the stack stays clear and conservative
+ *  without touching single-cue levels (n=0 -> 1). */
+export function cueConcurrencyGain(active: number): number {
+  const n = Number.isFinite(active) ? Math.max(0, Math.floor(active)) : 0;
+  return 1 / Math.sqrt(1 + n);
+}
+
 export function limiterParams() {
   return { thresholdDb: -12, kneeDb: 18, ratio: 12, attackS: 0.003, releaseS: 0.25 };
 }
@@ -761,7 +771,7 @@ export class WorldAudio {
    *  nothing sounds without the user's sound toggle/gesture. */
   oneShot(kind: OneShotKind, distance = 0, pan = 0, opts?: { radialMs?: number; delayS?: number }): void {
     if (!this.ctx || !this.nodes || this.oneShots >= 8) return;
-    const gain = spatialGain(distance) * ONE_SHOT_PEAK[kind];
+    const gain = spatialGain(distance) * ONE_SHOT_PEAK[kind] * cueConcurrencyGain(this.oneShots); // R111
     if (gain <= 0.001) return;
     try {
       const ctx = this.ctx;

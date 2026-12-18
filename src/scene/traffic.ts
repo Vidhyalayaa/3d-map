@@ -2682,6 +2682,17 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
             diffuseColor.rgb *= 1.0 - 0.30 * contact;
             float scuff = onCap * (1.0 - smoothstep(${f(-P.wheelR * 0.95)}, ${f(-P.wheelR * 0.6)}, wc.x)) * smoothstep(${f(P.wheelR * 0.6)}, ${f(P.wheelR * 0.95)}, rad);
             diffuseColor.rgb *= 1.0 - 0.15 * scuff;
+            // ROUND 111 brake-dust film on the rim (brown-grey,
+            // heavier on the older/dirtier vVehVar subset, washed
+            // thinner in rain) + moulded bead line where tyre
+            // meets rim. Micro-faded, no lettering invented.
+            float brakeDust = rimMask * (0.25 + 0.55 * vVehVar)
+              * (1.0 - uVehWet * 0.6) * micro;
+            diffuseColor.rgb = mix(diffuseColor.rgb,
+              vec3(0.26, 0.20, 0.15), brakeDust * 0.55);
+            float beadLine = onCap
+              * (1.0 - smoothstep(0.0, 0.012, abs(rad - ${'${f(P.wheelR * 0.66)}'})));
+            diffuseColor.rgb *= 1.0 - 0.28 * beadLine * micro;
           }
         }`,
       )
@@ -2693,7 +2704,7 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
         totalEmissiveRadiance += vehGlow;`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|vehdetail-r96-r110/${kind}/${limbs ? 1 : 0}/${variant}`;
+  mat.customProgramCacheKey = () => `${prevKey}|vehdetail-r96-r111/${kind}/${limbs ? 1 : 0}/${variant}`;
   return mat;
 }
 

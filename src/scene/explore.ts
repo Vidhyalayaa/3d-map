@@ -845,7 +845,7 @@ export class Explore {
       if(['KeyC','KeyG','KeyL'].includes(e.code)&&!e.repeat&&this.tapAction(e.code)){e.preventDefault();return;}
       if(e.code==='KeyF'){e.preventDefault();if(!e.repeat){if(this.mode==='walk'&&e.shiftKey)this.tryEnterVehicle('passenger');else this.tapAction('KeyF');}return;}
       if(e.code==='KeyB'&&this.mode==='jet'){e.preventDefault();if(!e.repeat)this.tapAction('KeyB');return;}
-      if(e.code==='KeyV'&&this.mode==='drive'){e.preventDefault();if(!e.repeat)this.entry?.switchSeat();return;}
+      if(e.code==='KeyV'&&this.mode==='drive'){e.preventDefault();if(!e.repeat)this.tapAction('KeyV');return;}
       // Round 78 vehicle keys (drive): Q/E indicators, Y hazard,
       // B selector P-R-N-D-M, [ ] manual shift, L light bar,
       // K lock/unlock, U trunk. Walk: K/U on the parked vehicle,
@@ -861,7 +861,7 @@ export class Explore {
         // R110: K/U shared with touch via tapAction.
         if(e.code==='KeyK'){e.preventDefault();this.tapAction('KeyK');return;}
         if(e.code==='KeyU'){e.preventDefault();this.tapAction('KeyU');return;}
-        if(e.code==='KeyJ'){e.preventDefault();this.gloveboxTransfer(e.shiftKey);return;}
+        if(e.code==='KeyJ'){e.preventDefault();this.tapAction('KeyJ',{shift:e.shiftKey});return;}
       }
       if(this.mode==='walk'&&!e.repeat){
         // R110: K/U/O/Enter shared with touch via tapAction;
@@ -869,9 +869,9 @@ export class Explore {
         if(e.code==='KeyK'){e.preventDefault();this.tapAction('KeyK');return;}
         if(e.code==='KeyU'){e.preventDefault();this.tapAction('KeyU');return;}
         if(e.code==='KeyO'){e.preventDefault();this.tapAction('KeyO');return;}
-        if(e.code==='KeyJ'){e.preventDefault();this.cycleCatalogue(e.shiftKey);return;}
-        if(e.code==='KeyM'){e.preventDefault();this.giveToNpc(e.shiftKey);return;}
-        if(e.code==='KeyZ'){e.preventDefault();this.throwCarried();return;}
+        if(e.code==='KeyJ'){e.preventDefault();this.tapAction('KeyJ',{shift:e.shiftKey});return;}
+        if(e.code==='KeyM'){e.preventDefault();this.tapAction('KeyM',{shift:e.shiftKey});return;}
+        if(e.code==='KeyZ'){e.preventDefault();this.tapAction('KeyZ');return;}
         if(e.code==='Enter'){e.preventDefault();this.tapAction('Enter',{shift:e.shiftKey});return;}
       }
       if(e.code==='KeyE'&&this.mode==='walk'){e.preventDefault();if(!e.repeat){
@@ -879,14 +879,13 @@ export class Explore {
         // reach; a quick tap keeps the old interact/greet action.
         if(this.beginSearch())return;
         this.tapAction('KeyE');}return;}
-      if(e.code==='KeyX'&&this.mode==='walk'){e.preventDefault();if(!e.repeat)this.crouched=!this.crouched;return;}
+      if(e.code==='KeyX'&&this.mode==='walk'){e.preventDefault();if(!e.repeat)this.tapAction('KeyX');return;}
       // R110: R/T shared with touch via tapAction. (KeyI stays in
       // main.ts, which owns the overlay + the remappable binding;
       // the touch Pack button reaches it via onInventoryRequest.)
       if(e.code==='KeyR'&&(this.mode==='walk'||this.mode==='drive')){e.preventDefault();if(!e.repeat)this.tapAction('KeyR');return;}
       if(e.code==='KeyT'&&(this.mode==='walk'||this.mode==='drive')){e.preventDefault();if(!e.repeat)this.tapAction('KeyT');return;}
-      if(e.code==='KeyP'&&this.mode==='walk'){e.preventDefault();if(!e.repeat){
-        if(e.shiftKey)this.storeToTrunk();else this.pickupDropped();}return;}
+      if(e.code==='KeyP'&&this.mode==='walk'){e.preventDefault();if(!e.repeat)this.tapAction('KeyP',{shift:e.shiftKey});return;}
       if (['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyR','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','Space'].includes(e.code)) { e.preventDefault(); this.keys.add(e.code); }
     }, options);
     window.addEventListener('keyup', e => { this.keys.delete(this.keyRemap.get(e.code) ?? e.code);
@@ -1115,6 +1114,24 @@ export class Explore {
       if (!this.onInventoryRequest) return false;
       this.onInventoryRequest(); return true;
     }
+    // R111 remaining actions. Pseudo codes KeyJ+shift /
+    // KeyP+shift come from touch buttons (no shift key on a
+    // thumb); keyboard passes opts.shift. Spend guards: touch
+    // Give never gives money (Shift+M keyboard only), touch
+    // Glovebox only takes out (storing is Shift+J keyboard),
+    // Trade only cycles — Confirm is the deliberate spend tap.
+    const shift = !!opts?.shift || code.endsWith('+shift');
+    const base = code.replace('+shift', '');
+    if (base === 'KeyJ' && this.mode === 'drive') { this.gloveboxTransfer(shift); return true; }
+    if (base === 'KeyJ' && this.mode === 'walk') { this.cycleCatalogue(shift); return true; }
+    if (base === 'KeyM' && this.mode === 'walk') { this.giveToNpc(shift); return true; }
+    if (base === 'KeyZ' && this.mode === 'walk') { this.throwCarried(); return true; }
+    if (base === 'KeyX' && this.mode === 'walk') { this.crouched = !this.crouched; return true; }
+    if (base === 'KeyP' && this.mode === 'walk') {
+      if (shift) this.storeToTrunk(); else this.pickupDropped();
+      return true;
+    }
+    if (base === 'KeyV' && this.mode === 'drive') { this.entry?.switchSeat(); return true; }
     return false;
   }
 
@@ -1149,6 +1166,21 @@ export class Explore {
       // walking away hides Rent, walking back restores it.
       offerActive: walk && this.offerShown && nearWorkshop,
       errandActive: !!this.errand,
+      // R111 relevance (field reads only; tradeNear reuses the
+      // workshop probe plus interior counters, no new scan).
+      carrying: walk && !!this.loot.carried,
+      pickupNear: walk && !this.loot.carried && this.lootPromptText.startsWith('P —'),
+      npcNear: walk && (!!this.talkPromptText
+        || !!(this.activeInterior && this.insideInterior
+          && this.activeInterior.layout.occupants.length)),
+      tradeNear: walk && (nearWorkshop
+        || !!(this.activeInterior && this.insideInterior
+          && (this.activeInterior.eb.kind === 'shop'
+            || this.activeInterior.eb.kind === 'restaurant'))),
+      catalogueOpen: walk && !!this.catalogue,
+      trunkReady: walk && this.nearOwnParked(9)
+        && !!this.parkedDrive?.title.trunkOpen,
+      crouched: walk && this.crouched,
     };
   }
 

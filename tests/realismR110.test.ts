@@ -105,7 +105,7 @@ describe('R110 — brake caliper + disc detail', () => {
     expect(s.fragmentShader).toContain('sideTicks');
     expect(s.fragmentShader).toContain('mainGroove');
     expect(s.fragmentShader).toContain('vehGlow');
-    expect(mat.customProgramCacheKey()).toContain('vehdetail-r96-r110');
+    expect(mat.customProgramCacheKey()).toContain('vehdetail-r96-r111');
     // Caliper paints before the rim mask so spokes pass in front.
     expect(s.fragmentShader.indexOf('float caliper'))
       .toBeLessThan(s.fragmentShader.indexOf('float rimMask'));

@@ -25,6 +25,20 @@ export interface TouchContext {
   offerActive?: boolean;
   /** An errand is running, so T cancels instead of taking one. */
   errandActive?: boolean;
+  /** R111: carrying a heavy item (P drops, Z throws). */
+  carrying?: boolean;
+  /** R111: a dropped/world item is in pickup reach (P). */
+  pickupNear?: boolean;
+  /** R111: someone is close enough to give to (M, item only). */
+  npcNear?: boolean;
+  /** R111: at a shop counter / workshop trade venue (J). */
+  tradeNear?: boolean;
+  /** R111: a buy/sell catalogue is open (J next, Enter confirm). */
+  catalogueOpen?: boolean;
+  /** R111: own trunk open nearby (Shift+P store, as Store). */
+  trunkReady?: boolean;
+  /** R111: crouched, so X stands instead of crouching. */
+  crouched?: boolean;
 }
 
 const A = (code: string, label: string, aria: string): TouchAction => ({ code, label, aria });
@@ -50,7 +64,30 @@ export function touchActionButtons(mode: string, ctx: TouchContext = {}): TouchA
       if (ctx.offerActive) buttons.push(A('Enter', 'Rent',
         'Rent the shown vehicle for a day, or confirm the open catalogue (Enter; Shift+Enter buys, keyboard only)'));
       if (ctx.damaged) buttons.push(repair());
-      buttons.push(errand(ctx), pack());
+      // R111 remaining actions, relevance-gated. Spend guards:
+      // Give hands over an item only (Rs 50 stays Shift+M
+      // keyboard); Trade only cycles the catalogue — spending
+      // still needs the separate Confirm tap after the price
+      // notice, exactly like keyboard J then Enter.
+      if (ctx.tradeNear || ctx.catalogueOpen) buttons.push(
+        A('KeyJ', ctx.catalogueOpen ? 'Next' : 'Trade',
+          'Cycle the buy catalogue at this counter (J)'));
+      if (ctx.catalogueOpen) buttons.push(
+        A('KeyJ+shift', 'Sell', 'Cycle what you can sell (Shift+J)'),
+        A('Enter', 'Confirm', 'Confirm the shown buy or sell at the shown price (Enter)'));
+      if (ctx.npcNear) buttons.push(
+        A('KeyM', 'Give', 'Give food, drink or a parcel to the nearest person (M; money stays Shift+M keyboard)'));
+      if (ctx.carrying) buttons.push(
+        A('KeyP', 'Drop', 'Put down what you are carrying (P)'),
+        A('KeyZ', 'Throw', 'Throw the carried light item ahead (Z)'));
+      else if (ctx.pickupNear) buttons.push(
+        A('KeyP', 'Pickup', 'Pick up the nearby item (P)'));
+      if (ctx.trunkReady) buttons.push(
+        A('KeyP+shift', 'Store', 'Store an item in your open trunk (Shift+P)'));
+      buttons.push(
+        A('KeyX', ctx.crouched ? 'Stand' : 'Crouch',
+          ctx.crouched ? 'Stand up (X)' : 'Crouch (X)'),
+        errand(ctx), pack());
       return buttons;
     }
     case 'drive': {
@@ -61,6 +98,11 @@ export function touchActionButtons(mode: string, ctx: TouchContext = {}): TouchA
         A('KeyY', 'Hazard', 'Toggle hazard lights (Y)'),
         A('KeyC', 'View', 'Switch cockpit or chase camera (C)'),
         lock(), trunk(),
+        // R111: seat switch + glovebox (tap takes out; storing
+        // stays Shift+J keyboard so a stray tap never stashes
+        // your pack contents unasked — taking out is reversible).
+        A('KeyV', 'Seat', 'Switch seat (V)'),
+        A('KeyJ', 'Glovebox', 'Take an item from the glovebox (J; Shift+J stores, keyboard)'),
       ];
       if (ctx.damaged) buttons.push(repair());
       buttons.push(errand(ctx), pack());

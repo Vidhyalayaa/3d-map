@@ -680,6 +680,14 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
             diffuseColor.rgb *= 1.0 - 0.15 * sillEnd;
             float underWin = mx * (1.0 - smoothstep(0.0, wy0, f.y)) * step(0.55, h21(vec2(cell.x * 1.3, cell.y + rndB * 41.0)));
             diffuseColor.rgb *= 1.0 - 0.14 * underWin * clamp(f.y / wy0, 0.0, 1.0);
+            // ROUND 111 splash zone: rain/road splash darkens and
+            // browns the wall foot (bottom ~0.55 m, patchy by
+            // hash) — street-level walls no longer meet the
+            // pavement at full clean paint value.
+            float splash111 = (1.0 - smoothstep(0.0, 0.55, vWPos.y))
+              * (0.45 + 0.55 * h21(vec2(cell.x * 2.7, rndB * 53.0)));
+            diffuseColor.rgb = mix(diffuseColor.rgb,
+              diffuseColor.rgb * vec3(0.62, 0.56, 0.48), splash111 * 0.55);
             // DETAIL ROUND 1: window frame (white / dark wood / grey per building)
             // and iron grills on a hash subset of buildings (Terai house character).
             vec3 frameCol = mix(vec3(0.82, 0.80, 0.74), vec3(0.23, 0.16, 0.10), step(0.55, h21(vec2(rndB * 19.0, 3.3))));

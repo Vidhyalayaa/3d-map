@@ -139,6 +139,13 @@ export function patchSkinSoft(mat: THREE.MeshStandardMaterial, seed = 0): void {
  * bind object space (vertical flow + fine breakup), matte, so
  * hair stops reading as a smooth plastic cap. Per-body clones only.
  */
+/** R111 JS mirror of the hair-parting shader offset. */
+export function hairPartingX(seed: number): number {
+  const s = Number.isFinite(seed) ? seed : 0;
+  const frac = ((s * 0.61803) % 1 + 1) % 1;
+  return (frac - 0.5) * 0.09;
+}
+
 export function patchHairStrands(mat: THREE.MeshStandardMaterial, seed = 0): void {
   if (mat.userData.hairStrands) return;
   mat.userData.hairStrands = true;
@@ -161,6 +168,16 @@ export function patchHairStrands(mat: THREE.MeshStandardMaterial, seed = 0): voi
           float strand = hairNoise(vec2((vHairObj.x + vHairObj.z) * 420.0 + uHairSeed, vHairObj.y * 36.0 + uHairSeed * 0.61));
           float clump = hairNoise(vec2((vHairObj.x - vHairObj.z) * 60.0 + uHairSeed * 0.43, vHairObj.y * 18.0));
           diffuseColor.rgb *= 1.0 + (strand - 0.5) * 0.34 * strandAA + (clump - 0.5) * 0.22;
+          // ROUND 111 hair parting: a seeded scalp line on the
+          // crown (side varies per person, hairPartingX mirror),
+          // darkened with a pale scalp hint at its centre so the
+          // cap reads as combed hair, not a helmet. Top only.
+          float partX = (fract(uHairSeed * 0.61803) - 0.5) * 0.09;
+          float partTop = smoothstep(0.10, 0.20, vHairObj.y);
+          float partLine = (1.0 - smoothstep(0.002, 0.010, abs(vHairObj.x - partX))) * partTop;
+          diffuseColor.rgb *= 1.0 - 0.38 * partLine;
+          diffuseColor.rgb += vec3(0.05, 0.04, 0.03) * partLine
+            * (1.0 - smoothstep(0.0, 0.003, abs(vHairObj.x - partX)));
         }`)
       // ROUND 99 hair sheen: roughness breaks up with the clump
       // noise and a capped fresnel rim gives the anisotropic
@@ -175,7 +192,7 @@ export function patchHairStrands(mat: THREE.MeshStandardMaterial, seed = 0): voi
         }
         #include <opaque_fragment>`);
   };
-  mat.customProgramCacheKey = () => 'cast-hair-strands';
+  mat.customProgramCacheKey = () => 'cast-hair-strands-r111';
   mat.roughness = Math.max(mat.roughness, 0.78);
 }
 

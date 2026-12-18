@@ -726,6 +726,14 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
           diffuseColor.rgb = mix(diffuseColor.rgb, skyRefl, fres * 0.55);
           float sheen = pow(max(dot(reflDir, uGlitterDir), 0.0), 6.0) * uGlitterAmt;
           diffuseColor.rgb += vec3(0.30, 0.34, 0.38) * sheen * fres;
+          // ROUND 111 reflected-bank band: at grazing angles the
+          // far bank/vegetation mirrors as a dark green-brown band
+          // under the sky reflection (still water read too much
+          // like sky alone). Fresnel-gated, glitter-scaled so
+          // night/mono stay honest.
+          float bankRefl = pow(fres, 2.0) * clamp(uGlitterAmt, 0.0, 1.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb,
+            diffuseColor.rgb * vec3(0.55, 0.68, 0.50), bankRefl * 0.35);
           // REALISM ROUND 3: sun sparkle — small bright glints where the
           // ripple facets catch the light, strongest at grazing angles,
           // band-limited so distant water stays calm.
@@ -813,7 +821,7 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
         #include <opaque_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|waterGlintR95${flow ? 'F' : ''}`;
+  mat.customProgramCacheKey = () => `${prevKey}|waterGlintR111${flow ? 'F' : ''}`;
   mat.needsUpdate = true;
 }
 
@@ -999,6 +1007,18 @@ float folNoise(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 
  * draw calls; variation is parametric character, never a per-tree
  * species claim. Chains after patchCrownSway (sway untouched).
  */
+/** R111 JS mirror of the frond-streak hash gate in
+ *  patchFoliageTone: ~20% of crowns read banana/bamboo-like. */
+export function frondProfile(instX: number, instZ: number): { frond: boolean; h: number } {
+  const x = Number.isFinite(instX) ? instX : 0;
+  const z = Number.isFinite(instZ) ? instZ : 0;
+  // Same hash family as folHash2 in GLSL (approximate mirror:
+  // gate share is what tests pin, not per-tree identity).
+  let h = Math.sin(x * 0.271 * 127.1 + z * 0.271 * 311.7 + 43.9) * 43758.5453;
+  h = h - Math.floor(h);
+  return { frond: h > 0.8, h };
+}
+
 export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, strength = 1, grad = 0.35, edge = 0) {
   if (mat.userData.foliageTonePatched) return;
   mat.userData.foliageTonePatched = true;
@@ -1100,6 +1120,23 @@ export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, st
           vec3 folBloomCol = mix(vec3(0.92, 0.82, 0.62), vec3(0.88, 0.58, 0.55), step(0.93, folBloomH));
           diffuseColor.rgb = mix(diffuseColor.rgb, folBloomCol, folBloom * folFade * 0.5 * ${f(strength)});
           diffuseColor.rgb *= mix(0.88, 1.0, smoothstep(-0.9, 0.1, vFolUp));
+          // ROUND 111 frond character: a hash subset of crowns
+          // (banana/bamboo-like, frondProfile mirror) carries long
+          // radial leaf streaks drooping from the crown top, so
+          // species silhouettes differ in shading as well as form.
+          float folFrondH = folHash2(vFolInst * 0.271 + 43.9);
+          float folFrond = smoothstep(0.80, 0.90, folFrondH);
+          if (folFrond > 0.001) {
+            float folAngF = atan(vFolLocal.z, vFolLocal.x);
+            float folStreak = 0.5 + 0.5 * sin(folAngF * 14.0 + folFrondH * 61.0
+              + length(vFolLocal.xz) * 2.2);
+            float folDroop = smoothstep(-0.2, 0.7, vFolUp);
+            diffuseColor.rgb *= 1.0 + folFrond * folDroop * folFade
+              * (folStreak - 0.5) * 0.30 * ${'${f(strength)}'};
+            diffuseColor.rgb = mix(diffuseColor.rgb,
+              diffuseColor.rgb * vec3(1.10, 1.12, 0.80),
+              folFrond * folDroop * folFade * 0.35);
+          }
           // ROUND 95 crown interior depth (stylised mirror of the
           // R91 real-mode cluster pockets): deep cool pockets
           // between leaf clusters so the crown reads as leaf mass
@@ -1126,7 +1163,7 @@ export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, st
         }`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|foliage${base}/${span}/${strength}/${grad}/${edge}|folback95|bloom109`;
+  mat.customProgramCacheKey = () => `${prevKey}|foliage${base}/${span}/${strength}/${grad}/${edge}|folback95|bloom109|frond111`;
   mat.needsUpdate = true;
 }
 
