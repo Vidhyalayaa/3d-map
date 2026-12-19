@@ -1538,6 +1538,31 @@ export function wetClothFactor(wetIn: number, yIn: number): number {
   return 1 - 0.38 * soak;
 }
 
+/** ROUND 127: NPC windscreen wipers. Audit: the player's wipers
+ * sweep in rain (R104 wiperAngle) and NPC glass already carries
+ * rain runnels/speckle (R96), but every NPC blade stayed parked
+ * at the base in any rain — the one moving part a driver watches
+ * in a downpour never moved. Pure mirror of the glass-shader
+ * sweep in applyVehicleDetail (same constants): drizzle runs
+ * intermittent (short duty, long parked pause), heavy rain runs
+ * near-continuous and faster; per-vehicle phase so a queue never
+ * sweeps in lockstep. Returns blade angle from parked, radians
+ * (0 = parked; parked vehicles never call this — shader gates
+ * on the moving-traffic variant). Hostile-safe. */
+export function npcWiperSweepFor(rainIn: number, timeIn: number, phaseIn: number): number {
+  const rain = Number.isFinite(rainIn) ? Math.min(1, Math.max(0, rainIn)) : 0;
+  if (rain <= 0.04) return 0;
+  const time = Number.isFinite(timeIn) ? Math.max(0, timeIn) : 0;
+  const phase = Number.isFinite(phaseIn) ? phaseIn - Math.floor(phaseIn) : 0;
+  const rate = 0.35 + 0.85 * rain; // cycles/s incl. intermittent pause
+  const duty = 0.35 + 0.65 * Math.min(1, rain * 1.6); // sweeping share
+  const cyc = (time * rate + phase) % 1;
+  if (cyc >= duty) return 0; // intermittent pause, blade parked
+  const p = cyc / duty;
+  const tri = p < 0.5 ? p * 2 : 2 - p * 2;
+  return 1.15 * tri * tri * (3 - 2 * tri);
+}
+
 /** Animation Round 2: head-lead angle (radians) for a walker whose body is
  *  still turning toward the travel direction — the head looks into the turn
  *  ahead of the body, clamped to a natural ±0.55 rad. */
@@ -2176,6 +2201,8 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
     shader.uniforms.uVehSkyHorizon = visualUniforms.uSkyHorizon;
     shader.uniforms.uVehSkyZenith = visualUniforms.uSkyZenith;
     shader.uniforms.uVehWet = visualUniforms.uWet;
+    shader.uniforms.uVehTime = visualUniforms.uTime; // ROUND 127 wiper clock
+    shader.uniforms.uVehRain = visualUniforms.uRain; // ROUND 127 live rain
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -2255,6 +2282,8 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
         uniform vec3 uVehSkyHorizon;
         uniform vec3 uVehSkyZenith;
         uniform float uVehWet;
+        uniform float uVehTime;
+        uniform float uVehRain;
         vec3 vehGlow = vec3(0.0);
         float vehHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
         float vehNoise(vec2 p) {
@@ -2309,18 +2338,45 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
             // the pane even when it goes see-through (driver/passengers
             // are shapes on the glass; seats/dash are real geometry).
             float vehKeep = 0.0;
+            float vehCleared = 0.0; // ROUND 127 wiper-cleared sector
             // Interior silhouettes: dashboard band on the windshield,
             // seat backs + headrests behind the side glass.
             if (vn.z > 0.5) {
               shade *= 1.0 - 0.45 * (1.0 - smoothstep(0.0, 0.22, vp.y - ${f(P.glassY0)}));
-              // Windscreen wipers parked at the base (close range only).
+              // Windscreen wipers (close range only). ROUND 127:
+              // moving traffic sweeps in live rain — drizzle
+              // intermittent with a parked pause, heavy rain
+              // near-continuous, per-vehicle phase (vVehVar) so a
+              // queue never sweeps in lockstep; parked vehicles
+              // (engine off) keep blades parked. Constants mirror
+              // npcWiperSweepFor. The swept sector also clears the
+              // R96 rain runnels (vehCleared, used below).
+              float wiperAng = 0.0;
+              ${limbs ? `
+              if (uVehRain > 0.04) {
+                float wRate = 0.35 + 0.85 * uVehRain;
+                float wDuty = 0.35 + 0.65 * min(1.0, uVehRain * 1.6);
+                float wCyc = fract(uVehTime * wRate + vVehVar);
+                if (wCyc < wDuty) {
+                  float wP = wCyc / wDuty;
+                  float wTri = wP < 0.5 ? wP * 2.0 : 2.0 - wP * 2.0;
+                  wiperAng = 1.15 * wTri * wTri * (3.0 - 2.0 * wTri);
+                }
+              }` : ''}
+              float wCos = cos(wiperAng), wSin = sin(wiperAng);
+              vec2 wDir = vec2(0.423 * wCos - 0.906 * wSin, 0.423 * wSin + 0.906 * wCos);
+              vec2 wNor = vec2(0.906 * wCos + 0.423 * wSin, 0.906 * wSin - 0.423 * wCos);
               float wiper = 0.0;
               for (int wi = 0; wi < 2; wi++) {
                 float wb = wi == 0 ? ${f(driverX - 0.06)} : ${f(driverX + 0.52)};
                 vec2 wq = vec2(vp.x - wb, vp.y - ${f(P.glassY0)});
-                float wd = abs(wq.x * 0.906 - wq.y * 0.423);
-                float wl = wq.x * 0.423 + wq.y * 0.906;
+                float wd = abs(dot(wq, wNor));
+                float wl = dot(wq, wDir);
                 wiper = max(wiper, (1.0 - smoothstep(0.006, 0.018, wd)) * step(0.0, wl) * (1.0 - smoothstep(0.36, 0.46, wl)));
+                ${limbs ? `
+                float wAng = atan(wq.y, wq.x);
+                vehCleared = max(vehCleared, step(1.134, wAng) * step(wAng, 2.284)
+                  * (1.0 - smoothstep(0.40, 0.48, length(wq))) * step(0.04, uVehRain));` : ''}
               }
               shade *= 1.0 - 0.65 * wiper * micro;
               // Rearview mirror at the top centre of the windscreen.
@@ -2415,7 +2471,7 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
             if (uVehWet > 0.001) {
               float runnel = smoothstep(0.72, 0.95, vehNoise(vec2((vp.x + vp.z) * 26.0 + vVehVar * 31.0, vp.y * 3.0)));
               float speckle = step(0.86, vehNoise(vec2((vp.x + vp.z) * 90.0, vp.y * 90.0 + vVehVar2 * 47.0)));
-              gcol += (runnel * 0.05 + speckle * 0.07) * uVehWet * micro * (0.4 + fres);
+              gcol += (runnel * 0.05 + speckle * 0.07) * uVehWet * micro * (0.4 + fres) * (1.0 - 0.85 * vehCleared); // ROUND 127 swept arc stays clear
             }
             diffuseColor.rgb = mix(diffuseColor.rgb, gcol, 0.94);
             ${limbs ? `
@@ -2979,7 +3035,7 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
         totalEmissiveRadiance += vehGlow;`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|vehdetail-r96-r113/${kind}/${limbs ? 1 : 0}/${variant}`;
+  mat.customProgramCacheKey = () => `${prevKey}|vehdetail-r96-r113-r127/${kind}/${limbs ? 1 : 0}/${variant}`;
   return mat;
 }
 

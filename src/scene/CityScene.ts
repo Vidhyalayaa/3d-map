@@ -2292,6 +2292,7 @@ export class CityScene {
     // AAA Stage 6 (A4): same smoothed wetness for colour/mono
     // road puddles + merged-detail wet sheen.
     visualUniforms.uWet.value = realUniforms.uWet.value;
+    visualUniforms.uRain.value = this.weather.rain; // ROUND 127 NPC wipers
     // ROUND 114 environment amounts (envSystems): rainbow/heat on
     // the sky dome (+ real-sky rainbow), mist/fireflies on the
     // ground, grain clock on the grade pass. All 0 outside their

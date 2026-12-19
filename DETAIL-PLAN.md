@@ -3995,3 +3995,14 @@ seed-0 pinned; serialised + real-mode re-apply. Audit: crowns,
 grass and laundry already swayed, the wires against the sky did
 not. Pure-logic + vertex shader, zero new tris/calls.
 QC: hidden_files/REALISM-R126-WIRE-SWAY-QC.md.
+
+Round 127 (2026-12-19): NPC windscreen wiper sweep —
+npcWiperSweepFor in traffic.ts mirrored in the applyVehicleDetail
+glass shader; moving NPC car/bus/truck blades sweep in live rain
+(new shared visualUniforms.uRain driven per frame in CityScene,
+not ground wetness), drizzle intermittent with a parked pause,
+heavy rain near-continuous/faster, per-vehicle phase desync,
+parked vehicles stay parked, swept sector clears R96 runnels.
+Audit: player wipers (R104) and NPC rain glass (R96) existed,
+NPC blades never moved. Pure-logic + fragment shader, zero new
+tris/calls. QC: hidden_files/REALISM-R127-NPC-WIPERS-QC.md.

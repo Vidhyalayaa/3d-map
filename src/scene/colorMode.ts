@@ -28,6 +28,10 @@ export const visualUniforms = {
    *  puddle growth and merged-detail wet darkening/sheen.
    *  Driven smoothed from WeatherSystem.wet by CityScene. */
   uWet: { value: 0 },
+  /** ROUND 127: live rainfall 0..1 (not ground wetness — wipers
+   * stop when the rain stops even while roads stay damp).
+   * Driven per frame by CityScene from WeatherSystem.rain. */
+  uRain: { value: 0 },
   /** ROUND 92: live sky horizon/zenith colours (mono-adjusted in
    *  CityScene.applySky) so water reflects the actual sky — dusk
    *  orange, overcast grey, mono tint — instead of hardcoded blue. */
