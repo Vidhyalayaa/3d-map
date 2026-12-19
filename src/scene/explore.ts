@@ -27,7 +27,7 @@ import type { CharacterModel, PlayerCharacter } from './characterModels';
 import { findWalkSpawn, type WalkSpawn } from './walkSpawn';
 import { clampFov, clampPitch, clampZoom, closeScale, dampAngle, lookDelta, pinchFactor, wheelFactor, LOOK_DAMPING, WALK_FOV, ZOOM_DAMPING, ZOOM_MIN } from './lookMath';
 import { clipCityToBBox } from '../data/clip';
-import { smoothTurnRate, WALK, landingDip, landingStrength, walkLean, leanStep, type WalkLean } from './motion';
+import { smoothTurnRate, WALK, landingDip, landingStrength, walkLean, leanStep, exertionStep, breathFor, breathOffset, sprintFov, type WalkLean } from './motion';
 import { ARCHETYPE_BY_ID, eyeHeightFor, EYE_HEIGHT, jumpStep, JUMP_VELOCITY, PLAYER_HEIGHT, type NepaliArchetypeId } from './nepaliCast';
 import { buildRoads, roadSurfaceKind, type RoadSurfaceKind } from './roads';
 import { VehicleEntry, entryPrompt, DRIVE_PROFILES, type DriveKind, type DriveSurface, type EnterableVehicle, type SeatId } from './vehicleDrive';
@@ -451,6 +451,8 @@ export class Explore {
   private landDipStrength = 0;
   private prevWalkVel = { x: 0, z: 0 }; // ROUND 117 body lean
   private leanState: WalkLean = { pitch: 0, roll: 0 };
+  private exertion = 0; // ROUND 118 sprint breath + lens
+  private breathPhase = 0;
   private crouched = false;
   private walkTime = 0;
   /** Round 76 swim/climb: water index over the data geometry
@@ -2464,10 +2466,16 @@ export class Explore {
       this.splashPool.spawn(result.x,0,result.z,strength,this.walkTime*7);
       this.onSplash?.(strength);
     }
+    // ROUND 118: exertion builds running, recovers after; breath
+    // quickens/deepens with it (reduced-motion: no eye rise).
+    const moveSpeed=Math.hypot(this.walkMove.x,this.walkMove.z);
+    this.exertion=exertionStep(this.exertion,this.seatedAt||this.swim.mode==='swim'?0:moveSpeed,seconds);
+    this.breathPhase+=breathFor(this.exertion).rate*seconds;
+    const breathRise=this.reducedMotion||this.seatedAt?0:breathOffset(this.breathPhase,this.exertion,Math.min(1,moveSpeed/2));
     const eyeY=this.seatedAt?this.interiorGround+1.18
       :this.swim.mode==='swim'?swimEyeY(0,this.swim.bobPhase)
       :this.swim.mode==='wade'?Math.max(-this.swim.depth+EYE_HEIGHT,0.28)
-      :this.walkGround.y+eyeHeightFor({time:this.walkTime,speed:Math.hypot(this.walkMove.x,this.walkMove.z),phase:this.walkPhase,crouched:this.crouched,jumpY:this.jumpY})-(this.reducedMotion?0:landingDip(this.landDipStrength,this.landDipT));
+      :this.walkGround.y+eyeHeightFor({time:this.walkTime,speed:moveSpeed,phase:this.walkPhase,crouched:this.crouched,jumpY:this.jumpY})+breathRise-(this.reducedMotion?0:landingDip(this.landDipStrength,this.landDipT));
     const next=new THREE.Vector3(result.x,eyeY,result.z);
     this.walkVelocity.copy(next).sub(previous).divideScalar(dt>0?dt:1);this.walkVelocity.y=0;
     (this.walkEye??(this.walkEye=new THREE.Vector3())).copy(next);
@@ -2542,15 +2550,16 @@ export class Explore {
       }
     }
     const snap=this.walkSnap;this.walkSnap=false;
+    const sprintWiden=this.reducedMotion?0:sprintFov(this.baseFov,speedNow)-this.baseFov; // ROUND 118
     if(this.walkView==='third'&&this.walker){
       // Third-person follow, the same chase the helicopter's outside view uses.
       // Pitch tilts the camera height so look input still answers here:
       // mouse up lowers the camera (view tilts up), mouse down raises it.
-      if(Math.abs(this.camera.fov-this.baseFov)>.01){this.camera.fov=THREE.MathUtils.damp(this.camera.fov,this.baseFov,ZOOM_DAMPING,dt);this.camera.updateProjectionMatrix();}
+      {const fovT=this.baseFov+sprintWiden;if(Math.abs(this.camera.fov-fovT)>.01){this.camera.fov=THREE.MathUtils.damp(this.camera.fov,fovT,ZOOM_DAMPING,dt);this.camera.updateProjectionMatrix();}}
       this.chase(eye.clone().add(new THREE.Vector3(0,-0.5,0)),this.yaw,4.2,THREE.MathUtils.clamp(2.0-this.pitch*1.4,.5,4.2),dt,snap);
     } else {
       // Lens zoom for close inspection, eased like the dolly.
-      if(Math.abs(this.camera.fov-this.fovTarget)>.01){this.camera.fov=THREE.MathUtils.damp(this.camera.fov,this.fovTarget,ZOOM_DAMPING,dt);this.camera.updateProjectionMatrix();}
+      {const fovT=this.fovTarget>=this.baseFov-.01?this.fovTarget+sprintWiden:this.fovTarget;if(Math.abs(this.camera.fov-fovT)>.01){this.camera.fov=THREE.MathUtils.damp(this.camera.fov,fovT,ZOOM_DAMPING,dt);this.camera.updateProjectionMatrix();}}
       this.camera.position.copy(eye);
       // Subtle head movement gives walking a sense of motion without rotating the horizon.
       // (stride bob + breathing already ride in eye.y via eyeHeightFor)

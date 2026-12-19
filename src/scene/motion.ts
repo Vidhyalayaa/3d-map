@@ -157,3 +157,45 @@ export function leanStep(current: WalkLean, target: WalkLean, dt: number): WalkL
   if (Math.abs(target.roll) < 0.001 && Math.abs(next.roll) < 0.001) next.roll = 0;
   return next;
 }
+
+/** ROUND 118 — exertion feel: vehicles/aircraft already widen
+ * FOV with speed (R102) and rest breathing rides the eye, but
+ * running felt like walking faster through the same lens with
+ * the same calm breath, and stopping after a sprint recovered
+ * instantly. Exertion builds while running, decays in recovery;
+ * breathing quickens/deepens with it and the lens widens a
+ * little at sprint pace. Hostile-safe, zero cost. */
+export function exertionStep(currentIn: number, speedIn: number, dtIn: number): number {
+  const current = Math.max(0, Math.min(1, finOr0(currentIn)));
+  const speed = Math.max(0, Math.min(8, finOr0(speedIn)));
+  const dt = Math.min(Math.max(finOr0(dtIn), 0), MOTION.maxDt);
+  // Only pace above a brisk walk loads the body; full sprint = 1.
+  const target = Math.max(0, Math.min(1, (speed - 2.2) / 2.8));
+  // Breath rises over ~15 s of running, recovers over ~25 s.
+  const rate = target > current ? 0.09 : 0.055;
+  const next = current + (target - current) * dampFactor(rate, dt);
+  return target === 0 && next < 0.002 ? 0 : Math.max(0, Math.min(1, next));
+}
+
+/** Breathing rate (rad/s of phase) and depth (m of eye rise). */
+export function breathFor(exertionIn: number): { rate: number; depth: number } {
+  const e = Math.max(0, Math.min(1, finOr0(exertionIn)));
+  return { rate: 1.55 + 2.05 * e, depth: 0.006 + 0.014 * e };
+}
+
+/** Extra eye rise from exertion breathing, on top of the calm
+ * rest breath in eyeHeightFor; partly masked by stride bob. */
+export function breathOffset(phaseIn: number, exertionIn: number, movingIn: number): number {
+  const e = Math.max(0, Math.min(1, finOr0(exertionIn)));
+  if (e === 0) return 0;
+  const moving = Math.max(0, Math.min(1, finOr0(movingIn)));
+  return Math.sin(finOr0(phaseIn)) * (breathFor(e).depth - 0.006) * (1 - moving * 0.4);
+}
+
+/** Sprint lens: no change at walk pace, +4.5 deg at full run. */
+export function sprintFov(baseIn: number, speedIn: number): number {
+  const base = Number.isFinite(baseIn) && baseIn > 0 ? baseIn : 62;
+  const speed = Math.max(0, Math.min(8, finOr0(speedIn)));
+  const k = Math.max(0, Math.min(1, (speed - 2.4) / 2.6));
+  return base + 4.5 * k * k * (3 - 2 * k);
+}

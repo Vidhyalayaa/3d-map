@@ -3897,3 +3897,11 @@ dry ground, first-person horizon bank roll*0.35,
 reduced-motion honoured. Audit: bob/breathing/footsteps/
 ripples/brake-dive already existed. Pure-logic + wiring,
 zero new tris/calls. QC: hidden_files/REALISM-R117-BODY-LEAN-QC.md.
+
+Round 118 (2026-12-19): exertion feel — exertionStep/
+breathFor/breathOffset/sprintFov in motion.ts, wired in
+explore.ts from real walk pace; breath quickens/deepens
+while running and through recovery, sprint lens +4.5 deg
+(zoom/reduced-motion honoured). Audit: vehicle speed FOV,
+rest breathing, bob, lean already existed. Pure-logic +
+wiring, zero new tris/calls. QC: hidden_files/REALISM-R118-EXERTION-QC.md.
