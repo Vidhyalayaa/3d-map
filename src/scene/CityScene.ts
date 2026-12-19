@@ -1088,6 +1088,17 @@ export class CityScene {
       const heading = Math.atan2(-fwd.x, -fwd.z);
       this.worldAudio.oneShot('reverse-beep', Math.max(2, dist), spatialPan(dx, dz, heading));
     };
+    // ROUND 132: bus/truck air-brake hiss — pooled one-shot with
+    // real distance/pan, inaudible beyond ~70 m, sound gated.
+    this.traffic.onAirBrake = (x, z) => {
+      if (!this.worldAudio?.running) return;
+      const dx = x - this.camera.position.x, dz = z - this.camera.position.z;
+      const dist = Math.hypot(dx, Math.max(0, this.camera.position.y - 2), dz);
+      if (dist > 70) return;
+      const fwd = this.camera.getWorldDirection(new THREE.Vector3());
+      const heading = Math.atan2(-fwd.x, -fwd.z);
+      this.worldAudio.oneShot('air-brake', Math.max(2, dist), spatialPan(dx, dz, heading));
+    };
     // Animation Round 3: cast walkers wait instead of stepping into a
     // moving vehicle's space (world coords via the traffic index).
     if (this.people) {

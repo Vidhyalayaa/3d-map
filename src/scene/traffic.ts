@@ -161,6 +161,8 @@ interface Vehicle {
   hornCool: number;
   /** ROUND 123: seconds until the next reversing beep. */
   beepT: number;
+  /** ROUND 132: air-brake hiss cooldown (bus/truck). */
+  hissCool: number;
   /** OVERHAUL PHASE 3: claimed by the player (entry/takeover) —
    *  the instanced copy fades out and never rejoins traffic; the
    *  detailed player model becomes this vehicle in the world. */
@@ -1541,6 +1543,29 @@ export function reverseBeepStep(timerIn: number, reversing: boolean, dtIn: numbe
     return { timer: REVERSE_BEEP_INTERVAL_S * (1 + 0.25 * night), beep: true };
   }
   return { timer, beep: false };
+}
+
+/** ROUND 132: bus/truck air-brake hiss. Audit: NPC horn taps
+ * (R121) and the reversing beeper (R123) gave traffic a voice,
+ * but a bus pulling into a stop or a truck easing to a queue
+ * stopped in silence — in Mahendranagar the air brake exhales
+ * audibly as it comes to rest. Hiss once when a bus/truck that
+ * was genuinely braking rolls below walking pace, long per-
+ * vehicle cooldown so stop-start queues do not sigh constantly.
+ * Cars/tempus/motos (hydraulic brakes) never hiss. Pure +
+ * hostile-safe. */
+export const AIR_BRAKE_MIN_GAP_S = 2.5;
+export interface HissState { cool: number; hiss: boolean }
+export function airBrakeHissStep(coolIn: number, kind: VehicleKind, prevSpeedIn: number, speedIn: number, accelIn: number, dtIn: number): HissState {
+  const dt = Number.isFinite(dtIn) ? Math.min(1, Math.max(0, dtIn)) : 0;
+  const cool = Math.max(0, (Number.isFinite(coolIn) ? coolIn : 0) - dt);
+  if (kind !== 'bus' && kind !== 'truck') return { cool, hiss: false };
+  const prev = Number.isFinite(prevSpeedIn) ? prevSpeedIn : 0;
+  const speed = Number.isFinite(speedIn) ? speedIn : 0;
+  const accel = Number.isFinite(accelIn) ? accelIn : 0;
+  const settling = prev >= 1.2 && speed < 1.2 && accel < -0.35;
+  if (settling && cool <= 0) return { cool: 12, hiss: true };
+  return { cool, hiss: false };
 }
 
 /** ROUND 124: speed-breaker / chowk approach. Breakers sit ~6 m
@@ -4095,6 +4120,11 @@ export class Traffic {
    * the pooled reverse-beep one-shot (distance/pan). */
   onReverseBeep: ((x: number, z: number) => void) | null = null;
   private lastReverseBeepAt = -Infinity;
+  /** ROUND 132: a bus/truck air brake hissed settling to a stop
+   * at world (x, z). Wired by CityScene to the pooled air-brake
+   * one-shot (distance/pan), sound-toggle gated like every cue. */
+  onAirBrake: ((x: number, z: number) => void) | null = null;
+  private lastAirBrakeAt = -Infinity;
   private obstaclePosition=new THREE.Vector3();
   private obstacleDirection=new THREE.Vector3();
   private obstacleScale=new THREE.Vector3();
@@ -4735,7 +4765,7 @@ export class Traffic {
         const bodyKey = bodyKeyOf(kind, skin, variant);
         const slot = perKey.get(bodyKey) ?? 0;
         perKey.set(bodyKey, slot + 1);
-        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, brakeHold: 0, hornWait: 0, hornCool: 0, beepT: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100, pedalAmp: 0.6, pedalEffort: 0, wheel: (((this.vehicles.length + 1) * 2246822519) >>> 10) % 628 / 100, bounceY: 0, latCur: 0, filterOff: 0, steer: 0, variant, parkState: 0, parkT: 0, parkStopD: 0, parkSpotD: 0, nextParkAt: 25 + (((this.vehicles.length + 1) * 3266489917) >>> 9) % 140, parkCapable: kind === 'car' && (((this.vehicles.length + 1) * 2246822519) >>> 10) % 4 === 0, ind: 0, door: 0, stopState: 0, stopD: 0, stopT: 0, nextStopAfter: 0, passengers: [], owner: -1 });
+        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, brakeHold: 0, hornWait: 0, hornCool: 0, beepT: 0, hissCool: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100, pedalAmp: 0.6, pedalEffort: 0, wheel: (((this.vehicles.length + 1) * 2246822519) >>> 10) % 628 / 100, bounceY: 0, latCur: 0, filterOff: 0, steer: 0, variant, parkState: 0, parkT: 0, parkStopD: 0, parkSpotD: 0, nextParkAt: 25 + (((this.vehicles.length + 1) * 3266489917) >>> 9) % 140, parkCapable: kind === 'car' && (((this.vehicles.length + 1) * 2246822519) >>> 10) % 4 === 0, ind: 0, door: 0, stopState: 0, stopD: 0, stopT: 0, nextStopAfter: 0, passengers: [], owner: -1 });
         this.placeInLane(this.vehicles[this.vehicles.length - 1]);
         this.vehicles[this.vehicles.length - 1].latCur = this.vehicles[this.vehicles.length - 1].lateral;
       }
@@ -5940,6 +5970,20 @@ export class Traffic {
             pointAt(p, v.d, vehiclePathOffset(v.latCur, v.dir, this.drivingSide), this.pos, this.dir);
             const wp = this.pos.clone().applyMatrix4(this.group.matrixWorld);
             this.onReverseBeep(wp.x, wp.z);
+          }
+        }
+        // ROUND 132: air-brake hiss as a bus/truck settles to a
+        // stop (stop line, queue, junction); claimed/faded excluded,
+        // town-wide gap so two buses never sigh in chorus.
+        {
+          const hs2 = airBrakeHissStep(v.hissCool, v.kind, prevSpeed, v.speed, v.accel, effDt);
+          v.hissCool = hs2.cool;
+          if (hs2.hiss && !v.claimed && v.fade > 0.6 && this.onAirBrake
+            && this.time - this.lastAirBrakeAt >= AIR_BRAKE_MIN_GAP_S) {
+            this.lastAirBrakeAt = this.time;
+            pointAt(p, v.d, vehiclePathOffset(v.latCur, v.dir, this.drivingSide), this.pos, this.dir);
+            const wp = this.pos.clone().applyMatrix4(this.group.matrixWorld);
+            this.onAirBrake(wp.x, wp.z);
           }
         }
         // Animation Round 3: hard no-overlap clamp behind the leader —

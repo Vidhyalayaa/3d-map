@@ -4050,3 +4050,16 @@ Audit: rigged cast already had stepped gaze and crowd eyes
 blinked, but the crowd eye was a flat dark dot staring
 straight ahead. Pure-logic + fragment shader, zero new
 tris/calls. QC: hidden_files/REALISM-R131-EYES-QC.md.
+
+Round 132 (2026-12-19): bus/truck air-brake hiss —
+airBrakeHissStep in traffic.ts; a bus or truck genuinely
+braking to a stop (stop line, queue, junction) exhales an
+air-brake hiss as it settles below walking pace, long
+per-vehicle cooldown + town-wide gap so queues never sigh in
+chorus; cars/tempus/motos (hydraulic) never hiss. Pooled
+'air-brake' filtered-noise one-shot (worldAudio, below
+one-shot level) with real distance/pan, 70 m cap, sound-
+toggle gated. Audit: horn taps (R121) and reversing beeper
+(R123) existed, heavy vehicles stopped in silence.
+Pure-logic + wiring, zero new tris/calls, no shader change.
+QC: hidden_files/REALISM-R132-AIR-BRAKE-QC.md.

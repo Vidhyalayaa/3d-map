@@ -329,7 +329,9 @@ export type OneShotKind =
   // Round 101: aircraft crash boom (distance-delayed).
   | 'explosion'
   // Round 123: reversing beeper while backing into a kerb spot.
-  | 'reverse-beep';
+  | 'reverse-beep'
+  // Round 132: bus/truck air-brake hiss settling to a stop.
+  | 'air-brake';
 
 /**
  * Stage 7 (A5, round 69): conservative one-shot peak factors.
@@ -356,6 +358,8 @@ export const ONE_SHOT_PEAK: Record<OneShotKind, number> = {
   explosion: 0.5,
   // Round 123 beeper, below the one-shot level like other cues.
   'reverse-beep': 0.09,
+  // Round 132: filtered-noise hiss, below one-shot level.
+  'air-brake': 0.08,
 };
 
 /** Two-note synthesized cue shapes (Hz, seconds) — soft sine
@@ -853,8 +857,8 @@ export class WorldAudio {
         const src = ctx.createBufferSource(); src.buffer = this.nodes.noise;
         const f = ctx.createBiquadFilter();
         f.type = kind === 'collision' || kind === 'explosion' ? 'lowpass' : 'bandpass';
-        f.frequency.value = kind === 'explosion' ? 85 : kind === 'collision' ? 160 : kind === 'door' ? 500 : kind === 'splash' ? 850 : kind === 'step-puddle' ? 950 : kind === 'step-wood' ? 900 : kind === 'step-dirt' ? 700 : 1400;
-        let dur = kind === 'explosion' ? 1.7 : kind === 'collision' ? 0.35 : kind === 'splash' ? 0.28 : kind === 'step-puddle' ? 0.16 : kind === 'step-wood' ? 0.11 : kind === 'door' ? 0.16 : 0.09;
+        f.frequency.value = kind === 'explosion' ? 85 : kind === 'collision' ? 160 : kind === 'door' ? 500 : kind === 'splash' ? 850 : kind === 'step-puddle' ? 950 : kind === 'step-wood' ? 900 : kind === 'step-dirt' ? 700 : kind === 'air-brake' ? 3200 : 1400;
+        let dur = kind === 'explosion' ? 1.7 : kind === 'collision' ? 0.35 : kind === 'splash' ? 0.28 : kind === 'step-puddle' ? 0.16 : kind === 'step-wood' ? 0.11 : kind === 'door' ? 0.16 : kind === 'air-brake' ? 0.45 : 0.09;
         if (kind.startsWith('step-')) {
           // R96: no two footsteps identical (filter/duration jitter).
           const sv = stepVariation(Math.random());

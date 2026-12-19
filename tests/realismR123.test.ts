@@ -68,7 +68,7 @@ describe('R123 — reversing beeper (traffic/sound)', () => {
       "this.worldAudio.oneShot('reverse-beep', Math.max(2, dist), spatialPan(dx, dz, heading));",
     );
     expect(city).toContain('if (dist > 60) return;');
-    expect(audio).toContain("| 'reverse-beep';");
+    expect(audio).toContain("| 'reverse-beep'");
   });
 
   it('beeper tone is a single warning note below one-shot level', () => {
