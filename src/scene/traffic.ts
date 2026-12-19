@@ -1465,6 +1465,33 @@ export function reverseBeepStep(timerIn: number, reversing: boolean, dtIn: numbe
   return { timer, beep: false };
 }
 
+/** ROUND 124: speed-breaker / chowk approach. Breakers sit ~6 m
+ * before residential/tertiary junctions (streetDetails) but NPC
+ * traffic carried full cruise straight over them and through the
+ * junction. Now drivers ease down to a per-kind crawl at the
+ * breaker line and pull away after, and the body lifts a few cm
+ * crossing it. Bicycles already roll slow and keep their pace.
+ * Pure + hostile-safe; Infinity = no cap. */
+export const BREAKER_LINE_M = 6;
+export const BREAKER_ZONE_M = 16;
+const BREAKER_CRAWL: Record<VehicleKind, number> = { moto: 2.6, car: 2.4, tempu: 2.2, bus: 2.0, truck: 2.0, bicycle: Infinity };
+export function breakerApproachCap(kind: VehicleKind, cls: RoadClass, toJunctionIn: number): number {
+  if (cls !== 'residential' && cls !== 'tertiary') return Infinity;
+  const crawl = BREAKER_CRAWL[kind] ?? Infinity;
+  if (!Number.isFinite(crawl)) return Infinity;
+  const toJunction = Number.isFinite(toJunctionIn) ? Math.max(0, toJunctionIn) : Infinity;
+  if (toJunction >= BREAKER_ZONE_M) return Infinity;
+  return crawl + Math.max(0, toJunction - BREAKER_LINE_M) * 0.55;
+}
+const BREAKER_LIFT: Record<VehicleKind, number> = { moto: 0.035, car: 0.03, tempu: 0.04, bus: 0.025, truck: 0.025, bicycle: 0.02 };
+export function breakerLiftFor(kind: VehicleKind, cls: RoadClass, toJunctionIn: number, speedIn: number): number {
+  if (cls !== 'residential' && cls !== 'tertiary') return 0;
+  const toJunction = Number.isFinite(toJunctionIn) ? toJunctionIn : Infinity;
+  const speed = Number.isFinite(speedIn) ? Math.max(0, speedIn) : 0;
+  const off = (toJunction - BREAKER_LINE_M) / 1.1;
+  return (BREAKER_LIFT[kind] ?? 0) * Math.exp(-off * off) * Math.min(1, speed / 3);
+}
+
 /** Animation Round 2: head-lead angle (radians) for a walker whose body is
  *  still turning toward the travel direction — the head looks into the turn
  *  ahead of the body, clamped to a natural ±0.55 rad. */
@@ -5552,6 +5579,11 @@ export class Traffic {
           if (leader && v.filterOff < -0.3 && this.gapOf[i] > MIN_FOLLOW_GAP + 0.5)
             target = Math.max(target, Math.min(cruise, leaderSpeed + 2));
           const toEnd = v.dir > 0 ? p.length - v.d : v.d;
+          // ROUND 124: ease to a crawl at the speed-breaker line
+          // before a residential/tertiary junction (see
+          // breakerApproachCap); pull-away eases via accel limits.
+          if (v.parkState === 0 && this.junctionOther[v.path][v.dir > 0 ? 1 : 0])
+            target = Math.min(target, breakerApproachCap(v.kind, p.road.cls, toEnd));
           if (toEnd < Math.max(9, v.speed * 1.3) && this.junctionOther[v.path][v.dir > 0 ? 1 : 0]) {
             const key = this.pathEndKey[v.path][v.dir > 0 ? 1 : 0];
             if (this.crossingAt.has(key)) {
@@ -5800,7 +5832,10 @@ export class Traffic {
       // deterministic function of path distance, so the same bumps recur
       // at the same spots for every vehicle. Frozen while stopped so the
       // instant player-yield stop never snaps the body vertically.
-      if (v.speed > 0) v.bounceY = bounceFor(v.d, v.speed, v.kind, v.slot * 1.37);
+      if (v.speed > 0) v.bounceY = bounceFor(v.d, v.speed, v.kind, v.slot * 1.37)
+        // ROUND 124: body lifts crossing the breaker line.
+        + (this.junctionOther[v.path][v.dir > 0 ? 1 : 0]
+          ? breakerLiftFor(v.kind, p.road.cls, v.dir > 0 ? p.length - v.d : v.d, v.speed) : 0);
       // Vehicle Round 1: ride height 0.05 → 0.04 — tyres sit closer to the
       // road surface (worst-case bounce still keeps the contact patch at
       // or above the surface point: 0.04 − 1.6·0.018 ≈ 0.011 m).

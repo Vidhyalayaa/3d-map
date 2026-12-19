@@ -3959,3 +3959,15 @@ sound gated. Audit: reverse lamp + reverse-in manoeuvre
 existed, the manoeuvre was silent. Pure-logic + wiring, zero
 new tris/calls, no shader change.
 QC: hidden_files/REALISM-R123-REVERSE-BEEP-QC.md.
+
+Round 124 (2026-12-19): speed-breaker / chowk approach —
+breakerApproachCap/breakerLiftFor in traffic.ts; NPC vehicles
+ease to a per-kind crawl at the breaker line (~6 m before a
+residential/tertiary junction, where streetDetails places the
+breakers) instead of carrying full cruise over them, body
+lifts a few cm crossing the line, pull-away eases via accel
+limits; bicycles and through roads uncapped, parked excluded.
+Audit: breakers were visual only, junction yield/creep existed
+only for claims/crossings. Pure-logic + wiring, zero new
+tris/calls, no shader change.
+QC: hidden_files/REALISM-R124-BREAKER-APPROACH-QC.md.
