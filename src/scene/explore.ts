@@ -3264,6 +3264,9 @@ export class Explore {
     }
     this.applyGroundFeelCamera(car.speed, car.accel, car.shake01, feelFor(entry.vehicle.kind).fovSpeed, dt, this.driveView === 'cockpit' ? 68 : 62);
     const label = P.label;
+    // CAR FIX: the speed panel stays up while a notice (police, impact…)
+    // takes over the status line — it used to vanish until the notice ended.
+    this.driveHud = { kind: label, speedKmh: Math.round(Math.abs(car.speed) * 3.6), gear: entry.seat === 'passenger' || !entry.engineOn ? null : gearLabel(this.gearbox), reverse: car.speed < -0.1, note: this.driveHud?.note ?? '' };
     if (this.noticeT > 0) { this.status = this.notice; if (this.waitingForWorld) this.status += ' · Loading nearby streets…'; return; }
     const dmg = this.damageState.health < 97 || this.damageState.fire > 0
       ? ` · ${damageLabel(this.damageState)}${Math.abs(car.speed) < 0.5 && repairCost(this.damageState) > 0 ? ` · R repair Rs ${repairCost(this.damageState)}` : ''}`
