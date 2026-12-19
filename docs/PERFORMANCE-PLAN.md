@@ -105,10 +105,17 @@ Work the phases in order. Each item lands as its own PR with a before/after tabl
 Target: CPU-in-loop ≤ 8 ms on the M4 reference at 12 tiles in walk view, and no tile-attach
 long task over 50 ms.
 
-- [ ] **Traffic level of detail.** Simulate vehicles and walkers beyond ~300 m from the camera at
-      reduced rate (e.g. 10 Hz with interpolation), skip pose/animation work for anything outside the
-      frustum or under a few pixels, and cap active agents by preset. Profile
-      `Traffic.update` (`traffic.ts`) first: it's 27–54 % of the frame.
+- [x] **Traffic all-pairs scans removed** (step 1 of traffic LOD). Profiling `Traffic.update` found
+      three O(n²) loops: the hard follow clamp scanned every vehicle on the road for every vehicle,
+      and the overtake "oncoming lane clear" check and junction `entryBlocked` scanned every vehicle
+      in the city. Path buckets are now sorted by frame-start position and scanned locally (window =
+      clamp reach + the furthest any vehicle can move this frame, so results are unchanged), and a
+      per-path index (`pathAll`) serves the other two. 362 vehicles on one road: 11.6 → 2.4 ms per
+      update. Real world, steady 12-tile walk: `Traffic.update` 27 % → 22 % of busy main-thread time.
+- [ ] **Traffic level of detail (step 2).** What remains is the per-vehicle body of `update` (77 % of
+      traffic time). Simulate vehicles and walkers beyond ~300 m from the camera at reduced rate (e.g.
+      10 Hz with interpolation), skip pose/animation work for anything outside the frustum or under a
+      few pixels, and cap active agents by preset.
 - [ ] **Incremental world state.** Make `worldData`, `exploration.refreshWorld`, collider indexing and
       enterable-building derivation add or remove one tile's contribution instead of rebuilding all
       tiles (`main.ts` `refresh()`, `explore.ts` `refreshWorld`/`setExtraColliders`).
@@ -122,8 +129,9 @@ long task over 50 ms.
       visible. Never compile a whole tile in one task. Watch `renderer.info.programs.length`.
 - [ ] **Stage tile attach across frames.** Labels (≤320 DOM nodes per tile), park registration,
       `refreshWaterSegments`: ≤ 8 ms of work per frame.
-- [ ] **Mobile profile.** `maxResident` 6–9 on phones (currently 12 everywhere); pick it by
-      `navigator.deviceMemory` or the quality preset.
+- [x] **Mobile profile.** `residentTileLimit()` (`WorldStreamer.ts`): 9 resident tiles on phones
+      (coarse pointer, short side < 600 px) and devices reporting ≤ 4 GB, 12 elsewhere. 9 is the floor:
+      radius 1 needs the 3×3 neighbourhood, and fewer would evict and reload tiles in a loop.
 - [ ] Freeze transforms of the base (spawn) city too, after confirming nothing in it animates except
       park gates.
 
@@ -188,6 +196,12 @@ Add a row per merged change (same machine and method, or say what differs).
 | 2026-12-19 | **P1** | map | 12 | **190** | **1.16 M** | 202 | 337 MB | 16.7 ms | 278 ms |
 | 2026-12-19 | **P1** | walk | 12 | 172 | 0.24 M | 320 | 385 MB | 15.5 ms | 301 ms |
 | 2026-12-19 | **P1** | walk→topView | 12 | **326** | **2.64 M** | 361 | 362 MB | 30.1 ms | — |
+| 2026-12-19 | **P2 traffic scans** | walk | 12 | 172 | 0.24 M | 320 | 345 MB | 19.9 ms¹ | — |
+
+¹ CPU/frame is within run-to-run noise on a heavily loaded machine (load average 10–25 during the
+run; the same build measured 14.1–24.1 ms across quality steps that differ only in GPU work). The
+deterministic measure is the sampled profile: `Traffic.update` inclusive time 1,052 ms → 865 ms in
+the same steady-state window (27 % → 22 % of busy time).
 
 P1 reading: draw calls −11 % to −36 % and triangles −21 % to −39 % (deterministic). CPU per frame
 is unchanged within run-to-run noise (±5 ms on this machine), because it's dominated by
