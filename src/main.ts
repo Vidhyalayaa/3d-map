@@ -23,7 +23,7 @@ import { ACTIVE_REGION, APP_ROOT, DEFAULT_AREA_HALF_M, DEFAULT_LOCATION, EXAMPLE
 import { getBrowserPosition, permissionDenied } from './services/location';
 import type { MapView } from './ui/MapView';
 import type { SpaceView } from './ui/SpaceView';
-import { WorldStreamer } from './world/WorldStreamer';
+import { WorldStreamer, residentTileLimit } from './world/WorldStreamer';
 import { computeStats } from './data/enrich';
 import { icon, type IconName } from './ui/icons';
 import { AmbientAudio, clampVolume } from './scene/ambientAudio';
@@ -3128,7 +3128,7 @@ async function boot() {
       }
     };
     worldStreamer=new WorldStreamer({
-      origin:WORLD_SPAWN,tileSizeM:WORLD_TILE_METRES,radius:1,maxResident:12,
+      origin:WORLD_SPAWN,tileSizeM:WORLD_TILE_METRES,radius:1,maxResident:residentTileLimit({deviceMemoryGb:(navigator as Navigator&{deviceMemory?:number}).deviceMemory,coarsePointer:matchMedia('(pointer: coarse)').matches,shortSidePx:Math.min(innerWidth,innerHeight)}),
       contains:(lon,lat)=>districtContains(district,lon,lat),
       load:async(bbox,signal)=>{
         const centre=[(bbox.west+bbox.east)/2,(bbox.south+bbox.north)/2];
