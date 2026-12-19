@@ -66,6 +66,8 @@ import {
 } from './lootEconomy';
 import { LocationPin } from './locationPin';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { patchTextureDetail } from './texturePipeline';
+import { quadsGeometry, runwayMarkingLayout } from './runwayMarkings';
 import {
   WaterIndex, SwimState, SplashPool, LadderClimb, findMantle, mantlePose,
   waterPace, currentPush, swimEyeY, swimBodyPose,
@@ -1659,15 +1661,26 @@ export class Explore {
     runway.name = 'airstrip-strip';
     runway.position.copy(this.airport.position).setY(.025);
     runway.rotation.y = this.airport.yaw;
+    const stripMat = new THREE.MeshStandardMaterial({ color: '#9a8b6c', roughness: 1 });
+    // RUNWAY MARKINGS: the shared world-space dirt detail texture breaks up
+    // the flat colour (same texture the soil ground uses, cached per kind).
+    patchTextureDetail(stripMat, 'dirt');
     const strip = new THREE.Mesh(
-      new THREE.BoxGeometry(this.airport.runwayWidth, .03, this.airport.runwayLength),
-      new THREE.MeshStandardMaterial({ color: '#9a8b6c', roughness: 1 }));
+      new THREE.BoxGeometry(this.airport.runwayWidth, .03, this.airport.runwayLength), stripMat);
+    strip.receiveShadow = true;
     runway.add(strip);
-    for (let z = -this.airport.runwayLength / 2 + 20; z < this.airport.runwayLength / 2; z += 35) {
-      const mark = new THREE.Mesh(new THREE.BoxGeometry(.7, .02, 12),
-        new THREE.MeshBasicMaterial({ color: '#e6ddc4' }));
-      mark.position.set(0, .035, z); runway.add(mark);
-    }
+    // Paint and tyre rubber are one merged mesh each (was ~25 dash meshes
+    // with a MeshBasicMaterial apiece, which also glowed at night).
+    const layout = runwayMarkingLayout(this.airport.runwayLength, this.airport.runwayWidth,
+      ((-this.airport.yaw * 180) / Math.PI % 360 + 360) % 360);
+    const paint = new THREE.Mesh(quadsGeometry(layout.paint, .022), new THREE.MeshStandardMaterial({
+      color: '#e6ddc4', roughness: .85, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    paint.name = 'airstrip-paint'; paint.receiveShadow = true;
+    const rubber = new THREE.Mesh(quadsGeometry(layout.rubber, .019), new THREE.MeshStandardMaterial({
+      color: '#2a241d', roughness: .7, transparent: true, opacity: .42, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+    rubber.name = 'airstrip-rubber'; rubber.receiveShadow = true;
+    runway.add(paint, rubber);
     this.objects.add(runway);
   }
 
