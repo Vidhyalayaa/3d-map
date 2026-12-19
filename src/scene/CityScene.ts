@@ -31,6 +31,7 @@ import { bakeMono, type ColorMode, colorModeUniforms, monoSky, patchObject, visu
 import type { RailPath, RoadPath } from './roads';
 import { Realism, realUniforms } from './realistic';
 import { clearSharedTileMaterials, deserializeObjectsSliced, releaseTileMaterial } from './serialize';
+import { CrowdCloseUpPool } from './crowdCloseUp';
 import { createLampPools, litShare } from './nightLights';
 import { buildGroundAOField, groundAOTexture, type GroundAOUniforms, buildWaterDampField, waterDampTexture, type WaterDampUniforms, GROUND_AO_SUN, sunShadeOffset } from './groundAO';
 import type { AmbientAudio } from './ambientAudio';
@@ -297,6 +298,8 @@ export class CityScene {
   private hemi = new THREE.HemisphereLight('#bcd8ff', '#d8c9a8', 1.2);
   private city = new THREE.Group();
   private traffic: Traffic | null = null;
+  /** CROWD CLOSE-UP: rigged bodies for the nearest crowd walkers. */
+  private crowdCloseUp: CrowdCloseUpPool | null = null;
   /** Animation Round 1: the ambient helicopter circuit (user-requested experience feature). */
   private helicopter: AmbientHelicopter | null = null;
   /** Peak Detailing Round: ambient birds circling the park (user-requested experience feature). */
@@ -1065,6 +1068,9 @@ export class CityScene {
     this.traffic = new Traffic(built.paths, built.railPaths, attractors, MOBILE ? 1100 : 2400, MOBILE ? 300 : 700, ACTIVE_REGION.drivingSide, bzCentre, marketLanesZone(data, proj, bzCentre), busStationZone(data, proj, busParkCentre(data, proj)), municipalZone(data, proj, municipalAnchors(data, proj)), districtAdminZone(data, proj, districtAdminAnchors(data, proj)), mahendraParksZone(data, proj, mahendraParkAnchors(data, proj)), madannChowkZone(data, proj, madannChowkAnchors(data, proj)), eyeHospitalZone(data, proj, eyeHospitalAnchors(data, proj)), highwayZone(data, proj, highwayAnchors(data, proj)), airportRoadZone(data, proj, airportRoadAnchors(data, proj)), hospitalRoadZone(data, proj, hospitalRoadAnchors(data, proj)), universityRoadZone(data, proj, universityRoadAnchors(data, proj)), residentialBlockZone(data, proj, residentialBlockAnchors(data, proj)), westernFrontageZone(data, proj, westernFrontageAnchors(data, proj)), madanChowkZone(data, proj, madanChowkAnchors(data, proj)), mahakaliRiverfrontZone(data, proj, mahakaliRiverfrontAnchors(data, proj)), lifePlaces);
     this.mainThreadSlices.traffic = performance.now() - tTraffic;
     this.scene.add(this.traffic.group);
+    // CROWD CLOSE-UP: the nearest walkers become rigged cast bodies.
+    this.crowdCloseUp = new CrowdCloseUpPool(this.traffic.group, { max: MOBILE ? 3 : 6 });
+    this.traffic.closeUp = this.crowdCloseUp;
     // Animation Round 3: cast walkers wait instead of stepping into a
     // moving vehicle's space (world coords via the traffic index).
     if (this.people) {
@@ -1446,6 +1452,11 @@ export class CityScene {
     this.buildingIds = [];
     this.buildingById.clear();
     if (this.traffic) {
+      // Bodies own cloned materials/skeletons: release them before the
+      // generic group dispose walks what is left.
+      this.crowdCloseUp?.dispose();
+      this.crowdCloseUp = null;
+      this.traffic.closeUp = null;
       dispose(this.traffic.group);
       this.scene.remove(this.traffic.group);
       this.traffic = null;

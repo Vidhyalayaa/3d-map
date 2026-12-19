@@ -175,6 +175,19 @@ interface Vehicle {
   owner: number;
 }
 
+/**
+ * CROWD CLOSE-UP: optional drawer for the nearest walkers as rigged bodies
+ * (crowdCloseUp.ts, injected by CityScene so this module never imports the
+ * GLB character code). A walker it `wants` skips its box instance.
+ */
+export interface CloseUpCrowd {
+  beginFrame(): void;
+  consider(id: number, dist: number, archetype: number): void;
+  wants(id: number): boolean;
+  place(id: number, pos: THREE.Vector3, yaw: number, speed: number, headYaw: number, hScale: number, colour: THREE.Color, dt: number): void;
+  endFrame(): void;
+}
+
 interface Walker {
   path: number;
   d: number;
@@ -3447,6 +3460,8 @@ export class Traffic {
    *  allocated every frame — steady GC pressure at 60 fps). */
   private walkerByPath = new Map<number, Walker[]>();
   private walkerCounts: number[] = [];
+  /** CROWD CLOSE-UP drawer (null: every walker is an instance). */
+  closeUp: CloseUpCrowd | null = null;
   private walkerDirty: boolean[] = [];
   /** Animation Round 3: cached junction keys per path end ([start, end])
    *  and whether each end connects to another drivable path — avoids
@@ -5639,6 +5654,10 @@ export class Traffic {
     const active = this.walk * (1 - this.night * 0.6);
     const counts = this.walkerCounts;
     const dirty = this.walkerDirty;
+    // CROWD CLOSE-UP: only in ground modes (a player focus); in map view
+    // nobody is considered, so endFrame releases every rigged body.
+    const closeUp = this.closeUp;
+    closeUp?.beginFrame();
     counts.length = this.walkers.length; counts.fill(0);
     dirty.length = this.walkers.length; dirty.fill(false);
     // SMOOTHNESS ROUND: walker integration tier from last frame's focus
@@ -5999,6 +6018,16 @@ export class Traffic {
       // Last packed world position for greeting/collision queries.
       this.scratchWorld.copy(this.pos).applyMatrix4(this.group.matrixWorld);
       w.wx = this.scratchWorld.x; w.wz = this.scratchWorld.z;
+      if (closeUp && focus) {
+        closeUp.consider(wi, camDist, w.archetype);
+        // Falling and rotor-wash pushes stay on the instance (they move the
+        // drawn figure off the path position the rigged body would use).
+        if (closeUp.wants(wi) && walkFade >= 1 && w.fallT <= 0 && !this.rotorWash) {
+          closeUp.place(wi, this.pos, w.yaw, w.curSpeed, w.headYaw, w.hScale, w.color, frameDt);
+          counts[mi]--; // the slot taken above is reused by the next walker
+          continue;
+        }
+      }
       const gait = Math.min(1, w.curSpeed / 1.2);
       t.position.copy(this.pos);
       t.position.y += Math.abs(Math.sin(w.phase)) * 0.035 * gait;
@@ -6056,6 +6085,7 @@ export class Traffic {
         c[21] = mi; // ROUND 100 near/far mesh index
       }
     }
+    closeUp?.endFrame();
     this.walkers.forEach((mesh, si) => {
       if (!mesh) return;
       mesh.count = counts[si];
