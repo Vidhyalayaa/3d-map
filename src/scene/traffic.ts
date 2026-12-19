@@ -82,6 +82,9 @@ interface Vehicle {
    *  tier change or a low-fps frame never gains/loses simulation time. */
   tier?: 1 | 2 | 4;
   accDt?: number;
+  /** P2: frame-start position + index in its sorted path bucket (follow clamp). */
+  bd0?: number;
+  bix?: number;
   /** SMOOTHNESS ROUND: last fully-packed instance (matrix 16 + phase +
    *  wheel + anim 3 + pos 3 + dir 3) and lights (3 matrices + 3 colours),
    *  reused verbatim on tiered map-mode frames — the vehicle has not
@@ -315,6 +318,8 @@ function cachedGeometry(key: string, build: () => THREE.BufferGeometry): THREE.B
 
 /** Length (m) of each kind, for headlights and spacing. */
 const LENGTH: Record<VehicleKind, number> = { moto: 1.9, car: 4.3, bus: 11, truck: 7.5, bicycle: 1.7, tempu: 2.5 };
+const MAX_LENGTH = Math.max(...Object.values(LENGTH));
+const byFrameStartD = (a: Vehicle, b: Vehicle) => a.bd0! - b.bd0!;
 const WIDTH: Record<VehicleKind, number> = { moto: .46, car: 1.9, bus: 2.52, truck: 2.5, bicycle: .42, tempu: 1.35 };
 const PACE: Record<VehicleKind, number> = { moto: 1, car: 1.05, bus: 0.75, truck: 0.8, bicycle: 0.45, tempu: 0.7 };
 
@@ -4906,11 +4911,26 @@ export class Traffic {
     // so reset every key, not just VEHICLE_KINDS (main).
     for (const k of Object.keys(written)) { written[k] = 0; changed[k] = false; }
     for (let i = 0; i < this.pathBuckets.length; i++) this.pathBuckets[i].length = 0;
+    // P2 traffic: buckets are sorted by frame-start position so the hard
+    // follow clamp scans only nearby vehicles (it was all-pairs per road:
+    // 12 ms/frame for ~360 vehicles on one long road). `moveWindow` bounds
+    // how far any vehicle can travel this frame, so the local scan sees
+    // every vehicle the all-pairs loop could have clamped against.
+    let moveWindow = 0;
     if (dt > 0) {
+      let maxSpeed = 0, maxAcc = 0;
       for (let i = 0; i < this.vehicles.length; i++) {
         const v = this.vehicles[i];
-        if (this.peak[v.path] && v.fade > 0.6 && !v.far) this.pathBuckets[v.path].push(v);
+        if (v.speed > maxSpeed) maxSpeed = v.speed;
+        if ((v.accDt ?? 0) > maxAcc) maxAcc = v.accDt!;
+        if (this.peak[v.path] && v.fade > 0.6 && !v.far) { v.bd0 = v.d; this.pathBuckets[v.path].push(v); }
       }
+      for (let i = 0; i < this.pathBuckets.length; i++) {
+        const b = this.pathBuckets[i];
+        if (b.length > 1) b.sort(byFrameStartD);
+        for (let j = 0; j < b.length; j++) b[j].bix = j;
+      }
+      moveWindow = maxSpeed * (maxAcc + dt) * 1.5 + 2;
     }
     let lit = 0;
     // Animation Round 3: behaviour pass — car-following groups, junction
@@ -5059,17 +5079,26 @@ export class Traffic {
       // branch speed-easing following below.
       if (!slow && step > 0 && v.fade > 0.6 && !v.far) {
         const bucket = this.pathBuckets[v.path];
-        for (let j = 0; j < bucket.length; j++) {
-          const other = bucket[j];
-          if (other === v || other.dir !== v.dir) continue;
-          if (Math.abs(other.lateral - v.lateral) > (WIDTH[v.kind] + WIDTH[other.kind]) * 0.52) continue;
+        // Window of frame-start positions that can still be "ahead within
+        // minGap + step" now: up to `reach` ahead, and up to moveWindow
+        // behind (a same-direction vehicle that moved past this frame).
+        const reach = (LENGTH[v.kind] + MAX_LENGTH) * 0.5 + 1.5 + step;
+        const lo = v.dir > 0 ? v.d - moveWindow : v.d - reach;
+        const hi = v.dir > 0 ? v.d + reach : v.d + moveWindow;
+        const clampTo = (other: Vehicle) => {
+          if (other === v || other.dir !== v.dir) return;
+          if (Math.abs(other.lateral - v.lateral) > (WIDTH[v.kind] + WIDTH[other.kind]) * 0.52) return;
           const ahead = (other.d - v.d) * v.dir;
-          if (ahead <= 0) continue;
+          if (ahead <= 0) return;
           const minGap = (LENGTH[v.kind] + LENGTH[other.kind]) * 0.5 + 1.5;
-          if (ahead < minGap + step) {
-            step = Math.max(0, Math.min(step, ahead - minGap));
-            if (step === 0) break;
-          }
+          if (ahead < minGap + step) step = Math.max(0, Math.min(step, ahead - minGap));
+        };
+        const ix = bucket[v.bix ?? -1] === v ? v.bix! : -1;
+        if (ix < 0) {
+          for (let j = 0; j < bucket.length && step > 0; j++) clampTo(bucket[j]);
+        } else {
+          for (let j = ix + 1; j < bucket.length && step > 0 && bucket[j].bd0! <= hi; j++) clampTo(bucket[j]);
+          for (let j = ix - 1; j >= 0 && step > 0 && bucket[j].bd0! >= lo; j--) clampTo(bucket[j]);
         }
       }
       let yieldToPlayer=false;
