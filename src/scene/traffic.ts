@@ -1625,6 +1625,16 @@ export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
           else show = step(abs(aCast - 7.0), 0.5);
           transformed = mix(vec3(0.0, 1.05, 0.0), transformed, clamp(show, 0.0, 1.0));
         }
+        // GAIT 2: adult weight transfer. The body rides highest at
+        // mid-stance (legs together, aPhase 0/π) and dips at double
+        // support, and shifts sideways over the stance leg (+x leg is in
+        // stance while cos(aPhase) > 0: a positive hip angle swings the
+        // foot back). Faded out below the knee so soles stay planted.
+        {
+          float gw = smoothstep(0.4, 0.95, position.y) * aAnim.x;
+          transformed.y += (abs(cos(aPhase)) - 0.64) * 0.032 * gw;
+          transformed.x += cos(aPhase) * 0.022 * gw;
+        }
         // Elder stoop: upper body leans gently forward (+Z front).
         if ((abs(aCast - 4.0) < 0.5 || abs(aCast - 5.0) < 0.5) && transformed.y > 0.85) {
           transformed.z += (transformed.y - 0.85) * 0.11;
@@ -1651,7 +1661,7 @@ export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
         }` : ''}`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|limb2/${cfg.amp12}/${cfg.amp3}/${cfg.kneeAmp ?? 0}/${cfg.kneeY ?? 0}/${cfg.gait12 ?? '-'}/${cfg.gait3 ? 1 : 0}/${cfg.head ? 1 : 0}/${cfg.wheels ? 1 : 0}/${cfg.steer ? 1 : 0}/${cfg.door ? 1 : 0}/${cfg.elbows ? 1 : 0}/${cfg.cast ? 1 : 0}${cfg.cast ? '/r86' : ''}`;
+  mat.customProgramCacheKey = () => `${prevKey}|limb2/${cfg.amp12}/${cfg.amp3}/${cfg.kneeAmp ?? 0}/${cfg.kneeY ?? 0}/${cfg.gait12 ?? '-'}/${cfg.gait3 ? 1 : 0}/${cfg.head ? 1 : 0}/${cfg.wheels ? 1 : 0}/${cfg.steer ? 1 : 0}/${cfg.door ? 1 : 0}/${cfg.elbows ? 1 : 0}/${cfg.cast ? 1 : 0}${cfg.cast ? '/r86/g2' : ''}`;
   return mat;
 }
 
