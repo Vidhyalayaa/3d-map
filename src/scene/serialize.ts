@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { type BuildingUniforms, createBuildingMaterial } from './buildings';
-import { patchKerbStripes, patchMarkingWear, patchRoadWear } from './roads';
+import { patchKerbStripes, patchMarkingWear, patchRoadWear, patchGrassBreakup } from './roads';
 import { patchBarkTone, patchCloseUpSurface, patchCrownSway, patchFoliageTone, patchGroundTone, patchParkStone, patchWaterGlint } from './visualPatches';
 import { patchEnvDetail } from './envRealism';
 import { patchTextureByCode } from './texturePipeline';
@@ -230,6 +230,8 @@ function createMaterial(d: MaterialDesc, shared: { buildings?: BuildingUniforms 
       compound: null, anchor: [0, 0] as [number, number],
     } : null,
   );
+  // GRASS BREAKUP (roads.ts): verges and greens, after road wear / ground tone.
+  if (d.userData.grassBreakup) { delete m.userData.grassBreakupPatched; patchGrassBreakup(m); }
   if (d.userData.parkStone) patchParkStone(m);
   if (d.userData.waterGlint) patchWaterGlint(m, !!d.userData.waterFlow);
   if (d.userData.crownSway) patchCrownSway(m, d.userData.crownSwayBase ?? 2.2, d.userData.crownSwaySpan ?? 3.5, d.userData.crownSwayAmp ?? 0.07);

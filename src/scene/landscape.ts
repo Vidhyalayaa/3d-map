@@ -8,7 +8,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { buildGroundDetails } from './groundDetails';
 import { buildLandmarkDetails } from './landmarkDetails';
 import { minAreaRect } from './roofs';
-import { segmentCrossing, type RoadPath } from './roads';
+import { patchGrassBreakup, segmentCrossing, type RoadPath } from './roads';
 import type { SpatialGrid } from './spatial';
 import { patchBarkTone, patchCrownSway, patchFoliageTone, patchGroundTone, patchWaterGlint } from './visualPatches';
 import { patchTextureDetail } from './texturePipeline';
@@ -616,6 +616,7 @@ export function buildLandscape(
   if (greenGeo) {
     const greenMat = new THREE.MeshLambertMaterial({ vertexColors: true, depthWrite: false });
     patchGroundTone(greenMat, bazaar, busPark, hospital, temple, campus, lanes, station, municipal, districtAdmin);
+    greenMat.userData.grassBreakup = 1; patchGrassBreakup(greenMat); // dusty, patchy grass
     patchTextureDetail(greenMat, 'dirt'); // ROUND 89 earthy grain under field/grass tints
     const m = new THREE.Mesh(greenGeo, greenMat);
     m.renderOrder = -9;
