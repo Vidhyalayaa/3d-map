@@ -67,7 +67,7 @@ describe('R116 — deeper realistic feel: eye adaptation, landing dip, cloud-sof
   });
 
   it('wiring: CityScene adapts exposure in loop, target set in setTime', () => {
-    expect(city).toContain('adaptExposure(this.renderer.toneMappingExposure, this.exposureTarget, dt)');
+    expect(city).toContain('adaptExposure(this.renderer.toneMappingExposure, this.exposureTarget * glare.exposureMul, dt)'); // R119 glare dip
     expect(city).toContain('this.exposureTarget = exposureFor(s.night, this.cloud, s.altitudeDeg)');
     expect(city).toContain('shadowRadiusFor(this.cloud, s.altitudeDeg');
     expect(city).not.toContain('this.sun.shadow.radius = on ? 3 : 1');

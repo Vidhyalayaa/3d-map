@@ -74,6 +74,7 @@ export function gradeFor(nightIn: number, monoIn: number): GradeParams {
 export const GRADE_FRAGMENT = `uniform sampler2D tDiffuse;
 uniform float uSaturation; uniform float uContrast; uniform float uLift; uniform float uVignette;
 uniform float uGrain; uniform float uTime;
+uniform float uGlare; uniform vec2 uGlarePos; uniform float uGlareWarm; uniform float uAspect;
 varying vec2 vUv;
 void main() {
   vec4 c = texture2D(tDiffuse, vUv);
@@ -81,6 +82,15 @@ void main() {
   c.rgb = mix(vec3(luma), c.rgb, uSaturation);
   c.rgb = (c.rgb - 0.5) * uContrast + 0.5 + uLift * (1.0 - luma);
   c.rgb *= 1.0 - uVignette * smoothstep(0.55, 1.05, distance(vUv, vec2(0.5)));
+  // ROUND 119: warm veiling glare around the projected sun when
+  // looking toward it (uGlare from sunGlareFor, capped 0.16, no
+  // blur — sharpness untouched; mono keeps it neutral grey).
+  if (uGlare > 0.0001) {
+    vec2 gp = vUv - uGlarePos; gp.x *= max(uAspect, 0.25);
+    float fall = exp(-dot(gp, gp) * 5.0);
+    vec3 veilCol = mix(vec3(0.92), vec3(1.0, 0.80, 0.55), uGlareWarm);
+    c.rgb = mix(c.rgb, veilCol, uGlare * fall);
+  }
   // Interleaved-gradient dither breaks 8-bit banding in sky/fog gradients.
   float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   c.rgb += (ign - 0.5) / 255.0;
@@ -230,4 +240,36 @@ export function shadowRadiusFor(cloudIn: number, sunAltDegIn: number, realMode: 
   const lowSun = Math.min(1, Math.max(0, (25 - alt) / 25)); // 0 above 25 deg, 1 at horizon
   const base = realMode ? 3 : 1;
   return base + cloud * 5 + lowSun * 2.5;
+}
+
+/**
+ * ROUND 119 — sun-glare eye response. Audit: exposure (R92/R116)
+ * followed time/cloud only, so looking straight into a low Terai
+ * sun rendered exactly like looking away — no pupil constriction,
+ * no warm veiling glare, no silhouette darkening. Real eyes do
+ * all three. Pure logic: alignment of view direction with the
+ * sun (dot product) gates a smooth amount, strongest at low sun
+ * (the glare hour), killed by cloud cover and night. Returns the
+ * exposure multiplier (scene darkens toward silhouette, eased by
+ * adaptExposure so turning never flash-cuts) and the grade-pass
+ * veil amount (capped 0.16, no blur). Looking away/sideways,
+ * map-mode top-down, overcast and night are unchanged (amount 0
+ * or near it). Hostile-safe.
+ */
+export function sunGlareFor(
+  viewDotSunIn: number,
+  sunAltDegIn: number,
+  cloudIn: number,
+  nightIn: number,
+): { amount: number; exposureMul: number; veil: number } {
+  const dot = Number.isFinite(viewDotSunIn) ? Math.min(1, Math.max(-1, viewDotSunIn)) : -1;
+  const alt = Number.isFinite(sunAltDegIn) ? sunAltDegIn : 45;
+  const cloud = clamp01(cloudIn);
+  const night = clamp01(nightIn);
+  const t = clamp01((dot - 0.55) / 0.42); // 0 beyond ~57 deg off-sun, 1 on the disc
+  const align = (t * t * (3 - 2 * t)) ** 2; // concentrated near the sun
+  const risen = clamp01((alt + 1) / 4); // no glare once the sun has set
+  const lowSun = clamp01((35 - alt) / 35); // glare hour beats noon
+  const amount = clamp01(align * risen * (0.55 + 0.45 * lowSun) * (1 - cloud * 0.9) * (1 - night));
+  return { amount, exposureMul: 1 - 0.18 * amount, veil: 0.16 * amount };
 }

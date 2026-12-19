@@ -38,7 +38,7 @@ import type { WorldAudio } from './worldAudio';
 import { spatialPan } from './worldAudio'; // R98 pass-by pan
 import { WeatherSystem, cloudDrift, lampFlickerFactor, type WeatherState } from './weather';
 import { presetFor, adaptDecision, ADAPT_INITIAL, type AdaptState, type QualityPreset } from './qualityPresets'; // ROUND 114 hysteresis
-import { exposureFor, adaptExposure, shadowRadiusFor, gradeFor, grainFor, GRADE_FRAGMENT, bloomFor, shadowBiasFor, fogRangeFor, sunDiscAmount, starAmount, backingCapFor } from './lightingGrade';
+import { exposureFor, adaptExposure, sunGlareFor, shadowRadiusFor, gradeFor, grainFor, GRADE_FRAGMENT, bloomFor, shadowBiasFor, fogRangeFor, sunDiscAmount, starAmount, backingCapFor } from './lightingGrade';
 import { skyGradient, cloudLobes, cloudTint, RAIN_VERTEX, RAIN_FRAGMENT, MOON_DISC_GLSL } from './natureRealism';
 import { rainbowAmount, heatHazeAmount, mistAmount, fireflyAmount, RAINBOW_GLSL, HEAT_HAZE_GLSL } from './envSystems'; // ROUND 114
 import { setTextureQuality } from './texturePipeline';
@@ -384,6 +384,8 @@ export class CityScene {
   private smoothedDt = 0; // stable frame dt (motion.ts)
   private exposureTarget = 1.05; // ROUND 116 eye adaptation target
   private sunAltDeg = 45; // ROUND 116 cloud-soft shadow input
+  private glareFwd = new THREE.Vector3(0, 0, -1); // ROUND 119 scratch
+  private glareSun = new THREE.Vector3(); // ROUND 119 scratch
   private size = { width: 1000, depth: 1000 };
   private proj: LocalProjection | null = null;
   private pin = new LocationPin();
@@ -773,6 +775,8 @@ export class CityScene {
         uSaturation: { value: 0.92 }, uContrast: { value: 1.04 },
         uLift: { value: 0.004 }, uVignette: { value: 0.2 },
         uGrain: { value: 0 }, uTime: { value: 0 }, // ROUND 114 night grain
+        uGlare: { value: 0 }, uGlarePos: { value: new THREE.Vector2(0.5, 0.5) }, // ROUND 119 sun glare
+        uGlareWarm: { value: 1 }, uAspect: { value: 1 },
       },
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: GRADE_FRAGMENT,
@@ -2111,7 +2115,24 @@ export class CityScene {
     const dt = this.gamePaused ? 0 : (this.smoothedDt = stableDt(this.timer.getDelta(), this.smoothedDt));
     if (this.gamePaused) this.timer.getDelta();
     // ROUND 116 eye adaptation (dark slower than bright).
-    if (dt > 0) this.renderer.toneMappingExposure = adaptExposure(this.renderer.toneMappingExposure, this.exposureTarget, dt);
+    // ROUND 119: looking toward the sun constricts the pupil —
+    // exposure target dips and a warm veil gathers around the
+    // projected sun (sunGlareFor; 0 looking away/overcast/night,
+    // mono veil neutral). Eased by adaptExposure, never a snap.
+    this.camera.getWorldDirection(this.glareFwd);
+    const glare = sunGlareFor(this.glareFwd.dot(this.sunDir), this.sunAltDeg, this.cloud, this.night);
+    if (dt > 0) this.renderer.toneMappingExposure = adaptExposure(this.renderer.toneMappingExposure, this.exposureTarget * glare.exposureMul, dt);
+    const gu119 = this.gradePass.uniforms;
+    gu119.uGlare.value = glare.veil;
+    gu119.uGlareWarm.value = 1 - colorModeUniforms.uMono.value;
+    gu119.uAspect.value = this.camera.aspect || 1;
+    if (glare.veil > 0.0001) {
+      this.glareSun.copy(this.camera.position).addScaledVector(this.sunDir, 1000).project(this.camera);
+      gu119.uGlarePos.value.set(
+        Math.min(1.5, Math.max(-0.5, (this.glareSun.x + 1) / 2)),
+        Math.min(1.5, Math.max(-0.5, (this.glareSun.y + 1) / 2)),
+      );
+    }
     if (this.exploration.mode === 'map') this.controls.update();
     else { this.exploration.setNightFactor(this.night); this.exploration.setHour(this.localHour); this.exploration.update(dt); }
     // Central Park gates: swing for whoever is near, and keep the gate

@@ -3905,3 +3905,12 @@ while running and through recovery, sprint lens +4.5 deg
 (zoom/reduced-motion honoured). Audit: vehicle speed FOV,
 rest breathing, bob, lean already existed. Pure-logic +
 wiring, zero new tris/calls. QC: hidden_files/REALISM-R118-EXERTION-QC.md.
+
+Round 119 (2026-12-19): sun-glare eye response — sunGlareFor
+in lightingGrade.ts, wired in CityScene loop from real camera
+forward vs sun direction; exposure dips (pupil constriction,
+eased) + warm veil around projected sun in grade pass (cap
+0.16, no blur, mono neutral), cloud/night/set-sun gated.
+Audit: exposure followed time/cloud only, glare missing.
+Pure-logic + shader, zero new tris/calls.
+QC: hidden_files/REALISM-R119-SUN-GLARE-QC.md.
