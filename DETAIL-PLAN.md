@@ -4006,3 +4006,14 @@ parked vehicles stay parked, swept sector clears R96 runnels.
 Audit: player wipers (R104) and NPC rain glass (R96) existed,
 NPC blades never moved. Pure-logic + fragment shader, zero new
 tris/calls. QC: hidden_files/REALISM-R127-NPC-WIPERS-QC.md.
+
+Round 128 (2026-12-19): player speed-breaker feel —
+playerBreakerFeel in rideFeel.ts sampling the real placed
+breakerSpots registry (streetDetails.ts); front/rear axles ride
+the 0.12 m breaker profile, body lift + nose pitch by kind soak
+and speed, fast crossing thumps (camera shake) instead of
+floating; wired into drive/race/bike/tuk-tuk. Defect fixed:
+breaker instances were yawed +PI/2, long axis along the road
+instead of across it. Audit: NPCs slowed/lifted (R124), player
+drove through flat. Pure-logic + wiring, zero new tris/calls.
+QC: hidden_files/REALISM-R128-PLAYER-BREAKER-QC.md.

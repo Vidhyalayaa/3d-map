@@ -43,6 +43,14 @@ const MAX_UMBRELLAS = 160;
 const MAX_CAFE_SEATING = 80;
 const MAX_BIKES = 1200;
 const MAX_BREAKERS = 120;
+
+/** ROUND 128: placed speed-breaker spots, exported so the player
+ * vehicle feels the same breakers NPCs slow for (R124). yaw is
+ * the instance yaw (local +x across the road, scaled to
+ * road.width*0.85, local +z the 0.55 m crossing depth);
+ * halfWidth = road.width*0.85/2. Rebuilt with the dressing. */
+export interface BreakerSpot { x: number; z: number; yaw: number; halfWidth: number }
+export const breakerSpots: BreakerSpot[] = [];
 const MAX_BILLBOARDS = 60;
 const MAX_MILESTONES = 80;
 const MAX_DIR_SIGNS = 60;
@@ -332,6 +340,7 @@ function busStopGeometry(): THREE.BufferGeometry {
 export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] = [], parkRing: XZ[] | null = null, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null, busStationZone: BusStationZone | null = null, municipalZone: MunicipalZone | null = null, districtAdminZone: DistrictAdminZone | null = null, mahParksZone: MahendraParksZone | null = null, chowkZone: MadannChowkZone | null = null, eyeZone: EyeHospitalZone | null = null, highwayZone: HighwayZone | null = null, airportZone: AirportRoadZone | null = null, hospitalRoadZone: HospitalRoadZone | null = null, universityZone: UniversityRoadZone | null = null, residentialZone: ResidentialBlockZone | null = null, westernZone: WesternFrontageZone | null = null, madanZone: MadanZone | null = null, riverfrontZone: RiverfrontZone | null = null): THREE.Group {
   const group = new THREE.Group();
   group.name = 'streetDetails';
+  breakerSpots.length = 0; // ROUND 128 registry rebuild
   // Central Park surroundings band (~120 m from the boundary ring): the
   // streets around the park carry denser benches/bins, and benches on the
   // park side of those streets face the park instead of the traffic.
@@ -579,7 +588,9 @@ export function buildStreetDetails(paths: RoadPath[], vendorSpots: VendorSpot[] 
           if (target < 3 || target > length - 3 || breakers.length >= MAX_BREAKERS) continue;
           sampleAlong(pts, 2, (x, z, dx, dz, _i, d) => {
             if (Math.abs(d - target) > 1) return;
-            placeS(breakers, x, z, Math.atan2(dx, dz) + Math.PI / 2, road.width * 0.85);
+            const bYaw = Math.atan2(dx, dz); // R128 fix: +PI/2 ran the long axis ALONG the road
+            placeS(breakers, x, z, bYaw, road.width * 0.85);
+            breakerSpots.push({ x, z, yaw: bYaw, halfWidth: road.width * 0.425 }); // ROUND 128
           }, 0);
         }
       }

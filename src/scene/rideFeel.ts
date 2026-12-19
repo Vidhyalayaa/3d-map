@@ -287,6 +287,66 @@ export function roadBumpM(distanceM: number, surface: DriveSurface, speedMs: num
     -0.06, 0.06);
 }
 
+/** ROUND 128: player speed-breaker feel. Audit: breakers are
+ * placed geometry and NPCs ease down + lift over them (R124),
+ * but the player vehicle drove straight through flat — only
+ * generic road noise. Now the front/rear axles sample the real
+ * placed breaker profile (0.12 m tall, 0.55 m deep stripes):
+ * body lift is the axle average (suspension soaks a per-kind
+ * share, more at speed when it cannot follow), pitch is the
+ * axle height difference over the wheelbase (nose up climbing,
+ * nose down dropping off), and shake grows with crossing
+ * speed so taking one fast thumps instead of floating. Pure +
+ * hostile-safe; spots are streetDetails.breakerSpots. */
+export interface BreakerSpotLike { x: number; z: number; yaw: number; halfWidth: number }
+export const BREAKER_HEIGHT_M = 0.12;
+const BREAKER_SOAK: Record<string, number> = {
+  moto: 0.8, bicycle: 0.85, tempu: 0.75, car: 0.55, suv: 0.5,
+  pickup: 0.55, emergency: 0.5, van: 0.5, microvan: 0.55,
+  minibus: 0.45, bus: 0.4, coach: 0.4, truck: 0.42,
+};
+function breakerProfileAt(spots: readonly BreakerSpotLike[], x: number, z: number): number {
+  let best = 0;
+  for (const sp of spots) {
+    if (!sp || !Number.isFinite(sp.x) || !Number.isFinite(sp.z)
+      || !Number.isFinite(sp.yaw) || !Number.isFinite(sp.halfWidth)) continue;
+    const rx = x - sp.x, rz = z - sp.z;
+    if (rx * rx + rz * rz > 16) continue; // >4 m away: no profile
+    // Instance local axes after yaw about Y: +x across, +z depth.
+    const across = rx * Math.cos(sp.yaw) - rz * Math.sin(sp.yaw);
+    const along = rx * Math.sin(sp.yaw) + rz * Math.cos(sp.yaw);
+    if (Math.abs(across) > Math.max(0.3, sp.halfWidth)) continue;
+    const t = Math.abs(along) / 0.45; // 0.55 m stripe + tyre patch
+    if (t >= 1) continue;
+    const h = BREAKER_HEIGHT_M * (0.5 + 0.5 * Math.cos(Math.PI * t));
+    if (h > best) best = h;
+  }
+  return best;
+}
+export function playerBreakerFeel(
+  spots: readonly BreakerSpotLike[], xIn: number, zIn: number,
+  yawIn: number, speedIn: number, kind: string, wheelbaseIn: number,
+): { liftM: number; pitchRad: number; shake: number } {
+  const zero = { liftM: 0, pitchRad: 0, shake: 0 };
+  if (!Array.isArray(spots) || spots.length === 0) return zero;
+  const x = fin(xIn, NaN), z = fin(zIn, NaN), yaw = fin(yawIn, NaN);
+  if (!Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(yaw)) return zero;
+  const speed = Math.abs(fin(speedIn));
+  const wb = clampRange(wheelbaseIn, 0.8, 8);
+  const fx = -Math.sin(yaw), fz = -Math.cos(yaw); // vehicle forward
+  const half = wb / 2;
+  const front = breakerProfileAt(spots, x + fx * half, z + fz * half);
+  const rear = breakerProfileAt(spots, x - fx * half, z - fz * half);
+  if (front === 0 && rear === 0) return zero;
+  const soak = BREAKER_SOAK[kind] ?? 0.55;
+  const follow = 1 / (1 + speed / 22); // fast: suspension cannot follow
+  const liftM = clampRange(((front + rear) / 2) * soak * follow, 0, BREAKER_HEIGHT_M);
+  const pitchRad = clampRange(Math.atan2((front - rear) * soak * follow, wb), -0.09, 0.09);
+  const shake = clamp01(Math.max(front, rear) / BREAKER_HEIGHT_M
+    * clamp01(speed / 11) * (0.35 + 0.65 * soak));
+  return { liftM, pitchRad, shake };
+}
+
 /** Brake dive / accel squat pitch target (rad, + = nose up). */
 export function brakeDivePitch(kind: FeelKind, accelMs2: number): number {
   const a = clampRange(accelMs2, -14, 10);

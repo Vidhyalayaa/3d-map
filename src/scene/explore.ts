@@ -53,7 +53,8 @@ import {
   type SaveGame, type VehicleDamage, type WantedState,
 } from './damage';
 import { DamageFx, applyDamageVisual } from './damageFx';
-import { dustSpraySmoke, feelFor, feelShakeOffset, fovForSpeed, shakeAmplitude, shiftJerkMul } from './rideFeel';
+import { dustSpraySmoke, feelFor, feelShakeOffset, fovForSpeed, playerBreakerFeel, shakeAmplitude, shiftJerkMul } from './rideFeel';
+import { breakerSpots } from './streetDetails'; // ROUND 128
 import { assessCrash, boomDelaySeconds, crashFireAt, shakeOffset, type CrashKind, type CrashPlan } from './crashBlast';
 import {
   LootState, SearchSession, carryBlockLine, carryBlocks, carryPaceFactor,
@@ -2262,15 +2263,16 @@ export class Explore {
         if(nextCheckpoint>=this.routeLength){this.finished=true;car.velocity.set(0,0,0);}
       }
     }
+    const brk128=playerBreakerFeel(breakerSpots,car.position.x,car.position.z,car.yaw,car.speed,'car',DRIVE_PROFILES.car.wheelbase);
     this.vehicle.position.copy(car.position);
-    this.vehicle.position.y+=car.bumpM; // R102 road bump heave
-    this.vehicle.rotation.set(car.pitch,car.yaw,car.roll,'YXZ');
+    this.vehicle.position.y+=car.bumpM+brk128.liftM; // R102 road bump heave + R128 breaker lift
+    this.vehicle.rotation.set(car.pitch+brk128.pitchRad,car.yaw,car.roll,'YXZ');
     updateDriveVehicle(this.vehicle,{steering:car.steering,speed:car.speed,brake:car.accel<-2,reverse:car.speed<-.1,indicator:Math.abs(car.steering)>.12?(car.steering>0?1:-1):0,engineOn:true,doorOpen:0,time:this.elapsed},dt);
     this.noteVehicleEnv('car',car.position.x,car.position.z,car.yaw,car.speed,car.steering,car.accel<-2,handbrake,car.accel,dt,{throttle:Math.max(0,throttle),spin:car.wheelspin01,drift:car.drift01,slip:car.slip}); // ROUND 109
     this.objects.children.forEach(o=>{if(o.userData.checkpoint!=null)o.visible=o.userData.checkpoint>this.progress;});
     if(this.driveView==='cockpit')this.cockpitCamera(car.position,car.yaw,DRIVE_PROFILES.car.seats.driver,dt);
     else this.chase(car.position,car.yaw,8+Math.min(4,Math.abs(car.speed)*.1),3.5,dt,snap,this.rideCameraYaw,this.rideCameraHeight);
-    this.applyGroundFeelCamera(car.speed,car.accel,car.shake01,feelFor('car').fovSpeed,dt);
+    this.applyGroundFeelCamera(car.speed,car.accel,Math.min(1,car.shake01+brk128.shake),feelFor('car').fovSpeed,dt);
     const target=this.routePoint(Math.min((this.checkpointIndex+1)*80,this.routeLength)).position;
     const targetYaw=Math.atan2(-(target.x-car.position.x),-(target.z-car.position.z));
     const angle=THREE.MathUtils.euclideanModulo(targetYaw-car.yaw+Math.PI,Math.PI*2)-Math.PI;
@@ -2303,12 +2305,13 @@ export class Explore {
       return best;
     },this.weatherWet,this.gradeAlong(ride.position,ride.yaw));
     ride.position.y=THREE.MathUtils.damp(ride.position.y,this.roadSurface(ride.position,prevGroundY).height+.03,12,dt);
-    vehicle.position.copy(ride.position);vehicle.position.y+=ride.bumpM;vehicle.rotation.set(-ride.pitch,ride.yaw,ride.lean+ride.riderRoll,'YXZ'); // R102 wheelie/dive + rider shift
+    const brk128=playerBreakerFeel(breakerSpots,ride.position.x,ride.position.z,ride.yaw,ride.speed,kind==='bike'?'moto':'tempu',kind==='bike'?DRIVE_PROFILES.moto.wheelbase:DRIVE_PROFILES.tempu.wheelbase);
+    vehicle.position.copy(ride.position);vehicle.position.y+=ride.bumpM+brk128.liftM;vehicle.rotation.set(-ride.pitch+brk128.pitchRad,ride.yaw,ride.lean+ride.riderRoll,'YXZ'); // R102 wheelie/dive + rider shift, R128 breaker
     const steering=vehicle.getObjectByName('steering');if(steering)steering.rotation.y=-ride.steering;
     vehicle.traverse(o=>{if(o.type==='Group'&&o.name.startsWith('wheel-'))o.rotation.x-=ride.speed*dt/(Number(vehicle.userData.wheelRadius)||(kind==='bike'?.32:.29));});
     this.noteVehicleEnv(kind==='bike'?'moto':'tempu',ride.position.x,ride.position.z,ride.yaw,ride.speed,ride.steering,!!k('Space'),false,0,dt,{throttle:Math.max(0,Math.min(1,ride.accel/4)),spin:ride.rearSlide01,drift:ride.rearSlide01,slip:ride.rearSlide01*0.3}); // ROUND 109
     this.chase(ride.position,ride.yaw,kind==='bike'?5.5:7,kind==='bike'?2.7:3.7,dt,snap,this.rideCameraYaw,this.rideCameraHeight);
-    this.applyGroundFeelCamera(ride.speed,ride.accel,ride.shake01,feelFor(kind==='bike'?'moto':'tempu').fovSpeed,dt);
+    this.applyGroundFeelCamera(ride.speed,ride.accel,Math.min(1,ride.shake01+brk128.shake),feelFor(kind==='bike'?'moto':'tempu').fovSpeed,dt);
     this.status=`${kind==='bike'?'Motorbike':'Tuk-tuk'} · ${Math.round(Math.abs(ride.speed)*3.6)} km/h${ride.speed<-.1?' · Reverse':''}${surface.onRoad?'':' · Off-road'}${ride.collided?' · Barrier: brake or reverse':''}${this.errandStatus()}${this.waitingForWorld?' · Loading nearby streets…':''} · Drag to look`;
   }
 
@@ -3302,9 +3305,10 @@ export class Explore {
     const P0 = DRIVE_PROFILES[entry.vehicle.kind];
     const lateralG = car.speed * car.speed * Math.tan(car.steering) / P0.wheelbase / 9.81;
     const susp = suspensionFor(entry.vehicle.kind, car.accel, lateralG);
+    const brk128 = playerBreakerFeel(breakerSpots, car.position.x, car.position.z, car.yaw, car.speed, entry.vehicle.kind, P0.wheelbase);
     vehicle.position.copy(car.position);
-    vehicle.position.y += susp.heave + car.bumpM; // R102 suspension bounce over road
-    vehicle.rotation.set(car.pitch + susp.pitch, car.yaw, car.roll + susp.roll, 'YXZ');
+    vehicle.position.y += susp.heave + car.bumpM + brk128.liftM; // R102 suspension bounce + R128 breaker lift
+    vehicle.rotation.set(car.pitch + susp.pitch + brk128.pitchRad, car.yaw, car.roll + susp.roll, 'YXZ');
     updateDriveVehicle(vehicle, {
       steering: car.steering, speed: car.speed,
       brake: throttle < 0 && car.speed > .1 || !!k('Space'),
@@ -3347,7 +3351,7 @@ export class Explore {
       if (rider) rider.visible = true;
       this.chase(car.position, car.yaw, Math.max(6, P.length * 1.5), Math.max(2.6, P.height + 1.2), dt);
     }
-    this.applyGroundFeelCamera(car.speed, car.accel, car.shake01, feelFor(entry.vehicle.kind).fovSpeed, dt, this.driveView === 'cockpit' ? 68 : 62);
+    this.applyGroundFeelCamera(car.speed, car.accel, Math.min(1, car.shake01 + brk128.shake), feelFor(entry.vehicle.kind).fovSpeed, dt, this.driveView === 'cockpit' ? 68 : 62);
     const label = P.label;
     if (this.noticeT > 0) { this.status = this.notice; if (this.waitingForWorld) this.status += ' · Loading nearby streets…'; return; }
     const dmg = this.damageState.health < 97 || this.damageState.fire > 0
