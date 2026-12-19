@@ -121,9 +121,13 @@ long task over 50 ms.
       tiles (`main.ts` `refresh()`, `explore.ts` `refreshWorld`/`setExtraColliders`).
 - [ ] **Move ground-AO and water-damp fields into the build worker** (`groundAO.ts`). Return
       `Uint8Array`s as transferables.
-- [ ] **Shared material cache for deserialized tiles.** Key by the serialized material description, with
+- [x] **Shared material cache for deserialized tiles.** Key by the serialized material description, with
       reference counting so `disposeChunkObjects` only disposes when the last tile using it is evicted.
-      Same for realism replacements (`replacementFor`): one real material per source material, not per mesh.
+      *Done (`serialize.ts` `sharedMaterial`/`releaseTileMaterial`, streamed tiles only).* Building materials
+      and any material that holds per-tile uniforms (selection, ground-AO, water-damp) are detected on first
+      creation and never shared. Checked in game: after evictions, 190 disposes and no disposed material
+      still in use.
+- [ ] Same for realism replacements (`replacementFor`): one real material per source material, not per mesh.
 - [ ] **Staged shader compile.** Warm a new tile's *new* program variants a few per frame (bound to
       `composer.renderTarget1`, using `KHR_parallel_shader_compile` where present) before the tile becomes
       visible. Never compile a whole tile in one task. Watch `renderer.info.programs.length`.
@@ -197,11 +201,17 @@ Add a row per merged change (same machine and method, or say what differs).
 | 2026-12-19 | **P1** | walk | 12 | 172 | 0.24 M | 320 | 385 MB | 15.5 ms | 301 ms |
 | 2026-12-19 | **P1** | walk→topView | 12 | **326** | **2.64 M** | 361 | 362 MB | 30.1 ms | — |
 | 2026-12-19 | **P2 traffic scans** | walk | 12 | 172 | 0.24 M | 320 | 345 MB | 19.9 ms¹ | — |
+| 2026-12-20 | P2 material cache: off (A/B) | walk | 12 | 172 | 0.24 M | 320 | 370 MB | 13.6 ms | 268 ms |
+| 2026-12-20 | **P2 material cache** | walk | 12 | 172 | 0.24 M | 320 | 366 MB | 14.2 ms² | 253 ms |
 
 ¹ CPU/frame is within run-to-run noise on a heavily loaded machine (load average 10–25 during the
 run; the same build measured 14.1–24.1 ms across quality steps that differ only in GPU work). The
 deterministic measure is the sampled profile: `Traffic.update` inclusive time 1,052 ms → 865 ms in
 the same steady-state window (27 % → 22 % of busy time).
+
+² Unique materials in the whole scene 1531 → 896 (−41 %); 575 → 106 inside the 8 town tiles. Programs, frame time
+and heap are unchanged within noise: three.js already shared one program per identical material, so the win is
+fewer material objects and patch closures (memory, GC, per-tile setup), not GPU time.
 
 P1 reading: draw calls −11 % to −36 % and triangles −21 % to −39 % (deterministic). CPU per frame
 is unchanged within run-to-run noise (±5 ms on this machine), because it's dominated by

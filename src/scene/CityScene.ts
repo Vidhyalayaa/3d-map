@@ -30,7 +30,7 @@ import { spawnCameo, type Cameo } from './cameoCharacter';
 import { bakeMono, type ColorMode, colorModeUniforms, monoSky, patchObject, visualUniforms } from './colorMode';
 import type { RailPath, RoadPath } from './roads';
 import { Realism, realUniforms } from './realistic';
-import { deserializeObjectsSliced } from './serialize';
+import { clearSharedTileMaterials, deserializeObjectsSliced, releaseTileMaterial } from './serialize';
 import { createLampPools, litShare } from './nightLights';
 import { buildGroundAOField, groundAOTexture, type GroundAOUniforms, buildWaterDampField, waterDampTexture, type WaterDampUniforms, GROUND_AO_SUN, sunShadeOffset } from './groundAO';
 import type { AmbientAudio } from './ambientAudio';
@@ -1273,7 +1273,7 @@ export class CityScene {
       if (cityWorker.available) {
         try {
           const result = await cityWorker.build(data);
-          const deser = await deserializeObjectsSliced(result.objects, nextFrame);
+          const deser = await deserializeObjectsSliced(result.objects, nextFrame, undefined, true);
           applyFwuTextures(deser.group); // canvas maps/signs stripped by worker serialisation
           built = { ...result, group: deser.group };
         } catch {
@@ -1410,7 +1410,9 @@ export class CityScene {
       if (mesh.geometry) geometries.add(mesh.geometry);
       if (mesh.material) (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach(m => materials.add(m));
     });
-    geometries.forEach(g => g.dispose()); materials.forEach(m => m.dispose());
+    geometries.forEach(g => g.dispose());
+    // PERF PLAN P2: shared tile materials are disposed by their last tile only.
+    materials.forEach(m => { if (releaseTileMaterial(m)) m.dispose(); });
     root.clear();
   }
 
@@ -1438,6 +1440,7 @@ export class CityScene {
         else mat?.dispose();
       });
     this.realism.reset();
+    clearSharedTileMaterials();
     dispose(this.city);
     this.city.clear();
     this.buildingIds = [];
