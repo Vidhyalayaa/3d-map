@@ -3947,3 +3947,15 @@ the flock like night roost. CityScene feeds live wind/gust/
 direction/rain. Audit: birds circled at fixed height/bank in
 all weather. Pure-logic + wiring, zero new tris/calls, no
 shader change. QC: hidden_files/REALISM-R122-BIRD-FLIGHT-QC.md.
+
+Round 123 (2026-12-19): reversing beeper — reverseBeepStep in
+traffic.ts; a car rolling backward into its kerb spot (park
+state 4) beeps as it starts to roll then every ~0.9 s (a
+touch slower at night), silent while the follower guard holds
+it or the manoeuvre ends, claimed cars excluded, town-wide
+0.45 s gap; CityScene pooled 'reverse-beep' one-shot (950 Hz
+warning tone, worldAudio cue) with distance/pan, 60 m cap,
+sound gated. Audit: reverse lamp + reverse-in manoeuvre
+existed, the manoeuvre was silent. Pure-logic + wiring, zero
+new tris/calls, no shader change.
+QC: hidden_files/REALISM-R123-REVERSE-BEEP-QC.md.

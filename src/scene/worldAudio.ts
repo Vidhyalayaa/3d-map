@@ -327,7 +327,9 @@ export type OneShotKind =
   // Round 98: indoor wood/tile footstep (was asphalt indoors).
   | 'step-wood'
   // Round 101: aircraft crash boom (distance-delayed).
-  | 'explosion';
+  | 'explosion'
+  // Round 123: reversing beeper while backing into a kerb spot.
+  | 'reverse-beep';
 
 /**
  * Stage 7 (A5, round 69): conservative one-shot peak factors.
@@ -352,6 +354,8 @@ export const ONE_SHOT_PEAK: Record<OneShotKind, number> = {
   'step-wood': 0.1,
   // Round 101 boom at collision level; limiter guards peaks.
   explosion: 0.5,
+  // Round 123 beeper, below the one-shot level like other cues.
+  'reverse-beep': 0.09,
 };
 
 /** Two-note synthesized cue shapes (Hz, seconds) — soft sine
@@ -370,6 +374,8 @@ export const CUE_NOTES: Partial<Record<OneShotKind, readonly (readonly [number, 
   // Round 81: servo whir (two short steps), stall warning tone.
   servo: [[520, 0.14], [610, 0.18]],
   'stall-warning': [[980, 0.16], [980, 0.16]],
+  // Round 123: single periodic warning tone (~950 Hz beeper).
+  'reverse-beep': [[950, 0.16]],
 };
 
 export interface WorldAudioOptions {

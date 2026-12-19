@@ -159,6 +159,8 @@ interface Vehicle {
    *  before this driver may tap again. */
   hornWait: number;
   hornCool: number;
+  /** ROUND 123: seconds until the next reversing beep. */
+  beepT: number;
   /** OVERHAUL PHASE 3: claimed by the player (entry/takeover) —
    *  the instanced copy fades out and never rejoins traffic; the
    *  detailed player model becomes this vehicle in the world. */
@@ -1438,6 +1440,30 @@ export function hornTapStep(wait: number, cool: number, heldUp: boolean, dt: num
 /** Minimum seconds between any two NPC horn taps town-wide, so a
  *  long queue reads as occasional taps, never a chorus. */
 export const NPC_HORN_MIN_GAP_S = 3.5;
+
+/** ROUND 123: reversing beeper. The reverse-in parking
+ * manoeuvre lit the white reverse lamp but was silent — in
+ * Mahendranagar a car backing into a kerb spot beeps (the
+ * familiar periodic warning tone) so pedestrians behind it
+ * know. Beeps only while actually rolling backward (the
+ * follower-guard hold is silent), first beep as it starts to
+ * roll, then every ~0.9 s (a touch slower at night), stopping
+ * the moment the manoeuvre ends. Pure + hostile-safe. */
+export const REVERSE_BEEP_INTERVAL_S = 0.9;
+/** Minimum seconds between any two reversing beeps town-wide,
+ * so two cars backing at once never chorus in phase. */
+export const REVERSE_BEEP_MIN_GAP_S = 0.45;
+export interface BeepState { timer: number; beep: boolean }
+export function reverseBeepStep(timerIn: number, reversing: boolean, dtIn: number, nightIn = 0): BeepState {
+  if (!reversing) return { timer: 0, beep: false };
+  const dt = Number.isFinite(dtIn) ? Math.min(1, Math.max(0, dtIn)) : 0;
+  const night = Number.isFinite(nightIn) ? Math.min(1, Math.max(0, nightIn)) : 0;
+  const timer = (Number.isFinite(timerIn) ? timerIn : 0) - dt;
+  if (timer <= 0) {
+    return { timer: REVERSE_BEEP_INTERVAL_S * (1 + 0.25 * night), beep: true };
+  }
+  return { timer, beep: false };
+}
 
 /** Animation Round 2: head-lead angle (radians) for a walker whose body is
  *  still turning toward the travel direction — the head looks into the turn
@@ -3768,6 +3794,11 @@ export class Traffic {
    *  silent until the user enables sound, like every cue. */
   onNpcHorn: ((x: number, z: number) => void) | null = null;
   private lastNpcHornAt = -Infinity;
+  /** ROUND 123: a car is rolling backward into its kerb spot at
+   * world (x, z) and its beeper fired. Wired by CityScene to
+   * the pooled reverse-beep one-shot (distance/pan). */
+  onReverseBeep: ((x: number, z: number) => void) | null = null;
+  private lastReverseBeepAt = -Infinity;
   private obstaclePosition=new THREE.Vector3();
   private obstacleDirection=new THREE.Vector3();
   private obstacleScale=new THREE.Vector3();
@@ -4408,7 +4439,7 @@ export class Traffic {
         const bodyKey = bodyKeyOf(kind, skin, variant);
         const slot = perKey.get(bodyKey) ?? 0;
         perKey.set(bodyKey, slot + 1);
-        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, brakeHold: 0, hornWait: 0, hornCool: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100, pedalAmp: 0.6, pedalEffort: 0, wheel: (((this.vehicles.length + 1) * 2246822519) >>> 10) % 628 / 100, bounceY: 0, latCur: 0, filterOff: 0, steer: 0, variant, parkState: 0, parkT: 0, parkStopD: 0, parkSpotD: 0, nextParkAt: 25 + (((this.vehicles.length + 1) * 3266489917) >>> 9) % 140, parkCapable: kind === 'car' && (((this.vehicles.length + 1) * 2246822519) >>> 10) % 4 === 0, ind: 0, door: 0, stopState: 0, stopD: 0, stopT: 0, nextStopAfter: 0, passengers: [], owner: -1 });
+        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, brakeHold: 0, hornWait: 0, hornCool: 0, beepT: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100, pedalAmp: 0.6, pedalEffort: 0, wheel: (((this.vehicles.length + 1) * 2246822519) >>> 10) % 628 / 100, bounceY: 0, latCur: 0, filterOff: 0, steer: 0, variant, parkState: 0, parkT: 0, parkStopD: 0, parkSpotD: 0, nextParkAt: 25 + (((this.vehicles.length + 1) * 3266489917) >>> 9) % 140, parkCapable: kind === 'car' && (((this.vehicles.length + 1) * 2246822519) >>> 10) % 4 === 0, ind: 0, door: 0, stopState: 0, stopD: 0, stopT: 0, nextStopAfter: 0, passengers: [], owner: -1 });
         this.placeInLane(this.vehicles[this.vehicles.length - 1]);
         this.vehicles[this.vehicles.length - 1].latCur = this.vehicles[this.vehicles.length - 1].lateral;
       }
@@ -5580,6 +5611,21 @@ export class Traffic {
           const fol = this.followerOf[i];
           const folGap = fol >= 0 ? this.gapOf[fol] : Infinity;
           dist = folGap < MIN_FOLLOW_GAP + 1.5 ? 0 : -Math.min(0.8 * effDt, rem);
+        }
+        // ROUND 123: reversing beeper (see reverseBeepStep) —
+        // only while actually rolling backward, never while the
+        // follower guard holds the car, claimed cars excluded;
+        // town-wide gap keeps simultaneous beepers out of phase.
+        {
+          const reversing = v.parkState === 4 && dist < -0.001 && !v.claimed && v.fade > 0.6;
+          const bs = reverseBeepStep(v.beepT, reversing, effDt, this.night);
+          v.beepT = bs.timer;
+          if (bs.beep && this.onReverseBeep && this.time - this.lastReverseBeepAt >= REVERSE_BEEP_MIN_GAP_S) {
+            this.lastReverseBeepAt = this.time;
+            pointAt(p, v.d, vehiclePathOffset(v.latCur, v.dir, this.drivingSide), this.pos, this.dir);
+            const wp = this.pos.clone().applyMatrix4(this.group.matrixWorld);
+            this.onReverseBeep(wp.x, wp.z);
+          }
         }
         // Animation Round 3: hard no-overlap clamp behind the leader —
         // queues compress to MIN_FOLLOW_GAP and never pass through each
