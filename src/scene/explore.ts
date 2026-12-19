@@ -27,7 +27,7 @@ import type { CharacterModel, PlayerCharacter } from './characterModels';
 import { findWalkSpawn, type WalkSpawn } from './walkSpawn';
 import { clampFov, clampPitch, clampZoom, closeScale, dampAngle, lookDelta, pinchFactor, wheelFactor, LOOK_DAMPING, WALK_FOV, ZOOM_DAMPING, ZOOM_MIN } from './lookMath';
 import { clipCityToBBox } from '../data/clip';
-import { smoothTurnRate, WALK } from './motion';
+import { smoothTurnRate, WALK, landingDip, landingStrength } from './motion';
 import { ARCHETYPE_BY_ID, eyeHeightFor, EYE_HEIGHT, jumpStep, JUMP_VELOCITY, PLAYER_HEIGHT, type NepaliArchetypeId } from './nepaliCast';
 import { buildRoads, roadSurfaceKind, type RoadSurfaceKind } from './roads';
 import { VehicleEntry, entryPrompt, DRIVE_PROFILES, type DriveKind, type DriveSurface, type EnterableVehicle, type SeatId } from './vehicleDrive';
@@ -447,6 +447,8 @@ export class Explore {
   private talkMessageT = 0;
   private jumpY = 0;
   private jumpVy = 0;
+  private landDipT = 99; // ROUND 116 landing camera dip
+  private landDipStrength = 0;
   private crouched = false;
   private walkTime = 0;
   /** Round 76 swim/climb: water index over the data geometry
@@ -2427,7 +2429,11 @@ export class Explore {
     }
     this.spaceWasDown=spaceDown;
     if(k('Space')&&this.jumpY===0&&!this.crouched&&this.swim.mode!=='swim')this.jumpVy=JUMP_VELOCITY;
+    const prevJumpY=this.jumpY, prevJumpVy=this.jumpVy;
     [this.jumpY,this.jumpVy]=jumpStep(this.jumpY,this.jumpVy,seconds);
+    // ROUND 116: landing dip — knees absorb the impact.
+    if(prevJumpY>0&&this.jumpY===0&&prevJumpVy<-1.2){this.landDipT=0;this.landDipStrength=landingStrength(prevJumpVy);}
+    this.landDipT+=seconds;
     // Stage 5 foot contact: feet track the sampled ground
     // (road/kerb/step/interior floor/stair) with step-up,
     // step-down and fall handling — no floating or sinking.
@@ -2459,7 +2465,7 @@ export class Explore {
     const eyeY=this.seatedAt?this.interiorGround+1.18
       :this.swim.mode==='swim'?swimEyeY(0,this.swim.bobPhase)
       :this.swim.mode==='wade'?Math.max(-this.swim.depth+EYE_HEIGHT,0.28)
-      :this.walkGround.y+eyeHeightFor({time:this.walkTime,speed:Math.hypot(this.walkMove.x,this.walkMove.z),phase:this.walkPhase,crouched:this.crouched,jumpY:this.jumpY});
+      :this.walkGround.y+eyeHeightFor({time:this.walkTime,speed:Math.hypot(this.walkMove.x,this.walkMove.z),phase:this.walkPhase,crouched:this.crouched,jumpY:this.jumpY})-(this.reducedMotion?0:landingDip(this.landDipStrength,this.landDipT));
     const next=new THREE.Vector3(result.x,eyeY,result.z);
     this.walkVelocity.copy(next).sub(previous).divideScalar(dt>0?dt:1);this.walkVelocity.y=0;
     (this.walkEye??(this.walkEye=new THREE.Vector3())).copy(next);

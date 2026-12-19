@@ -199,3 +199,35 @@ export function backingSizeFor(
   const ratio = Math.min(backingCapFor(quality), Math.max(0.4, Math.min(dpr, 2, preset.pixelCap) * scale));
   return { width: Math.round(cssW * ratio), height: Math.round(cssH * ratio), ratio };
 }
+
+/**
+ * ROUND 116 — eye adaptation: exposure eases toward its target
+ * instead of snapping when the time slider jumps or weather
+ * shifts. Adapting to darkness is slower than to brightness
+ * (real pupils/rods), so dusk deepens gradually and a jump to
+ * noon settles fast without a flash-cut. Hostile-safe; dt is
+ * clamped so a long frame cannot teleport the exposure.
+ */
+export function adaptExposure(currentIn: number, targetIn: number, dtIn: number): number {
+  const current = Number.isFinite(currentIn) ? currentIn : 1.05;
+  const target = Number.isFinite(targetIn) ? Math.min(1.3, Math.max(0.7, targetIn)) : current;
+  const dt = Number.isFinite(dtIn) ? Math.min(0.1, Math.max(0, dtIn)) : 0;
+  if (dt === 0 || current === target) return current;
+  const rate = target > current ? 2.4 : 1.1; // brighten fast, darken slow
+  const next = current + (target - current) * (1 - Math.exp(-rate * dt));
+  return Math.abs(target - next) < 0.0005 ? target : next;
+}
+
+/**
+ * ROUND 116 — cloud-softened shadows: a clear Terai noon casts
+ * hard-edged shadows; overcast or a low sun spreads the source,
+ * so the PCF radius grows. Real mode keeps its wider base.
+ * Radius only — shadow map size/bias unchanged, zero cost.
+ */
+export function shadowRadiusFor(cloudIn: number, sunAltDegIn: number, realMode: boolean): number {
+  const cloud = clamp01(cloudIn);
+  const alt = Number.isFinite(sunAltDegIn) ? sunAltDegIn : 45;
+  const lowSun = Math.min(1, Math.max(0, (25 - alt) / 25)); // 0 above 25 deg, 1 at horizon
+  const base = realMode ? 3 : 1;
+  return base + cloud * 5 + lowSun * 2.5;
+}

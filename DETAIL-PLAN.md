@@ -3880,3 +3880,12 @@ leaf-vein streaks + wet backlit dew glint, canopy sun-fleck
 dapple drifting over green ground in direct sun, tyre
 sidewall moulding rings (no lettering) + contact dust ring.
 QC: hidden_files/REALISM-R115-WEAKEST-AREAS-QC.md.
+
+Round 116 (2026-12-18): deeper realistic feel — eye adaptation
+(exposure eases to target, dark slower than bright; no slider
+flash-cut), landing camera dip (knees absorb jump impact,
+reduced-motion honoured), cloud-softened shadows (PCF radius
+grows with overcast/low sun, hard at clear noon). Audit:
+gusts, doppler/pass-by audio, speed FOV, brake dive, NPC
+notice already existed. Pure-logic + wiring, zero new
+tris/calls. QC: hidden_files/REALISM-R116-FEEL-QC.md.

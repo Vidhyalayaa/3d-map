@@ -38,7 +38,7 @@ import type { WorldAudio } from './worldAudio';
 import { spatialPan } from './worldAudio'; // R98 pass-by pan
 import { WeatherSystem, cloudDrift, lampFlickerFactor, type WeatherState } from './weather';
 import { presetFor, adaptDecision, ADAPT_INITIAL, type AdaptState, type QualityPreset } from './qualityPresets'; // ROUND 114 hysteresis
-import { exposureFor, gradeFor, grainFor, GRADE_FRAGMENT, bloomFor, shadowBiasFor, fogRangeFor, sunDiscAmount, starAmount, backingCapFor } from './lightingGrade';
+import { exposureFor, adaptExposure, shadowRadiusFor, gradeFor, grainFor, GRADE_FRAGMENT, bloomFor, shadowBiasFor, fogRangeFor, sunDiscAmount, starAmount, backingCapFor } from './lightingGrade';
 import { skyGradient, cloudLobes, cloudTint, RAIN_VERTEX, RAIN_FRAGMENT, MOON_DISC_GLSL } from './natureRealism';
 import { rainbowAmount, heatHazeAmount, mistAmount, fireflyAmount, RAINBOW_GLSL, HEAT_HAZE_GLSL } from './envSystems'; // ROUND 114
 import { setTextureQuality } from './texturePipeline';
@@ -382,6 +382,8 @@ export class CityScene {
   private rain: THREE.Points | null = null;
   private timer = new THREE.Timer();
   private smoothedDt = 0; // stable frame dt (motion.ts)
+  private exposureTarget = 1.05; // ROUND 116 eye adaptation target
+  private sunAltDeg = 45; // ROUND 116 cloud-soft shadow input
   private size = { width: 1000, depth: 1000 };
   private proj: LocalProjection | null = null;
   private pin = new LocationPin();
@@ -1488,7 +1490,11 @@ export class CityScene {
     this.applySky();
     // ROUND 92: exposure + smooth bloom + final grade follow the
     // sun/cloud/mono state (were fixed/stepped constants).
-    this.renderer.toneMappingExposure = exposureFor(s.night, this.cloud, s.altitudeDeg);
+    // ROUND 116: exposure target only — the loop adapts the eye
+    // toward it (adaptExposure), so slider jumps never flash-cut.
+    this.exposureTarget = exposureFor(s.night, this.cloud, s.altitudeDeg);
+    this.sunAltDeg = s.altitudeDeg;
+    this.sun.shadow.radius = shadowRadiusFor(this.cloud, s.altitudeDeg, this.colorMode === 'real');
     const bl = bloomFor(s.night);
     this.bloom.strength = bl.strength;
     this.bloom.threshold = bl.threshold;
@@ -1588,7 +1594,7 @@ export class CityScene {
       this.realism.sky.visible = false;
     }
     this.gtao.enabled = on;
-    this.sun.shadow.radius = on ? 3 : 1;
+    this.sun.shadow.radius = shadowRadiusFor(this.cloud, this.sunAltDeg, on); // ROUND 116
     this.hemi.intensity = on ? this.hemiBase * 0.15 : this.hemiBase;
     this.renderer.shadowMap.needsUpdate = true;
     // Street glow emissive lives on the material, so re-apply it to the swapped materials.
@@ -2104,6 +2110,8 @@ export class CityScene {
     this.timer.update();
     const dt = this.gamePaused ? 0 : (this.smoothedDt = stableDt(this.timer.getDelta(), this.smoothedDt));
     if (this.gamePaused) this.timer.getDelta();
+    // ROUND 116 eye adaptation (dark slower than bright).
+    if (dt > 0) this.renderer.toneMappingExposure = adaptExposure(this.renderer.toneMappingExposure, this.exposureTarget, dt);
     if (this.exploration.mode === 'map') this.controls.update();
     else { this.exploration.setNightFactor(this.night); this.exploration.setHour(this.localHour); this.exploration.update(dt); }
     // Central Park gates: swing for whoever is near, and keep the gate

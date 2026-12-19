@@ -100,3 +100,22 @@ export function smoothTurnRate(current: number, direction: number, dt: number): 
 export function stridePhaseAdvance(speed: number, dt: number): number {
   return Math.min(Math.max(speed, 0), WALK.runSpeed) * 4.4 * Math.min(Math.max(dt, 0), MOTION.maxDt);
 }
+
+/** ROUND 116 — landing feel: knees absorb a jump/fall landing as
+ * a short damped camera dip instead of the eye stopping dead at
+ * ground level. Strength scales with impact speed (a hop barely
+ * dips, a hard landing dips ~9 cm), spring-decays in ~0.45 s,
+ * never overshoots upward. Hostile-safe. */
+export function landingStrength(impactVyIn: number): number {
+  const v = Number.isFinite(impactVyIn) ? Math.abs(impactVyIn) : 0;
+  return Math.min(1, Math.max(0, (v - 1.2) / 4.5));
+}
+export function landingDip(strengthIn: number, tIn: number): number {
+  const strength = Number.isFinite(strengthIn) ? Math.min(1, Math.max(0, strengthIn)) : 0;
+  const t = Number.isFinite(tIn) ? Math.max(0, tIn) : 0;
+  if (strength === 0 || t > 0.6) return 0;
+  // Fast down (knees bend), slower recover, tiny settle — all >= 0.
+  const down = 1 - Math.exp(-t * 22);
+  const recover = Math.exp(-t * 7.5);
+  return 0.09 * strength * down * recover;
+}
