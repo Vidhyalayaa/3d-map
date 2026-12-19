@@ -1065,6 +1065,18 @@ export class CityScene {
     this.traffic = new Traffic(built.paths, built.railPaths, attractors, MOBILE ? 1100 : 2400, MOBILE ? 300 : 700, ACTIVE_REGION.drivingSide, bzCentre, marketLanesZone(data, proj, bzCentre), busStationZone(data, proj, busParkCentre(data, proj)), municipalZone(data, proj, municipalAnchors(data, proj)), districtAdminZone(data, proj, districtAdminAnchors(data, proj)), mahendraParksZone(data, proj, mahendraParkAnchors(data, proj)), madannChowkZone(data, proj, madannChowkAnchors(data, proj)), eyeHospitalZone(data, proj, eyeHospitalAnchors(data, proj)), highwayZone(data, proj, highwayAnchors(data, proj)), airportRoadZone(data, proj, airportRoadAnchors(data, proj)), hospitalRoadZone(data, proj, hospitalRoadAnchors(data, proj)), universityRoadZone(data, proj, universityRoadAnchors(data, proj)), residentialBlockZone(data, proj, residentialBlockAnchors(data, proj)), westernFrontageZone(data, proj, westernFrontageAnchors(data, proj)), madanChowkZone(data, proj, madanChowkAnchors(data, proj)), mahakaliRiverfrontZone(data, proj, mahakaliRiverfrontAnchors(data, proj)), lifePlaces);
     this.mainThreadSlices.traffic = performance.now() - tTraffic;
     this.scene.add(this.traffic.group);
+    // ROUND 121: queued NPC horn taps — pooled horn one-shot with
+    // real distance/pan from the camera, inaudible beyond ~85 m,
+    // silent unless the user enabled sound (worldAudio gate).
+    this.traffic.onNpcHorn = (x, z) => {
+      if (!this.worldAudio?.running) return;
+      const dx = x - this.camera.position.x, dz = z - this.camera.position.z;
+      const dist = Math.hypot(dx, Math.max(0, this.camera.position.y - 2), dz);
+      if (dist > 85) return;
+      const fwd = this.camera.getWorldDirection(new THREE.Vector3());
+      const heading = Math.atan2(-fwd.x, -fwd.z);
+      this.worldAudio.oneShot('horn', Math.max(2, dist), spatialPan(dx, dz, heading));
+    };
     // Animation Round 3: cast walkers wait instead of stepping into a
     // moving vehicle's space (world coords via the traffic index).
     if (this.people) {

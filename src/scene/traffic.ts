@@ -154,6 +154,11 @@ interface Vehicle {
   /** Realism Round 11: brake-light hold timer (s) — set while braking
    *  hard, held while the car waits in traffic, decays once rolling. */
   brakeHold: number;
+  /** ROUND 121: queued-driver horn state — seconds held up behind a
+   *  stopped leader (or yielding to the player) and cooldown left
+   *  before this driver may tap again. */
+  hornWait: number;
+  hornCool: number;
   /** OVERHAUL PHASE 3: claimed by the player (entry/takeover) —
    *  the instanced copy fades out and never rejoins traffic; the
    *  detailed player model becomes this vehicle in the world. */
@@ -1399,6 +1404,40 @@ export function bounceFor(dist: number, speed: number, kind: VehicleKind, seed: 
   if (s <= 0) return 0;
   return (Math.sin(dist * 2.1 + seed) + 0.6 * Math.sin(dist * 3.7 + seed * 1.7)) * BOUNCE_AMP[kind] * s;
 }
+
+/** ROUND 121: queued-driver horn taps. Mahendranagar traffic talks
+ *  with the horn — a driver held in a queue (or stopped for the
+ *  player standing in the road) gives a short tap after a personal
+ *  patience runs out, then waits a long cooldown before tapping
+ *  again. Only the player's own horn existed before; NPC queues
+ *  were silent. Bicycles never horn (bell, not horn). Patience is
+ *  per kind — tempu/moto drivers tap soonest, bus/truck latest —
+ *  spread by a per-driver seed, and roughly doubles at night when
+ *  drivers keep it down. Pure + hostile-safe. */
+const HORN_PATIENCE: Record<VehicleKind, number> = { moto: 5, tempu: 5.5, car: 8, truck: 11, bus: 12, bicycle: Infinity };
+export function hornPatienceFor(kind: VehicleKind, seed01: number, night01: number): number {
+  const base = HORN_PATIENCE[kind] ?? 8;
+  if (!Number.isFinite(base)) return Infinity;
+  const seed = Number.isFinite(seed01) ? Math.min(1, Math.max(0, seed01)) : 0.5;
+  const night = Number.isFinite(night01) ? Math.min(1, Math.max(0, night01)) : 0;
+  return base * (0.7 + 0.9 * seed) * (1 + night);
+}
+export interface HornState { wait: number; cool: number; tap: boolean }
+export function hornTapStep(wait: number, cool: number, heldUp: boolean, dt: number, patience: number, seed01: number): HornState {
+  const step = Number.isFinite(dt) ? Math.min(1, Math.max(0, dt)) : 0;
+  let w = Number.isFinite(wait) ? Math.max(0, wait) : 0;
+  let c = Number.isFinite(cool) ? Math.max(0, cool - step) : 0;
+  if (!heldUp || !Number.isFinite(patience)) return { wait: 0, cool: c, tap: false };
+  w += step;
+  if (w >= patience && c <= 0) {
+    const seed = Number.isFinite(seed01) ? Math.min(1, Math.max(0, seed01)) : 0.5;
+    return { wait: 0, cool: 14 + 16 * seed, tap: true };
+  }
+  return { wait: w, cool: c, tap: false };
+}
+/** Minimum seconds between any two NPC horn taps town-wide, so a
+ *  long queue reads as occasional taps, never a chorus. */
+export const NPC_HORN_MIN_GAP_S = 3.5;
 
 /** Animation Round 2: head-lead angle (radians) for a walker whose body is
  *  still turning toward the travel direction — the head looks into the turn
@@ -3724,6 +3763,11 @@ export class Traffic {
   private stopsByPath = new Map<number, number[]>();
   private lifePhase = schedulePhase(12);
   private playerLocal: { x: number; z: number } | null = null;
+  /** ROUND 121: queued NPC driver tapped the horn at world (x, z).
+   *  Wired by CityScene to the pooled horn one-shot (distance/pan);
+   *  silent until the user enables sound, like every cue. */
+  onNpcHorn: ((x: number, z: number) => void) | null = null;
+  private lastNpcHornAt = -Infinity;
   private obstaclePosition=new THREE.Vector3();
   private obstacleDirection=new THREE.Vector3();
   private obstacleScale=new THREE.Vector3();
@@ -4364,7 +4408,7 @@ export class Traffic {
         const bodyKey = bodyKeyOf(kind, skin, variant);
         const slot = perKey.get(bodyKey) ?? 0;
         perKey.set(bodyKey, slot + 1);
-        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, brakeHold: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100, pedalAmp: 0.6, pedalEffort: 0, wheel: (((this.vehicles.length + 1) * 2246822519) >>> 10) % 628 / 100, bounceY: 0, latCur: 0, filterOff: 0, steer: 0, variant, parkState: 0, parkT: 0, parkStopD: 0, parkSpotD: 0, nextParkAt: 25 + (((this.vehicles.length + 1) * 3266489917) >>> 9) % 140, parkCapable: kind === 'car' && (((this.vehicles.length + 1) * 2246822519) >>> 10) % 4 === 0, ind: 0, door: 0, stopState: 0, stopD: 0, stopT: 0, nextStopAfter: 0, passengers: [], owner: -1 });
+        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, brakeHold: 0, hornWait: 0, hornCool: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100, pedalAmp: 0.6, pedalEffort: 0, wheel: (((this.vehicles.length + 1) * 2246822519) >>> 10) % 628 / 100, bounceY: 0, latCur: 0, filterOff: 0, steer: 0, variant, parkState: 0, parkT: 0, parkStopD: 0, parkSpotD: 0, nextParkAt: 25 + (((this.vehicles.length + 1) * 3266489917) >>> 9) % 140, parkCapable: kind === 'car' && (((this.vehicles.length + 1) * 2246822519) >>> 10) % 4 === 0, ind: 0, door: 0, stopState: 0, stopD: 0, stopT: 0, nextStopAfter: 0, passengers: [], owner: -1 });
         this.placeInLane(this.vehicles[this.vehicles.length - 1]);
         this.vehicles[this.vehicles.length - 1].latCur = this.vehicles[this.vehicles.length - 1].lateral;
       }
@@ -5503,6 +5547,27 @@ export class Traffic {
         v.accel = effDt > 0 ? (v.speed - prevSpeed) / effDt : 0;
         // Realism Round 11: brake-light hold (see brakeHoldFor).
         v.brakeHold = brakeHoldFor(v.accel, v.speed, v.parkState, v.brakeHold, effDt);
+        // ROUND 121: queued-driver horn tap (see hornTapStep). Held
+        // up = stopped behind a stopped leader in a close queue, or
+        // stopped yielding to the player in the road. Parked,
+        // stop-dwelling, claimed and bicycle riders never tap; the
+        // town-wide gap keeps queues from chorusing.
+        {
+          const seed01 = (((i + 1) * 2654435761) >>> 10) % 1000 / 1000;
+          const heldUp = v.kind !== 'bicycle' && !v.claimed && v.parkState === 0 && v.stopState === 0
+            && v.fade > 0.6 && v.speed < 0.5 && cruise > 1
+            && (yieldToPlayer || (!!leader && leaderSpeed < 0.5 && this.gapOf[i] < desiredGapFor(0) + 2.5));
+          const hs = hornTapStep(v.hornWait, v.hornCool, heldUp, effDt,
+            hornPatienceFor(v.kind, seed01, this.night), seed01);
+          v.hornWait = hs.wait; v.hornCool = hs.cool;
+          if (hs.tap && this.onNpcHorn && this.time - this.lastNpcHornAt >= NPC_HORN_MIN_GAP_S) {
+            this.lastNpcHornAt = this.time;
+            pointAt(p, v.d, vehiclePathOffset(v.latCur, v.dir, this.drivingSide), this.pos, this.dir);
+            const wp = this.pos.clone().applyMatrix4(this.group.matrixWorld);
+            this.onNpcHorn(wp.x, wp.z);
+            this.honk(wp.x, wp.z); // nearby pedestrians glance/step back
+          }
+        }
         let dist = v.speed * effDt;
         // Realism Completion: reverse-in segment (state 4). The car
         // backs toward its spot at ≤0.8 m/s with speed held at 0.

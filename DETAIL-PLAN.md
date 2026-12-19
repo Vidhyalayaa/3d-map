@@ -3924,3 +3924,14 @@ per instance/cloth, wet cloth hangs heavy; serialize re-apply
 grass already swayed, laundry was rigid flat planes.
 Pure-logic + vertex shader, zero new tris/calls.
 QC: hidden_files/REALISM-R120-CLOTH-FLUTTER-QC.md.
+
+Round 121 (2026-12-19): queued NPC horn taps — hornPatienceFor/
+hornTapStep in traffic.ts; driver held behind a stopped leader
+or yielding to the player taps after per-kind/per-driver
+patience (tempu/moto soonest, bus/truck latest, bicycle never,
+night ~2x), long cooldown + town-wide 3.5 s min gap; CityScene
+pooled horn one-shot distance/pan, 85 m cap, sound gated;
+pedestrians glance via existing honk(). Audit: only the
+player's horn existed, NPC queues silent. Pure-logic + wiring,
+zero new tris/calls.
+QC: hidden_files/REALISM-R121-NPC-HORN-QC.md.
