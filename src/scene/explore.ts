@@ -210,6 +210,8 @@ export class Explore {
       parked: Object.keys(this.parkedAircraft),
       meshes: [...this.aircraftMeshes.keys()],
       grounded: a?.grounded ?? null, airspeed: a?.airspeed ?? null,
+      heading: a?.heading ?? null, pitch: a?.pitch ?? null, throttle: a?.throttle ?? null,
+      rotationSpeedMs: a?.rotationSpeedMs ?? null,
       flap: a?.flap ?? null, turbulence: a?.turbulence ?? null,
       storm: this.weatherStorm,
       agl: a?.agl ?? null, gearDown: a?.gearDown ?? null,
@@ -877,7 +879,7 @@ export class Explore {
       if(e.code==='KeyT'&&(this.mode==='walk'||this.mode==='drive')){e.preventDefault();if(!e.repeat)this.toggleErrand();return;}
       if(e.code==='KeyP'&&this.mode==='walk'){e.preventDefault();if(!e.repeat){
         if(e.shiftKey)this.storeToTrunk();else this.pickupDropped();}return;}
-      if (['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyR','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','Space'].includes(e.code)) { e.preventDefault(); this.keys.add(e.code); }
+      if (['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyR','KeyZ','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','Space'].includes(e.code)) { e.preventDefault(); this.keys.add(e.code); }
     }, options);
     window.addEventListener('keyup', e => { this.keys.delete(this.keyRemap.get(e.code) ?? e.code);
       if(e.code==='KeyE'&&this.search)this.releaseSearch(); }, options);
@@ -1796,8 +1798,8 @@ export class Explore {
     this.status = a.engineFailed
       ? `${a.spec.label} is wrecked — engine will not start · F get out`
       : a.spec.dryThrustN
-        ? `${a.spec.label} lined up on the runway · G start engine · Shift full power (afterburner) · ↑ rotate at ${Math.round(a.rotationSpeedMs * 3.6)} km/h · A/D roll · L gear · C camera · F get out`
-        : `${a.spec.label} parked beside the strip · G start engine · W/S throttle · Q/E steer · C camera · F get out`;
+        ? `${a.spec.label} lined up on the runway · G start engine · hold Shift for full power (afterburner) · S/↓ pull up at ${Math.round(a.rotationSpeedMs * 3.6)} km/h · A/D steer · L gear · C camera · F get out`
+        : `${a.spec.label} parked beside the strip · G start engine · Shift/Z throttle · A/D steer · C camera · F get out`;
     return true;
   }
 
@@ -1881,11 +1883,17 @@ export class Explore {
     const aircraftWasCrashed = a.crashed;
     const wasGrounded = a.grounded;
     let boundary = false;
+    // JET CONTROLS (flight-sim layout, same keys as the car's WASD/arrows):
+    // W/↑ push the nose down, S/↓ pull it up (stick forward/back), A/← D/→
+    // bank — the physics turns from bank angle, so turns are coordinated —
+    // and steer the nose wheel on the ground. Shift/Z move the throttle,
+    // Q/E are the rudder, Space the brakes.
+    const bank = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft');
     a.update(dt, {
-      throttle: k('ShiftLeft','ShiftRight') ? 1 : k('KeyW') - k('KeyS'),
-      pitch: k('ArrowUp') - k('ArrowDown'),
-      roll: k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft'),
-      yaw: k('KeyE') - k('KeyQ'),
+      throttle: k('ShiftLeft', 'ShiftRight') - k('KeyZ'),
+      pitch: k('KeyS', 'ArrowDown') - k('KeyW', 'ArrowUp'),
+      roll: bank,
+      yaw: THREE.MathUtils.clamp(k('KeyE') - k('KeyQ') + (a.grounded ? bank : 0), -1, 1),
       brake: !!k('Space'),
       level: !!k('KeyR'),
     });
@@ -2046,7 +2054,7 @@ export class Explore {
       if (a.grounded) {
         guidance = g.onRunway
           ? (Math.abs(g.headingErrorDeg) < 10
-            ? ` · On runway HDG ${hdg} — full throttle, rotate at ${Math.round(a.rotationSpeedMs * 3.6)} km/h`
+            ? ` · On runway HDG ${hdg} — Shift full throttle, S/↓ pull up at ${Math.round(a.rotationSpeedMs * 3.6)} km/h`
             : ` · On runway — align HDG ${hdg}`)
           : ' · Taxi to the runway centreline';
       } else if (a.agl < 160) {
@@ -2064,7 +2072,7 @@ export class Explore {
         : `${label} · ${a.grounded
           ? (this.waitingForWorld ? 'Holding — loading runway area…'
             : a.engineOn
-              ? (a.spec.dryThrustN ? `Shift afterburner · ↑ rotate at ${Math.round(a.rotationSpeedMs * 3.6)} km/h · G engine off` : 'G engine off · F get out')
+              ? (a.spec.dryThrustN ? `Shift afterburner · S/↓ pull up at ${Math.round(a.rotationSpeedMs * 3.6)} km/h · G engine off` : 'G engine off · F get out')
               : 'Engine off · G start · F get out')
           : `${Math.round(a.agl)} m`} · IAS ${Math.round(a.airspeed * 3.6)} km/h${a.spec.dryThrustN && a.mach > 0.3 ? ` · M ${a.mach.toFixed(2)}` : ''}${a.afterburner01 > 0.05 ? ' · AFTERBURNER' : ''}`
           + ` · ${a.verticalSpeed >= 0 ? '+' : ''}${a.verticalSpeed.toFixed(1)} m/s`
