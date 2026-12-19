@@ -3982,3 +3982,16 @@ rain pace-up and storm shelter routing existed, posture and
 wet clothing did not. Pure-logic + wiring + fragment shader,
 zero new tris/calls.
 QC: hidden_files/REALISM-R125-RAIN-SOAK-QC.md.
+
+Round 126 (2026-12-19): overhead wire sway — wireSwayFor/
+wireSpanSeed/patchWireSway in visualPatches.ts; sagging power/
+telecom spans, service drops (powerDetails.ts) and transmission
+conductors (infrastructure.ts) ride the shared wind/gust model
+instead of staying rigid in every wind. Per-vertex aSeed bakes
+span phase + weight so attach ends stay pinned to pole/house/
+tower and only mid-span moves; clear day barely stirs, storm
+bows downwind and gallops with a vertical bounce; towers/walls
+seed-0 pinned; serialised + real-mode re-apply. Audit: crowns,
+grass and laundry already swayed, the wires against the sky did
+not. Pure-logic + vertex shader, zero new tris/calls.
+QC: hidden_files/REALISM-R126-WIRE-SWAY-QC.md.

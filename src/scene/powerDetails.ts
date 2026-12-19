@@ -20,6 +20,7 @@ import { inRiverfront, type RiverfrontZone } from './mahakaliRiverfront';
 import { inTemple } from './temple';
 import { MeshBuilder, sampleAlong, type XZ } from './geometry';
 import type { RoadPath } from './roads';
+import { patchWireSway, wireSpanSeed } from './visualPatches';
 
 const MAX_POLES = 900;
 const POLE_SPACING = 35;
@@ -73,6 +74,7 @@ export function poleVariation(x: number, z: number): { hScale: number; armScale:
 export function sagFor(x: number, z: number, base: number): number {
   return base * (0.65 + posHash(x, z, 6) * 0.7);
 }
+
 
 /** Square crossarm tube along local X (Detail Round 5 trim): an open
  *  4-sided tube (8 tris) reads identically to the old 12-tri box at
@@ -250,13 +252,19 @@ export function buildPowerDetails(paths: RoadPath[], bazaarCentre: XZ | null = n
       const t = i / 3;
       pts.push({ x: ax + (bx - ax) * t, y: ay + (by - ay) * t - sag * 4 * t * (1 - t), z: az + (bz - az) * t });
     }
+    // ROUND 126: per-span phase bucket from the midpoint hash (no
+    // rng draws); seeds pin both attach ends, mid-span sways.
+    const phaseBucket = Math.floor(posHash((ax + bx) / 2, (az + bz) / 2, 9) * 64);
     for (let i = 0; i < 3; i++) {
       const a = pts[i], b = pts[i + 1];
-      wires.quad(
+      const sa = wireSpanSeed(i / 3, phaseBucket);
+      const sb = wireSpanSeed((i + 1) / 3, phaseBucket);
+      wires.quadS(
         { x: a.x, y: a.y, z: a.z },
         { x: b.x, y: b.y, z: b.z },
         { x: b.x, y: b.y - 0.05, z: b.z },
         { x: a.x, y: a.y - 0.05, z: a.z },
+        sa, sb, sb, sa,
       );
     }
   };
@@ -388,7 +396,9 @@ export function buildPowerDetails(paths: RoadPath[], bazaarCentre: XZ | null = n
   add('detail-transformers', transformerGeometry(), new THREE.MeshLambertMaterial({ color: '#7d848c' }), transformers, 12);
   add('detail-telecom-boxes', telecomBoxGeometry(), new THREE.MeshLambertMaterial({ color: '#5d6d63' }), telecomBoxes, 13);
   if (!wires.empty) {
-    const m = new THREE.Mesh(wires.build(), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+    const wireMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    patchWireSway(wireMat); // ROUND 126: spans ride the shared wind
+    const m = new THREE.Mesh(wires.build(true), wireMat);
     m.name = 'detail-power-wires';
     group.add(m);
   }

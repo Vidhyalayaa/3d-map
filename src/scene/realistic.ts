@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { BAZAAR_RADIUS } from './bazaar';
 import { applyLimbMotion, applyTint, applyVehicleDetail, BICYCLE_LIMBS, WALKER_LIMBS } from './traffic';
 import type { VehicleKind } from './trafficModel';
-import { lin3, patchClothFlutter, patchCrownSway, patchRootFlare } from './visualPatches';
+import { lin3, patchClothFlutter, patchCrownSway, patchRootFlare, patchWireSway } from './visualPatches';
 import { ENV_PATCH, patchEnvDetail } from './envRealism';
 import { MOON_DISC_GLSL } from './natureRealism';
 import { RAINBOW_GLSL } from './envSystems'; // ROUND 114
@@ -677,6 +677,7 @@ export function surfaceMaterial(orig: THREE.Material, surface: Surface, o: Surfa
   delete mat.userData.texPatched; // ROUND 89: re-applied below
   delete mat.userData.rootFlarePatched; // ROUND 95: re-applied below for bark
   delete mat.userData.clothFlutterPatched; // ROUND 120: re-applied for clotheslines
+  delete mat.userData.wireSwayPatched; // ROUND 126: re-applied for overhead wires
   // Bazaar-core band (centre rides in the source material's userData from
   // the stylised patches): asphalt gets cracks/potholes, soil gets the
   // micro-detail treatment, inside the band only.
@@ -1898,6 +1899,16 @@ export class Realism {
           patchTextureDetail(c, 'fabric');
           patchClothFlutter(c);
           return c;
+        }
+        case 'infrastructure': { // ROUND 126: conductors sway, towers pinned
+          const w = surfaceMaterial(m, 'plain', { roughness: 0.7, metalness: 0.15 });
+          patchWireSway(w);
+          return w;
+        }
+        case 'detail-power-wires': { // ROUND 126: keep the wind sway in real mode
+          const w = surfaceMaterial(m, 'plain', { roughness: 0.6, metalness: 0.2 });
+          patchWireSway(w);
+          return w;
         }
         case 'detail-railings':
           return surfaceMaterial(m, 'plain', { roughness: 0.4, metalness: 0.6 });

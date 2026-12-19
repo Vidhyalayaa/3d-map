@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { CityData, LngLat } from '../data/types';
 import type { LocalProjection } from '../geo/projection';
 import { MeshBuilder } from './geometry';
+import { patchWireSway, wireSpanSeed } from './visualPatches';
 
 /**
  * Realism Round 5: mapped infrastructure the pipelines used to drop —
@@ -57,19 +58,28 @@ function conductor(mb: MeshBuilder, a: V3, b: V3) {
   const spanLen = Math.hypot(b.x - a.x, b.z - a.z);
   const sag = Math.min(WIRE_SAG_MAX, spanLen * 0.02);
   const SEG = 4;
+  // ROUND 126: same wire-sway seeds as powerDetails spans; every
+  // other vertex in this merged mesh keeps seed 0 (weight 0), so
+  // towers/walls stay rigid and only conductors move.
+  const phaseBucket = Math.floor(posHash((a.x + b.x) / 2, (a.z + b.z) / 2, 126) * 64);
   let prev: V3 | null = null;
+  let prevT = 0;
   for (let i = 0; i <= SEG; i++) {
     const t = i / SEG;
     const p = v(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t - sag * 4 * t * (1 - t), a.z + (b.z - a.z) * t);
     if (prev) {
-      mb.quad(
+      const sa = wireSpanSeed(prevT, phaseBucket);
+      const sb = wireSpanSeed(t, phaseBucket);
+      mb.quadS(
         v(prev.x, prev.y, prev.z),
         v(p.x, p.y, p.z),
         v(p.x, p.y - 0.06, p.z),
         v(prev.x, prev.y - 0.06, prev.z),
+        sa, sb, sb, sa,
       );
     }
     prev = p;
+    prevT = t;
   }
 }
 
@@ -241,10 +251,9 @@ export function buildInfrastructure(data: CityData, proj: LocalProjection): THRE
   }
 
   if (mb.empty) return null;
-  const mesh = new THREE.Mesh(
-    mb.build(),
-    new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }),
-  );
+  const infraMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  patchWireSway(infraMat); // ROUND 126: conductors only (seed-0 verts pinned)
+  const mesh = new THREE.Mesh(mb.build(true), infraMat);
   mesh.name = 'infrastructure';
   mesh.castShadow = true;
   mesh.receiveShadow = true;

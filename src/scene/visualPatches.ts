@@ -1095,6 +1095,79 @@ export function patchClothFlutter(mat: THREE.Material) {
 }
 
 /**
+ * ROUND 126 overhead-wire sway (pure): the sagging power/telecom
+ * spans and service drops (powerDetails.ts) were rigid ribbons in
+ * every wind while crowns, grass and laundry already rode the
+ * shared gust model — the most visible lines against the sky
+ * never moved. Lateral amplitude (m) and rate from the shared
+ * wind uniform (clear-day default 0.15, storm cap 1.15): a long
+ * span barely stirs on a clear day, bows downwind and gallops
+ * slowly in a storm, with a smaller vertical bounce. Hostile
+ * input falls back to the clear-day default. The GLSL in
+ * patchWireSway mirrors these exact constants.
+ */
+/** ROUND 126 wire-sway seed baked per vertex into aSeed: integer
+ *  part is the per-span phase bucket, fraction is the span weight
+ *  0.99*4t(1-t) — 0 at both attach ends (pinned to pole/house),
+ *  ~0.88 at the third-points, 0.99 mid-span (never wraps fract). patchWireSway decodes fract/floor. */
+export function wireSpanSeed(t: number, phaseBucket: number): number {
+  const tt = Number.isFinite(t) ? Math.min(1, Math.max(0, t)) : 0;
+  const bucket = Number.isFinite(phaseBucket)
+    ? Math.min(63, Math.max(0, Math.floor(phaseBucket))) : 0;
+  return bucket + 0.99 * 4 * tt * (1 - tt);
+}
+
+export function wireSwayFor(wind: number): { amp: number; freq: number; bounce: number; bow: number } {
+  const w = Number.isFinite(wind) ? Math.min(1.15, Math.max(0, wind)) : 0.15;
+  const amp = 0.004 + 0.085 * Math.pow(w, 1.6);
+  return { amp, freq: 0.9 + 1.1 * w, bounce: amp * 0.35, bow: amp * 0.6 * w * w };
+}
+
+/** ROUND 126: wind sway on the merged overhead-wire mesh. Each
+ *  vertex carries its span weight in aSeed (powerDetails bakes
+ *  seed = spanPhase + 4t(1-t)): fract() is the weight, so both
+ *  attach ends stay pinned to their pole/house and only mid-span
+ *  moves; floor() is the per-span phase so neighbouring spans
+ *  never swing in lockstep. Same travelling gust envelope as the
+ *  crowns. Vertex only, zero new tris/calls; shadow pass
+ *  unpatched (offset <= ~0.17 m in a storm, crown-sway precedent). */
+export function patchWireSway(mat: THREE.Material) {
+  if (mat.userData.wireSwayPatched) return;
+  mat.userData.wireSwayPatched = true;
+  mat.userData.wireSway = 1;
+  const prev = mat.onBeforeCompile.bind(mat);
+  const prevKey = mat.customProgramCacheKey();
+  mat.onBeforeCompile = (shader, renderer) => {
+    prev(shader, renderer);
+    shader.uniforms.uTime = visualUniforms.uTime;
+    shader.uniforms.uWind = visualUniforms.uWind;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uWind;\nattribute float aSeed;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        {
+          float wireW = fract(aSeed);
+          float wirePhase = floor(aSeed) * 2.399963;
+          float wireWind = clamp(uWind, 0.0, 1.15);
+          float wireAmp = 0.004 + 0.085 * pow(wireWind, 1.6);
+          float wireFreq = 0.9 + 1.1 * wireWind;
+          float wireGust = 0.75 + 0.25 * sin(dot(position.xz, vec2(0.055, 0.038)) - uTime * (0.55 + 1.5 * wireWind));
+          float wireSwing = sin(uTime * wireFreq + wirePhase)
+            + 0.4 * sin(uTime * wireFreq * 2.3 + wirePhase * 1.7);
+          float wireBow = wireAmp * 0.6 * wireWind * wireWind;
+          vec2 wireDir = vec2(0.83, 0.55);
+          transformed.xz += wireDir * (wireSwing * wireAmp * wireGust + wireBow) * wireW;
+          transformed.y += sin(uTime * wireFreq * 1.9 + wirePhase - 0.8)
+            * wireAmp * 0.35 * wireGust * wireW;
+        }`,
+      );
+  };
+  mat.customProgramCacheKey = () => `${prevKey}|wire126`;
+  mat.needsUpdate = true;
+}
+
+/**
  * Weathered stone/plaster feel for the hand-built Central Park static mesh
  * (wall, obelisk, memorial, pool rim, painted pillars): fine grain, brown
  * ground grime near the soil line and faint rain streaks down tall stonework.
