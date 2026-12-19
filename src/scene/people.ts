@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { CityData } from '../data/types';
 import { pointInRing, type LocalProjection } from '../geo/projection';
 import { createCharacterBody, charactersReady, type CharacterBody, type CharacterModel } from './humanModel';
-import { headYawFor } from './traffic';
+import { headYawFor, rainHunchFor } from './traffic'; // ROUND 125 rain hunch
 import { centralParkColliders } from './park';
 import { BAZAAR_RADIUS, bazaarCentre } from './bazaar';
 import { inMarketLanes, marketLanesZone } from './marketLanes';
@@ -1524,7 +1524,9 @@ export class PeopleManager {
           : conversing
             ? Math.sin(now * .5 + person.seed * 3.1) * .08
             : Math.sin(now * .23 + person.seed * 2.7) * .4 * (.5 + .5 * Math.sin(now * .061 + person.seed));
-        root.rotation.x = 0;
+        // ROUND 125: standing cast hunches against rain too
+        // (cast faces -Z, so forward pitch is negative x).
+        root.rotation.x = -rainHunchFor(this.dialogueWeather.rain, person.seed, 0);
         if (visible) person.body.update(step, 0, gaze, gesture);
       } else {
         person.blend = Math.min(1, person.blend + step * 3);
@@ -1547,7 +1549,7 @@ export class PeopleManager {
         person.pos.y = this.footY(person, step);
         root.position.set(person.pos.x + person.shoveX, person.pos.y, person.pos.z + person.shoveZ);
         root.rotation.y = person.yaw;
-        root.rotation.x = person.slopePitch * 0.35;
+        root.rotation.x = person.slopePitch * 0.35 - rainHunchFor(this.dialogueWeather.rain, person.seed, 1); // ROUND 125
       }
       // The shove offset decays back to the route; the hurry fades too.
       const shoveDecay = Math.pow(0.02, step);

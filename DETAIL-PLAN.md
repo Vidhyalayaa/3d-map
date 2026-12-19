@@ -3971,3 +3971,14 @@ Audit: breakers were visual only, junction yield/creep existed
 only for claims/crossings. Pure-logic + wiring, zero new
 tris/calls, no shader change.
 QC: hidden_files/REALISM-R124-BREAKER-APPROACH-QC.md.
+
+Round 125 (2026-12-19): rain-soaked walkers — rainHunchFor/
+wetClothFactor in traffic.ts; walkers and the rigged cast hunch
+forward against rain (drizzle upright, walking more than
+standing, per-person varied, fallen excluded), cloth darkens
+and saturates top-down as it soaks via shared uWet (stays damp
+after rain eases), skin/hair smaller damp darkening. Audit:
+rain pace-up and storm shelter routing existed, posture and
+wet clothing did not. Pure-logic + wiring + fragment shader,
+zero new tris/calls.
+QC: hidden_files/REALISM-R125-RAIN-SOAK-QC.md.

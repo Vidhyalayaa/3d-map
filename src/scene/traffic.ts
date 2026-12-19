@@ -1111,12 +1111,13 @@ export function applyTint(mat: THREE.Material, cloth = false) {
       );
     if (cloth) {
       shader.uniforms.uTime = visualUniforms.uTime; // ROUND 93 walker blink clock
+      shader.uniforms.uWet = visualUniforms.uWet; // ROUND 125 cloth soak
       // QUALITY ROUND 2: clothing pattern breakup (deferred in Detail R6).
       // A per-instance hash subset of shirts (tint=1) gets woven stripes or
       // checks in local space; the pattern fades to plain cloth when its
       // period goes sub-pixel, so distant crowds never sparkle.
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vClothPos;\nvarying float vClothTint;\nvarying float vClothHash;\nuniform float uTime;')
+        .replace('#include <common>', '#include <common>\nvarying vec3 vClothPos;\nvarying float vClothTint;\nvarying float vClothHash;\nuniform float uTime;\nuniform float uWet;')
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
@@ -1217,6 +1218,22 @@ export function applyTint(mat: THREE.Material, cloth = false) {
               float knuckle = 1.0 - smoothstep(0.004, 0.010, abs(vClothPos.y - 0.995));
               diffuseColor.rgb *= 1.0 - faceFade * (groove * fingerBand * 0.34 + knuckle * 0.18);
             }
+          }
+          // ROUND 125 rain soak: cloth darkens and saturates
+          // top-down as it gets wet (shoulders first, hems last),
+          // skin/hair take a smaller damp darkening. uWet is the
+          // shared ground wetness, so clothes stay damp after
+          // the rain eases instead of drying in a frame.
+          if (uWet > 0.001) {
+            float soakTop = smoothstep(0.2, 1.5, vClothPos.y);
+            if (vClothTint > 0.5) {
+              float soak = uWet * (0.35 + 0.65 * soakTop);
+              float soakGrey = dot(diffuseColor.rgb, vec3(0.333));
+              diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 1.25 - soakGrey * 0.25, soak * 0.5);
+              diffuseColor.rgb *= 1.0 - 0.38 * soak;
+            } else {
+              diffuseColor.rgb *= 1.0 - 0.10 * uWet * soakTop;
+            }
           }`,
         );
       // PEOPLE REALISM ROUND: wrap lighting for people — direct light
@@ -1229,7 +1246,7 @@ export function applyTint(mat: THREE.Material, cloth = false) {
       }
     }
   };
-  mat.customProgramCacheKey = () => 'tinted-' + mat.type + (cloth ? '-cloth-r86-r109' : '');
+  mat.customProgramCacheKey = () => 'tinted-' + mat.type + (cloth ? '-cloth-r86-r109-r125' : '');
   return mat;
 }
 
@@ -1490,6 +1507,35 @@ export function breakerLiftFor(kind: VehicleKind, cls: RoadClass, toJunctionIn: 
   const speed = Number.isFinite(speedIn) ? Math.max(0, speedIn) : 0;
   const off = (toJunction - BREAKER_LINE_M) / 1.1;
   return (BREAKER_LIFT[kind] ?? 0) * Math.exp(-off * off) * Math.min(1, speed / 3);
+}
+
+/** ROUND 125: rain-soaked walkers. Audit: walkers already pace
+ * up in rain and storm routes some to shelter, but everybody
+ * stayed bolt upright in dry, bright clothes — no hunch, no
+ * wet cloth. Now a walker hunches forward against the rain
+ * (shoulders up, head down read through the whole-body pitch),
+ * stronger while moving than standing, per-person varied, and
+ * cloth darkens top-down as it soaks (shader, uWet ground
+ * wetness so clothes stay damp a while after the rain eases).
+ * Pure + hostile-safe; radians of forward pitch, 0 = upright. */
+export function rainHunchFor(rainIn: number, seedIn: number, movingIn: number): number {
+  const rain = Number.isFinite(rainIn) ? Math.min(1, Math.max(0, rainIn)) : 0;
+  if (rain <= 0.08) return 0; // drizzle: nobody hunches
+  const moving = Number.isFinite(movingIn) ? Math.min(1, Math.max(0, movingIn)) : 0;
+  const seed = Number.isFinite(seedIn) ? seedIn : 0;
+  const person = 0.75 + 0.4 * (0.5 + 0.5 * Math.sin(seed * 12.9898));
+  const dose = Math.min(1, (rain - 0.08) / 0.55);
+  return 0.11 * dose * dose * (3 - 2 * dose) * person * (0.55 + 0.45 * moving);
+}
+/** ROUND 125 JS mirror of the walker cloth soak shader: diffuse
+ * multiplier for cloth at local height y (m) under wetness 0..1.
+ * Shoulders soak first and darkest; hems stay nearer dry. */
+export function wetClothFactor(wetIn: number, yIn: number): number {
+  const wet = Number.isFinite(wetIn) ? Math.min(1, Math.max(0, wetIn)) : 0;
+  const y = Number.isFinite(yIn) ? yIn : 0;
+  const top = Math.min(1, Math.max(0, (y - 0.2) / 1.3));
+  const soak = wet * (0.35 + 0.65 * top * top * (3 - 2 * top));
+  return 1 - 0.38 * soak;
 }
 
 /** Animation Round 2: head-lead angle (radians) for a walker whose body is
@@ -6383,7 +6429,10 @@ export class Traffic {
         ? (w.fallT > 1.4 ? (1.8 - w.fallT) / 0.4 : w.fallT < 0.5 ? w.fallT / 0.5 : 1)
         : 0;
       t.rotation.set(
-        0.045 * gait + fallAmt * 1.3,
+        // ROUND 125: hunch forward against the rain (never
+        // while fallen); pace-up already existed, posture did not.
+        0.045 * gait + fallAmt * 1.3
+          + rainHunchFor(this.dialogueWeather.rain, w.phase, gait) * (1 - fallAmt),
         w.yaw + Math.sin(w.phase) * 0.04 * gait,
         Math.sin(w.phase) * 0.05 * gait + Math.sin(swayPh) * 0.015 * idleAmt,
       );
