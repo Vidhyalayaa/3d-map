@@ -3485,6 +3485,11 @@ export class Traffic {
   private obstacleScale=new THREE.Vector3();
   private obstacles=new MovingObstacleIndex();
   private pathBuckets: Vehicle[][];
+  /** P2: every vehicle per path (any fade), rebuilt each update; a vehicle
+   *  that changes path mid-frame is appended to its new path's list. Only
+   *  valid while `pathAllLive` (inside update). Readers re-check u.path. */
+  private pathAll: Vehicle[][] = [];
+  private pathAllLive = false;
 
   blocksCircle(x:number,z:number,radius:number):boolean {return this.obstacles.blocksCircle(x,z,radius);}
   /** OVERHAUL PHASE 3 (§4): nearest vehicle the player could enter
@@ -4038,6 +4043,7 @@ export class Traffic {
     this.tmp.rotation.order = 'YXZ';
     const n = paths.length;
     this.pathBuckets = Array.from({ length: n }, () => []);
+    this.pathAll = Array.from({ length: n }, () => []);
     this.ratio = new Float32Array(n);
     this.speedRatio = new Float32Array(n).fill(1);
     this.boost = new Float32Array(n).fill(1);
@@ -4932,6 +4938,9 @@ export class Traffic {
       }
       moveWindow = maxSpeed * (maxAcc + dt) * 1.5 + 2;
     }
+    for (let i = 0; i < this.pathAll.length; i++) this.pathAll[i].length = 0;
+    for (let i = 0; i < this.vehicles.length; i++) this.pathAll[this.vehicles[i].path]?.push(this.vehicles[i]);
+    this.pathAllLive = true;
     let lit = 0;
     // Animation Round 3: behaviour pass — car-following groups, junction
     // claims and pedestrian crossings, rebuilt each frame from current
@@ -5321,7 +5330,8 @@ export class Traffic {
           // whole manoeuvre window; committed passes finish even
           // as speed eases toward the leader's.
           let oncomingClear = true;
-          for (const u of this.vehicles) {
+          // P2: path-local (was every vehicle in the city, per overtaker).
+          for (const u of this.pathAll[v.path] ?? this.vehicles) {
             if (u.path !== v.path || u.dir === v.dir || u.fade < 0.3) continue;
             if (Math.abs(u.d - v.d) < 38) { oncomingClear = false; break; }
           }
@@ -5609,6 +5619,7 @@ export class Traffic {
       camPos ? this.group.worldToLocal(this.localCam.copy(camPos)) : undefined,
       player,
     );
+    this.pathAllLive = false;
     this.updateTrains(dt);
   }
 
@@ -6238,7 +6249,7 @@ export class Traffic {
    *  close ahead? Vehicles wait at the junction instead of entering on
    *  top of each other. */
   private entryBlocked(pathIdx: number, dir: 1 | -1, d: number, kind: VehicleKind, self: Vehicle): boolean {
-    for (const u of this.vehicles) {
+    for (const u of (this.pathAllLive && this.pathAll[pathIdx]) || this.vehicles) {
       if (u === self || u.path !== pathIdx || u.dir !== dir || u.fade < 0.3) continue;
       const gap = (u.d - d) * dir - (LENGTH[kind] + LENGTH[u.kind]) / 2;
       if (gap < MIN_FOLLOW_GAP) return true;
@@ -6280,6 +6291,7 @@ export class Traffic {
       const nd = o.atStart ? 0.01 : np.length - 0.01;
       if (this.entryBlocked(o.path, ndir as 1 | -1, nd, v.kind, v)) return false;
       v.path = o.path;
+      if (this.pathAllLive) this.pathAll[o.path]?.push(v);
       v.dir = ndir as 1 | -1;
       v.d = nd;
       v.shown = this.shownAllowed(v, end[0], end[1]);
