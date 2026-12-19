@@ -478,7 +478,9 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
     strut([0.95, 1.1, cabFront + 0.6], [0.95, 2.5, cabFront + 0.6], 0.03, trim); // entry grab rail
   }
   // Interior rear-view + sun visors
-  for (const s of [-1, 1]) box(0.42, 0.02, 0.2, cabin, s * W * 0.24, roofY - 0.14, cabFront + 0.55, body, 'sun-visor');
+  // Stowed flush against the headliner (they hung 10 cm above the eye
+  // and filled the top of the cockpit view).
+  for (const s of [-1, 1]) box(0.42, 0.02, 0.2, cabin, s * W * 0.24, roofY - 0.035, cabFront + 0.4, body, 'sun-visor');
 
   // Round 78: opening trunk / tailgate / luggage door on a hinge
   // pivot (storage contents are R79; the aperture + capacity
