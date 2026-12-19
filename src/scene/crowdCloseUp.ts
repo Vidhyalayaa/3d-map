@@ -25,6 +25,15 @@ export interface CrowdCloseUpOptions {
   keepRadius?: number;
   /** Pooled (hidden) bodies kept for reuse before disposing extras. */
   poolCap?: number;
+  /** Body factory and readiness check (tests inject fakes; default: GLB cast). */
+  createBody?: (archetype: number, seed: number) => CharacterBody | undefined;
+  ready?: () => boolean;
+}
+
+function castBody(arch: number, seed: number): CharacterBody | undefined {
+  const archetype = NEPALI_CAST[arch] ?? NEPALI_CAST[0];
+  if (!archetype) return undefined;
+  return createCharacterBody(ARCHETYPE_MODEL[archetype.id], archetype.height, {}, archetype, seed);
 }
 
 interface Active { body: CharacterBody; arch: number; placed: boolean; seen: number; top: number }
@@ -47,7 +56,12 @@ export class CrowdCloseUpPool implements CloseUpCrowd {
     this.radius = opts.radius ?? 20;
     this.keepRadius = Math.max(this.radius, opts.keepRadius ?? 24);
     this.poolCap = opts.poolCap ?? 6;
+    this.createBody = opts.createBody ?? castBody;
+    this.ready = opts.ready ?? charactersReady;
   }
+
+  private readonly createBody: (archetype: number, seed: number) => CharacterBody | undefined;
+  private readonly ready: () => boolean;
 
   beginFrame(): void {
     this.frame++;
@@ -81,7 +95,7 @@ export class CrowdCloseUpPool implements CloseUpCrowd {
   /** Release walkers not drawn this frame, then pick next frame's set. */
   endFrame(): void {
     for (const [id, a] of this.active) if (a.seen !== this.frame) this.release(id, a);
-    if (!charactersReady()) return;
+    if (!this.ready()) return;
     this.candidates.sort((x, y) => x.dist - y.dist);
     const keep = new Set<number>();
     for (const c of this.candidates) {
@@ -105,9 +119,8 @@ export class CrowdCloseUpPool implements CloseUpCrowd {
   get count(): number { return this.active.size; }
 
   private create(arch: number, seed: number): CharacterBody | undefined {
-    const archetype = NEPALI_CAST[arch] ?? NEPALI_CAST[0];
-    if (!archetype) return undefined;
-    const body = createCharacterBody(ARCHETYPE_MODEL[archetype.id], archetype.height, {}, archetype, seed);
+    const body = this.createBody(arch, seed);
+    if (!body) return undefined;
     body.setPhase((seed % 97) / 97 * 1.3); // out of step with the others
     body.root.traverse((o) => { o.castShadow = true; });
     this.parent.add(body.root);

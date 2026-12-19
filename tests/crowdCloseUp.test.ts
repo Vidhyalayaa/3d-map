@@ -1,19 +1,17 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('../src/scene/humanModel', async (orig) => {
-  const real = await orig<typeof import('../src/scene/humanModel')>();
-  return {
-    ...real,
-    charactersReady: () => true,
-    createCharacterBody: () => ({
-      root: new THREE.Group(), update: vi.fn(), setTint: vi.fn(), setPhase: vi.fn(), dispose: vi.fn(),
-      setSkinTone: vi.fn(), setHairColour: vi.fn(), setSeated: vi.fn(),
-    }),
-  };
-});
+import { CrowdCloseUpPool } from '../src/scene/crowdCloseUp';
+import type { CharacterBody } from '../src/scene/humanModel';
 
-const { CrowdCloseUpPool } = await import('../src/scene/crowdCloseUp');
+// Injected fakes (not vi.mock: `npm test` runs files un-isolated, so a
+// module mock is ignored once another file has loaded humanModel).
+const fakeBody = () => ({
+  root: new THREE.Group(), update: vi.fn(), setTint: vi.fn(), setPhase: vi.fn(), dispose: vi.fn(),
+  setSkinTone: vi.fn(), setHairColour: vi.fn(), setSeated: vi.fn(),
+}) as unknown as CharacterBody;
+const fakes = { createBody: fakeBody, ready: () => true };
+
 const colour = new THREE.Color('#336699');
 const pos = new THREE.Vector3(1, 0, 2);
 
@@ -29,7 +27,7 @@ const frame = (pool: InstanceType<typeof CrowdCloseUpPool>, walkers: [id: number
 
 describe('crowd close-up pool', () => {
   it('promotes the nearest walkers in radius, capped, creating at most one body per frame', () => {
-    const pool = new CrowdCloseUpPool(new THREE.Group(), { max: 2, radius: 20, keepRadius: 24 });
+    const pool = new CrowdCloseUpPool(new THREE.Group(), { max: 2, radius: 20, keepRadius: 24, ...fakes });
     const crowd: [number, number][] = [[1, 5], [2, 8], [3, 12], [4, 40]];
     frame(pool, crowd);
     expect(pool.count).toBe(1);
@@ -45,7 +43,7 @@ describe('crowd close-up pool', () => {
   });
 
   it('keeps a promoted walker inside the keep radius (no flicker at the edge)', () => {
-    const pool = new CrowdCloseUpPool(new THREE.Group(), { max: 4, radius: 20, keepRadius: 24 });
+    const pool = new CrowdCloseUpPool(new THREE.Group(), { max: 4, radius: 20, keepRadius: 24, ...fakes });
     frame(pool, [[1, 18]]); frame(pool, [[1, 18]]);
     expect(pool.wants(1)).toBe(true);
     frame(pool, [[1, 22]]);
@@ -57,7 +55,7 @@ describe('crowd close-up pool', () => {
   });
 
   it('releases walkers that were not drawn and reuses pooled bodies per archetype', () => {
-    const pool = new CrowdCloseUpPool(new THREE.Group(), { max: 3 });
+    const pool = new CrowdCloseUpPool(new THREE.Group(), { max: 3, ...fakes });
     frame(pool, [[1, 5, 2]]);
     expect(pool.wants(1)).toBe(true);
     frame(pool, []);                     // walker 1 boarded a bus / map view
