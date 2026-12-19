@@ -147,3 +147,13 @@ promised umbrellas above 0.3 rain and walkers hurried/hunched/
 soaked (R125) but nobody carried one. Pure-logic + geometry +
 vertex shader, zero new draw calls.
 QC: hidden_files/REALISM-R130-UMBRELLAS-QC.md.
+
+Round 131 (2026-12-19): crowd eyes alive (MASTER REALISM
+PROMPT 1 PEOPLE) — gazeOffsetFor in traffic.ts; instanced
+crowd eyes gain sclera almond, per-person brown iris and
+pupil, gaze stepping between held targets with quick
+saccades (blink still closes over them, catchlight on top).
+Audit: rigged cast already had stepped gaze and crowd eyes
+blinked, but the crowd eye was a flat dark dot staring
+straight ahead. Pure-logic + fragment shader, zero new
+tris/calls. QC: hidden_files/REALISM-R131-EYES-QC.md.

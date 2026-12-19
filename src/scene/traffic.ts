@@ -1229,6 +1229,30 @@ export function applyTint(mat: THREE.Material, cloth = false) {
               float catchD = length(vec2((abs(vClothPos.x) - (eyeX109 - 0.008)) * 1.6, vClothPos.y - (eyeY109 + 0.008)));
               float catch99 = (1.0 - smoothstep(0.002, 0.006, catchD)) * (1.0 - blink);
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.94, 0.96), faceFade * catch99 * 0.85);
+              // ROUND 131 eyes alive: sclera almond, brown iris
+              // (per-person shade) and pupil, gaze stepping between
+              // held targets (gazeOffsetFor mirror) instead of a
+              // flat dark dot staring straight ahead forever.
+              {
+                float gazeHold = floor((uTime + vClothHash * 37.0) / 2.7);
+                float gazeFrac = fract((uTime + vClothHash * 37.0) / 2.7);
+                float gk0 = clamp(gazeFrac / 0.045, 0.0, 1.0);
+                float gk = gk0 * gk0 * (3.0 - 2.0 * gk0);
+                vec2 gazeA = vec2(fract(sin((gazeHold - 1.0) * 12.9898 + vClothHash * 78.233) * 43758.5453) * 2.0 - 1.0,
+                                  fract(sin((gazeHold - 1.0) * 26.651 + vClothHash * 39.425) * 28001.8384) * 2.0 - 1.0);
+                vec2 gazeB = vec2(fract(sin(gazeHold * 12.9898 + vClothHash * 78.233) * 43758.5453) * 2.0 - 1.0,
+                                  fract(sin(gazeHold * 26.651 + vClothHash * 39.425) * 28001.8384) * 2.0 - 1.0);
+                vec2 gaze = mix(gazeA, gazeB, gk) * vec2(0.006, 0.003);
+                float almond = 1.0 - smoothstep(0.010, 0.016, length(vec2((abs(vClothPos.x) - eyeX109) * 1.15, (vClothPos.y - eyeY109) * 1.9)));
+                float irisD = length(vec2((abs(vClothPos.x) - eyeX109 - gaze.x) * 1.35, vClothPos.y - eyeY109 - gaze.y));
+                float iris = (1.0 - smoothstep(0.0055, 0.0085, irisD)) * (1.0 - blink);
+                float pupil = (1.0 - smoothstep(0.0022, 0.0042, irisD)) * (1.0 - blink);
+                vec3 irisCol = mix(vec3(0.10, 0.06, 0.035), vec3(0.23, 0.14, 0.08), fract(vClothHash * 17.77));
+                diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.88, 0.86, 0.82), faceFade * almond * (1.0 - blink) * 0.85);
+                diffuseColor.rgb = mix(diffuseColor.rgb, irisCol, faceFade * iris * 0.95);
+                diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.015, 0.012, 0.01), faceFade * pupil * 0.97);
+                diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.94, 0.96), faceFade * catch99 * 0.85);
+              }
               float lip = (1.0 - smoothstep(0.006, 0.012, abs(vClothPos.y - (eyeY109 - 0.109))))
                 * (1.0 - smoothstep(mouthW109 * 0.67, mouthW109 * 1.08, abs(vClothPos.x)));
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.20, 0.16), faceFade * lip * 0.55);
@@ -1283,7 +1307,7 @@ export function applyTint(mat: THREE.Material, cloth = false) {
       }
     }
   };
-  mat.customProgramCacheKey = () => 'tinted-' + mat.type + (cloth ? '-cloth-r86-r109-r125' : '');
+  mat.customProgramCacheKey = () => 'tinted-' + mat.type + (cloth ? '-cloth-r86-r109-r125-r131' : '');
   return mat;
 }
 
@@ -1592,6 +1616,33 @@ export function umbrellaShareFor(rainIn: number): number {
 export function umbrellaUpFor(rainIn: number, hashIn: number): boolean {
   const hash = Number.isFinite(hashIn) ? hashIn - Math.floor(hashIn) : 1;
   return hash < umbrellaShareFor(rainIn);
+}
+
+/** ROUND 131: crowd eyes alive (MASTER REALISM PROMPT 1
+ * PEOPLE). Audit: rigged cast has stepped gaze (closeUpCharacter
+ * gazeAt) and crowd eyes blink with a catchlight (R93/R99), but
+ * the instanced crowd eye was a flat dark dot — no sclera, iris,
+ * pupil or gaze direction, so faces read doll-like up close.
+ * Stepped gaze offset (metres in face-local space): eyes hold a
+ * target a few seconds, saccade quickly to the next, per-person
+ * seeded; mirrored in the cloth fragment shader. Pure +
+ * hostile-safe; offsets stay inside the eye almond. */
+export function gazeOffsetFor(timeIn: number, hashIn: number): { x: number; y: number } {
+  const time = Number.isFinite(timeIn) ? Math.max(0, timeIn) : 0;
+  const hash = Number.isFinite(hashIn) ? hashIn - Math.floor(hashIn) : 0.5;
+  const holdS = 2.7;
+  const t = time + hash * 37.0;
+  const idx = Math.floor(t / holdS);
+  const frac = (t - idx * holdS) / holdS;
+  const target = (i: number) => {
+    const h1 = Math.sin(i * 12.9898 + hash * 78.233) * 43758.5453;
+    const h2 = Math.sin(i * 26.651 + hash * 39.425) * 28001.8384;
+    return { x: ((h1 - Math.floor(h1)) * 2 - 1) * 0.006, y: ((h2 - Math.floor(h2)) * 2 - 1) * 0.003 };
+  };
+  const a = target(idx - 1), b = target(idx);
+  const k0 = Math.min(1, frac / 0.045); // ~0.12 s saccade, then hold
+  const k = k0 * k0 * (3 - 2 * k0);
+  return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k };
 }
 
 /** ROUND 127: NPC windscreen wipers. Audit: the player's wipers
