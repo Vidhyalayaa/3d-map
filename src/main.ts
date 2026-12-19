@@ -240,7 +240,7 @@ function pinDestination(p:Place) {
   destination=p;placePanel.hidden=true;placeQuery.value=p.name.split(',')[0];
   city.setDestination(p.lon,p.lat,p.name.split(',')[0]);
   $('destination-card').hidden=false;$('destination-name').textContent=p.name;
-  $('destination-status').textContent='Pinned. Travel here to load and explore this place.';
+  $('destination-status').textContent='Pinned. Travel here flies above to this place while its streets load.';
   let marker:Element|null=document.getElementById('world-target');
   if(!marker){marker=document.createElementNS('http://www.w3.org/2000/svg','circle');marker.id='world-target';marker.setAttribute('r','3');document.querySelector('.world-minimap svg')!.append(marker);}
   const point=worldMapPoint(p.lon,p.lat);marker.setAttribute('cx',String(point[0]));marker.setAttribute('cy',String(point[1]));
@@ -254,29 +254,32 @@ async function travelDestination(walk:boolean, target=destination, helicopter=fa
   const p=target,scene=city;if(!p||!scene||!worldStreamer)return;
   const token=++travelToken;travelFocus=p;scene.exploration.stop();
   const go=$<HTMLButtonElement>('destination-go'),view=$<HTMLButtonElement>('destination-focus');go.disabled=view.disabled=true;
-  showArenaLoad(`Travelling to ${p.name.split(',')[0]}`);
-  const cancel=document.createElement('button');cancel.className='ghost';cancel.textContent='Cancel';
-  cancel.onclick=()=>{travelToken++;travelFocus=null;hideArenaLoad();go.disabled=view.disabled=false;$('destination-status').textContent='Travel cancelled. The destination stays pinned.';};arenaEl?.append(cancel);
+  // Fly above to the destination while its streets stream in, instead
+  // of hiding behind a loading screen and then starting walk back at
+  // the old camera target. The streamer follows travelFocus, so the
+  // destination loads during the flight; walk only starts on arrival.
+  $('destination-status').textContent=`Flying above to ${p.name.split(',')[0]}… streets load on the way.`;
   worldStreamer.update(p.lon,p.lat);
   try {
+    const flightMs=scene.flyTo(p.lon,p.lat);scene.setDestination(p.lon,p.lat,p.name.split(',')[0]);
+    const flightEnd=performance.now()+flightMs;
     const deadline=performance.now()+45000;
-    while(!destinationLoaded(p)) {
+    while(performance.now()<flightEnd||!destinationLoaded(p)) {
       if(token!==travelToken)return;
+      if(!scene.flying&&performance.now()<flightEnd-250)throw new Error('Flight interrupted. The destination stays pinned; Travel here to try again.');
       if(performance.now()>deadline)throw new Error('Destination streets could not load. Check the connection and retry.');
       await new Promise(r=>setTimeout(r,150));
     }
     if(token!==travelToken)return;
-    arenaStage(1,'Destination ready');
-    scene.flyTo(p.lon,p.lat);scene.setDestination(p.lon,p.lat,p.name.split(',')[0]);
     if((helicopter||aircraft)&&scene.worldData){scene.exploration.setHelicopterAirport(scene.worldCoordinate(p.lon,p.lat),MAHENDRANAGAR_AIRPORT.heading,scene.worldCoordinate(MAHENDRANAGAR_AIRPORT.runway.endpoints[0].lon,MAHENDRANAGAR_AIRPORT.runway.endpoints[0].lat).distanceTo(scene.worldCoordinate(MAHENDRANAGAR_AIRPORT.runway.endpoints[1].lon,MAHENDRANAGAR_AIRPORT.runway.endpoints[1].lat)),MAHENDRANAGAR_AIRPORT.runway.width);scene.exploration.start(helicopter?'helicopter':'jet',scene.worldData,scene.worldRoadPaths);scene.clearDestination();destination=null;$('destination-card').hidden=true;document.getElementById('world-target')?.remove();}
-    else if(walk&&scene.worldData)scene.exploration.start('walk',scene.worldData,scene.worldRoadPaths);
+    else if(walk&&scene.worldData){const at=scene.worldCoordinate(p.lon,p.lat);scene.exploration.start('walk',scene.worldData,scene.worldRoadPaths,undefined,{x:at.x,z:at.z});}
     $('destination-status').textContent=helicopter?'Airport ready. Hold Lift + to take off.':aircraft?'Airstrip ready. G start engine, taxi to the runway centreline, rotate at Vr. The prop trainer is parked beside the jet.':walk?'Arrived near the pin. Explore the surrounding streets.':'Destination in view. Choose a travel mode to explore.';
   } catch(error) { if(token===travelToken)$('destination-status').textContent=(error as Error).message; }
   finally {if(token===travelToken){travelFocus=null;hideArenaLoad();go.disabled=view.disabled=false;}}
 }
 $('destination-go').addEventListener('click',()=>void travelDestination(true));
 $('destination-focus').addEventListener('click',()=>void travelDestination(false));
-$('destination-clear').addEventListener('click',()=>{travelToken++;travelFocus=null;destination=null;city?.clearDestination();$('destination-card').hidden=true;document.getElementById('world-target')?.remove();});
+$('destination-clear').addEventListener('click',()=>{travelToken++;travelFocus=null;destination=null;city?.cancelFlight();city?.clearDestination(); $('destination-card').hidden=true;document.getElementById('world-target')?.remove();});
 
 // ---------- Map view ----------
 
@@ -464,11 +467,27 @@ let arenaPctEl: HTMLDivElement | null = null;
 /** Eased percentage shown by the loader, so the bar glides instead of jumping. */
 let arenaShown = 2;
 
+/** UI ROUND (reload): hand the HTML first-paint boot screen over to the app.
+ * Called once the app's CSS is live; fades the static screen out. */
+function releaseBootLoader(handoff = false) {
+  document.body.classList.add('app-ready');
+  const boot = document.getElementById('boot-loader');
+  if (!boot) return;
+  if (handoff) { boot.remove(); return; } // the arena loader paints the same frame in its place
+  boot.classList.add('leaving');
+  setTimeout(() => boot.remove(), 400);
+}
+
 function showArenaLoad(name: string) {
+  // Taking over from the boot screen: skip the entrance animation so the
+  // hand-off is one continuous loader, not a second one starting over.
+  // Same for a later stage replacing an earlier arena loader (world → start area).
+  const continuing = !!document.getElementById('boot-loader') || !!arenaEl;
   hideArenaLoad();
-  arenaShown = 2;
+  // A continuing loader keeps its bar position; it never jumps back to 2%.
+  arenaShown = continuing ? Math.max(2, arenaShown) : 2;
   const el = document.createElement('div');
-  el.className = 'arena-load';
+  el.className = continuing ? 'arena-load arena-continue' : 'arena-load';
   const scan = document.createElement('div');
   scan.className = 'arena-scan';
   const kicker = document.createElement('div');
@@ -490,10 +509,12 @@ function showArenaLoad(name: string) {
   track.append(arenaFillEl);
   arenaPctEl = document.createElement('div');
   arenaPctEl.className = 'arena-pct';
-  arenaPctEl.textContent = '2%';
+  arenaPctEl.textContent = `${Math.round(arenaShown)}%`;
+  arenaFillEl.style.width = `${Math.round(arenaShown)}%`;
   el.append(scan, kicker, title, arenaStageEl, track, arenaPctEl);
   document.body.append(el);
   arenaEl = el;
+  releaseBootLoader(true);
 }
 
 function arenaStage(f: number, label?: string) {
@@ -1448,6 +1469,7 @@ function tick(t: number) {
     const crash=city.exploration.helicopterCrash??city.exploration.aircraftCrash;
     if(crash&&!shownHelicopterCrash){shownHelicopterCrash=true;onCrashDetected(crash);}
     if(!crash)shownHelicopterCrash=false;
+    renderDriveHud(city.exploration.mode);
     if (active) {
       $('explore-status').textContent = city.exploration.status;
       const mode = city.exploration.mode;
@@ -1985,6 +2007,36 @@ hudEl.innerHTML = `
   </div>`;
 document.body.appendChild(hudEl);
 if (BENCH) hudEl.style.display = 'none';
+
+// UI ROUND (in-vehicle HUD): one steady speed read-out for the ground
+// vehicles (race car, driven cars, tuk-tuk, motorbike) instead of a
+// km/h number buried in the long status line. Lives in #city-view so
+// the per-mode CSS (#city-view[data-player-mode]) places it.
+const driveHudEl = document.createElement('div');
+driveHudEl.id = 'drive-hud';
+driveHudEl.className = 'drive-hud';
+driveHudEl.hidden = true;
+driveHudEl.setAttribute('aria-live', 'off');
+driveHudEl.innerHTML = `
+  <div class="drive-hud-speed"><b id="drive-hud-kmh">0</b><small>km/h</small></div>
+  <div class="drive-hud-side"><span id="drive-hud-gear" class="drive-hud-gear" hidden></span><span id="drive-hud-kind" class="drive-hud-kind"></span><span id="drive-hud-note" class="drive-hud-note"></span></div>`;
+$('city-view').appendChild(driveHudEl);
+let driveHudKey = '';
+function renderDriveHud(mode: string) {
+  const hud = ['race', 'drive', 'tuktuk', 'bike'].includes(mode) ? city?.exploration.driveHud ?? null : null;
+  const key = hud ? `${hud.kind}|${hud.speedKmh}|${hud.gear}|${hud.reverse}|${hud.note}` : '';
+  if (key === driveHudKey) return;
+  driveHudKey = key;
+  driveHudEl.hidden = !hud;
+  if (!hud) return;
+  $('drive-hud-kmh').textContent = String(hud.speedKmh);
+  const gear = hud.reverse && !hud.gear ? 'R' : hud.gear;
+  $('drive-hud-gear').hidden = !gear;
+  $('drive-hud-gear').textContent = gear ?? '';
+  $('drive-hud-kind').textContent = hud.kind;
+  $('drive-hud-note').textContent = hud.note;
+  driveHudEl.classList.toggle('reverse', hud.reverse);
+}
 
 function showToast(text: string, seconds = 5) {
   if (BENCH) return;
@@ -3037,6 +3089,7 @@ function worldMapPoint(lon:number,lat:number):[number,number] {
 
 async function boot() {
   if (/[?&]demo\b/.test(location.search)) {
+    releaseBootLoader();
     if (!BENCH) await ensureMapView();
     await build('demo');
     return;

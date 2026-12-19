@@ -386,7 +386,7 @@ body.hud-hidden .world-status, body.hud-hidden .area-info-trigger { display: non
 #game-hud { position: fixed; inset: 0; pointer-events: none; z-index: 30; }
 #hud-objective { position: absolute; top: 134px; left: 18px; padding: 9px 13px; font-size: calc(13px * var(--prompt-scale)); line-height: 1.5; white-space: pre-line; max-width: min(420px, 70vw); }
 #hud-event { position: absolute; top: 128px; left: 50%; transform: translateX(-50%); padding: 8px 14px; font-size: 13px; max-width: min(560px, 86vw); text-align: center; }
-#hud-toast { position: absolute; bottom: 118px; left: 50%; transform: translateX(-50%); padding: 10px 16px; font-size: calc(14px * var(--prompt-scale)); max-width: min(620px, 90vw); text-align: center; }
+#hud-toast { position: absolute; bottom: 156px; left: 50%; transform: translateX(-50%); padding: 10px 16px; font-size: calc(14px * var(--prompt-scale)); max-width: min(620px, 90vw); text-align: center; }
 #hud-level { position: absolute; left: 18px; bottom: 118px; padding: 7px 12px; font-size: 12.5px; }
 #hud-minimap { position: absolute; right: 18px; bottom: 118px; padding: 6px; pointer-events: auto; text-align: center; }
 #minimap-canvas { display: block; border-radius: 10px; }
@@ -728,3 +728,234 @@ body.game-world #btn-back { display: none; }
 .maplibregl-ctrl-geocoder .suggestions > li > a { color: var(--text); }
 .maplibregl-ctrl-geocoder .suggestions > li > a:hover { background: rgba(125, 21, 38, .25); }
 .maplibregl-ctrl-geocoder--icon { fill: var(--muted); }
+
+/* Header, rethought: three fixed zones (brand | search | actions) on a
+   grid, so the search can never squeeze the brand or the actions and
+   stays truly centred. Black glass, maroon seal, one radius family. */
+.topbar {
+  display: grid;
+  grid-template-columns: auto minmax(220px, 560px) auto;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: 20px;
+  height: 56px;
+  inset: 14px 14px auto;
+  padding: 0 10px 0 12px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(24, 24, 24, .88), rgba(10, 10, 10, .84));
+  border: 1px solid rgba(255, 255, 255, .10);
+  backdrop-filter: blur(20px) saturate(1.25);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, .45), inset 0 1px 0 rgba(255, 255, 255, .06), 0 0 0 1px rgba(125, 21, 38, .10);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: .12em;
+  color: #fff;
+}
+.topbar .logo {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 11px;
+  font-size: 15px;
+  background: linear-gradient(145deg, #9a2233, #4a0d18);
+  border: 1px solid rgba(224, 82, 99, .55);
+  box-shadow: 0 4px 14px rgba(125, 21, 38, .45), inset 0 1px 0 rgba(255, 255, 255, .18);
+}
+.topbar .tagline {
+  display: inline;
+  margin: 0;
+  padding-left: 10px;
+  border-left: 1px solid rgba(255, 255, 255, .14);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.world-search {
+  width: 100%;
+  max-width: none;
+  height: 38px;
+  margin: 0;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .055);
+  border: 1px solid rgba(255, 255, 255, .11);
+  transition: border-color .15s ease, background .15s ease, box-shadow .15s ease;
+}
+.world-search:hover { background: rgba(255, 255, 255, .08); }
+.world-search:focus-within {
+  background: rgba(255, 255, 255, .07);
+  border-color: rgba(224, 82, 99, .65);
+  box-shadow: 0 0 0 3px rgba(125, 21, 38, .35);
+}
+.world-search input { padding: 0 6px 0 14px; font-size: 13.5px; }
+.world-search input::placeholder { color: #8a8a8a; }
+.world-search > button {
+  flex: none;
+  width: 34px;
+  height: 30px;
+  margin-right: 4px;
+  padding: 0;
+  border-radius: 9px;
+  color: var(--muted);
+  transition: background .15s ease, color .15s ease;
+}
+.world-search > button:hover { background: rgba(125, 21, 38, .45); color: #fff; }
+.world-search-panel { top: calc(100% + 12px); border-radius: 14px; }
+.top-actions { display: flex; align-items: center; gap: 8px; }
+.top-actions button, .top-actions a {
+  height: 38px;
+  min-width: 38px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, .11);
+  background: rgba(255, 255, 255, .05);
+  color: #e8e8e8;
+  font-size: 13px;
+  font-weight: 600;
+  transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+.top-actions button:hover, .top-actions a:hover {
+  background: rgba(125, 21, 38, .32);
+  border-color: rgba(224, 82, 99, .55);
+  color: #fff;
+}
+#btn-fullscreen { padding: 0; }
+@media (max-width: 1080px) {
+  .topbar .tagline { display: none; }
+}
+@media (max-width: 720px) {
+  .topbar {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    column-gap: 10px;
+    height: 50px;
+    inset: 8px 8px auto;
+    padding: 0 8px;
+    border-radius: 15px;
+  }
+  .brand { font-size: 0; gap: 0; }
+  .topbar .logo { width: 32px; height: 32px; font-size: 15px; }
+  .world-search { height: 36px; }
+  .world-search input { padding-left: 11px; font-size: 13px; }
+  .top-actions { gap: 6px; }
+  .top-actions button, .top-actions a { height: 36px; min-width: 36px; padding: 0 10px; font-size: 12.5px; }
+  #btn-fullscreen { padding: 0; }
+}
+
+/* ------------------------------------------------------------------
+   UI ROUND: reload hand-off + one play-mode HUD layout.
+   Play modes = every exploration mode except the map overview.
+   Rules here are the single source for in-game chrome placement;
+   per-mode files (helicopterControls.css) only refine their panel.
+   ------------------------------------------------------------------ */
+
+/* Arena loader taking over from the HTML boot screen: no second entrance. */
+.arena-load.arena-continue .arena-kicker span,
+.arena-load.arena-continue .arena-title,
+.arena-load.arena-continue .arena-stage,
+.arena-load.arena-continue .arena-pct { animation: none; }
+
+/* Map-only tools never show while playing (walk and helicopter already hid them). */
+#city-view:not([data-player-mode="map"]) .timebar,
+#city-view:not([data-player-mode="map"]) .cam-tools { display: none; }
+
+/* Compact toolbar while playing: a slim centred pill instead of a
+   1264 px bar across the windscreen / instrument panel. */
+#city-view:not([data-player-mode="map"]) .toolbar {
+  width: auto;
+  max-width: calc(100% - 16px);
+  bottom: 14px;
+  padding: 4px 6px;
+  gap: 2px;
+  opacity: .78;
+  transition: opacity .2s ease;
+}
+#city-view:not([data-player-mode="map"]) .toolbar:hover,
+#city-view:not([data-player-mode="map"]) .toolbar:focus-within { opacity: 1; }
+#city-view:not([data-player-mode="map"]) .toolbar button { min-width: 50px; min-height: 42px; padding: 4px 6px; font-size: 9px; }
+#city-view:not([data-player-mode="map"]) .toolbar .compass { display: none; }
+
+/* Controls panel: bottom-left above the toolbar in every play mode. It sat
+   at top:138px — exactly under the mission card (#hud-objective, top:134px),
+   which hid the race/drive status. Helicopter keeps its own flight deck. */
+#city-view:not([data-player-mode="map"]):not([data-player-mode="helicopter"]) .explore-panel {
+  top: auto;
+  bottom: 76px;
+  left: 18px;
+  width: min(360px, calc(100% - 36px));
+  padding: 10px 12px;
+}
+#city-view:not([data-player-mode="map"]) .explore-heading b {
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: #d4d4d4;
+}
+/* The ground-vehicle read-out lives in #drive-hud now; keep the status to
+   two lines of hints instead of a wall of shortcuts. */
+#city-view[data-player-mode="race"] .explore-heading b,
+#city-view[data-player-mode="drive"] .explore-heading b,
+#city-view[data-player-mode="tuktuk"] .explore-heading b,
+#city-view[data-player-mode="bike"] .explore-heading b {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+/* An empty panel (no status, touch pads hidden on desktop) must not draw a frame. */
+.explore-panel:not(:has(.explore-heading b:not(:empty))):not(:has(.explore-touch button:not([hidden]))):not(:has(#explore-help:not(:empty))) { display: none; }
+
+/* Speed read-out for race car, driven cars, tuk-tuk and motorbike. */
+.drive-hud {
+  position: absolute;
+  left: 50%;
+  bottom: 78px;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 18px 8px 16px;
+  border-radius: 18px;
+  background: linear-gradient(180deg, rgba(20, 20, 20, .78), rgba(8, 8, 8, .72));
+  border: 1px solid rgba(255, 255, 255, .10);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .45);
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+.drive-hud[hidden] { display: none; }
+.drive-hud-speed { display: flex; align-items: baseline; gap: 6px; min-width: 104px; justify-content: flex-end; }
+.drive-hud-speed b { font-family: Rajdhani, system-ui, sans-serif; font-size: 40px; font-weight: 700; line-height: 1; color: #fff; }
+.drive-hud-speed small { font-size: 11px; letter-spacing: .12em; color: #a3a3a3; text-transform: uppercase; }
+.drive-hud-side { display: grid; gap: 2px; min-width: 96px; }
+.drive-hud-gear { justify-self: start; min-width: 22px; padding: 1px 7px; border-radius: 7px; text-align: center; font-family: Rajdhani, system-ui, sans-serif; font-size: 13px; font-weight: 700; color: #ffd8dd; background: rgba(125, 21, 38, .45); border: 1px solid rgba(192, 74, 96, .6); }
+.drive-hud-gear[hidden] { display: none; }
+.drive-hud.reverse .drive-hud-gear { color: #fff; background: rgba(192, 74, 96, .7); }
+.drive-hud-kind { font-size: 12px; font-weight: 600; letter-spacing: .06em; color: #e5e5e5; }
+.drive-hud-note { font-size: 11px; color: #a3a3a3; max-width: 280px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.drive-hud-note:empty { display: none; }
+
+/* Phones: everything stacks above the compact toolbar, nothing on the road ahead. */
+@media (max-width: 720px) {
+  #city-view:not([data-player-mode="map"]) .toolbar { bottom: 8px; justify-content: flex-start; }
+  #city-view:not([data-player-mode="map"]) .toolbar button { min-width: 46px; min-height: 40px; }
+  #city-view:not([data-player-mode="map"]):not([data-player-mode="helicopter"]) .explore-panel { left: 8px; bottom: 64px; width: calc(100% - 16px - 132px); max-height: calc(100dvh - 360px); overflow: auto; }
+  /* Touch users drive with the on-screen pads; the keyboard help is noise here. */
+  #city-view:not([data-player-mode="map"]):not([data-player-mode="walk"]) #explore-help { display: none; }
+  .drive-hud { left: auto; right: 8px; bottom: 64px; transform: none; gap: 6px; padding: 6px 10px; max-width: 120px; }
+  .drive-hud-speed { min-width: 0; }
+  .drive-hud-speed b { font-size: 28px; }
+  .drive-hud-side { min-width: 0; }
+  .drive-hud-kind, .drive-hud-note { display: none; }
+  /* Top row: icon-only area button so the world-status pill no longer
+     slides underneath it and the district locator. */
+  #city-view .area-info-trigger { padding: 10px; }
+  #city-view .area-info-trigger span { display: none; }
+  body.game-world .world-status { left: 62px; right: 100px; transform: none; max-width: none; padding: 7px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}

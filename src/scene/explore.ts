@@ -84,6 +84,11 @@ export type ExploreMode = 'map' | 'walk' | 'fly' | 'helicopter' | 'jet' | 'race'
 export class Explore {
   mode: ExploreMode = 'map';
   status = '';
+  /** Structured driving read-out for the HUD (UI ROUND: in-vehicle HUD).
+   * Set every frame by the ground-vehicle modes (race, drive, tuk-tuk,
+   * bike); null in every other mode. The status line stays the place for
+   * hints; the HUD shows these big and steady. */
+  driveHud: { kind: string; speedKmh: number; gear: string | null; reverse: boolean; note: string } | null = null;
   private keys = new Set<string>();
   private saved: { position: THREE.Vector3; target: THREE.Vector3; near: number; fov: number } | null = null;
   private yaw = 0;
@@ -311,7 +316,11 @@ export class Explore {
   findVehicle?: (x: number, z: number) => EnterableVehicle | null;
   claimVehicle?: (id: number) => boolean;
   private entry: VehicleEntry | null = null;
-  private driveView: 'cockpit' | 'chase' = 'cockpit';
+  /** CAR FIX: cars and the race start in the chase camera (the
+   * cockpit-first start read as being stuck in the passenger's view);
+   * C toggles, and the choice is remembered for the session. */
+  private driveView: 'cockpit' | 'chase' = 'chase';
+  private driveViewPref: 'cockpit' | 'chase' = 'chase';
   private vehiclePromptText = '';
   private promptTimer = 0;
   private occupantFigure: THREE.Group | null = null;
@@ -1027,7 +1036,7 @@ export class Explore {
       if (this.helicopter) { this.toggleHelicopterView(); return true; }
       if (this.mode === 'jet') { this.toggleAircraftView(); return true; }
       if (this.mode === 'walk') { this.walkView = this.walkView === 'third' ? 'first' : 'third'; this.walkSnap = true; return true; }
-      if (this.mode === 'drive' || this.mode === 'race') { this.driveView = this.driveView === 'cockpit' ? 'chase' : 'cockpit'; return true; }
+      if (this.mode === 'drive' || this.mode === 'race') { this.driveView = this.driveViewPref = this.driveView === 'cockpit' ? 'chase' : 'cockpit'; return true; }
       return false;
     }
     if (code === 'KeyF') {
@@ -1194,6 +1203,7 @@ export class Explore {
       if (this.route.length < 2) { this.stop(); this.status = 'No connected driving course here. Choose an area with roads.'; return; }
       this.vehicle = createDriveVehicle('car');
       this.objects.add(this.vehicle);
+      this.driveView = this.driveViewPref; // CAR FIX: chase unless the player chose cockpit
       const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(this.route.map(p => p.clone().add(new THREE.Vector3(0,.08,0)))), new THREE.LineBasicMaterial({ color: '#b1a4ff', transparent:true, opacity:.65 }));
       this.objects.add(line);
       for (let d=80; d < this.routeLength + 79; d+=80) {
@@ -1670,7 +1680,44 @@ export class Explore {
       yaw, damage: 0,
     });
     this.parkedAircraft.prop ??= spot(-45);
-    this.parkedAircraft.jet ??= spot(45);
+    // JET FIX: the jet used to park 22 m off the centreline, where on the
+    // real Mahendranagar strip its wing overlapped the terminal buildings;
+    // the overlap scraped 5% damage per frame and wrecked it before the
+    // player could press G. The fighter now waits lined up on the runway
+    // threshold (runway ahead), on the first spot whose footprint is clear.
+    if (!this.parkedAircraft.jet) {
+      const half = Math.max(120, (this.airport.runwayLength || 884) / 2);
+      let placed: { x: number; z: number; yaw: number; damage: number } | null = null;
+      for (const along of [-half + 70, -half + 140, -half + 220, 0, 45]) {
+        const lateral = along === 45 ? 22 : 0;
+        const x = position.x + fx * along + rx * lateral, z = position.z + fz * along + rz * lateral;
+        if (!this.aircraftFootprintBlocked('jet', x, z, yaw)) { placed = { x, z, yaw, damage: 0 }; break; }
+      }
+      this.parkedAircraft.jet = placed ?? spot(45);
+    }
+  }
+
+  /** Inside the runway rectangle (with a small margin). */
+  private onRunwayStrip(x: number, z: number): boolean {
+    const ap = this.airport;
+    if (!ap?.runwayLength) return false;
+    const dx = x - ap.position.x, dz = z - ap.position.z;
+    const along = -dx * Math.sin(ap.yaw) - dz * Math.cos(ap.yaw);
+    const lateral = dx * Math.cos(ap.yaw) - dz * Math.sin(ap.yaw);
+    return Math.abs(along) <= ap.runwayLength / 2 + 30 && Math.abs(lateral) <= ap.runwayWidth / 2 + 8;
+  }
+
+  /** True when any nose/tail/wingtip/centre probe of the parked
+   *  aircraft footprint sits inside a building or barrier. */
+  private aircraftFootprintBlocked(kind: AircraftClass, x: number, z: number, yaw: number): boolean {
+    const spec = AIRCRAFT_SPECS[kind];
+    const halfSpan = spec.wingspanM / 2 - 0.4, halfLen = spec.lengthM / 2 - 0.4;
+    for (const [lx, lz] of [[0, -halfLen], [0, halfLen], [-halfSpan, 0], [halfSpan, 0], [0, 0]] as [number, number][]) {
+      const wx = x + lx * Math.cos(yaw) + lz * Math.sin(yaw);
+      const wz = z - lx * Math.sin(yaw) + lz * Math.cos(yaw);
+      if (this.blocked(wx, wz, spec.groundHeightM)) return true;
+    }
+    return false;
   }
 
   /** Build/refresh both parked aircraft meshes (walk + jet). */
@@ -1745,7 +1792,9 @@ export class Explore {
     this.updateAircraft(0, true);
     this.status = a.engineFailed
       ? `${a.spec.label} is wrecked — engine will not start · F get out`
-      : `${a.spec.label} parked beside the strip · G start engine · W/S throttle · Q/E steer · C camera · F get out`;
+      : a.spec.dryThrustN
+        ? `${a.spec.label} lined up on the runway · G start engine · Shift full power (afterburner) · ↑ rotate at ${Math.round(a.rotationSpeedMs * 3.6)} km/h · A/D roll · L gear · C camera · F get out`
+        : `${a.spec.label} parked beside the strip · G start engine · W/S throttle · Q/E steer · C camera · F get out`;
     return true;
   }
 
@@ -1849,7 +1898,15 @@ export class Explore {
     }
     if (!a.crashed) {
       if (this.worldReady && !this.worldReady(a.position.x, a.position.z)) {
-        a.position.copy(previous); a.velocity.set(0, 0, 0); this.waitingForWorld = true;
+        // JET FIX: freezing in flight zeroed the velocity mid-air (the jet
+        // stalled and fell whenever it outran streaming). Only a jet on the
+        // ground holds for the world; airborne it keeps flying.
+        // The runway itself is a cleared gameplay surface, so a take-off
+        // roll on it never waits for the surrounding tiles to stream.
+        if (a.grounded && !this.onRunwayStrip(a.position.x, a.position.z)) {
+          a.position.copy(previous); a.velocity.set(0, 0, 0);
+          this.waitingForWorld = true;
+        } else if (!a.grounded) this.waitingForWorld = true;
       }
       // Swept body/wingtip collision at existing fidelity:
       // nose, tail and both wingtips probe the footprint grid.
@@ -1863,8 +1920,15 @@ export class Explore {
           const wx = p.x + lx * Math.cos(a.yaw) + lz * Math.sin(a.yaw);
           const wz = p.z - lx * Math.sin(a.yaw) + lz * Math.cos(a.yaw);
           if (!this.blocked(wx, wz, p.y)) continue;
+          // JET FIX: a probe already inside at the previous position is a
+          // pre-existing overlap (spawn, streamed-in building), not a new
+          // impact: let the jet taxi out of it instead of pinning it.
+          const px0 = previous.x + lx * Math.cos(a.yaw) + lz * Math.sin(a.yaw);
+          const pz0 = previous.z - lx * Math.sin(a.yaw) + lz * Math.cos(a.yaw);
+          if (this.blocked(px0, pz0, previous.y)) continue;
           const impactSpeed = preVelocity.length();
           a.position.copy(previous);
+          if (impactSpeed < 2) { a.velocity.set(0, 0, 0); break outer; } // a nudge, not a crash
           if (impactSpeed > 13) {
             a.crash('Building impact');
             this.recordAircraftDamage(impactSpeed, lx, lz);
@@ -1897,7 +1961,7 @@ export class Explore {
       elevator: a.elevator, aileron: a.aileron, rudder: a.rudder,
       spool: a.spool, gearTransit: a.gearTransit,
       groundSpeed: a.groundSpeed, engineOn: a.engineOn,
-      time: this.aircraftTime, dt,
+      time: this.aircraftTime, dt, afterburner: a.afterburner01,
     });
     // Round 83 prop/jet wash dust near the ground (helicopter
     // rotor wash already existed; fixed-wing joins it).
@@ -1959,6 +2023,7 @@ export class Explore {
           stallWarning: a.stallWarning, stalled: a.stalled,
           warning: a.engineFailed || a.damage > 0.55,
           elevator: a.elevator, aileron: a.aileron,
+          mach: a.mach, loadFactor: a.loadFactor, afterburner: a.afterburner01,
         });
       }
     } else if (this.aircraftView === 'chase') {
@@ -1994,8 +2059,11 @@ export class Explore {
       : a.stalled
         ? `STALL · Lower the nose, add throttle`
         : `${label} · ${a.grounded
-          ? (a.engineOn ? 'G engine off · F get out' : 'Engine off · G start · F get out')
-          : `${Math.round(a.agl)} m`} · IAS ${Math.round(a.airspeed * 3.6)} km/h`
+          ? (this.waitingForWorld ? 'Holding — loading runway area…'
+            : a.engineOn
+              ? (a.spec.dryThrustN ? `Shift afterburner · ↑ rotate at ${Math.round(a.rotationSpeedMs * 3.6)} km/h · G engine off` : 'G engine off · F get out')
+              : 'Engine off · G start · F get out')
+          : `${Math.round(a.agl)} m`} · IAS ${Math.round(a.airspeed * 3.6)} km/h${a.spec.dryThrustN && a.mach > 0.3 ? ` · M ${a.mach.toFixed(2)}` : ''}${a.afterburner01 > 0.05 ? ' · AFTERBURNER' : ''}`
           + ` · ${a.verticalSpeed >= 0 ? '+' : ''}${a.verticalSpeed.toFixed(1)} m/s`
           + ` · HDG ${String(Math.round(a.heading)).padStart(3, '0')}`
           + ` · Thr ${Math.round(a.throttle * 100)}%`
@@ -2148,6 +2216,7 @@ export class Explore {
     const targetYaw=Math.atan2(-(target.x-car.position.x),-(target.z-car.position.z));
     const angle=THREE.MathUtils.euclideanModulo(targetYaw-car.yaw+Math.PI,Math.PI*2)-Math.PI;
     const direction=Math.abs(angle)<.35?'↑':angle>0?'←':'→';
+    this.driveHud={kind:'Road race',speedKmh:Math.round(Math.abs(car.speed)*3.6),gear:null,reverse:car.speed<-.1,note:this.finished?`Finished · ${this.elapsed.toFixed(1)} s`:`${this.checkpointIndex}/${Math.ceil(this.routeLength/80)} gates · ${direction} ${Math.round(target.distanceTo(car.position))} m · ${this.elapsed.toFixed(1)} s`};
     this.status=this.finished?`Finished · ${this.elapsed.toFixed(1)} s · Restart for another run`:`Road race · ${Math.round(Math.abs(car.speed)*3.6)} km/h · ${this.checkpointIndex}/${Math.ceil(this.routeLength/80)} gates · ${direction} ${Math.round(target.distanceTo(car.position))} m · ${this.elapsed.toFixed(1)} s${surface.onRoad?'':' · Off-road'}`;
   }
 
@@ -2182,6 +2251,7 @@ export class Explore {
     this.noteVehicleEnv(kind==='bike'?'moto':'tempu',ride.position.x,ride.position.z,ride.yaw,ride.speed,ride.steering,!!k('Space'),false,0,dt);
     this.chase(ride.position,ride.yaw,kind==='bike'?5.5:7,kind==='bike'?2.7:3.7,dt,snap,this.rideCameraYaw,this.rideCameraHeight);
     this.applyGroundFeelCamera(ride.speed,ride.accel,ride.shake01,feelFor(kind==='bike'?'moto':'tempu').fovSpeed,dt);
+    this.driveHud={kind:kind==='bike'?'Motorbike':'Tuk-tuk',speedKmh:Math.round(Math.abs(ride.speed)*3.6),gear:null,reverse:ride.speed<-.1,note:surface.onRoad?'':'Off-road'};
     this.status=`${kind==='bike'?'Motorbike':'Tuk-tuk'} · ${Math.round(Math.abs(ride.speed)*3.6)} km/h${ride.speed<-.1?' · Reverse':''}${surface.onRoad?'':' · Off-road'}${ride.collided?' · Barrier: brake or reverse':''}${this.errandStatus()}${this.waitingForWorld?' · Loading nearby streets…':''} · Drag to look`;
   }
 
@@ -3005,7 +3075,7 @@ export class Explore {
       this.car.position.set(v.x, this.vehicle?.position.y ?? 0, v.z);
       this.car.yaw = v.yaw;
       this.lookYaw = 0; this.lookPitch = 0; this.yaw = 0; this.pitch = 0;
-      this.driveView = 'cockpit';
+      this.driveView = this.driveViewPref;
       this.onVehicleCue?.('door'); // R98 door shut on seating
       if (this.walker) this.walker.visible = false;
       this.status = `${DRIVE_PROFILES[v.kind].label} · G start engine · C camera · V switch seat · F get out`;
@@ -3197,6 +3267,7 @@ export class Explore {
       : '';
     const want = wantedLevel(this.wanted) > 0 ? ` · Police ${'★'.repeat(wantedLevel(this.wanted))}` : '';
     const err = this.errandStatus();
+    this.driveHud = { kind: label, speedKmh: Math.round(Math.abs(car.speed) * 3.6), gear: entry.seat === 'passenger' || !entry.engineOn ? null : gearLabel(this.gearbox), reverse: car.speed < -0.1, note: entry.seat === 'passenger' ? 'Passenger seat' : !entry.engineOn ? 'Engine off · G to start' : surface.onRoad ? '' : 'Off-road' };
     this.status = (entry.seat === 'passenger'
       ? `${label} passenger seat · V switch to driver seat · C camera · F get out`
       : !entry.engineOn
@@ -4923,7 +4994,7 @@ export class Explore {
 
   stop() {
     if(document.pointerLockElement === this.canvas) document.exitPointerLock?.();
-    this.keys.clear();this.cyclic={forward:0,lateral:0};this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);this.walkTurnRate=0;this.mode='map';
+    this.keys.clear();this.cyclic={forward:0,lateral:0};this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);this.walkTurnRate=0;this.mode='map';this.driveHud=null;
     this.walkerBody?.dispose();
     this.walkerBody=null;
     const geometries=new Set<THREE.BufferGeometry>(),materials=new Set<THREE.Material>();

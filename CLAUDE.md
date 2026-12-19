@@ -9,4 +9,5 @@ Tóm tắt:
 - Nhánh mặc định là `master`. Làm trên `feature/*` hoặc `fix/*`, mở PR, chờ CI xanh rồi merge. Merge vào `master` sẽ tự deploy GitHub Pages.
 - Trước khi push: `npm run typecheck && npm test && npm run build`. Với thay đổi về hiệu năng, chạy thêm `npm run bench`.
 - Sandbox cloud không gọi được Overpass (đường mặc định giờ không cần Overpass); khi test nhánh Overpass, mock bằng Playwright.
+- Hiệu năng: đọc [`docs/PERFORMANCE-PLAN.md`](docs/PERFORMANCE-PLAN.md) trước khi làm bất cứ việc gì về hiệu năng; làm theo thứ tự các phase, đo trước/sau (`npm run bench` + `bench/world.cjs`), giữ các guardrail ở §6 và cập nhật bảng đo.
 - Khi kết thúc một đợt việc, viết checkpoint mới `docs/releases/vX.Y.Z.md` theo đúng cấu trúc của bản trước.

@@ -1676,6 +1676,35 @@ export class Realism {
     this.active = false;
   }
 
+  /**
+   * PERF PLAN P1: drop realism state for one subtree that is about to be
+   * disposed (an evicted world tile). Only that subtree's swapped materials
+   * are freed and its originals put back for the caller to dispose; every
+   * other mesh keeps its real material and compiled program. Replaces the
+   * old restore()+apply() round trip, which rebuilt every material in the
+   * city (and recompiled shaders) on each tile eviction.
+   */
+  release(root: THREE.Object3D) {
+    const inRoot = (o: THREE.Object3D) => {
+      for (let p: THREE.Object3D | null = o; p; p = p.parent) if (p === root) return true;
+      return false;
+    };
+    const lodInRoot = !!this.crownLod && inRoot(this.crownLod.near);
+    if (lodInRoot) this.teardownCrownLod(true);
+    const keep: Saved[] = [];
+    for (const s of this.saved) {
+      if (!inRoot(s.mesh)) { keep.push(s); continue; }
+      const now = s.mesh.material;
+      (Array.isArray(now) ? now : [now]).forEach((m) => m.dispose());
+      s.mesh.material = s.material;
+      if (s.geometry) s.mesh.geometry = s.geometry;
+      delete s.mesh.userData.real;
+    }
+    this.saved = keep;
+    // The crown LOD served the evicted tile: hand it to the next crowns mesh.
+    if (lodInRoot && this.active) this.setupCrownLod();
+  }
+
   /** Forget saved state of meshes that were disposed with the city (new build). */
   reset() {
     this.teardownCrownLod(false);
