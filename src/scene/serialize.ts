@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { type BuildingUniforms, createBuildingMaterial } from './buildings';
 import { patchKerbStripes, patchMarkingWear, patchRoadWear } from './roads';
-import { patchBarkTone, patchCloseUpSurface, patchCrownSway, patchFoliageTone, patchGroundTone, patchParkStone, patchWaterGlint } from './visualPatches';
+import { patchBarkTone, patchClothFlutter, patchCloseUpSurface, patchCrownSway, patchFoliageTone, patchGroundTone, patchParkStone, patchWaterGlint } from './visualPatches';
 import { patchEnvDetail } from './envRealism';
 import { patchTextureByCode } from './texturePipeline';
 
@@ -163,6 +163,7 @@ function createMaterial(d: MaterialDesc, shared: { buildings?: BuildingUniforms 
     } : null,
   );
   if (d.userData.parkStone) patchParkStone(m);
+  if (d.userData.clothFlutter) patchClothFlutter(m); // ROUND 120
   if (d.userData.waterGlint) patchWaterGlint(m, !!d.userData.waterFlow);
   if (d.userData.crownSway) patchCrownSway(m, d.userData.crownSwayBase ?? 2.2, d.userData.crownSwaySpan ?? 3.5, d.userData.crownSwayAmp ?? 0.07);
   if (d.userData.foliageTone) patchFoliageTone(m, d.userData.foliageBase ?? 2.2, d.userData.foliageSpan ?? 3.5, d.userData.foliageStrength ?? 1, d.userData.foliageGrad ?? 0.35, d.userData.foliageEdge ?? 0);

@@ -4,6 +4,7 @@ import { pick, rng } from '../data/rand';
 import type { XZ } from './geometry';
 import { DETAIL_KIND, ENV_PATCH, patchEnvDetail } from './envRealism';
 import { patchTextureDetail } from './texturePipeline';
+import { patchClothFlutter } from './visualPatches'; // ROUND 120 laundry flutter
 
 /** Bright shopfront colours, like painted bazaar signboards. */
 const SHOP_COLORS = ['#e53935', '#fb8c00', '#1e88e5', '#43a047', '#fdd835', '#8e24aa', '#00acc1', '#ef6c00'] as const;
@@ -621,6 +622,7 @@ export class DetailCollector {
     add('detail-dishes', dish, patchEnvDetailMat(new THREE.MeshLambertMaterial({ color: '#e5e7eb', side: THREE.DoubleSide }), ENV_PATCH.dish), this.dishes);
     const clothMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
     patchTextureDetail(clothMat, 'fabric'); // ROUND 89 weave
+    patchClothFlutter(clothMat); // ROUND 120: hems swing in the shared wind, wet cloth heavy
     add('detail-clotheslines', clotheslineGeometry(), clothMat, this.clotheslines, this.clotheslineColors);
     return g;
   }

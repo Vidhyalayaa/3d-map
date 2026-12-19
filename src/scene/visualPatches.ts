@@ -1029,6 +1029,72 @@ export function patchCrownSway(mat: THREE.Material, base = 2.2, span = 3.5, amp 
 }
 
 /**
+ * ROUND 120 cloth flutter (pure): balcony/roof laundry was rigid
+ * flat planes while crowns/grass already swayed with the same wind
+ * — the one flexible thing on a facade never moved. Hem swing
+ * amplitude (m) and rate from the shared wind uniform (clear-day
+ * default 0.15, storm cap 1.15 in CityScene); wet cloth hangs
+ * heavy and barely stirs. Hostile input falls back to clear/dry.
+ * The GLSL in patchClothFlutter mirrors these exact constants.
+ */
+export function clothSwayFor(wind: number, wet: number): { amp: number; freq: number; lift: number } {
+  const w = Number.isFinite(wind) ? Math.min(1.15, Math.max(0, wind)) : 0.15;
+  const wet01 = Number.isFinite(wet) ? Math.min(1, Math.max(0, wet)) : 0;
+  const amp = (0.012 + 0.075 * Math.pow(w, 1.5)) * (1 - 0.55 * wet01);
+  return { amp, freq: 1.7 + 3.4 * w, lift: amp * 0.35 };
+}
+
+/** ROUND 120: laundry flutter on the instanced clothesline mesh
+ *  (details.ts). Cloth hangs below the line (local y -0.02 top edge
+ *  to -0.38 hem; the line box itself sits at y +/-0.01), so the
+ *  hang weight pins the top edge and the line, and only hems swing
+ *  — out of plane, with a small rise as the cloth lifts, phased per
+ *  instance and per cloth so a balcony row never moves in lockstep,
+ *  under the same travelling gust envelope as the crowns. Vertex
+ *  only, zero new tris/calls; shadow pass unpatched (offset <= ~0.1 m
+ *  in a storm, same precedent as crown sway). */
+export function patchClothFlutter(mat: THREE.Material) {
+  if (mat.userData.clothFlutterPatched) return;
+  mat.userData.clothFlutterPatched = true;
+  mat.userData.clothFlutter = 1;
+  const prev = mat.onBeforeCompile.bind(mat);
+  const prevKey = mat.customProgramCacheKey();
+  mat.onBeforeCompile = (shader, renderer) => {
+    prev(shader, renderer);
+    shader.uniforms.uTime = visualUniforms.uTime;
+    shader.uniforms.uWind = visualUniforms.uWind;
+    shader.uniforms.uWet = visualUniforms.uWet;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uWind;\nuniform float uWet;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        {
+          float clothHang = clamp((-position.y - 0.02) / 0.36, 0.0, 1.0);
+          clothHang *= clothHang;
+          float clothPhase = position.x * 7.0;
+          vec2 clothPos = vec2(0.0);
+          #ifdef USE_INSTANCING
+            clothPhase += dot(instanceMatrix[3].xz, vec2(0.37, 0.53));
+            clothPos = instanceMatrix[3].xz;
+          #endif
+          float clothWind = clamp(uWind, 0.0, 1.15);
+          float clothAmp = (0.012 + 0.075 * pow(clothWind, 1.5)) * (1.0 - 0.55 * clamp(uWet, 0.0, 1.0));
+          float clothFreq = 1.7 + 3.4 * clothWind;
+          float clothGust = 0.75 + 0.25 * sin(dot(clothPos, vec2(0.055, 0.038)) - uTime * (0.55 + 1.5 * clothWind));
+          float clothSwing = sin(uTime * clothFreq + clothPhase);
+          transformed.z += (clothSwing + 0.35 * sin(uTime * clothFreq * 2.7 + clothPhase * 1.7 + position.x * 9.0))
+            * clothAmp * clothHang * clothGust;
+          transformed.y += (0.5 + 0.5 * sin(uTime * clothFreq + clothPhase - 0.9))
+            * clothAmp * 0.35 * clothHang * clothGust;
+        }`,
+      );
+  };
+  mat.customProgramCacheKey = () => `${prevKey}|cloth120`;
+  mat.needsUpdate = true;
+}
+
+/**
  * Weathered stone/plaster feel for the hand-built Central Park static mesh
  * (wall, obelisk, memorial, pool rim, painted pillars): fine grain, brown
  * ground grime near the soil line and faint rain streaks down tall stonework.

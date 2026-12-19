@@ -3914,3 +3914,13 @@ eased) + warm veil around projected sun in grade pass (cap
 Audit: exposure followed time/cloud only, glare missing.
 Pure-logic + shader, zero new tris/calls.
 QC: hidden_files/REALISM-R119-SUN-GLARE-QC.md.
+
+Round 120 (2026-12-19): laundry cloth flutter — clothSwayFor/
+patchClothFlutter in visualPatches.ts on the instanced
+clothesline mesh (balcony + roof); line/top edge pinned, hems
+swing/lift in the shared wind under travelling gusts, phased
+per instance/cloth, wet cloth hangs heavy; serialize re-apply
++ real-mode fabric case (was concrete default). Audit: crowns/
+grass already swayed, laundry was rigid flat planes.
+Pure-logic + vertex shader, zero new tris/calls.
+QC: hidden_files/REALISM-R120-CLOTH-FLUTTER-QC.md.

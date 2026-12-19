@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { BAZAAR_RADIUS } from './bazaar';
 import { applyLimbMotion, applyTint, applyVehicleDetail, BICYCLE_LIMBS, WALKER_LIMBS } from './traffic';
 import type { VehicleKind } from './trafficModel';
-import { lin3, patchCrownSway, patchRootFlare } from './visualPatches';
+import { lin3, patchClothFlutter, patchCrownSway, patchRootFlare } from './visualPatches';
 import { ENV_PATCH, patchEnvDetail } from './envRealism';
 import { MOON_DISC_GLSL } from './natureRealism';
 import { RAINBOW_GLSL } from './envSystems'; // ROUND 114
@@ -676,6 +676,7 @@ export function surfaceMaterial(orig: THREE.Material, surface: Surface, o: Surfa
   delete mat.userData.envDetailPatched;
   delete mat.userData.texPatched; // ROUND 89: re-applied below
   delete mat.userData.rootFlarePatched; // ROUND 95: re-applied below for bark
+  delete mat.userData.clothFlutterPatched; // ROUND 120: re-applied for clotheslines
   // Bazaar-core band (centre rides in the source material's userData from
   // the stylised patches): asphalt gets cracks/potholes, soil gets the
   // micro-detail treatment, inside the band only.
@@ -1891,6 +1892,12 @@ export class Realism {
           const sh = surfaceMaterial(m, 'plain', { roughness: 0.35, metalness: 0.4 });
           patchEnvDetail(sh, ENV_PATCH.solarHeater);
           return sh;
+        }
+        case 'detail-clotheslines': { // ROUND 120: was concrete default; fabric + flutter
+          const c = surfaceMaterial(m, 'plain', { roughness: 0.92 });
+          patchTextureDetail(c, 'fabric');
+          patchClothFlutter(c);
+          return c;
         }
         case 'detail-railings':
           return surfaceMaterial(m, 'plain', { roughness: 0.4, metalness: 0.6 });
