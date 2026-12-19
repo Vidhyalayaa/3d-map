@@ -3889,3 +3889,11 @@ grows with overcast/low sun, hard at clear noon). Audit:
 gusts, doppler/pass-by audio, speed FOV, brake dive, NPC
 notice already existed. Pure-logic + wiring, zero new
 tris/calls. QC: hidden_files/REALISM-R116-FEEL-QC.md.
+
+Round 117 (2026-12-19): body lean — walkLean/leanStep in
+motion.ts, wired in explore.ts from real walk velocity
+acceleration in yaw frame + ground grade; walker pitch/roll
+dry ground, first-person horizon bank roll*0.35,
+reduced-motion honoured. Audit: bob/breathing/footsteps/
+ripples/brake-dive already existed. Pure-logic + wiring,
+zero new tris/calls. QC: hidden_files/REALISM-R117-BODY-LEAN-QC.md.

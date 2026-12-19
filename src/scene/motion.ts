@@ -119,3 +119,41 @@ export function landingDip(strengthIn: number, tIn: number): number {
   const recover = Math.exp(-t * 7.5);
   return 0.09 * strength * down * recover;
 }
+
+/** ROUND 117 — body lean: a real walker leans into acceleration,
+ * banks against lateral push in a turn/strafe, and pitches into
+ * an uphill grade instead of gliding upright like a chess piece.
+ * Pitch negative = lean forward (walker faces -Z, YXZ order, same
+ * convention as the wade pose); roll negative = lean to the
+ * walker's right. All capped small (<= ~6 deg) so it reads as
+ * weight, not falling. Hostile-safe, zero cost. */
+export interface WalkLean { pitch: number; roll: number }
+const finOr0 = (v: number): number => (Number.isFinite(v) ? v : 0);
+export function walkLean(accelForwardIn: number, accelLateralIn: number, speedIn: number, gradeIn: number): WalkLean {
+  const accelF = Math.max(-6, Math.min(6, finOr0(accelForwardIn)));
+  const accelL = Math.max(-6, Math.min(6, finOr0(accelLateralIn)));
+  const speed = Math.max(0, Math.min(WALK.runSpeed, finOr0(speedIn)));
+  const grade = Math.max(-0.45, Math.min(0.45, finOr0(gradeIn)));
+  const moving = Math.min(1, speed / WALK.speed);
+  // Acceleration lean (inertia) + steady run lean + uphill pitch-in.
+  const pitch = -(Math.atan(accelF / 9.81) * 0.55)
+    - 0.028 * Math.max(0, (speed - WALK.speed) / (WALK.runSpeed - WALK.speed))
+    - grade * 0.16 * moving;
+  const roll = -(Math.atan(accelL / 9.81) * 0.5);
+  return {
+    pitch: Math.max(-0.11, Math.min(0.08, pitch)) + 0,
+    roll: Math.max(-0.09, Math.min(0.09, roll)) + 0,
+  };
+}
+
+/** Damp lean state toward its target so weight shifts, never snaps. */
+export function leanStep(current: WalkLean, target: WalkLean, dt: number): WalkLean {
+  const f = dampFactor(7, Math.min(Math.max(finOr0(dt), 0), MOTION.maxDt));
+  const next = {
+    pitch: finOr0(current.pitch) + (finOr0(target.pitch) - finOr0(current.pitch)) * f,
+    roll: finOr0(current.roll) + (finOr0(target.roll) - finOr0(current.roll)) * f,
+  };
+  if (Math.abs(target.pitch) < 0.001 && Math.abs(next.pitch) < 0.001) next.pitch = 0;
+  if (Math.abs(target.roll) < 0.001 && Math.abs(next.roll) < 0.001) next.roll = 0;
+  return next;
+}

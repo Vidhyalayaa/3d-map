@@ -27,7 +27,7 @@ import type { CharacterModel, PlayerCharacter } from './characterModels';
 import { findWalkSpawn, type WalkSpawn } from './walkSpawn';
 import { clampFov, clampPitch, clampZoom, closeScale, dampAngle, lookDelta, pinchFactor, wheelFactor, LOOK_DAMPING, WALK_FOV, ZOOM_DAMPING, ZOOM_MIN } from './lookMath';
 import { clipCityToBBox } from '../data/clip';
-import { smoothTurnRate, WALK, landingDip, landingStrength } from './motion';
+import { smoothTurnRate, WALK, landingDip, landingStrength, walkLean, leanStep, type WalkLean } from './motion';
 import { ARCHETYPE_BY_ID, eyeHeightFor, EYE_HEIGHT, jumpStep, JUMP_VELOCITY, PLAYER_HEIGHT, type NepaliArchetypeId } from './nepaliCast';
 import { buildRoads, roadSurfaceKind, type RoadSurfaceKind } from './roads';
 import { VehicleEntry, entryPrompt, DRIVE_PROFILES, type DriveKind, type DriveSurface, type EnterableVehicle, type SeatId } from './vehicleDrive';
@@ -449,6 +449,8 @@ export class Explore {
   private jumpVy = 0;
   private landDipT = 99; // ROUND 116 landing camera dip
   private landDipStrength = 0;
+  private prevWalkVel = { x: 0, z: 0 }; // ROUND 117 body lean
+  private leanState: WalkLean = { pitch: 0, roll: 0 };
   private crouched = false;
   private walkTime = 0;
   /** Round 76 swim/climb: water index over the data geometry
@@ -2471,6 +2473,15 @@ export class Explore {
     (this.walkEye??(this.walkEye=new THREE.Vector3())).copy(next);
     const eye=this.walkEye;
     const speedNow=Math.hypot(this.walkVelocity.x,this.walkVelocity.z);
+    // ROUND 117: body lean from real acceleration in the yaw frame
+    // + uphill grade pitch-in; damped so weight shifts, never snaps.
+    {const ax=dt>0?(this.walkVelocity.x-this.prevWalkVel.x)/dt:0,az=dt>0?(this.walkVelocity.z-this.prevWalkVel.z)/dt:0;
+     this.prevWalkVel={x:this.walkVelocity.x,z:this.walkVelocity.z};
+     const fx=-Math.sin(this.yaw),fz=-Math.cos(this.yaw),rx=Math.cos(this.yaw),rz=-Math.sin(this.yaw);
+     const grade=!this.insideInterior&&this.groundSampler&&speedNow>.05?this.groundSampler.gradeAlong(eye.x,eye.z,fx,fz,1.2):0;
+     const target=this.reducedMotion||this.seatedAt||this.jumpY>0?{pitch:0,roll:0}
+       :walkLean(ax*fx+az*fz,ax*rx+az*rz,speedNow,grade);
+     this.leanState=leanStep(this.leanState,target,dt);}
     const moving=speedNow>.05;
     if(moving) this.walkPhase+=dt*(running?13:9)*Math.min(1,speedNow/Math.max(pace,.1));
     // Round 83 footprints: gait-tied left/right stamps on soft or
@@ -2516,8 +2527,9 @@ export class Explore {
           if(legR)legR.rotation.x=-stroke*0.45;
         }
       }else{
-        this.walker.rotation.x=0;
-        this.walker.rotation.z=0;
+        // ROUND 117: lean into accel/turn/slope (dry ground only).
+        this.walker.rotation.x=this.leanState.pitch;
+        this.walker.rotation.z=this.leanState.roll;
       }
       this.walker.visible=this.walkView==='third';
     }
@@ -2544,6 +2556,7 @@ export class Explore {
       // (stride bob + breathing already ride in eye.y via eyeHeightFor)
       this.controls.target.copy(eye).add(new THREE.Vector3(-Math.sin(this.yaw)*Math.cos(this.pitch),Math.sin(this.pitch),-Math.cos(this.yaw)*Math.cos(this.pitch)));
       this.camera.lookAt(this.controls.target);
+      if(this.leanState.roll!==0)this.camera.rotateZ(this.leanState.roll*0.35); // ROUND 117 subtle horizon bank
     }
     // Round 76 camera guard: never dip the chase camera under the
     // surface while swimming (simple handling, no underwater view).
