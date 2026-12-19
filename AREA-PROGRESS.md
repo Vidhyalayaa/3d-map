@@ -124,3 +124,13 @@ breaker instances were yawed +PI/2, long axis along the road
 instead of across it. Audit: NPCs slowed/lifted (R124), player
 drove through flat. Pure-logic + wiring, zero new tris/calls.
 QC: hidden_files/REALISM-R128-PLAYER-BREAKER-QC.md.
+
+Round 129 (2026-12-19): NPC lamps in rain/fog —
+npcLampLevelFor/npcBeamLevelFor in traffic.ts; head/tail/fog/
+marker/plate/tape lens glow (shared uVehLamp) and the existing
+instanced head/tail/beam mesh switch on in steady rain and
+Terai fog instead of night-only, drizzle/clear day stay dark,
+beam pool only a faint wet sheen by day, brake/reverse full.
+Audit: wipers swept (R127), traffic ran dark in a downpour.
+Pure-logic + wiring + fragment shader, zero new tris/calls.
+QC: hidden_files/REALISM-R129-NPC-LAMPS-QC.md.

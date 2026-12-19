@@ -2293,6 +2293,7 @@ export class CityScene {
     // road puddles + merged-detail wet sheen.
     visualUniforms.uWet.value = realUniforms.uWet.value;
     visualUniforms.uRain.value = this.weather.rain; // ROUND 127 NPC wipers
+    this.traffic?.setLampWeather(this.weather.rain, this.weather.fog); // ROUND 129 NPC lamps in rain/fog
     // ROUND 114 environment amounts (envSystems): rainbow/heat on
     // the sky dome (+ real-sky rainbow), mist/fireflies on the
     // ground, grain clock on the grade pass. All 0 outside their

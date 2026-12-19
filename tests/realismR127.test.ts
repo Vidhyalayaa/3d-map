@@ -58,7 +58,7 @@ describe('R127 — NPC windscreen wiper sweep (vehicles/weather)', () => {
     expect(traffic).toContain('float wRate = 0.35 + 0.85 * uVehRain;');
     expect(traffic).toContain('float wDuty = 0.35 + 0.65 * min(1.0, uVehRain * 1.6);');
     expect(traffic).toContain('wiperAng = 1.15 * wTri * wTri * (3.0 - 2.0 * wTri);');
-    expect(traffic).toContain('vehdetail-r96-r113-r127');
+    expect(traffic).toContain('vehdetail-r96-r113-r127-r129');
     // swept sector clears the R96 runnels
     expect(traffic).toContain('(1.0 - 0.85 * vehCleared)');
   });

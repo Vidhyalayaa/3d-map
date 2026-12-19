@@ -1563,6 +1563,31 @@ export function npcWiperSweepFor(rainIn: number, timeIn: number, phaseIn: number
   return 1.15 * tri * tri * (3 - 2 * tri);
 }
 
+/** ROUND 129: NPC lamps in rain/fog. Wipers swept in a daytime
+ *  downpour (R127) but every NPC head/tail/fog lamp and the beam
+ *  pool stayed night-only, so monsoon traffic ran dark. Real
+ *  Mahendranagar drivers switch lamps on in proper rain and in
+ *  Terai fog. Level 0..1: night as before; rain ramps lamps in
+ *  from steady rain (0.15) to full by the rain state (0.55),
+ *  drizzle stays dark; fog ramps 0.25 to 0.8. Weather lamps sit
+ *  a touch under night brightness. Pure + hostile-safe. */
+function lampRamp(x: number, lo: number, hi: number): number {
+  const t = Math.min(1, Math.max(0, (x - lo) / (hi - lo)));
+  return t * t * (3 - 2 * t);
+}
+export function npcLampLevelFor(nightIn: number, rainIn: number, fogIn: number): number {
+  const night = Number.isFinite(nightIn) ? Math.min(1, Math.max(0, nightIn)) : 0;
+  const rain = Number.isFinite(rainIn) ? Math.min(1, Math.max(0, rainIn)) : 0;
+  const fog = Number.isFinite(fogIn) ? Math.min(1, Math.max(0, fogIn)) : 0;
+  return Math.max(night, lampRamp(rain, 0.15, 0.55) * 0.85, lampRamp(fog, 0.25, 0.8) * 0.9);
+}
+/** Beam pool on the road: full at night, only a faint wet-road
+ *  sheen by day so a rainy noon does not grow night light pools. */
+export function npcBeamLevelFor(nightIn: number, rainIn: number, fogIn: number): number {
+  const night = Number.isFinite(nightIn) ? Math.min(1, Math.max(0, nightIn)) : 0;
+  return Math.max(night, npcLampLevelFor(0, rainIn, fogIn) * 0.35);
+}
+
 /** Animation Round 2: head-lead angle (radians) for a walker whose body is
  *  still turning toward the travel direction — the head looks into the turn
  *  ahead of the body, clamped to a natural ±0.55 rad. */
@@ -2052,6 +2077,10 @@ const detailParamsFor = (kind: VehicleKind, variant: number): VehicleDetailParam
 /** Shared night factor for vehicle lens glow (Traffic.setNight drives it;
  *  real-mode materials rebuilt outside Traffic read the same object). */
 export const VEH_NIGHT = { value: 0 };
+/** ROUND 129: shared NPC lamp level (night or rain/fog, see
+ *  npcLampLevelFor) for lens glow; VEH_NIGHT still gates the
+ *  night-only cabin/env shading. */
+export const VEH_LAMP = { value: 0 };
 
 /**
  * REALISM ROUND 85 — vehicle close-up uplift (procedural, in-engine;
@@ -2194,6 +2223,7 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
   mat.onBeforeCompile = (shader, r) => {
     prev(shader, r);
     shader.uniforms.uVehNight = VEH_NIGHT;
+    shader.uniforms.uVehLamp = VEH_LAMP; // ROUND 129 rain/fog lamps
     // ROUND 96: live sky + wetness (shared visualUniforms, mono-
     // adjusted in CityScene.applySky; wet synced with real mode).
     // Glass/paint used to mirror hardcoded day-blue at midnight
@@ -2279,6 +2309,7 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
         varying float vVehInd;
         varying float vVehDoor;
         uniform float uVehNight;
+        uniform float uVehLamp;
         uniform vec3 uVehSkyHorizon;
         uniform vec3 uVehSkyZenith;
         uniform float uVehWet;
@@ -2455,7 +2486,7 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
               shade *= 1.0 - 0.12 * defrost;
               float hbl = step(abs(vp.x), 0.22) * smoothstep(0.90, 0.94, gy) * (1.0 - smoothstep(0.97, 1.0, gy));
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.4, 0.03, 0.03), hbl * 0.8);
-              vehGlow += hbl * vec3(1.0, 0.07, 0.05) * uVehNight * 0.7;
+              vehGlow += hbl * vec3(1.0, 0.07, 0.05) * max(uVehNight, uVehLamp) * 0.7;
             }
             // R96: pane mirrors the LIVE sky (dusk orange, overcast
             // grey, night-dark, mono tint) instead of hardcoded
@@ -2639,7 +2670,7 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
               // bus luggage-door outlines / truck side-guard rail.
               float marker = step(abs(fract(vp.z / 2.2 + 0.5) - 0.5) * 2.2, 0.07) * step(abs(vp.y - 0.62), 0.035);
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.55, 0.3, 0.05), marker * 0.9);
-              vehGlow += marker * vec3(1.0, 0.5, 0.08) * uVehNight * 0.7;
+              vehGlow += marker * vec3(1.0, 0.5, 0.08) * max(uVehNight, uVehLamp) * 0.7;
               ${kind === 'bus' ? `
               float lugD = abs(fract((vp.z + 4.4) / 2.2 + 0.5) - 0.5) * 2.2;
               float lug = max(1.0 - smoothstep(0.0, 0.02, lugD), 1.0 - smoothstep(0.0, 0.02, abs(vp.y - 1.25))) * step(0.45, vp.y) * step(vp.y, 1.3) * step(vp.z, 3.4);
@@ -2717,7 +2748,7 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05, 0.05, 0.055), lampEdge * 0.85 * micro);
               float facet = step(0.5, fract(abs(vp.x) * 14.0)) * step(0.5, fract(vp.y * 14.0));
               diffuseColor.rgb += lamp * facet * vec3(0.035) * micro * (0.5 + fres);
-              vehGlow += lamp * vec3(1.0, 0.95, 0.78) * uVehNight * 1.35;
+              vehGlow += lamp * vec3(1.0, 0.95, 0.78) * max(uVehNight, uVehLamp) * 1.35;
               // ROUND 113 lamp ageing: yellowed lens on the older
               // subset, condensation fog low in the housing on the
               // damp subset — fresh lamps untouched.
@@ -2740,7 +2771,7 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.18, 0.2, 0.24), proj * 0.85 * micro);
               float fog = (1.0 - smoothstep(0.05, 0.075, length(vec2(abs(vp.x) - ${f(P.lampX1 - 0.08)}, (vp.y - 0.34) * 1.5)))) * step(0.2, vp.y);
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.6, 0.62, 0.6), fog * 0.9);
-              vehGlow += fog * vec3(1.0, 0.92, 0.7) * uVehNight * 0.8;
+              vehGlow += fog * vec3(1.0, 0.92, 0.7) * max(uVehNight, uVehLamp) * 0.8;
               float bSeam = 1.0 - smoothstep(0.0, 0.012, abs(vp.y - 0.46));
               diffuseColor.rgb *= 1.0 - 0.3 * bSeam * micro;
               float plateRecess = step(abs(vp.x), 0.27) * step(0.26, vp.y) * step(vp.y, 0.42);
@@ -2762,13 +2793,13 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
               float tailRib = 0.5 + 0.5 * sin(vp.y * 190.0);
               diffuseColor.rgb *= 1.0 - tail * 0.14 * tailRib * micro;
               diffuseColor.rgb *= 1.0 - tail * (1.0 - smoothstep(0.0, 0.012, abs(vp.y - ${f((P.tailY0 + P.tailY1) / 2)}))) * 0.35 * micro;
-              vehGlow += tail * vec3(1.0, 0.07, 0.05) * uVehNight * 0.9;
+              vehGlow += tail * vec3(1.0, 0.07, 0.05) * max(uVehNight, uVehLamp) * 0.9;
               // ROUND 113 reverse-light segment (pale inner block
               // of the tail cluster) + plain plate-lamp night glow.
               float revSeg = tail * step(abs(vp.x), ${f(P.tailX0 + 0.14)});
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.64, 0.62), revSeg * 0.85 * micro);
               float plateLamp = step(abs(vp.x), 0.20) * step(0.56, vp.y) * step(vp.y, 0.62);
-              vehGlow += plateLamp * vec3(0.9, 0.88, 0.75) * uVehNight * 0.35 * micro;
+              vehGlow += plateLamp * vec3(0.9, 0.88, 0.75) * max(uVehNight, uVehLamp) * 0.35 * micro;
               // Vehicle Completion: rear indicator segment outboard of
               // the taillight, blinking with the front/side lenses.
               float rInd = step(${f(P.tailX1)}, abs(vp.x)) * step(abs(vp.x), ${f(P.tailX1 + 0.08)}) * step(${f(P.tailY0)}, vp.y) * step(vp.y, ${f(P.tailY1)});
@@ -2796,7 +2827,7 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
               vec3 tapeCol = mix(vec3(0.55, 0.06, 0.05), vec3(0.75, 0.74, 0.70),
                 step(0.5, fract(vp.x * 2.2)));
               diffuseColor.rgb = mix(diffuseColor.rgb, tapeCol, tape * 0.85 * micro);
-              vehGlow += tape * tapeCol * uVehNight * 0.55 * micro;
+              vehGlow += tape * tapeCol * max(uVehNight, uVehLamp) * 0.55 * micro;
               ` : ''}
               ${P.exhaustX ? `
               // Vehicle Round 2: exhaust outlet (dark bore + metal rim)
@@ -2832,7 +2863,7 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
             float mInd = step(0.055, abs(vp.x)) * step(abs(vp.x), 0.085) * step(0.76, vp.y) * step(vp.y, 0.94);
             diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.45, 0.22, 0.04), vec3(1.15, 0.52, 0.06), indOn), mInd * 0.9);
             vehGlow += mInd * indOn * vec3(1.0, 0.45, 0.05) * (0.35 + uVehNight * 0.9);
-            vehGlow += (1.0 - mInd) * vec3(1.0, 0.95, 0.78) * uVehNight * 0.9 * step(0.76, vp.y) * step(vp.y, 0.94);
+            vehGlow += (1.0 - mInd) * vec3(1.0, 0.95, 0.78) * max(uVehNight, uVehLamp) * 0.9 * step(0.76, vp.y) * step(vp.y, 0.94);
           }` : ''}
           ${kind === 'moto' || kind === 'bicycle' ? `
           // R85 two-wheeler close-up: seat stitching band, tank
@@ -3035,7 +3066,7 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
         totalEmissiveRadiance += vehGlow;`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|vehdetail-r96-r113-r127/${kind}/${limbs ? 1 : 0}/${variant}`;
+  mat.customProgramCacheKey = () => `${prevKey}|vehdetail-r96-r113-r127-r129/${kind}/${limbs ? 1 : 0}/${variant}`;
   return mat;
 }
 
@@ -3891,6 +3922,10 @@ export class Traffic {
   private boost: Float32Array;
   private peak: Float32Array;
   private night = 0;
+  private lampRain = 0; // ROUND 129
+  private lampFog = 0;
+  private lampLevel = 0;
+  private beamLevel = 0;
   private walk = 0.5;
   private r = rng(99);
   private tmp = new THREE.Object3D();
@@ -5309,8 +5344,22 @@ export class Traffic {
   setNight(night: number) {
     this.night = night;
     VEH_NIGHT.value = night;
-    this.lights.visible = night > 0.3;
+    this.refreshLamps();
     if (this.overlay) (this.overlay.material as THREE.MeshBasicMaterial).color.setScalar(0.9 + night * 0.25);
+  }
+
+  /** ROUND 129: live rain/fog for NPC lamps (CityScene feeds the
+   *  same weather that drives the R127 wipers). */
+  setLampWeather(rain: number, fog: number) {
+    this.lampRain = rain;
+    this.lampFog = fog;
+    this.refreshLamps();
+  }
+  private refreshLamps() {
+    this.lampLevel = npcLampLevelFor(this.night, this.lampRain, this.lampFog);
+    this.beamLevel = npcBeamLevelFor(this.night, this.lampRain, this.lampFog);
+    VEH_LAMP.value = this.lampLevel;
+    this.lights.visible = this.lampLevel > 0.05;
   }
 
   setOverlayVisible(v: boolean) {
@@ -6036,10 +6085,15 @@ export class Traffic {
         // Realism Round 11: white reverse lamp while the car is in
         // reverse gear (parkState 4 reverse-in), and the brake hold
         // keeps the lamps bright while the car waits in traffic.
+        // ROUND 129: head/tail quads scale with the lamp level so
+        // dusk and rainy-day lamps glow under full night; brake
+        // and reverse stay full-bright (they read by day too).
+        const lampDim = 0.25 + 0.75 * this.lampLevel;
+        this.lights.setColorAt(lit * 3, this.tmpColor.setRGB(3.2, 2.9, 2.2).multiplyScalar(lampDim));
         const tail = taillightFor(v.speed, v.accel, v.brakeHold, v.parkState);
         if (tail === 'reverse') this.tmpColor.setRGB(2.6, 2.6, 2.3);
         else if (tail === 'brake') this.tmpColor.setRGB(6, 0.35, 0.25);
-        else this.tmpColor.setRGB(3, 0.15, 0.1);
+        else this.tmpColor.setRGB(3, 0.15, 0.1).multiplyScalar(lampDim);
         this.lights.setColorAt(lit * 3 + 1, this.tmpColor);
         // Vehicle Completion: headlight beam pool — a flat additive quad
         // on the road ahead (gradient in the shader, intensity from the
@@ -6052,7 +6106,7 @@ export class Traffic {
         t.updateMatrix();
         this.lights.setMatrixAt(lit * 3 + 2, t.matrix);
         if (v.kind === 'bicycle') this.tmpColor.setRGB(0, 0, 0);
-        else this.tmpColor.setRGB(0.30, 0.28, 0.23).multiplyScalar(this.night * v.fade);
+        else this.tmpColor.setRGB(0.30, 0.28, 0.23).multiplyScalar(this.beamLevel * v.fade); // ROUND 129 faint wet sheen by day
         this.lights.setColorAt(lit * 3 + 2, this.tmpColor);
         if (!focus && tierFocus && v.shown && v.fade >= 1) {
           const lc = v.lightCache ??= new Float32Array(57);
