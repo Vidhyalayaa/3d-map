@@ -25,6 +25,63 @@ import type { XZ } from './geometry';
  */
 
 export const BIRD_COUNT = 14;
+
+/** ROUND 122 — flight feel: the flock used to circle at a fixed
+ * height and fixed bank whatever the wings or weather did (flap
+ * bursts never gained height, glides never sank, a tight fast
+ * circuit banked like a wide slow one, wind changed nothing).
+ * Pure helpers below couple altitude to the SAME flap/glide
+ * envelope the wing shader uses, bank to turn physics, and
+ * ground speed / heading / circuit centre to the live wind;
+ * heavy rain shelters the flock like night roosting. All
+ * hostile-safe, zero new tris/calls, no shader change. */
+const finB = (v: number): number => (Number.isFinite(v) ? v : 0);
+const clamp01B = (v: number): number => Math.max(0, Math.min(1, finB(v)));
+
+/** Flap effort 0..1 from the wing shader's glide envelope
+ * (0.55 + 0.45*sin(t*0.35 + phase*2), range 0.1..1.0). */
+export function flapEffortAt(timeS: number, phase: number): number {
+  const glide = 0.55 + 0.45 * Math.sin(finB(timeS) * 0.35 + finB(phase) * 2.0);
+  return clamp01B((glide - 0.1) / 0.9);
+}
+
+/** Vertical speed (m/s): hard flapping climbs, gliding sinks;
+ * rain weighs the climb down and deepens the sink. */
+export function birdClimbFor(effortIn: number, rainIn = 0): number {
+  const effort = clamp01B(effortIn);
+  const rain = clamp01B(rainIn);
+  const base = effort >= 0.45 ? (effort - 0.45) * 1.1 : -(0.45 - effort) * 0.9;
+  return base > 0 ? base * (1 - 0.6 * rain) : base * (1 + 0.5 * rain);
+}
+
+/** Bank into the turn from physics: atan(v^2 / (g*r)), capped so
+ * a tight circuit reads as a lean, never a barrel roll. Negative
+ * = banked into this flock's (counterclockwise) circuit. */
+export function birdBankFor(speedIn: number, radiusIn: number): number {
+  const speed = Math.max(0, Math.min(20, finB(speedIn)));
+  const radius = Math.max(4, finB(radiusIn) || 4);
+  return -Math.min(0.38, Math.atan((speed * speed) / (9.81 * radius))) + 0;
+}
+
+/** Ground-speed factor around the circuit: downwind legs run
+ * fast, upwind legs labour; still air is exactly 1. */
+export function windSpeedFactor(headingDotWindIn: number, windIn: number): number {
+  const dot = Math.max(-1, Math.min(1, finB(headingDotWindIn)));
+  return Math.max(0.68, Math.min(1.36, 1 + dot * 0.32 * clamp01B(windIn)));
+}
+
+/** Crab angle (rad) into a crosswind so the ground track stays
+ * on the circuit while the body points a little into the wind. */
+export function birdCrabFor(crosswindIn: number, windIn: number): number {
+  const cross = Math.max(-1, Math.min(1, finB(crosswindIn)));
+  return Math.asin(Math.max(-0.35, Math.min(0.35, cross * clamp01B(windIn) * 0.45)));
+}
+
+/** Roost/shelter gate: night, or rain heavy enough that small
+ * birds sit it out under cover instead of circling. */
+export function birdsShelter(nightIn: number, rainIn = 0): boolean {
+  return clamp01B(nightIn) >= 0.55 || clamp01B(rainIn) >= 0.75;
+}
 /** Wingbeat frequency (rad/s): ~1.6 Hz, small-bird pace. */
 export const FLAP_RAD_PER_S = Math.PI * 2 * 1.6;
 
@@ -106,7 +163,9 @@ export interface BirdState {
  */
 export class BirdFlock {
   readonly birds: BirdState[] = [];
-  private readonly params: { angle: number; radius: number; height: number; speed: number; bob: number }[] = [];
+  private readonly params: { angle: number; radius: number; height: number; speed: number; bob: number; alt: number }[] = [];
+  private wind = 0;
+  private windDir = 0;
   private t = 0;
 
   constructor(
@@ -122,6 +181,7 @@ export class BirdFlock {
         height: 16 + (i % 5) * 2.2,
         speed: 7 + (i % 4),
         bob: i * 1.7,
+        alt: 0,
       });
       this.birds.push({ pos: new THREE.Vector3(), yaw: 0, bank: 0, phase: i * 2.399963 });
     }
@@ -129,26 +189,50 @@ export class BirdFlock {
   }
 
   private place(): void {
+    // ROUND 122: the whole circuit drifts a little downwind
+    // (birds work the park, not a fixed rail), capped well
+    // inside the park radius.
+    const drift = this.wind * Math.min(7, this.radius * 0.14);
+    const cx = this.centre[0] + Math.sin(this.windDir) * drift;
+    const cz = this.centre[1] + Math.cos(this.windDir) * drift;
+    const wx = Math.sin(this.windDir), wz = Math.cos(this.windDir);
     for (let i = 0; i < this.count; i++) {
       const p = this.params[i];
       const b = this.birds[i];
       b.pos.set(
-        this.centre[0] + p.radius * Math.cos(p.angle),
-        p.height + Math.sin(this.t * 0.7 + p.bob) * 1.2,
-        this.centre[1] + p.radius * Math.sin(p.angle),
+        cx + p.radius * Math.cos(p.angle),
+        // Altitude rides the flap/glide cycle (integrated in
+        // update, clamped ±1 m) plus a small residual bob.
+        p.height + p.alt + Math.sin(this.t * 0.7 + p.bob) * 0.15,
+        cz + p.radius * Math.sin(p.angle),
       );
-      // Tangent heading; mesh forward is -Z.
+      // Tangent heading; mesh forward is -Z. Crab a little into
+      // any crosswind so the body, not just the track, is honest.
       const vx = -Math.sin(p.angle), vz = Math.cos(p.angle);
-      b.yaw = Math.atan2(-vx, -vz);
-      // Gentle bank into the turn (same sign all the way round).
-      b.bank = -0.18;
+      b.yaw = Math.atan2(-vx, -vz) + birdCrabFor(vx * wz - vz * wx, this.wind);
+      // Bank from turn physics at the wind-adjusted ground speed.
+      const ground = p.speed * windSpeedFactor(vx * wx + vz * wz, this.wind);
+      b.bank = birdBankFor(ground, p.radius);
     }
   }
 
-  update(dt: number): void {
-    if (dt <= 0) return;
-    this.t += dt;
-    for (const p of this.params) p.angle += (p.speed / p.radius) * dt;
+  update(dt: number, windIn = 0, windDirIn = 0, rainIn = 0): void {
+    if (!Number.isFinite(dt) || dt <= 0) return;
+    const step = Math.min(dt, 0.5);
+    this.t += step;
+    this.wind = clamp01B(windIn);
+    this.windDir = finB(windDirIn);
+    const wx = Math.sin(this.windDir), wz = Math.cos(this.windDir);
+    for (let i = 0; i < this.count; i++) {
+      const p = this.params[i];
+      const vx = -Math.sin(p.angle), vz = Math.cos(p.angle);
+      p.angle += (p.speed / p.radius)
+        * windSpeedFactor(vx * wx + vz * wz, this.wind) * step;
+      // Flap bursts gain height, glides sink (same envelope as
+      // the wing shader); clamped so the flock stays in band.
+      const climb = birdClimbFor(flapEffortAt(this.t, this.birds[i].phase), rainIn);
+      p.alt = Math.max(-1, Math.min(1, p.alt + climb * step));
+    }
     this.place();
   }
 }
@@ -215,13 +299,15 @@ export class ParkBirds {
     this.update(0, 0);
   }
 
-  /** `night01` 0 day → 1 night; birds roost (hidden) past 0.55. */
-  update(dt: number, night01: number): void {
-    this.mesh.visible = night01 < 0.55;
+  /** `night01` 0 day → 1 night; birds roost past 0.55 and
+   * shelter in heavy rain (ROUND 122). Wind feeds ground
+   * speed, crab, bank and circuit drift. */
+  update(dt: number, night01: number, wind01 = 0, windDir = 0, rain01 = 0): void {
+    this.mesh.visible = !birdsShelter(night01, rain01);
     if (!this.mesh.visible) return;
-    this.elapsed += Math.max(0, dt);
+    this.elapsed += Math.max(0, Number.isFinite(dt) ? dt : 0);
     this.time.value = this.elapsed;
-    this.flock.update(dt);
+    this.flock.update(dt, wind01, windDir, rain01);
     for (let i = 0; i < this.flock.count; i++) {
       const b = this.flock.birds[i];
       this.e.set(0, b.yaw, b.bank, 'YXZ');

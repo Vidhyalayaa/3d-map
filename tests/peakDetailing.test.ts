@@ -92,7 +92,7 @@ describe('PEAK DETAILING — park birds (user-approved experience feature)', () 
     const city = readFileSync(new URL('../src/scene/CityScene.ts', import.meta.url), 'utf8');
     expect(city).toContain("import { ParkBirds, parkBirdCentre } from './birds';");
     expect(city).toContain('parkBirdCentre(data, proj)');
-    expect(city).toContain('this.birds?.update(dt, this.night);');
+    expect(city).toContain('this.birds?.update(dt, this.night, this.weather.wind * this.weather.gust, this.weather.windDirection, this.weather.rain);');
     expect(city).toContain('this.birds.dispose();');
   });
 });

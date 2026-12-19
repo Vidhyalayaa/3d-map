@@ -3935,3 +3935,15 @@ pedestrians glance via existing honk(). Audit: only the
 player's horn existed, NPC queues silent. Pure-logic + wiring,
 zero new tris/calls.
 QC: hidden_files/REALISM-R121-NPC-HORN-QC.md.
+
+Round 122 (2026-12-19): bird flight feel — flapEffortAt/
+birdClimbFor/birdBankFor/windSpeedFactor/birdCrabFor/
+birdsShelter in birds.ts; altitude rides the same flap/glide
+envelope as the wing shader (bursts climb, glides sink, rain
+weighs both), bank from turn physics atan(v^2/gr) capped,
+downwind legs faster/upwind slower, body crabs into crosswind,
+circuit drifts downwind inside the park, heavy rain shelters
+the flock like night roost. CityScene feeds live wind/gust/
+direction/rain. Audit: birds circled at fixed height/bank in
+all weather. Pure-logic + wiring, zero new tris/calls, no
+shader change. QC: hidden_files/REALISM-R122-BIRD-FLIGHT-QC.md.

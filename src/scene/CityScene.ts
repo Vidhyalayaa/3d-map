@@ -2252,7 +2252,7 @@ export class CityScene {
     if (this.colorMode === 'real') this.realism.updateCrownLod(this.camera.position);
     this.updateFwuGate(dt, player ? [{ x: player.x, z: player.z }] : []);
     this.helicopter?.update(dt);
-    this.birds?.update(dt, this.night);
+    this.birds?.update(dt, this.night, this.weather.wind * this.weather.gust, this.weather.windDirection, this.weather.rain); // R122 wind/rain flight
     this.pin.update(dt, this.camera);
     const now = performance.now();
     if (this.lightDirty && now - this.lastLightUpdate > 120) {
