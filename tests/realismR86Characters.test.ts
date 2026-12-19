@@ -168,8 +168,8 @@ describe('R86 — gait / idle / greeting polish per profile', () => {
 
 describe('R86 — instanced crowd + rider (LOD paths)', () => {
   it('walker geometry pin unchanged (shader-only uplift, zero tris)', () => {
-    expect(tris(walkerGeometry('#b07a52', false))).toBe(114);
-    expect(tris(walkerGeometry('#b07a52', true))).toBe(118);
+    expect(tris(walkerGeometry('#b07a52', false))).toBe(126); // R130 umbrella +12
+    expect(tris(walkerGeometry('#b07a52', true))).toBe(130); // R130 umbrella +12
     const traffic = src('../src/scene/traffic.ts');
     expect(traffic).toContain('REALISM ROUND 86: instanced-crowd close-up detail');
     expect(traffic).toContain('REALISM ROUND 86: gait character per archetype');

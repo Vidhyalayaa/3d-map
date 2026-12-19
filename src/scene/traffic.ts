@@ -928,6 +928,41 @@ function hairCap(w: number, d: number, topY: number, z: number, hex: string): TH
  * the trousers are two stacked boxes so the shader can hinge a knee at
  * y 0.45 — was one 50/60-tri box in Round 1).
  */
+/** ROUND 130: walker umbrella (tag 32) — 8-segment canopy cone +
+ * crossed-fin shaft held at the right hand (x 0.28). Merged into
+ * near and far walker geometry; the limb shader collapses it
+ * inside the torso unless live rain puts it up (umbrellaShareFor),
+ * so dry streets carry zero visible umbrellas. Canopy takes the
+ * instance colour (tint 1, alternate segment shades) so umbrellas
+ * vary person to person like the clothes do. +12 tris/walker. */
+function umbrellaPart(): THREE.BufferGeometry {
+  const pos: number[] = [], nor: number[] = [], col: number[] = [];
+  const apex: [number, number, number] = [0.22, 2.04, 0];
+  for (let i = 0; i < 8; i++) {
+    const a0 = (i / 8) * Math.PI * 2, a1 = ((i + 1) / 8) * Math.PI * 2;
+    const rim = (a: number): [number, number, number] =>
+      [0.22 + Math.cos(a) * 0.52, 1.86, Math.sin(a) * 0.52];
+    const tri = [apex, rim(a1), rim(a0)];
+    const u = new THREE.Vector3().subVectors(new THREE.Vector3(...tri[1]), new THREE.Vector3(...tri[0]));
+    const v = new THREE.Vector3().subVectors(new THREE.Vector3(...tri[2]), new THREE.Vector3(...tri[0]));
+    const n = new THREE.Vector3().crossVectors(u, v).normalize();
+    if (n.y < 0) n.negate();
+    const shade = i % 2 === 0 ? 0.82 : 1.08;
+    for (const t of tri) { pos.push(...t); nor.push(n.x, n.y, n.z); col.push(shade, shade, shade); }
+  }
+  const canopy = new THREE.BufferGeometry();
+  canopy.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+  canopy.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nor), 3));
+  const n = canopy.getAttribute('position').count;
+  canopy.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 3));
+  canopy.setAttribute('tint', new THREE.BufferAttribute(new Float32Array(n).fill(1), 1));
+  canopy.setAttribute('limb', new THREE.BufferAttribute(new Float32Array(n), 1));
+  canopy.setAttribute('pivot', new THREE.BufferAttribute(new Float32Array(n * 2), 2));
+  canopy.setAttribute('pivotX', new THREE.BufferAttribute(new Float32Array(n), 1));
+  const shaft = fin(0.03, 1.02, '#26282c').translate(0.28, 0.98, 0);
+  return tagLimb(mergeGeometries([canopy, shaft])!, 32, 1.05, 0);
+}
+
 export function walkerGeometry(skin: string, bag: boolean): THREE.BufferGeometry {
   // Limb tags (Animation Round 1): 3 = trousers (the shader splits the swing
   // by vertex x sign, so the trousers read as two stepping legs),
@@ -991,6 +1026,7 @@ export function walkerGeometry(skin: string, bag: boolean): THREE.BufferGeometry
     tagLimb(fin(0.085, 0.16, '#111827').translate(0.31, 0.94, 0.10), 29, 0, 0),
     tagLimb(fin(0.14, 0.14, hair).translate(0, 1.60, -0.15), 30, 0, 0),
     tagLimb(fin(0.50, 0.11, '#f8fafc').translate(0, 1.27, 0), 31, 0, 0),
+    umbrellaPart(), // ROUND 130 tag 32, shader-collapsed when dry
   );
   return mergeGeometries(parts)!;
 }
@@ -1023,6 +1059,7 @@ export function walkerGeometryFar(skin: string, bag: boolean): THREE.BufferGeome
     tagLimb(fin(0.50, 0.56, '#6d213c').translate(0.03, 0.84, 0.17), 23, 0, 0),
     tagLimb(fin(0.32, 0.30, null).translate(0, 1.34, -0.17), 27, 0, 0),
     tagLimb(fin(0.14, 0.14, hair).translate(0, 1.60, -0.15), 30, 0, 0),
+    umbrellaPart(), // ROUND 130: canopy silhouette reads at range too
   ];
   // Trousers tint=2 like the near geometry (fin() defaults tint=1
   // for null hex; the legs must take the trousers derivative).
@@ -1538,6 +1575,25 @@ export function wetClothFactor(wetIn: number, yIn: number): number {
   return 1 - 0.38 * soak;
 }
 
+/** ROUND 130: walker umbrellas. Audit: weather.umbrellas() said
+ * umbrellas above 0.3 rain and walkers hurried/hunched/soaked
+ * (R125), but nobody actually carried one — npcLife recorded the
+ * missing model. Share of walkers with an umbrella up: none in
+ * drizzle (<=0.3, matching weather.umbrellas), ramping to most
+ * of the crowd in a downpour; a hash subset stays umbrella-less
+ * and keeps hurrying, like a real street. Pure + hostile-safe;
+ * mirrored in the limb vertex shader (tag 32). */
+export function umbrellaShareFor(rainIn: number): number {
+  const rain = Number.isFinite(rainIn) ? Math.min(1, Math.max(0, rainIn)) : 0;
+  if (rain <= 0.3) return 0;
+  const t = Math.min(1, (rain - 0.3) / 0.5);
+  return 0.25 + 0.5 * (t * t * (3 - 2 * t));
+}
+export function umbrellaUpFor(rainIn: number, hashIn: number): boolean {
+  const hash = Number.isFinite(hashIn) ? hashIn - Math.floor(hashIn) : 1;
+  return hash < umbrellaShareFor(rainIn);
+}
+
 /** ROUND 127: NPC windscreen wipers. Audit: the player's wipers
  * sweep in rain (R104 wiperAngle) and NPC glass already carries
  * rain runnels/speckle (R96), but every NPC blade stayed parked
@@ -1723,11 +1779,13 @@ export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
   const kneeY = (cfg.kneeY ?? 0.45).toFixed(3);
   mat.onBeforeCompile = (shader, r) => {
     prev(shader, r);
+    if (cfg.cast) shader.uniforms.uRain = visualUniforms.uRain; // ROUND 130 umbrellas
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
         attribute float limb;
+        ${cfg.cast ? 'uniform float uRain;' : ''}
         attribute vec2 pivot;
         attribute float aPhase;
         ${cfg.steer ? 'attribute float pivotX;' : ''}
@@ -1738,8 +1796,20 @@ export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
+        ${cfg.cast ? `
+        // ROUND 130: umbrella up for a hash share of walkers once
+        // rain passes drizzle (umbrellaShareFor mirror); the right
+        // arm then holds the shaft instead of swinging.
+        float r130Hash = 1.0;
+        #ifdef USE_INSTANCING
+        r130Hash = fract(sin(float(gl_InstanceID) * 53.17) * 17123.9);
+        #endif
+        float r130Share = uRain <= 0.3 ? 0.0 : 0.25 + 0.5 * smoothstep(0.3, 0.8, uRain);
+        float r130Umb = step(r130Hash, r130Share - 0.001) * step(0.001, r130Share);
+        ` : ''}
         if (limb > 0.5 && limb < 2.5) {
           float limbAng = (limb < 1.5 ? sin(aPhase) : -sin(aPhase)) * ${cfg.amp12.toFixed(3)} * ${gait12};
+          ${cfg.cast ? 'if (limb > 1.5 && r130Umb > 0.5) limbAng = -0.12; // ROUND 130 shaft hold' : ''}
           float lc = cos(limbAng), ls = sin(limbAng);
           vec2 lyz = vec2(transformed.y, transformed.z) - pivot;
           transformed.y = pivot.x + lyz.x * lc - lyz.y * ls;
@@ -1790,6 +1860,7 @@ export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
           // the forward bend grows as the arm swings forward, with a
           // resting bend at idle so arms never hang like sticks.
           float shAng = (limb < 10.5 ? sin(aPhase) : -sin(aPhase)) * ${cfg.amp12.toFixed(3)} * ${gait12};
+          ${cfg.cast ? 'if (limb > 10.5 && r130Umb > 0.5) shAng = -0.12;' : ''}
           float sc2 = cos(shAng), ss2 = sin(shAng);
           vec2 sv2 = vec2(transformed.y, transformed.z) - pivot;
           transformed.y = pivot.x + sv2.x * sc2 - sv2.y * ss2;
@@ -1797,6 +1868,7 @@ export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
           vec2 ev = vec2(1.16, 0.0) - pivot;
           vec2 elbow = pivot + vec2(ev.x * sc2 - ev.y * ss2, ev.x * ss2 + ev.y * sc2);
           float flex = -(0.16 + 0.5 * ${gait12} * (0.5 + 0.5 * (limb < 10.5 ? -sin(aPhase) : sin(aPhase))));
+          ${cfg.cast ? 'if (limb > 10.5 && r130Umb > 0.5) flex = -0.62; // ROUND 130 forearm up to the shaft' : ''}
           float ec = cos(flex), es = sin(flex);
           vec2 fv = vec2(transformed.y, transformed.z) - elbow;
           transformed.y = elbow.x + fv.x * ec - fv.y * es;
@@ -1864,8 +1936,17 @@ export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
           else if (limb < 28.5) show = step(abs(aCast - 1.0), 0.5) + step(abs(aCast - 5.0), 0.5) + step(abs(aCast - 6.0), 0.5) + step(abs(aCast - 11.0), 0.5);
           else if (limb < 29.5) show = step(abs(aCast - 0.0), 0.5) + step(abs(aCast - 11.0), 0.5);
           else if (limb < 30.5) show = step(abs(aCast - 1.0), 0.5) + step(abs(aCast - 5.0), 0.5);
-          else show = step(abs(aCast - 7.0), 0.5);
+          else if (limb < 31.5) show = step(abs(aCast - 7.0), 0.5);
+          else show = r130Umb; // ROUND 130 umbrella canopy + shaft
           transformed = mix(vec3(0.0, 1.05, 0.0), transformed, clamp(show, 0.0, 1.0));
+          if (limb > 31.5 && r130Umb > 0.5) {
+            // Canopy sways gently with the step around the hand.
+            float uAng = sin(aPhase) * 0.035 * ${gait3};
+            float uc = cos(uAng), us = sin(uAng);
+            vec2 uv2 = vec2(transformed.y, transformed.z) - pivot;
+            transformed.y = pivot.x + uv2.x * uc - uv2.y * us;
+            transformed.z = pivot.y + uv2.x * us + uv2.y * uc;
+          }
         }
         // Elder stoop: upper body leans gently forward (+Z front).
         if ((abs(aCast - 4.0) < 0.5 || abs(aCast - 5.0) < 0.5) && transformed.y > 0.85) {
@@ -1893,7 +1974,7 @@ export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
         }` : ''}`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|limb2/${cfg.amp12}/${cfg.amp3}/${cfg.kneeAmp ?? 0}/${cfg.kneeY ?? 0}/${cfg.gait12 ?? '-'}/${cfg.gait3 ? 1 : 0}/${cfg.head ? 1 : 0}/${cfg.wheels ? 1 : 0}/${cfg.steer ? 1 : 0}/${cfg.door ? 1 : 0}/${cfg.elbows ? 1 : 0}/${cfg.cast ? 1 : 0}${cfg.cast ? '/r86' : ''}`;
+  mat.customProgramCacheKey = () => `${prevKey}|limb2/${cfg.amp12}/${cfg.amp3}/${cfg.kneeAmp ?? 0}/${cfg.kneeY ?? 0}/${cfg.gait12 ?? '-'}/${cfg.gait3 ? 1 : 0}/${cfg.head ? 1 : 0}/${cfg.wheels ? 1 : 0}/${cfg.steer ? 1 : 0}/${cfg.door ? 1 : 0}/${cfg.elbows ? 1 : 0}/${cfg.cast ? 1 : 0}${cfg.cast ? '/r86-r130' : ''}`;
   return mat;
 }
 

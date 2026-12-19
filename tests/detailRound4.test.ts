@@ -110,8 +110,8 @@ describe('Detail Round 4 — pedestrian geometry', () => {
     // became crossed fins (−12), contact disc 4→2 tris, backpack fin
     // (−6) = net −6 plain / −12 bagged vs R6.
     // OVERHAUL PHASE 2 re-pin: +48 cast accessory-fin tris (114/118).
-    expect(tris(walkerGeometry('#b07a52', false))).toBe(114);
-    expect(tris(walkerGeometry('#b07a52', true))).toBe(118);
+    expect(tris(walkerGeometry('#b07a52', false))).toBe(126); // R130 umbrella +12
+    expect(tris(walkerGeometry('#b07a52', true))).toBe(130); // R130 umbrella +12
     const g = walkerGeometry('#b07a52', false);
     g.computeBoundingBox();
     // Arms widen the silhouette past the 0.46 m torso.

@@ -134,3 +134,16 @@ beam pool only a faint wet sheen by day, brake/reverse full.
 Audit: wipers swept (R127), traffic ran dark in a downpour.
 Pure-logic + wiring + fragment shader, zero new tris/calls.
 QC: hidden_files/REALISM-R129-NPC-LAMPS-QC.md.
+
+Round 130 (2026-12-19): walker umbrellas in rain (MASTER
+REALISM PROMPT 1 PEOPLE) — umbrellaShareFor/umbrellaUpFor in
+traffic.ts; 8-segment canopy + shaft (tag 32, +12 tris/walker,
+near and far geometry) shader-collapsed when dry, a hash share
+of walkers put umbrellas up once rain passes drizzle (25% to
+75% in a downpour, the rest hurry bare), right arm/forearm hold
+the shaft instead of swinging, canopy sways with the step,
+canopy colour varies per person. Audit: weather.umbrellas()
+promised umbrellas above 0.3 rain and walkers hurried/hunched/
+soaked (R125) but nobody carried one. Pure-logic + geometry +
+vertex shader, zero new draw calls.
+QC: hidden_files/REALISM-R130-UMBRELLAS-QC.md.

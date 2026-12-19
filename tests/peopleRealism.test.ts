@@ -43,9 +43,9 @@ const compile = (mat: THREE.Material) => {
 describe('People Realism Round — walker geometry', () => {
   // OVERHAUL PHASE 2 documented re-baseline: +48 tris of Nepali cast
   // accessory fins (tags 20-31, collapsed per archetype in shader).
-  it('walker is 114 tris plain / 118 with backpack (Phase 2 cast fins)', () => {
-    expect(tris(walkerGeometry('#b07a52', false))).toBe(114);
-    expect(tris(walkerGeometry('#b07a52', true))).toBe(118);
+  it('walker is 126 tris plain / 130 with backpack (cast fins + R130 umbrella)', () => {
+    expect(tris(walkerGeometry('#b07a52', false))).toBe(126); // R130 umbrella +12
+    expect(tris(walkerGeometry('#b07a52', true))).toBe(130); // R130 umbrella +12
   });
 
   it('arms split at the elbow: sleeve fins (tags 1/2) + skin forearm fins (tags 10/11)', () => {

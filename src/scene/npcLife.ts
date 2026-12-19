@@ -334,8 +334,8 @@ export function reactionFor(input: ReactionInput): Reaction {
     return { kind: 'attendEvent', paceMul: 1.1, safeDistance: 0, callPolice: false };
   }
   if (rain > 0.3 && !input.sheltered && !input.indoors) {
-    // No clean umbrella model on the instanced walker (adding one
-    // would break the bench/GLSL pins): hurry, recorded in QC.
+    // ROUND 130: a hash share now carry real umbrellas (tag 32);
+    // the rest hurry for shelter like a real street.
     return { kind: 'hurry', paceMul: 1 + rain * 0.35, safeDistance: 0, callPolice: false };
   }
   return { kind: 'none', paceMul: 1, safeDistance: 0, callPolice: false };

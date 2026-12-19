@@ -194,8 +194,8 @@ describe('Overhaul Phase 2 — geometry + wiring', () => {
   });
 
   it('instanced walker carries cast accessory fins (documented pin)', () => {
-    expect(tris(walkerGeometry('#b07a52', false))).toBe(114);
-    expect(tris(walkerGeometry('#b07a52', true))).toBe(118);
+    expect(tris(walkerGeometry('#b07a52', false))).toBe(126); // R130 umbrella +12
+    expect(tris(walkerGeometry('#b07a52', true))).toBe(130); // R130 umbrella +12
     const limb = walkerGeometry('#b07a52', false).getAttribute('limb');
     const tags = new Set(Array.from(limb.array as Float32Array));
     for (let tag = 20; tag <= 31; tag++) expect(tags.has(tag), `tag ${tag}`).toBe(true);

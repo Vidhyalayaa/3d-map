@@ -135,8 +135,8 @@ describe('R100 reclaim — walker far LOD', () => {
     expect(walkerLodFar(61)).toBe(true);
     expect(walkerLodFar(NaN)).toBe(false);
     expect(walkerLodFar(Infinity)).toBe(false);
-    expect(tris(walkerGeometryFar('#8a5a3b', false))).toBe(66);
-    expect(tris(walkerGeometryFar('#8a5a3b', true))).toBe(70);
+    expect(tris(walkerGeometryFar('#8a5a3b', false))).toBe(78); // R130 umbrella +12
+    expect(tris(walkerGeometryFar('#8a5a3b', true))).toBe(82); // R130 umbrella +12
     expect(tris(walkerGeometryFar('#8a5a3b', false))).toBeLessThan(tris(walkerGeometry('#8a5a3b', false)));
     const far = walkerGeometryFar('#8a5a3b', true);
     const limb = far.getAttribute('limb');
