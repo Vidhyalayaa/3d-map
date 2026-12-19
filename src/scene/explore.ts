@@ -1306,14 +1306,14 @@ export class Explore {
     return { hit: true, nx, nz, depth: radius - dist };
   }
 
-  private probeCircle(x: number, z: number, y = 1.7, radius = 0, minY = 0, checkWater = true): { hit: boolean; nx: number; nz: number; depth: number } {
+  private probeCircle(x: number, z: number, y = 1.7, radius = 0, minY = 0, checkWater = true, dynamic = true): { hit: boolean; nx: number; nz: number; depth: number } {
     let bestHit = false, bestDepth = -1, bestNx = 0, bestNz = 0;
     const consider = (res: { hit: boolean; nx: number; nz: number; depth: number }) => {
       if (!res.hit) return;
       bestHit = true;
       if (res.depth > bestDepth) { bestDepth = res.depth; bestNx = res.nx; bestNz = res.nz; }
     };
-    if (radius > 0) {
+    if (radius > 0 && dynamic) {
       if (this.dynamicResolve) consider(this.dynamicResolve(x, z, radius));
       else if (this.dynamicCollision?.(x, z, radius)) consider({ hit: true, nx: 0, nz: 0, depth: 0.05 });
     }
@@ -1364,8 +1364,8 @@ export class Explore {
     return bestHit ? { hit: true, nx: bestNx, nz: bestNz, depth: Math.max(0, bestDepth) } : { hit: false, nx: 0, nz: 0, depth: 0 };
   }
 
-  private blocked(x:number,z:number,y=1.7,radius=0,minY=0,checkWater=true):boolean {
-    return this.probeCircle(x, z, y, radius, minY, checkWater).hit;
+  private blocked(x:number,z:number,y=1.7,radius=0,minY=0,checkWater=true,dynamic=true):boolean {
+    return this.probeCircle(x, z, y, radius, minY, checkWater, dynamic).hit;
   }
 
   private chase(position: THREE.Vector3, yaw: number, distance: number, height: number, dt: number, snap=false, orbitYaw=0, orbitHeight=0) {
@@ -1378,14 +1378,17 @@ export class Explore {
     let clear=anchor.clone();
     for(let i=1;i<=samples;i++){
       const p=anchor.clone().lerp(desired,i/samples);
-      if(this.blocked(p.x,p.z,p.y,.35,Math.max(0,p.y-.35))) {
+      // CAR FIX: the camera avoids buildings/walls only. Counting traffic
+      // and pedestrians pulled it onto the player's own roof whenever a car
+      // queued behind or someone walked past.
+      if(this.blocked(p.x,p.z,p.y,.35,Math.max(0,p.y-.35),false,false)) {
         clear.lerp(anchor, 0.05);
         break;
       }
       clear.copy(p);
     }
     this.camera.position.lerp(clear,snap?1:1-Math.exp(-5*dt));
-    if(this.blocked(this.camera.position.x,this.camera.position.z,this.camera.position.y,.35,Math.max(0,this.camera.position.y-.35)))this.camera.position.copy(clear);
+    if(this.blocked(this.camera.position.x,this.camera.position.z,this.camera.position.y,.35,Math.max(0,this.camera.position.y-.35),false,false))this.camera.position.copy(clear);
     const lookAhead = Math.abs(orbitYaw) < .05 ? distance * .55 : 0;
     this.controls.target.copy(position).addScaledVector(forward,lookAhead).add(new THREE.Vector3(0,1,0));
     this.camera.lookAt(this.controls.target);
