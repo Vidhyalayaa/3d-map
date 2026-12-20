@@ -25,7 +25,6 @@ import { AmbientHelicopter } from './helicopter';
 import { ParkBirds, parkBirdCentre } from './birds';
 import { loadCharacters } from './humanModel';
 import { loadRideTukTuk } from './rideVehicles';
-import { loadPradipCharacter } from './pradipCharacter';
 import { spawnCameo, type Cameo } from './cameoCharacter';
 import { bakeMono, type ColorMode, colorModeUniforms, monoSky, patchObject, visualUniforms } from './colorMode';
 import type { RailPath, RoadPath } from './roads';
@@ -924,7 +923,6 @@ export class CityScene {
     // geometry build below; the await further down only waits
     // for whatever is still in flight by then.
     const characters = loadCharacters().catch(() => undefined);
-    const pradipCharacter = loadPradipCharacter().catch(() => undefined);
     void loadRideTukTuk().catch(() => undefined);
 
     // Geometry is generated off the main thread when module workers are available (#8).
@@ -1031,12 +1029,6 @@ export class CityScene {
       } catch {
         this.people = null;
       }
-    });
-    void pradipCharacter.then(() => {
-      if (this.data !== data) return;
-      // The default player body is the static Pradip scan; its GLB
-      // may still be landing when a walk starts.
-      this.exploration.refreshWalkerModel();
     });
 
     phase('park');

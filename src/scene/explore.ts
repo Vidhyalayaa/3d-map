@@ -22,7 +22,6 @@ import { CarPhysics } from './carPhysics';
 import { buildRaceRoute } from './raceRoute';
 import { createWalker, animateWalker } from './walker';
 import { createCharacterBody, charactersReady, type CharacterBody, type ClothingPart, type ClothingTint } from './humanModel';
-import { createPradipBody, pradipReady, pradipFailed } from './pradipCharacter';
 import type { CharacterModel, PlayerCharacter } from './characterModels';
 import { findWalkSpawn, type WalkSpawn } from './walkSpawn';
 import { clampFov, clampPitch, clampZoom, closeScale, dampAngle, lookDelta, pinchFactor, wheelFactor, LOOK_DAMPING, WALK_FOV, ZOOM_DAMPING, ZOOM_MIN } from './lookMath';
@@ -280,7 +279,7 @@ export class Explore {
    * member the player is, and clothing tints. Applied at
    * walk start, on the model-load swap, and live through
    * the setters below. */
-  playerModel: PlayerCharacter = 'pradip';
+  playerModel: PlayerCharacter = 'hoodie';
   playerTint: Required<ClothingTint> = { top: null, trousers: null };
   /** Round 80: chosen Nepali cast archetype (null = model default). */
   playerArchetype: NepaliArchetypeId | null = null;
@@ -1142,8 +1141,7 @@ export class Explore {
       this.walkGroundY=Math.max(0,this.camera.position.y-EYE_HEIGHT);
       this.walkGround.snap(this.walkGroundY);
       this.walkEye=this.camera.position.clone();
-      // Use the rigged character (or the static Pradip scan) when
-      // available; the procedural walker is replaced if the
+      // Use the rigged character when available; the procedural walker is replaced if the
       // background model load finishes during a walk.
       const body = this.buildPlayerBody();
       if (body) { this.walkerBody = body; this.walker = body.root; }
@@ -3334,14 +3332,8 @@ export class Explore {
   /** Build the body for the current player model; null while its
    * GLB is still downloading (the procedural walker covers the gap).
    * OVERHAUL PHASE 2: cast models wear the matching Nepali archetype
-   * dressing; Pradip's rigged scan is its own body. */
+   * dressing. */
   private buildPlayerBody(): CharacterBody | null {
-    if (this.playerModel === 'pradip') {
-      if (pradipReady()) return createPradipBody(PLAYER_HEIGHT);
-      // A missing/broken Pradip GLB must not leave the player
-      // body-less: fall back to the rigged default cast.
-      return pradipFailed() && charactersReady() ? createCharacterBody('casual', PLAYER_HEIGHT, this.playerTint) : null;
-    }
     if (!charactersReady()) return null;
     const byModel: Partial<Record<CharacterModel, NepaliArchetypeId>> = {
       hoodie: 'hoodieYouth', casual: 'studentBoy', businessman: 'shopkeeper',
@@ -3355,8 +3347,7 @@ export class Explore {
 
   refreshWalkerModel() {
     if (this.mode !== 'walk' || this.walkerBody || !this.walker) return;
-    const ready = this.playerModel === 'pradip' ? pradipReady() || (pradipFailed() && charactersReady()) : charactersReady();
-    if (!ready) return;
+    if (!charactersReady()) return;
     this.replaceWalkerBody();
   }
 

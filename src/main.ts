@@ -100,12 +100,13 @@ let longTaskObserverAvailable = false;
 // starts; the panel's controls call the live setters.
 const PLAYER_PREFS_KEY = 'player-customisation-v2';
 interface PlayerPrefs { model: PlayerCharacter; top: string | null; trousers: string | null; }
-const DEFAULT_PLAYER_PREFS: PlayerPrefs = { model: 'pradip', top: null, trousers: null };
+const DEFAULT_PLAYER_PREFS: PlayerPrefs = { model: 'hoodie', top: null, trousers: null };
 function loadPlayerPrefs(): PlayerPrefs {
   try {
     const raw = JSON.parse(localStorage.getItem(PLAYER_PREFS_KEY) ?? 'null') as Partial<PlayerPrefs> | null;
     const saved = raw?.model;
-    if (raw && (saved === 'pradip' || CHARACTER_MODELS.includes(saved as CharacterModel))) return { model: saved as PlayerCharacter, top: typeof raw.top === 'string' ? raw.top : null, trousers: typeof raw.trousers === 'string' ? raw.trousers : null };
+    // A saved 'pradip' (removed model) is not in the cast, so it falls back to the default.
+    if (raw && CHARACTER_MODELS.includes(saved as CharacterModel)) return { model: saved as PlayerCharacter, top: typeof raw.top === 'string' ? raw.top : null, trousers: typeof raw.trousers === 'string' ? raw.trousers : null };
   } catch { /* fall through to defaults */ }
   return { ...DEFAULT_PLAYER_PREFS };
 }
@@ -1595,11 +1596,9 @@ document.querySelectorAll<HTMLButtonElement>('[data-explore]').forEach(button =>
 }
 $('explore-exit').addEventListener('click', () => city?.exploration.exit());
 
-// Merge integration: the Settings button opens Pradip's character
-// picker dialog (incl. the rigged Pradip model, which the round-80
-// game menu's archetype list does not carry); the game menu's
-// Settings + Character & Wardrobe screens stay reachable via the
-// pause/main menu. Both write the same playerPrefs.
+// Merge integration: the Settings button opens the character picker
+// dialog; the game menu's Settings + Character & Wardrobe screens stay
+// reachable via the pause/main menu. Both write the same playerPrefs.
 // Settings panel: character picker + clothing colours.
 // The dialog is native and modal, so the cursor is always
 // available while it is open, Escape closes it, and the
@@ -1971,7 +1970,7 @@ function loadGameState(): GameSaveState {
     farmer: 'elderTopi', worker: 'worker', adventurer: 'worker',
     'woman-casual': 'kurtaWoman', 'woman-dress': 'kurtaWoman', anne: 'kurtaWoman',
   };
-  g.character.archetype = (playerPrefs.model === 'pradip' ? undefined : byModel[playerPrefs.model]) ?? 'hoodieYouth';
+  g.character.archetype = byModel[playerPrefs.model] ?? 'hoodieYouth';
   g.character.top = playerPrefs.top;
   g.character.trousers = playerPrefs.trousers;
   return g;

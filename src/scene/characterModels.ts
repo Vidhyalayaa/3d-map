@@ -1,4 +1,5 @@
 export const CHARACTER_MODELS = ['casual', 'businessman', 'hoodie', 'farmer', 'worker', 'adventurer', 'woman-casual', 'woman-dress', 'anne'] as const;
 export type CharacterModel = (typeof CHARACTER_MODELS)[number];
-/** The rigged cast plus the static Pradip scan (default player). */
-export type PlayerCharacter = CharacterModel | 'pradip';
+/** Player bodies: the rigged cast (the Pradip AOT scan was removed
+ *  20 Dec 2026: its rig had no arm bones). */
+export type PlayerCharacter = CharacterModel;
