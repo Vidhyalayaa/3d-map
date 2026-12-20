@@ -1699,6 +1699,9 @@ document.querySelectorAll<HTMLButtonElement>('[data-tap]').forEach(button => {
 });
 
 let lobbyEntry: { x: number; z: number; mode: string } | null = null;
+/** Close play perimeter around the drop point (the visible Free Fire-style zone). */
+const PLAY_ZONE_RADIUS = 1200;
+let zoneGroundAt: ((x: number, z: number) => number | null) | undefined;
 let borderResetAt = 0;
 
 /**
@@ -1709,10 +1712,13 @@ let borderResetAt = 0;
 function borderGuard() {
   if (!lobbyEntry || !city || !worldDistrict || performance.now() < borderResetAt) return;
   const p = city.playerLocation;
-  if (!p || districtContains(worldDistrict, p.lon, p.lat)) return;
+  const here = city.exploration.position;
+  const outsideDistrict = !!p && !districtContains(worldDistrict, p.lon, p.lat);
+  const outsideZone = !!here && Math.hypot(here.x - lobbyEntry.x, here.z - lobbyEntry.z) > PLAY_ZONE_RADIUS;
+  if (!outsideDistrict && !outsideZone) return;
   borderResetAt = performance.now() + 3500;
   const entry = lobbyEntry;
-  showToast('You crossed the edge of Kanchanpur - crashed and returned to your drop point.');
+  showToast('You crossed the zone edge - crashed and returned to your drop point.');
   document.body.classList.add('border-crash');
   window.setTimeout(() => {
     document.body.classList.remove('border-crash');
@@ -3238,6 +3244,7 @@ function openStartLobby(scene: CityScene) {
     defaultMode: 'walk',
     defaultCharacter: gameState.character.archetype,
     searchPlaces: lobbySearchPlaces,
+    onRandom: async () => randomHiddenPlace(),
     room: room(),
     onEnter: async (choice) => {
       entered = true;
@@ -3279,19 +3286,39 @@ async function lobbySearchPlaces(query: string): Promise<LobbyPlace[]> {
   const needle = q.toLowerCase();
   const local = localWorldPlaces()
     .filter((p) => p.name && p.name.toLowerCase().includes(needle) && districtContains(worldDistrict!, p.pos[0], p.pos[1]))
+    .sort((a, b) => a.name!.toLowerCase().indexOf(needle) - b.name!.toLowerCase().indexOf(needle) || a.name!.length - b.name!.length)
     .slice(0, 6)
     .map((p) => ({ name: p.name!, lon: p.pos[0], lat: p.pos[1] }));
-  if (local.length) return local;
+  // Curated landmarks next, then the remote district search fills the rest.
+  const famous = famousMatches(q).slice(0, 4).map((f) => ({ name: `${f.name} gate, ${f.detail}`, lon: f.lon, lat: f.lat }));
+  const key = (p: LobbyPlace) => `${p.lon.toFixed(4)},${p.lat.toFixed(4)}`;
+  const seen = new Set<string>();
+  const merged = [...local, ...famous].filter((p) => { const k = key(p); if (seen.has(k)) return false; seen.add(k); return true; });
+  if (merged.length >= 8) return merged.slice(0, 10);
   try {
     const found = await searchWorldPlaces(q, {
       bbox: WORLD_BBOX,
       contains: (lon, lat) => districtContains(worldDistrict!, lon, lat),
       local: localWorldPlaces(),
     });
-    return found.slice(0, 8).map((p) => ({ name: p.name, lon: p.lon, lat: p.lat }));
-  } catch {
-    return [];
-  }
+    for (const p of found) {
+      const k = key(p);
+      if (!seen.has(k)) { seen.add(k); merged.push({ name: p.name, lon: p.lon, lat: p.lat }); }
+      if (merged.length >= 10) break;
+    }
+  } catch { /* offline: local + famous suggestions still work */ }
+  return merged;
+}
+
+/** A random named spot, biased to quiet streets and buildings over landmarks. */
+function randomHiddenPlace(): LobbyPlace | null {
+  if (!worldDistrict) return null;
+  const pool = localWorldPlaces().filter((p) => p.name && p.name.length > 2 && districtContains(worldDistrict!, p.pos[0], p.pos[1]));
+  if (!pool.length) return null;
+  const quiet = pool.filter((p) => p.id.startsWith('street/') || p.id.startsWith('building/'));
+  const list = quiet.length >= 5 ? quiet : pool;
+  const pick = list[Math.floor(Math.random() * list.length)];
+  return { name: pick.name!, lon: pick.pos[0], lat: pick.pos[1] };
 }
 
 async function enterFromLobby(choice: LobbyChoice, scene: CityScene): Promise<boolean> {
@@ -3337,6 +3364,7 @@ async function enterFromLobby(choice: LobbyChoice, scene: CityScene): Promise<bo
   syncPause();
   const at = scene.exploration.position;
   lobbyEntry = at ? { x: at.x, z: at.z, mode: choice.mode } : null;
+  if (at) scene.addPlayZone(at.x, at.z, PLAY_ZONE_RADIUS, zoneGroundAt);
   return true;
 }
 
@@ -3382,6 +3410,7 @@ async function boot() {
       }
       :undefined;
     scene.addWorldBoundary(district,boundaryElevation);
+    zoneGroundAt=boundaryElevation;
     const seed=scene.data;
     worldAreas.set('tile/0/0',START_BBOX);
     const inside=(x:number,z:number)=>{const [lon,lat]=worldProjection.unproject(x,z);return districtContains(district,lon,lat);};

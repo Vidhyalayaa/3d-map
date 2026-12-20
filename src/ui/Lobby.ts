@@ -5,6 +5,19 @@
  * around the chosen place stream in once the round starts.
  */
 
+import { APP_ROOT } from '../config';
+
+const EMBLEM = new URL('assets/icons/mahakali-emblem/mahakali-emblem.webp', APP_ROOT).href;
+
+/** Approved Mahakali mode icons, added one by one as Deep approves them. */
+const MODE_ICONS: Record<string, string> = {
+  walk: new URL('assets/icons/mode-walk/mode-walk.webp', APP_ROOT).href,
+  race: new URL('assets/icons/mode-car/mode-car.webp', APP_ROOT).href,
+  tuktuk: new URL('assets/icons/mode-tuktuk/mode-tuktuk.webp', APP_ROOT).href,
+  bike: new URL('assets/icons/mode-bike/mode-bike.webp', APP_ROOT).href,
+  helicopter: new URL('assets/icons/mode-helicopter/mode-helicopter.webp', APP_ROOT).href,
+};
+
 export interface LobbyPlace { name: string; lon: number; lat: number }
 
 export interface LobbyChoice { mode: string; characterId: string; location: LobbyPlace | null }
@@ -27,6 +40,8 @@ export interface LobbyOptions {
   defaultMode?: string;
   defaultCharacter?: string;
   searchPlaces: (query: string) => Promise<LobbyPlace[]>;
+  /** Pick a random hidden place to explore (optional). */
+  onRandom?: () => Promise<LobbyPlace | null>;
   onEnter: (choice: LobbyChoice) => void | Promise<void>;
   room?: LobbyRoom;
 }
@@ -64,7 +79,7 @@ export function openLobby(opts: LobbyOptions): { close: () => void; update: (pat
     el.innerHTML = `
       <div class="lobby-shell">
         <header class="lobby-top">
-          <div class="lobby-brand"><span class="logo">क</span> KANCHANPUR WORLD</div>
+          <div class="lobby-brand"><img class="logo logo-img" src="${EMBLEM}" alt="" width="40" height="40" /> KANCHANPUR WORLD</div>
           ${room ? `<div class="lobby-room">
             <span>ROOM</span><b>${esc(room.code)}</b>
             <button type="button" class="ghost" id="lobby-invite">Copy invite</button>
@@ -78,7 +93,7 @@ export function openLobby(opts: LobbyOptions): { close: () => void; update: (pat
             <div class="lobby-hero-sub">Your character in Mahendranagar</div>
             <h3 class="lobby-heading">Mode</h3>
             <div class="lobby-row">
-              ${opts.modes.map((m) => `<button type="button" class="ghost lobby-chip${m.id === mode ? ' on' : ''}" data-mode="${m.id}">${esc(m.label)}</button>`).join('')}
+              ${opts.modes.map((m) => `<button type="button" class="ghost lobby-chip${MODE_ICONS[m.id] ? ' has-icon' : ''}${m.id === mode ? ' on' : ''}" data-mode="${m.id}">${MODE_ICONS[m.id] ? `<img class="lobby-chip-icon" src="${MODE_ICONS[m.id]}" alt="" width="28" height="28" />` : ''}${esc(m.label)}</button>`).join('')}
             </div>
             <h3 class="lobby-heading">Character</h3>
             <div class="lobby-row lobby-cast">
@@ -102,7 +117,10 @@ export function openLobby(opts: LobbyOptions): { close: () => void; update: (pat
 
             <div class="lobby-location">
               <h3 class="lobby-heading">Drop point</h3>
-              <input id="lobby-location" type="text" value="${esc(query)}" placeholder="Search a place, street, or type lat,lon" autocomplete="off" aria-label="Search a place" />
+              <div class="lobby-search-row">
+                <input id="lobby-location" type="text" value="${esc(query)}" placeholder="Search a place, street, or type lat,lon" autocomplete="off" aria-label="Search a place" />
+                ${opts.onRandom ? '<button type="button" class="ghost" id="lobby-random" title="Explore a random hidden place">Surprise me</button>' : ''}
+              </div>
               <ul id="lobby-results" class="lobby-results" hidden></ul>
               <p class="lobby-hint">${location ? `Going to <strong>${esc(location.name)}</strong>` : 'No place chosen: you start where the world opens.'} Helicopter and jet start at the airport.</p>
             </div>
@@ -162,12 +180,28 @@ export function openLobby(opts: LobbyOptions): { close: () => void; update: (pat
     const input = el.querySelector<HTMLInputElement>('#lobby-location');
     input?.addEventListener('input', () => { query = input.value; location = null; search(input.value); });
     input?.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') el.querySelector<HTMLUListElement>('#lobby-results')!.hidden = true;
+      const ul = el.querySelector<HTMLUListElement>('#lobby-results')!;
+      if (e.key === 'Escape') { ul.hidden = true; return; }
+      if (e.key === 'ArrowDown') { e.preventDefault(); ul.querySelector<HTMLButtonElement>('button')?.focus(); }
+      if (e.key === 'Enter' && !ul.hidden) { e.preventDefault(); ul.querySelector<HTMLButtonElement>('button')?.click(); }
     });
-    el.querySelector<HTMLButtonElement>('#lobby-enter')?.addEventListener('click', async (e) => {
+    const ul = el.querySelector<HTMLUListElement>('#lobby-results');
+    ul?.addEventListener('keydown', (e) => {
+      const buttons = [...ul.querySelectorAll<HTMLButtonElement>('button')];
+      const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      if (e.key === 'Escape') { e.preventDefault(); ul.hidden = true; el.querySelector<HTMLInputElement>('#lobby-location')?.focus(); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); buttons[Math.min(buttons.length - 1, i + 1)]?.focus(); }
+      else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (i <= 0) el.querySelector<HTMLInputElement>('#lobby-location')?.focus();
+        else buttons[i - 1]?.focus();
+      } else if (e.key === 'Enter') { e.preventDefault(); buttons[i]?.click(); }
+    });
+
+    const enterNow = async () => {
       if (busy) return;
-      const button = e.currentTarget as HTMLButtonElement;
-      if (button.disabled) return;
+      const button = el.querySelector<HTMLButtonElement>('#lobby-enter');
+      if (!button || button.disabled) return;
       busy = true;
       button.disabled = true;
       button.textContent = 'Entering…';
@@ -176,8 +210,18 @@ export function openLobby(opts: LobbyOptions): { close: () => void; update: (pat
         await opts.onEnter({ mode, characterId, location });
       } finally {
         busy = false;
-        button.disabled = false;
+        if (button.isConnected) { button.disabled = false; button.textContent = 'Enter the world'; }
       }
+    };
+    el.querySelector<HTMLButtonElement>('#lobby-enter')?.addEventListener('click', () => void enterNow());
+    el.querySelector<HTMLButtonElement>('#lobby-random')?.addEventListener('click', async () => {
+      if (!opts.onRandom) return;
+      const p = await opts.onRandom().catch(() => null);
+      if (!p) return;
+      location = p;
+      query = p.name;
+      paint();
+      void el.querySelector<HTMLButtonElement>('#lobby-enter')?.click();
     });
   };
 

@@ -1516,7 +1516,7 @@ export class CityScene {
       : feature.geometry.coordinates) as number[][][][];
     const group = new THREE.Group();
     group.name = 'world-boundary';
-    const H = 60;
+    const H = 500;
     // Sit on the real terrain when a sampler is given, so hills cannot bury it.
     const baseY = (x: number, z: number) => {
       const e = elevationAt?.(x, z);
@@ -1538,40 +1538,70 @@ export class CityScene {
       }
       const wallGeo = new THREE.BufferGeometry();
       wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      group.add(new THREE.Mesh(wallGeo, new THREE.MeshBasicMaterial({
-        color: '#ff3b4d', transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false,
-      })));
-      // Translucent interior so the zone reads as a volume, not just an edge.
-      const shape = new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x, -z)));
-      for (const hole of rings.slice(1)) {
-        if (hole.length < 3) continue;
-        shape.holes.push(new THREE.Path(hole.map(([lon, lat]) => {
-          const [x, z] = proj.project([lon, lat] as [number, number]);
-          return new THREE.Vector2(x, -z);
-        })));
-      }
-      const fillGeo = new THREE.ShapeGeometry(shape);
-      fillGeo.rotateX(-Math.PI / 2);
-      const fill = new THREE.Mesh(fillGeo, new THREE.MeshBasicMaterial({
-        color: '#ff3b4d', transparent: true, opacity: 0.05, side: THREE.DoubleSide, depthWrite: false,
-      }));
-      fill.position.y = 0.4;
-      fill.renderOrder = 1;
-      group.add(fill);
-      // The zone in the air (Free Fire-style bubble): a soft dome over the whole
-      // district so the boundary reads overhead too, not only at ground level.
-      const minX = Math.min(...pts.map((p) => p[0])), maxX = Math.max(...pts.map((p) => p[0]));
-      const minZ = Math.min(...pts.map((p) => p[1])), maxZ = Math.max(...pts.map((p) => p[1]));
-      const dome = new THREE.Mesh(
-        new THREE.SphereGeometry(1, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2),
-        new THREE.MeshBasicMaterial({ color: '#ff3b4d', transparent: true, opacity: 0.1, side: THREE.BackSide, depthWrite: false, fog: false }),
-      );
-      dome.scale.set((maxX - minX) / 2, Math.max(800, (maxX - minX) * 0.15), (maxZ - minZ) / 2);
-      dome.position.set((minX + maxX) / 2, 0, (minZ + maxZ) / 2);
-      group.add(dome);
+
     }
     this.scene.add(group);
     this.boundary = group;
+  }
+
+  private playZone: THREE.Group | null = null;
+
+  /**
+   * The close, visible play perimeter around the drop point (Free Fire-style
+   * zone): a terrain-following glass wall, a lit top edge and a soft dome.
+   * Crossing it is handled by the app's border guard.
+   */
+  addPlayZone(cx: number, cz: number, radius: number, groundAt?: (x: number, z: number) => number | null): void {
+    this.removePlayZone();
+    const group = new THREE.Group();
+    group.name = 'play-zone';
+    const SEG = 128, H = 120;
+    const baseY = (x: number, z: number) => {
+      const g = groundAt?.(x, z);
+      return g == null ? 0 : g;
+    };
+    const pts = Array.from({ length: SEG }, (_, i) => {
+      const a = (i / SEG) * Math.PI * 2;
+      const x = cx + Math.cos(a) * radius, z = cz + Math.sin(a) * radius;
+      return { x, z, y: baseY(x, z) + 1 };
+    });
+    const pos: number[] = [];
+    for (let i = 0; i < SEG; i++) {
+      const a = pts[i], b = pts[(i + 1) % SEG];
+      pos.push(a.x, a.y, a.z, b.x, b.y, b.z, b.x, b.y + H, b.z, a.x, a.y, a.z, b.x, b.y + H, b.z, a.x, a.y + H, a.z);
+    }
+    const wallGeo = new THREE.BufferGeometry();
+    wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    group.add(new THREE.Mesh(wallGeo, new THREE.MeshBasicMaterial({
+      color: '#ff3b4d', transparent: true, opacity: 0.14, side: THREE.DoubleSide, depthWrite: false, fog: false,
+    })));
+    const ring = (offset: number, opacity: number) => {
+      const geo = new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(p.x, p.y + offset, p.z)));
+      group.add(new THREE.LineLoop(geo, new THREE.LineBasicMaterial({ color: '#ff6b7a', transparent: true, opacity, fog: false })));
+    };
+    ring(0, 0.85);
+    ring(H, 0.95);
+    const base = baseY(cx, cz);
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 64, 24, 0, Math.PI * 2, 0, Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: '#ff3b4d', transparent: true, opacity: 0.07, side: THREE.BackSide, depthWrite: false, fog: false }),
+    );
+    dome.scale.set(radius, radius * 0.35, radius);
+    dome.position.set(cx, base, cz);
+    group.add(dome);
+    this.scene.add(group);
+    this.playZone = group;
+  }
+
+  removePlayZone(): void {
+    if (!this.playZone) return;
+    this.scene.remove(this.playZone);
+    this.playZone.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      mesh.geometry?.dispose();
+      (mesh.material as THREE.Material | undefined)?.dispose();
+    });
+    this.playZone = null;
   }
 
   removeWorldBoundary(): void {
