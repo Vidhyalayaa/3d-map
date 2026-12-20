@@ -9,6 +9,7 @@ import { ENV_PATCH, patchEnvDetail } from './envRealism';
 import { MOON_DISC_GLSL } from './natureRealism';
 import { RAINBOW_GLSL, WATER_TURBIDITY_GLSL, MILKY_WAY_GLSL } from './envSystems'; // ROUND 114/139/140
 import { patchTextureDetail, type TexKindName } from './texturePipeline';
+import { BUILDING_WET_GLSL } from './lightingGrade'; // ROUND 144
 import { GROUND_AO_DECLS, groundAOSampleGLSL, type GroundAOUniforms, WATER_DAMP_DECLS, waterDampSampleGLSL, waterDampRoughGLSL, type WaterDampUniforms } from './groundAO';
 
 /**
@@ -1031,6 +1032,7 @@ export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMateri
         varying float vSelected;
         varying float vSeed;
         float winMask; float winLit; vec3 winColor; float winBright; float spillLit;
+        ${BUILDING_WET_GLSL}
         float box(vec2 f, vec2 a, vec2 b, float aa) {
           vec2 s = smoothstep(a - aa, a + aa, f) * (1.0 - smoothstep(b - aa, b + aa, f));
           return s.x * s.y;
@@ -1430,6 +1432,14 @@ export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMateri
             rH = wave * 0.03;
           }
         }
+        // ROUND 144: wet walls/pitched roofs darken + shine with
+        // the shared uWet (flat roofs already dropped roughness;
+        // glass excluded, source view exact, dry unchanged).
+        if (uSourceView < 0.5) {
+          float wet144 = r144BuildingWet(uWet, sN.y, vWPos.y, winMask);
+          base *= 1.0 - 0.30 * wet144;
+          rRough = mix(rRough, max(rRough * 0.4, 0.12), wet144);
+        }
         diffuseColor.rgb = mix(base, vec3(1.0, 0.32, 0.08), vSelected * 0.85);`,
       )
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = rRough;')
@@ -1445,7 +1455,7 @@ export function buildingMaterial(orig: THREE.Material): THREE.MeshStandardMateri
       );
     addFade(shader);
   };
-  mat.customProgramCacheKey = () => 'real-buildingsR113';
+  mat.customProgramCacheKey = () => 'real-buildingsR144';
   patchTextureDetail(mat, 'plaster', { roof: 'rooftile', wall: 'brick' }); // ROUND 89
   return mat;
 }

@@ -273,3 +273,45 @@ export function sunGlareFor(
   const amount = clamp01(align * risen * (0.55 + 0.45 * lowSun) * (1 - cloud * 0.9) * (1 - night));
   return { amount, exposureMul: 1 - 0.18 * amount, veil: 0.16 * amount };
 }
+
+/**
+ * ROUND 144 — wet buildings (MASTER REALISM PROMPT 11 MATERIALS
+ * & LIGHTING). Audit: ground/roads, foliage, bark, vehicles and
+ * water already darken/shine with the shared soaked-ground state
+ * (uWet), and real-mode flat roofs dropped roughness — but walls
+ * and pitched tin/tile roofs stayed dry-looking in both shaders,
+ * so in rain the town's buildings floated dry over wet streets.
+ * Pure logic mirrored by BUILDING_WET_GLSL in both building
+ * shaders: upward faces (flat/pitched roofs) take the full dose,
+ * walls take wind-driven rain at 0.35 plus a splash-back boost
+ * near the ground, window glass is excluded (it beads/reflects,
+ * it does not darken). Dry (wet 0) is exactly unchanged.
+ */
+export function buildingWetFor(
+  wetIn: number,
+  upIn: number,
+  heightIn: number,
+  windowIn = 0,
+): { amount: number; darken: number; roughnessScale: number } {
+  const wet = clamp01(wetIn);
+  const up = clamp01(upIn);
+  const height = Number.isFinite(heightIn) ? Math.max(0, heightIn) : 99;
+  const win = clamp01(windowIn);
+  const splashT = clamp01(height / 1.6);
+  const splash = (1 - splashT * splashT * (3 - 2 * splashT)) * (1 - up) * 0.35;
+  const amount = clamp01(wet * (0.35 + 0.65 * up + splash)) * (1 - win);
+  return {
+    amount,
+    darken: 1 - 0.3 * amount,
+    roughnessScale: 1 - 0.6 * amount,
+  };
+}
+
+/** GLSL mirror of buildingWetFor (amount only; callers apply it). */
+export const BUILDING_WET_GLSL = `
+float r144BuildingWet(float wet, float up, float height, float win) {
+  float w = clamp(wet, 0.0, 1.0);
+  float u = clamp(up, 0.0, 1.0);
+  float splash = (1.0 - smoothstep(0.0, 1.6, max(height, 0.0))) * (1.0 - u) * 0.35;
+  return clamp(w * (0.35 + 0.65 * u + splash), 0.0, 1.0) * (1.0 - clamp(win, 0.0, 1.0));
+}`;

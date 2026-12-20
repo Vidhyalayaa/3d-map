@@ -13,6 +13,7 @@ import { inDistrictAdmin, type DistrictAdminZone } from './districtAdmin';
 import { DetailCollector } from './details';
 import { visualUniforms } from './colorMode';
 import { patchTextureDetail } from './texturePipeline';
+import { BUILDING_WET_GLSL } from './lightingGrade'; // ROUND 144
 import { MeshBuilder, type XZ } from './geometry';
 import { PrototypeCollector } from './prototypes';
 import { buildRoof, flatCap, minAreaRect } from './roofs';
@@ -453,6 +454,7 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
     shader.uniforms.uSelected = uniforms.uSelected;
     shader.uniforms.uLit = uniforms.uLit;
     shader.uniforms.uTime = visualUniforms.uTime;
+    shader.uniforms.uWet = visualUniforms.uWet; // ROUND 144 wet walls/roofs
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -489,6 +491,7 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
         uniform float uSourceView;
         uniform float uLit;
         uniform float uTime;
+        uniform float uWet;
         varying float vSelected;
         varying vec3 vWPos;
         varying vec3 vWNormal;
@@ -507,7 +510,8 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
           float w3 = clamp(1.0 - fw * 4.3 * 1.6, 0.0, 1.0);
           return 0.5 * vn(p) + 0.3 * mix(0.5, vn(p * 2.1 + 7.0), w2) + 0.2 * mix(0.5, vn(p * 4.3 + 3.0), w3);
         }
-        float winMask; float winLit; vec3 winColor; float winBright; float spillLit;`,
+        float winMask; float winLit; vec3 winColor; float winBright; float spillLit;
+        ${BUILDING_WET_GLSL}`,
       )
       .replace(
         '#include <color_fragment>',
@@ -1025,6 +1029,11 @@ export function createBuildingMaterial(shared?: BuildingUniforms, flat = false):
                 diffuseColor.rgb * 1.18 + vec3(0.02), tinPatch * (1.0 - tileM) * 0.6);
             }
           }
+          // ROUND 144: rain-soaked walls/roofs darken like the wet
+          // streets below (roofs full dose, walls wind-driven +
+          // splash-back at the base, glass excluded; dry unchanged).
+          float wet144 = r144BuildingWet(uWet, sN.y, vWPos.y, winMask) * (1.0 - step(0.5, uSourceView));
+          diffuseColor.rgb *= 1.0 - 0.30 * wet144;
           // Ambient occlusion where walls meet the ground.
           diffuseColor.rgb *= mix(0.62, 1.0, smoothstep(0.0, 2.2, vWPos.y));
         }

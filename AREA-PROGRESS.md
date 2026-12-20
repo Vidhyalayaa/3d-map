@@ -295,3 +295,17 @@ now runs on idle time, deduped per material set with a 10 s
 cooldown, best-effort only. Pure-logic + idle compile, zero new
 tris/calls, rendering output unchanged.
 QC: hidden_files/REALISM-R143-SHADER-PREWARM-QC.md.
+
+Round 144 (2026-12-20): wet buildings — MASTER REALISM
+PROMPT 11 MATERIALS & LIGHTING; buildingWetFor +
+BUILDING_WET_GLSL in lightingGrade.ts, applied in both
+building shaders (buildings.ts stylised, realistic.ts real).
+Audit: ground/roads, foliage, bark, vehicles, water already
+darkened/shone with shared uWet and real flat roofs dropped
+roughness, but walls and pitched tin/tile roofs stayed
+dry-looking over wet streets. Roofs now take the full soaked
+dose, walls wind-driven rain plus splash-back at the base,
+window glass excluded, source view exact, dry unchanged;
+real mode also drops roughness (wet sheen). Pure-logic +
+fragment shader, zero new tris/calls.
+QC: hidden_files/REALISM-R144-WET-BUILDINGS-QC.md.
