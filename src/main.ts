@@ -3391,6 +3391,8 @@ async function boot() {
     return;
   }
   document.body.classList.add('game-world');
+  // Nothing of the map or city shows until the lobby hands over.
+  if (!BENCH) document.body.classList.add('in-lobby');
   showCity();showArenaLoad('Kanchanpur · entering the world');
   try {
     const response=await fetch(new URL('world/kanchanpur.geojson',APP_ROOT));
@@ -3502,6 +3504,7 @@ async function boot() {
     window.addEventListener('pagehide',()=>worldStreamer?.dispose(),{once:true});
   } catch(error) {
     hideArenaLoad();
+    document.body.classList.remove('in-lobby'); // never leave the world hidden on failure
     $('world-status').textContent='Could not enter Kanchanpur. Check the connection and retry.';
     const retry=document.createElement('button');retry.textContent='Retry world';retry.className='primary';retry.onclick=()=>location.reload();$('world-status').append(retry);
     console.error(error);
