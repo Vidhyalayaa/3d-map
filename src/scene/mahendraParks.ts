@@ -6,7 +6,7 @@ import { minAreaRect } from './roofs';
 
 /**
  * MAH-006 — Mahendranagar Park and Surrounding Urban Blocks
- * (see MAH-006-GEOGRAPHIC-REFERENCE.md).
+ * (see docs/areas/MAH-006-GEOGRAPHIC-REFERENCE.md).
  *
  * The 2026-11-30 imagery study verified TWO distinct central
  * parks in Mahendranagar — they must not be conflated, and no
@@ -47,7 +47,7 @@ import { minAreaRect } from './roofs';
  * park features — the bundled snapshot — keep park.ts's park;
  * streamed datasets with a real park polygon but no manual
  * features get the MAH-006 triangular layout). The discrepancy
- * is recorded in MAH-006-GEOGRAPHIC-REFERENCE.md for the user
+ * is recorded in docs/areas/MAH-006-GEOGRAPHIC-REFERENCE.md for the user
  * to decide the old park's fate.
  *
  * Anchors are derived from data only — no hardcoded

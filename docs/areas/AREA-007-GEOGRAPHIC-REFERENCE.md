@@ -6,7 +6,7 @@ MAH-001..016 / AREA-009. Sources actually used in this task: the
 MAH-009 geographic reference + verification notes (2026-11-30
 imagery study), MAH-015 reference (2026-12-08 imagery cross-check),
 MAH-003/005/016 references for overlaps, `AREA-PROGRESS.md`,
-`DETAIL-PLAN.md` tail, the bundled Bhimdatta snapshot, the offline
+`../DETAIL-PLAN.md` tail, the bundled Bhimdatta snapshot, the offline
 demo dataset, and the data-derived zones in
 `src/scene/highwayFrontage.ts` / `madanChowk.ts`. **No live Google
 Earth / Google Maps access was used in this task** — nothing here

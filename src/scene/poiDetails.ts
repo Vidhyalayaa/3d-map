@@ -925,7 +925,7 @@ function plotGateGeometry(): THREE.BufferGeometry {
  */
 /**
  * AREA-009 Stage 3 close-up courtyard (see
- * AREA-009-GEOGRAPHIC-REFERENCE.md): clay pot at a
+ * docs/areas/AREA-009-GEOGRAPHIC-REFERENCE.md): clay pot at a
  * courtyard wall base — terracotta, everyday plot
  * furniture, parametric (exact pots per plot
  * UNVERIFIED).

@@ -4,7 +4,7 @@ Date: 2026-12-12 (+0545), Round 73. Method: geographic
 reference FIRST, then build, then QC — same MAH method as
 MAH-001..016 / AREA-007/009/010. Sources actually used in
 this task: `AREA-PROGRESS.md` (AREA-011 roadmap line "Dirt
-runway (catalogue)"), `DETAIL-PLAN.md` tail,
+runway (catalogue)"), `../DETAIL-PLAN.md` tail,
 `docs/AIRPORT-SPAWN.md` (verified 2026-11-29 against the
 live OSM map API), `src/world/airport.ts`, the bundled
 Bhimdatta snapshot, the offline demo dataset, and the data

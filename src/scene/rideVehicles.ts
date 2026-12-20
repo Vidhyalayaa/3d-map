@@ -4,6 +4,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { APP_ROOT } from '../config';
 import { applyVehicleFinish } from './vehicleFinish';
+import { ensureVertexNormals } from './gltfSafety';
 import { PAINT_PARAMS, GLASS_PARAMS, CHROME_PARAMS, RUBBER_PARAMS, addContactShadow } from './vehicleRealism';
 
 export type RideVehicleKind='tuktuk'|'bike';
@@ -25,6 +26,8 @@ export function loadRideTukTuk(): Promise<void> {
       const loader = new GLTFLoader();
       loader.setMeshoptDecoder(MeshoptDecoder);
       const gltf = await loader.loadAsync(new URL('models/taxi.glb', APP_ROOT).href);
+      // taxi.glb ships without normals; lit + bloom then blanked the whole frame.
+      ensureVertexNormals(gltf.scene);
       tukTukTemplate = gltf.scene as THREE.Group;
     })().catch((error: unknown) => {
       tukTukLoad = null;

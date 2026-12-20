@@ -18,7 +18,7 @@ import {
 } from '../src/scene/madanChowk';
 
 // MAH-015 — Madan Chowk (single-n) + NH01 canal bridge
-// (see MAH-015-GEOGRAPHIC-REFERENCE.md). Synthetic scene
+// (see docs/areas/MAH-015-GEOGRAPHIC-REFERENCE.md). Synthetic scene
 // mirroring the verified form: Mahendra Highway NW–SE
 // (z+ = south), a bridge-flagged segment at the centre,
 // the canal crossing SW–NE, a north-bank unclassified

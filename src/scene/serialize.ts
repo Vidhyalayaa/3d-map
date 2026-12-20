@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { type BuildingUniforms, createBuildingMaterial } from './buildings';
-import { patchKerbStripes, patchMarkingWear, patchRoadWear } from './roads';
+import { patchKerbStripes, patchMarkingWear, patchRoadWear, patchGrassBreakup } from './roads';
 import { patchBarkTone, patchCloseUpSurface, patchCrownSway, patchFoliageTone, patchGroundTone, patchParkStone, patchWaterGlint } from './visualPatches';
+import { patchLeafCard } from './leafCards';
 import { patchEnvDetail } from './envRealism';
 import { patchTextureByCode } from './texturePipeline';
 
@@ -103,6 +104,74 @@ export function serializeObject(root: THREE.Object3D): { objects: ObjectDesc[]; 
   return { objects, transfer: [...new Set(transfer)] };
 }
 
+// ---------- PERF PLAN P2: shared material cache for deserialized tiles ----------
+// Streamed tiles carried ~6 copies of every material (measured in game: 575
+// materials, 98 distinct descriptions across 8 tiles), each with its own
+// patched onBeforeCompile closure. Identical descriptions now share one
+// material, reference-counted per tile so eviction only disposes it when the
+// last tile using it goes. Materials that end up holding per-tile state
+// (building selection uniforms, ground-AO / water-damp fields bound after
+// attach) are detected on first creation and never shared.
+interface SharedEntry { mat: THREE.Material; refs: number; key: string }
+const sharedMaterials = new Map<string, SharedEntry>();
+const sharedByMaterial = new WeakMap<THREE.Material, SharedEntry>();
+const unshareable = new Set<string>();
+
+function hasPerTileState(m: THREE.Material): boolean {
+  const u = m.userData;
+  return !!(u.uniforms || u.groundAOUniforms || u.waterDampUniforms);
+}
+
+function materialKey(d: MaterialDesc): string | null {
+  if (d.kind === 'buildings') return null;
+  try { return JSON.stringify([d.kind, d.color, d.params, d.userData]); } catch { return null; }
+}
+
+/** Per-deserialize-call acquisition: one reference per tile per material. */
+type Acquired = Set<THREE.Material>;
+
+function sharedMaterial(d: MaterialDesc, shared: { buildings?: BuildingUniforms }, acquired: Acquired | null): THREE.Material {
+  const key = acquired ? materialKey(d) : null;
+  if (key === null || unshareable.has(key)) return createMaterial(d, shared);
+  let entry = sharedMaterials.get(key);
+  if (!entry) {
+    const mat = createMaterial(d, shared);
+    if (hasPerTileState(mat)) { unshareable.add(key); return mat; }
+    entry = { mat, refs: 0, key };
+    sharedMaterials.set(key, entry);
+    sharedByMaterial.set(mat, entry);
+  }
+  if (!acquired!.has(entry.mat)) { acquired!.add(entry.mat); entry.refs++; }
+  return entry.mat;
+}
+
+/**
+ * Release one tile's reference to `m`. Returns true when the caller should
+ * dispose it: it was never shared, or this tile was its last user.
+ */
+export function releaseTileMaterial(m: THREE.Material): boolean {
+  const entry = sharedByMaterial.get(m);
+  if (!entry) return true;
+  entry.refs--;
+  if (entry.refs > 0) return false;
+  sharedMaterials.delete(entry.key);
+  sharedByMaterial.delete(m);
+  return true;
+}
+
+/** Forget every shared material (whole-world rebuild disposes them all). */
+export function clearSharedTileMaterials(): void {
+  sharedMaterials.clear();
+  unshareable.clear();
+}
+
+/** Bench/test hook: live shared entries and their reference counts. */
+export function sharedTileMaterialStats(): { entries: number; refs: number } {
+  let refs = 0;
+  for (const e of sharedMaterials.values()) refs += e.refs;
+  return { entries: sharedMaterials.size, refs };
+}
+
 function createMaterial(d: MaterialDesc, shared: { buildings?: BuildingUniforms }): THREE.Material {
   const m =
     d.kind === 'buildings'
@@ -162,10 +231,13 @@ function createMaterial(d: MaterialDesc, shared: { buildings?: BuildingUniforms 
       compound: null, anchor: [0, 0] as [number, number],
     } : null,
   );
+  // GRASS BREAKUP (roads.ts): verges and greens, after road wear / ground tone.
+  if (d.userData.grassBreakup) { delete m.userData.grassBreakupPatched; patchGrassBreakup(m); }
   if (d.userData.parkStone) patchParkStone(m);
   if (d.userData.waterGlint) patchWaterGlint(m, !!d.userData.waterFlow);
   if (d.userData.crownSway) patchCrownSway(m, d.userData.crownSwayBase ?? 2.2, d.userData.crownSwaySpan ?? 3.5, d.userData.crownSwayAmp ?? 0.07);
   if (d.userData.foliageTone) patchFoliageTone(m, d.userData.foliageBase ?? 2.2, d.userData.foliageSpan ?? 3.5, d.userData.foliageStrength ?? 1, d.userData.foliageGrad ?? 0.35, d.userData.foliageEdge ?? 0);
+  if (d.userData.leafCard) { delete m.userData.leafCardPatched; patchLeafCard(m); }
   if (d.userData.barkTone) patchBarkTone(m);
   if (d.userData.closeUpSurface) patchCloseUpSurface(m);
   // ROUND 87 detail-mesh close-up shader (envRealism.ts) — same treatment.
@@ -221,13 +293,13 @@ function fastInstancedBoundingSphere(inst: THREE.InstancedMesh): void {
   inst.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, cy, cz), r);
 }
 
-function deserializeOne(d: ObjectDesc, shared: { buildings?: BuildingUniforms }): THREE.Mesh {
+function deserializeOne(d: ObjectDesc, shared: { buildings?: BuildingUniforms }, acquired: Acquired | null = null): THREE.Mesh {
   const g = new THREE.BufferGeometry();
   for (const [name, a] of Object.entries(d.attributes)) g.setAttribute(name, a.instanced ? new THREE.InstancedBufferAttribute(a.array, a.itemSize) : new THREE.BufferAttribute(a.array, a.itemSize));
   if (d.index) g.setIndex(new THREE.BufferAttribute(d.index, 1));
   for (const gr of d.groups) g.addGroup(gr.start, gr.count, gr.materialIndex);
   fastBoundingSphere(g);
-  const mats = d.materials.map((m) => createMaterial(m, shared));
+  const mats = d.materials.map((m) => sharedMaterial(m, shared, acquired));
   const material = mats.length === 1 ? mats[0] : mats;
   let obj: THREE.Mesh;
   if (d.type === 'instanced') {
@@ -268,16 +340,20 @@ export async function deserializeObjectsSliced(
   objects: ObjectDesc[],
   yieldFrame: () => Promise<void>,
   budgetMs = 12,
+  /** PERF PLAN P2: share identical materials with other streamed tiles. The
+   *  caller must then dispose this group's materials via releaseTileMaterial. */
+  shareMaterials = false,
 ): Promise<{ group: THREE.Group; maxSliceMs: number }> {
   const group = new THREE.Group();
   const shared: { buildings?: BuildingUniforms } = {};
+  const acquired: Acquired | null = shareMaterials ? new Set() : null;
   // Stage 8: a NaN budget never yields (one long main-thread slice).
   if (!Number.isFinite(budgetMs)) budgetMs = 12;
   budgetMs = Math.max(0, budgetMs);
   let maxSliceMs = 0;
   let sliceStart = performance.now();
   for (let i = 0; i < objects.length; i++) {
-    group.add(deserializeOne(objects[i], shared));
+    group.add(deserializeOne(objects[i], shared, acquired));
     const now = performance.now();
     if (now - sliceStart >= budgetMs && i + 1 < objects.length) {
       maxSliceMs = Math.max(maxSliceMs, now - sliceStart);

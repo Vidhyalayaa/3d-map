@@ -4,7 +4,7 @@ import type { XZ } from './geometry';
 
 /**
  * MAH-010 — Airport Road and Adjoining Built-Up Area
- * (see MAH-010-GEOGRAPHIC-REFERENCE.md).
+ * (see docs/areas/MAH-010-GEOGRAPHIC-REFERENCE.md).
  *
  * The 2026-11-30 imagery study (MAH-010-verification-notes.md)
  * identified the urban Airport Road segment of Mahendranagar:

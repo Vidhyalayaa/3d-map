@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { ensureVertexNormals } from './gltfSafety';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { APP_ROOT } from '../config';
@@ -415,6 +416,7 @@ export function loadCharacters(): Promise<void> {
       loader.setMeshoptDecoder(MeshoptDecoder);
       await Promise.all(CHARACTER_MODELS.map(async (name) => {
         const gltf = await loader.loadAsync(new URL(`models/${name}.glb`, APP_ROOT).href);
+        ensureVertexNormals(gltf.scene);
         const box = new THREE.Box3().setFromObject(gltf.scene);
         const clips = new Map<string, THREE.AnimationClip>();
         // Clip keys are the segment after the last '|' (the
@@ -435,6 +437,10 @@ export function loadCharacters(): Promise<void> {
   }
   return loadPromise;
 }
+
+/** GAIT 2: rig-axis signs, verified by side/front captures in game. */
+const LEAN_SIGN = -1;
+const FINGER_CURL_RAD = 0.55;
 
 export function charactersReady(): boolean {
   return templates.size === CHARACTER_MODELS.length;
@@ -769,7 +775,9 @@ export function buildArchetypeAccessories(
     add('hips', aBox(0.012 * k, 0.16 * k, 0.01 * k, 0, -0.06 * k, -0.135 * k, darkBottom)); // fly seam
     for (const sx of [-1, 1]) {
       add('hips', aBox(0.07 * k, 0.012 * k, 0.01 * k, sx * 0.11 * k, -0.01 * k, -0.125 * k, stitch, 0, sx * 0.5)); // pocket stitch
-      add('hips', aBox(0.008 * k, 0.3 * k, 0.008 * k, sx * 0.085 * k, -0.24 * k, -0.115 * k, lighten(bottom, 0.12))); // crease
+      // CHARACTER FIX: no rigid trouser crease. A hips-anchored box
+      // cannot follow the swinging thigh, so it floated in front of
+      // the leg mid-stride (and over bare skin on shorts models).
     }
   };
   const bagDetail = (anchor: AccessoryAnchor, x: number, y: number, hex: string) => {
@@ -1085,8 +1093,16 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
   const wristR = boneNamed(/(wrist|palm)\.?r$/i);
   const lowerLegL = boneNamed(/lowerleg\.?l$/i), lowerLegR = boneNamed(/lowerleg\.?r$/i);
   const footL = boneNamed(/foot\.?l$/i), footR = boneNamed(/foot\.?r$/i);
+  // GAIT 2: finger chains (Index1-3 / Thumb1-2 per hand) curl into a
+  // loose fist at a run instead of the clip's flat open hands.
+  const fingerBones: THREE.Bone[] = [];
+  inner.traverse((o) => { if ((o as THREE.Bone).isBone && /^index[123]\.?[lr]$/i.test(o.name)) fingerBones.push(o as THREE.Bone); });
   const anchorBones: Record<AccessoryAnchor, THREE.Bone | null> = {
-    head: headBone, chest: chestBone, hips: hipsBone, wristR, wristL,
+    // CHARACTER FIX: clothing detail is authored from the upper-chest
+    // bone (hem band 0.43 m below it). /^(chest|torso)$/ matched the
+    // lower Torso bone first in traversal, so the hoodie hem, kangaroo
+    // pocket and zip hung over the shorts. Prefer Chest, fall back.
+    head: headBone, chest: boneNamed(/^chest$/i) ?? chestBone, hips: hipsBone, wristR, wristL,
   };
   // R86: every archetype body is a close-up body now (round 66
   // was hoodieYouth only) — detail geometry, matte materials,
@@ -1148,7 +1164,10 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
     for (const acc of accessories) {
       const bone = anchorBones[acc.anchor];
       if (acc.followBone && bone && !bindQuats.has(acc.anchor)) {
-        bindQuats.set(acc.anchor, bone.getWorldQuaternion(new THREE.Quaternion()));
+        // CHARACTER FIX: bind orientation in root-local space (the root
+        // may already be parented and yawed when the body is built).
+        const rootQ = root.getWorldQuaternion(new THREE.Quaternion());
+        bindQuats.set(acc.anchor, rootQ.invert().multiply(bone.getWorldQuaternion(new THREE.Quaternion())));
       }
     }
   }
@@ -1176,6 +1195,22 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
     setHairColour(greyBlendHex(variation.hairHex, life?.greyMix ?? 0)); // ROUND 99 age-grey
   }
 
+  // CHARACTER FIX: every bone the pose layers below rotate additively
+  // ("after the mixer, rewritten every frame") is reset to its rest
+  // pose before the mixer runs. The mixer only rewrites bones its clips
+  // carry tracks for; the Quaternius rigs have no Idle/Walk track on
+  // Torso, Hips or the wrists, so those additive rotations accumulated
+  // every frame and folded the body sideways within seconds (measured
+  // in game: Hips 17° → 170°, Torso 70° → 134° while standing still).
+  // With the reset, additive layers are truly per-frame on any rig.
+  const poseBones = [...new Set([
+    headBone, chestBone, hipsBone, upperArmL, upperArmR, lowerArmL, lowerArmR,
+    wristL, wristR, lowerLegL, lowerLegR, footL, footR, ...legBones.thighs, ...legBones.shins,
+    ...fingerBones,
+  ].filter((b): b is THREE.Bone => !!b))];
+  const poseRest = poseBones.map((b) => b.quaternion.clone());
+  const resetPoseBones = () => { for (let i = 0; i < poseBones.length; i++) poseBones[i].quaternion.copy(poseRest[i]); };
+
   const mixer = new THREE.AnimationMixer(inner);
   const action = (name: string) => {
     const clip = tpl.clips.get(name);
@@ -1189,6 +1224,10 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
   const walk = action('Walk');
   const run = action('Run');
   idle?.setEffectiveWeight(1);
+  // GAIT 2: motion state measured from the body itself (works for the
+  // player and every cast member without changing callers).
+  let lastSpeed = 0, accelS = 0, turnS = 0, lastHeading: number | null = null;
+  const headingDir = new THREE.Vector3();
 
   return {
     root,
@@ -1199,6 +1238,7 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
       // Advance every playing clip's clock once; weights are
       // untouched, so the body simply starts mid-stride.
       gesturePhase += seconds;
+      resetPoseBones();
       mixer.update(seconds);
     },
     update(dt: number, speed: number, headYaw = 0, gesture: GestureKind = 'none', slope = 0) {
@@ -1222,6 +1262,7 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
         run.timeScale = closeUp ? strideTimeScale(speed, RUN_NOMINAL, true)
           : THREE.MathUtils.clamp(speed / RUN_NOMINAL, 0.6, 2.0);
       }
+      resetPoseBones();
       mixer.update(dt);
       // Animation Round 2: additive head yaw after the mixer (the mixer
       // rewrites the bone every frame, so this never accumulates).
@@ -1252,11 +1293,26 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
         greetClock = gesture === 'greet' ? (greetClock ?? 0) + dt : null;
         const dominant = (run?.getEffectiveWeight() ?? 0) > (walk?.getEffectiveWeight() ?? 0) ? run : walk;
         const clip = dominant?.getClip();
+        // GAIT 2: smoothed acceleration + heading rate from frame deltas.
+        if (dt > 0) {
+          root.getWorldDirection(headingDir);
+          const heading = Math.atan2(headingDir.x, headingDir.z);
+          const rawTurn = lastHeading === null ? 0
+            : Math.atan2(Math.sin(heading - lastHeading), Math.cos(heading - lastHeading)) / dt;
+          lastHeading = heading;
+          const rawAccel = (speed - lastSpeed) / dt;
+          lastSpeed = speed;
+          const k = 1 - Math.exp(-6 * Math.min(dt, 0.1));
+          accelS += (THREE.MathUtils.clamp(rawAccel, -12, 12) - accelS) * k;
+          turnS += (THREE.MathUtils.clamp(rawTurn, -6, 6) - turnS) * k;
+        }
         const pose = closeUpPose({
           time: t, speed,
           phase: dominant && clip && clip.duration > 0 ? dominant.time / clip.duration : 0,
-          greeting: greetClock, slope,
+          greeting: greetClock, slope, accel: accelS, turnRate: turnS,
         }, CAST_PROFILES[archetype.id], life ?? undefined);
+        hipsBone?.rotateZ(pose.leanRoll * LEAN_SIGN);
+        for (const b of fingerBones) b.rotateZ(pose.fingerCurl * FINGER_CURL_RAD * (/l$/i.test(b.name) ? 1 : -1));
         chestBone?.rotateX(pose.chestPitch);
         chestBone?.rotateZ(pose.chestRoll);
         chestBone?.rotateY(pose.chestYaw);
@@ -1358,9 +1414,13 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
             // pose, conjugated into root space — detail stays
             // registered with the skinned body through idle,
             // walk, run and the greeting wave.
-            const delta = bone.getWorldQuaternion(new THREE.Quaternion()).multiply(bind.clone().invert());
+            // CHARACTER FIX: delta = local(now) · local(bind)⁻¹, all in
+            // root space. The old world-space conjugation added the
+            // body's heading a second time, so at any yaw but 0 the
+            // hood, zip, cords and pocket bars swung off the body.
             const rootQ = root.getWorldQuaternion(new THREE.Quaternion());
-            acc.mesh.quaternion.copy(rootQ.clone().invert().multiply(delta).multiply(rootQ));
+            const localNow = rootQ.invert().multiply(bone.getWorldQuaternion(new THREE.Quaternion()));
+            acc.mesh.quaternion.copy(localNow.multiply(bind.clone().invert()));
           } else {
             acc.mesh.rotation.set(0, acc.anchor === 'head' ? headYaw : 0, 0);
           }

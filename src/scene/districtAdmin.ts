@@ -5,7 +5,7 @@ import type { XZ } from './geometry';
 
 /**
  * MAH-005 — District Administration Office and Government Offices,
- * Mahendranagar (see MAH-005-GEOGRAPHIC-REFERENCE.md).
+ * Mahendranagar (see docs/areas/MAH-005-GEOGRAPHIC-REFERENCE.md).
  *
  * The government cluster south of NH01 Mahendra Rajmarg, bisected by
  * Hospital Link: the District Administration Office (जिल्ला प्रशासन

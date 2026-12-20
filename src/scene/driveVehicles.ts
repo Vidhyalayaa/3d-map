@@ -363,8 +363,17 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
 
   // --- Interior (§7): dash, wheel, cluster, seats, console ---
   const dashZ = cabFront + 0.42;
-  const dashY = beltY + 0.08;
+  // CAR FIX: the dash top sat at beltY + 0.2, level with the driver's
+  // eye (car: 1.19 m vs eye 1.18 m), so the cockpit view was all dash
+  // and roof header with no road. Real dashboards top out near the
+  // window sill: drop it so the windscreen shows the street.
+  const dashY = beltY - 0.06;
   box(W - 0.3, 0.22, 0.42, cabin, 0, dashY, dashZ, body, 'dashboard');
+  // CAR FIX: interior trim over the body shell's top face. The lower
+  // body is a solid loft up to the sill, so from the driver's seat the
+  // whole cabin floor/sill read as bare exterior paint. A dark trim
+  // panel just above the sill, inside the glass, makes it an interior.
+  box(W - 0.26, 0.012, Math.max(0.4, cabBack - dashZ - 0.1), cabin, 0, beltY + 0.008, (dashZ + 0.1 + cabBack) / 2, body, 'cabin-trim');
   box(W - 0.34, 0.05, 0.46, dark, 0, dashY + 0.13, dashZ, body, 'dash-top');
   for (let i = -1; i <= 1; i++) box(0.24, 0.07, 0.03, dark, i * W * 0.28, dashY + 0.04, dashZ + 0.22, body, 'vent');
   box(0.34, 0.2, 0.03, dark, -W * 0.18, dashY + 0.02, dashZ + 0.22, body, 'centre-screen');
@@ -410,7 +419,10 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
   boss.rotation.x = Math.PI / 2;
   strut([P.seats.driver[0], dashY - 0.05, dashZ + 0.1], [P.seats.driver[0], dashY + 0.02, dashZ + 0.34], 0.035, dark);
   // Rear-view mirror
-  box(0.3, 0.1, 0.03, dark, 0, roofY - 0.22, cabFront + 0.5, body, 'rearview-mirror');
+  // CAR FIX: hung at roofY - 0.22 the mirror sat at the driver's eye
+  // height (car: 1.19 m vs eye 1.18 m), a dark block in the middle of the
+  // windscreen. It now hangs from the headliner, above the eye line.
+  box(0.24, 0.07, 0.03, dark, 0, roofY - 0.1, cabFront + 0.5, body, 'rearview-mirror');
   // Centre console + gear selector + handbrake + pedals
   if (family || kind === 'truck') {
     box(0.34, 0.3, 0.95, cabin, 0, 0.62, dashZ + 0.75, body, 'console');
@@ -466,7 +478,9 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
     strut([0.95, 1.1, cabFront + 0.6], [0.95, 2.5, cabFront + 0.6], 0.03, trim); // entry grab rail
   }
   // Interior rear-view + sun visors
-  for (const s of [-1, 1]) box(0.42, 0.02, 0.2, cabin, s * W * 0.24, roofY - 0.14, cabFront + 0.55, body, 'sun-visor');
+  // Stowed flush against the headliner (they hung 10 cm above the eye
+  // and filled the top of the cockpit view).
+  for (const s of [-1, 1]) box(0.42, 0.02, 0.2, cabin, s * W * 0.24, roofY - 0.035, cabFront + 0.4, body, 'sun-visor');
 
   // Round 78: opening trunk / tailgate / luggage door on a hinge
   // pivot (storage contents are R79; the aperture + capacity

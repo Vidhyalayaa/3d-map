@@ -5,7 +5,7 @@ import type { XZ } from './geometry';
 
 /**
  * AREA-006 — Campus / maidan edge, Round 75
- * (see AREA-006-GEOGRAPHIC-REFERENCE.md).
+ * (see docs/areas/AREA-006-GEOGRAPHIC-REFERENCE.md).
  *
  * MAH-012 corrected the roadmap line: the huge maidan
  * between Campus Rd and Science Campus Road is Far-Western

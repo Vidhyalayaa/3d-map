@@ -26,7 +26,7 @@ import {
 } from '../src/scene/westernFrontage';
 
 // MAH-014 — Western Frontage (Option B narrow scope)
-// (see MAH-014-GEOGRAPHIC-REFERENCE.md). Synthetic scene:
+// (see docs/areas/MAH-014-GEOGRAPHIC-REFERENCE.md). Synthetic scene:
 // Sadak ५ (west boundary) at x=0, Airport Road at z=-300
 // (z+ = south), Eye Marg at z=100 — with the Gobralya-18
 // diagonal (unnamed, OSM-style: (-400,-300) → (-250,-100)

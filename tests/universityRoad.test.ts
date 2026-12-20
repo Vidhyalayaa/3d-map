@@ -20,7 +20,7 @@ import {
 } from '../src/scene/universityRoad';
 
 // MAH-012 — University Road and Educational Institutions
-// (see MAH-012-GEOGRAPHIC-REFERENCE.md). Synthetic scene: TWO
+// (see docs/areas/MAH-012-GEOGRAPHIC-REFERENCE.md). Synthetic scene: TWO
 // parallel N–S corridors meeting at (0, 200) — the Pusplal
 // meeting — विश्वविद्यालय रोड west at x=-150 (middle piece
 // bridge-flagged: the stream crossing) and Science Campus

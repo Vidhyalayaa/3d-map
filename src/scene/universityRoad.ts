@@ -4,7 +4,7 @@ import type { XZ } from './geometry';
 
 /**
  * MAH-012 — University Road and Educational Institutions
- * (see MAH-012-GEOGRAPHIC-REFERENCE.md).
+ * (see docs/areas/MAH-012-GEOGRAPHIC-REFERENCE.md).
  *
  * The 2026-11-30 imagery study (MAH-012-verification-notes.md)
  * corrected the single-road picture: there is NO single
