@@ -182,3 +182,13 @@ fruiting/flush/backlight/dew already present, fields had
 only a season tint drift. Pure-logic + fragment shader,
 zero new tris/calls.
 QC: hidden_files/REALISM-R133-CROP-STAGES-QC.md.
+
+Round 134 (2026-12-20): NPC diesel exhaust — npcDieselExhaust
+in traffic.ts; NPC bus/truck exhale dark pooled puffs from the
+real rear outlet on pull-away / hard acceleration, strongest at
+pull-away speeds, near-clear at idle/cruise/braking; petrol
+car/tempu/moto never. Audit: player exhaust (R78) and NPC
+outlet/soot shader existed, NPC heavy vehicles pulled away in
+clean air. Pooled DamageFx Points via CityScene distance/mode
+gate, zero new tris/calls, no shader change.
+QC: hidden_files/REALISM-R134-DIESEL-EXHAUST-QC.md.

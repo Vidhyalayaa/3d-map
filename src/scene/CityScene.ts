@@ -1099,6 +1099,16 @@ export class CityScene {
       const heading = Math.atan2(-fwd.x, -fwd.z);
       this.worldAudio.oneShot('air-brake', Math.max(2, dist), spatialPan(dx, dz, heading));
     };
+    // ROUND 134: NPC diesel exhaust — forward to Explore's pooled
+    // particle FX, only near the camera and only outside map mode
+    // (the FX pool ticks in explore modes; stale puffs must not
+    // wait frozen for the next walk).
+    this.traffic.onDieselExhaust = (x, y, z, vx, vz, rate, darkness, opacity, dt) => {
+      if (this.exploration.mode === 'map') return;
+      const dx = x - this.camera.position.x, dz = z - this.camera.position.z;
+      if (dx * dx + dz * dz > 90 * 90) return;
+      this.exploration.emitNpcExhaust(x, y, z, vx, vz, rate, darkness, opacity, dt);
+    };
     // Animation Round 3: cast walkers wait instead of stepping into a
     // moving vehicle's space (world coords via the traffic index).
     if (this.people) {

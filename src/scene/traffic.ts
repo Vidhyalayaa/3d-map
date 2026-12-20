@@ -1568,6 +1568,37 @@ export function airBrakeHissStep(coolIn: number, kind: VehicleKind, prevSpeedIn:
   return { cool, hiss: false };
 }
 
+/** ROUND 134: NPC diesel exhaust. Audit: the player's vehicle
+ * already exhales pooled puffs (R78 exhaustEmission +
+ * DamageFx.emitExhaust, diesel dark under load) and NPC bus/truck
+ * bodies carry a shader exhaust outlet + soot tip, but NPC heavy
+ * vehicles pulled away from stops/queues in clean air — no
+ * visible breath at all. A real Mahendranagar bus/truck exhales
+ * a dark puff as it pulls away or accelerates hard under load,
+ * then runs near-clear at cruise. So: bus/truck only (tempu is
+ * petrol in POWERTRAINS, car/moto petrol — never), only while
+ * genuinely accelerating, strongest at pull-away speeds, tapering
+ * as speed rises; idle/cruise/braking emit nothing (no constant
+ * smoke). Pure + hostile-safe; wiring reuses the pooled Points. */
+export const DIESEL_EXHAUST_MAX_DIST_M = 90;
+export interface DieselExhaust { rate: number; darkness: number; opacity: number; exitSpeed: number }
+const NO_EXHAUST: DieselExhaust = { rate: 0, darkness: 0, opacity: 0, exitSpeed: 0 };
+export function npcDieselExhaust(kind: VehicleKind, speedIn: number, accelIn: number): DieselExhaust {
+  if (kind !== 'bus' && kind !== 'truck') return NO_EXHAUST;
+  const speed = Number.isFinite(speedIn) ? Math.max(0, speedIn) : 0;
+  const accel = Number.isFinite(accelIn) ? accelIn : 0;
+  if (accel <= 0.3) return NO_EXHAUST; // idle/cruise/braking: near-clear
+  const load = Math.min(1, (accel - 0.3) / 1.1); // ACCEL bus 1.4 / truck 1.5
+  const pullAway = Math.min(1, Math.max(0.35, 1.15 - speed / 14));
+  const strength = load * pullAway;
+  return {
+    rate: 6 + strength * 24,
+    darkness: 0.35 + strength * 0.55,
+    opacity: 0.16 + strength * 0.46,
+    exitSpeed: 2 + strength * 3.2,
+  };
+}
+
 /** ROUND 124: speed-breaker / chowk approach. Breakers sit ~6 m
  * before residential/tertiary junctions (streetDetails) but NPC
  * traffic carried full cruise straight over them and through the
@@ -4125,6 +4156,14 @@ export class Traffic {
    * one-shot (distance/pan), sound-toggle gated like every cue. */
   onAirBrake: ((x: number, z: number) => void) | null = null;
   private lastAirBrakeAt = -Infinity;
+  /** ROUND 134: an NPC bus/truck is exhaling diesel exhaust at
+   * world (x, y, z) with puff velocity (vx, vz). Wired by
+   * CityScene to Explore's pooled DamageFx.emitExhaust (same
+   * Points pool as the player's R78 exhaust; zero new tris/calls). */
+  onDieselExhaust: ((x: number, y: number, z: number, vx: number, vz: number,
+    rate: number, darkness: number, opacity: number, dt: number) => void) | null = null;
+  private exhaustTmp = new THREE.Vector3();
+  private exhaustDirTmp = new THREE.Vector3();
   private obstaclePosition=new THREE.Vector3();
   private obstacleDirection=new THREE.Vector3();
   private obstacleScale=new THREE.Vector3();
@@ -5984,6 +6023,29 @@ export class Traffic {
             pointAt(p, v.d, vehiclePathOffset(v.latCur, v.dir, this.drivingSide), this.pos, this.dir);
             const wp = this.pos.clone().applyMatrix4(this.group.matrixWorld);
             this.onAirBrake(wp.x, wp.z);
+          }
+        }
+        // ROUND 134: NPC diesel exhaust on pull-away / hard
+        // acceleration (see npcDieselExhaust) — puffs leave the
+        // real rear outlet (VEHICLE_DETAIL exhaustX/rearZ) with
+        // backward exit velocity; claimed/faded excluded. The
+        // distance/mode gate lives in CityScene.
+        {
+          const ex = npcDieselExhaust(v.kind, v.speed, v.accel);
+          if (ex.rate > 0 && !v.claimed && v.fade > 0.6 && this.onDieselExhaust) {
+            pointAt(p, v.d, vehiclePathOffset(v.latCur, v.dir, this.drivingSide), this.pos, this.dir);
+            const fx2 = this.dir.x * v.dir, fz2 = this.dir.z * v.dir;
+            const det = VEHICLE_DETAIL[v.kind];
+            this.exhaustTmp.set(
+              this.pos.x - fx2 * Math.abs(det.rearZ) + fz2 * det.exhaustX,
+              this.pos.y + 0.42,
+              this.pos.z - fz2 * Math.abs(det.rearZ) - fx2 * det.exhaustX,
+            ).applyMatrix4(this.group.matrixWorld);
+            this.exhaustDirTmp.set(fx2, 0, fz2).transformDirection(this.group.matrixWorld);
+            const back = v.speed - ex.exitSpeed;
+            this.onDieselExhaust(this.exhaustTmp.x, this.exhaustTmp.y, this.exhaustTmp.z,
+              this.exhaustDirTmp.x * back, this.exhaustDirTmp.z * back,
+              ex.rate, ex.darkness, ex.opacity, effDt);
           }
         }
         // Animation Round 3: hard no-overlap clamp behind the leader —

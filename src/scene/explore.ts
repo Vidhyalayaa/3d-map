@@ -3786,6 +3786,13 @@ export class Explore {
     if (plan.blast) this.onVehicleCue?.('alarm');
   }
 
+  /** ROUND 134: NPC bus/truck diesel puffs through the same
+   * pooled DamageFx Points as the player's R78 exhaust. */
+  emitNpcExhaust(x: number, y: number, z: number, vx: number, vz: number,
+    rate: number, darkness: number, opacity: number, dt: number): void {
+    this.fx.emitExhaust(x, y, z, vx, 0.25, vz, rate, darkness, opacity, dt);
+  }
+
   private updatePhase6(dt: number) {
     this.fx.update(dt);
     // Round 101 burning wreck: fire -> smoke column -> burnt
