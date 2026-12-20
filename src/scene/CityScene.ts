@@ -43,25 +43,9 @@ import { exposureFor, gradeFor, GRADE_FRAGMENT, bloomFor, shadowBiasFor, fogRang
 import { skyGradient, cloudLobes, cloudTint, RAIN_VERTEX, RAIN_FRAGMENT, MOON_DISC_GLSL } from './natureRealism';
 import { setTextureQuality } from './texturePipeline';
 import { lighting, sunState, type SunState } from './sun';
-import { Traffic } from './traffic';
+import { Traffic, warmTrafficGeometry } from './traffic';
+import { trafficZones, type TrafficZones } from './trafficZones';
 import { classifyLifePlace, type LifePlace } from './cityLife';
-import { bazaarCentre } from './bazaar';
-import { marketLanesZone } from './marketLanes';
-import { busParkCentre } from './busPark';
-import { busStationZone } from './busStation';
-import { municipalAnchors, municipalZone } from './municipal';
-import { districtAdminAnchors, districtAdminZone } from './districtAdmin';
-import { mahendraParkAnchors, mahendraParksZone } from './mahendraParks';
-import { madannChowkAnchors, madannChowkZone } from './madannChowk';
-import { eyeHospitalAnchors, eyeHospitalZone } from './eyeHospital';
-import { highwayAnchors, highwayZone } from './highwayFrontage';
-import { airportRoadAnchors, airportRoadZone } from './airportRoad';
-import { hospitalRoadAnchors, hospitalRoadZone } from './hospitalRoad';
-import { universityRoadAnchors, universityRoadZone } from './universityRoad';
-import { residentialBlockAnchors, residentialBlockZone } from './residentialBlocks';
-import { westernFrontageAnchors, westernFrontageZone } from './westernFrontage';
-import { madanChowkAnchors, madanChowkZone } from './madanChowk';
-import { mahakaliRiverfrontAnchors, mahakaliRiverfrontZone } from './mahakaliRiverfront';
 import { ACTIVE_REGION } from '../config';
 import { Explore } from './explore';
 import { prepareSpatialGraphics, fogCullDistance, freezeStaticTransforms, STREAMING_SLICE_MS, type SpatialGraphics, type CullView } from './spatialGraphics';
@@ -608,6 +592,8 @@ export class CityScene {
   private renderScale = 1;
   /** Durations (ms) of the synchronous main-thread steps of the last build (benchmark). */
   mainThreadSlices: Record<string, number> = {};
+  /** Bench: wall-clock build phases, ms since build start. */
+  buildPhases: Record<string, number> = {};
   /** Average FPS over the last 2 s window. */
   fps = 0;
   performanceStats = { calls: 0, triangles: 0, geometries: 0, textures: 0 };
@@ -924,6 +910,10 @@ export class CityScene {
     this.clear();
     this.cameo = null;
     this.mainThreadSlices = {};
+    // Bench: wall-clock phases of this build (ms since t0), so a slow
+    // buildMs in CI can be traced to a step instead of guessed at.
+    this.buildPhases = {};
+    const phase = (name: string) => { this.buildPhases[name] = Math.round(performance.now() - t0); };
     this.data = data;
     const proj = (this.proj = new LocalProjection(data.bbox));
     this.size = bboxSizeMeters(data.bbox);
@@ -936,16 +926,33 @@ export class CityScene {
 
     // Geometry is generated off the main thread when module workers are available (#8).
     let built: { group: THREE.Group; paths: RoadPath[]; railPaths: RailPath[]; buildings: number; trees: number; buildingIds: string[] };
+    let workerZones: TrafficZones | undefined;
     const report = (f: number, d: string) => onProgress('build', Math.min(0.9, f), d);
     if (cityWorker.available) {
       try {
-        const r = await cityWorker.build(data, report);
+        const pending = cityWorker.build(data, report, true);
+        // The main thread idles while the worker builds: pre-build the
+        // traffic geometry cache in short idle slices meanwhile.
+        let workerDone = false;
+        const markDone = () => { workerDone = true; };
+        pending.then(markDone, markDone);
+        const warm = () => {
+          if (workerDone) return;
+          const until = performance.now() + 8;
+          if (!warmTrafficGeometry(() => !workerDone && performance.now() < until)) setTimeout(warm, 0);
+        };
+        setTimeout(warm, 0);
+        const r = await pending;
+        phase('worker');
+        if (r.workerMs !== undefined) this.buildPhases.workerCompute = r.workerMs;
+        workerZones = r.zones;
         // SMOOTHNESS ROUND: time-sliced deserialize (was one 90–226 ms
         // main-thread block); the slice record is the longest single
         // slice, which is what frame pacing actually feels.
         const deser = await deserializeObjectsSliced(r.objects, nextFrame);
         built = { ...r, group: deser.group };
         this.mainThreadSlices.deserialize = deser.maxSliceMs;
+        phase('deserialize');
       } catch (e) {
         console.warn('Worker build failed, building inline', e);
         await nextFrame();
@@ -973,10 +980,12 @@ export class CityScene {
     if (this.lampPools) built.group.add(this.lampPools);
     onProgress('build', .9, 'Preparing nearby graphics');
     this.spatialGraphics = await prepareSpatialGraphics(built.group, nextFrame, (f) => onProgress('build', .9 + .07 * f, 'Preparing nearby graphics'));
+    phase('spatial');
     // REALISM ROUND 3: ground/road contact darkening from the real
     // building footprints (groundAO.ts). REALISM ROUND 7: the
     // water-damp field is supplied by the same call.
     this.applyGroundAO(built.group, data, proj, 'base');
+    phase('groundAO');
     this.refreshWaterSegments();
     this.buildingPickMeshes = this.spatialGraphics.meshes.filter(o => o.name === 'buildings' || o.name.startsWith('buildings-'));
     this.details = [];
@@ -1026,8 +1035,10 @@ export class CityScene {
       this.exploration.refreshWalkerModel();
     });
 
+    phase('park');
     onProgress('build', 0.98, 'Traffic');
     await nextFrame();
+    phase('preTraffic');
     const tTraffic = performance.now();
     const attractors = data.pois.filter((p) => /market|school|college|university|hospital|place_of_worship|stadium/.test(p.kind)).map((p) => proj.project(p.pos));
     // OVERHAUL PHASE 5 (§17): NPC destinations are real named places
@@ -1064,9 +1075,13 @@ export class CityScene {
       const sampler = this.roadGround;
       this.people.groundAt = (x, z) => sampler.sample(x, z).height;
     }
-    const bzCentre = bazaarCentre(data, proj);
-    this.traffic = new Traffic(built.paths, built.railPaths, attractors, MOBILE ? 1100 : 2400, MOBILE ? 300 : 700, ACTIVE_REGION.drivingSide, bzCentre, marketLanesZone(data, proj, bzCentre), busStationZone(data, proj, busParkCentre(data, proj)), municipalZone(data, proj, municipalAnchors(data, proj)), districtAdminZone(data, proj, districtAdminAnchors(data, proj)), mahendraParksZone(data, proj, mahendraParkAnchors(data, proj)), madannChowkZone(data, proj, madannChowkAnchors(data, proj)), eyeHospitalZone(data, proj, eyeHospitalAnchors(data, proj)), highwayZone(data, proj, highwayAnchors(data, proj)), airportRoadZone(data, proj, airportRoadAnchors(data, proj)), hospitalRoadZone(data, proj, hospitalRoadAnchors(data, proj)), universityRoadZone(data, proj, universityRoadAnchors(data, proj)), residentialBlockZone(data, proj, residentialBlockAnchors(data, proj)), westernFrontageZone(data, proj, westernFrontageAnchors(data, proj)), madanChowkZone(data, proj, madanChowkAnchors(data, proj)), mahakaliRiverfrontZone(data, proj, mahakaliRiverfrontAnchors(data, proj)), lifePlaces);
+    // Zones come from the worker when it built the city; the inline
+    // fallback derives them here (same data + projection either way).
+    const zones = workerZones ?? trafficZones(data, proj);
+    const bzCentre = zones.bazaar;
+    this.traffic = new Traffic(built.paths, built.railPaths, attractors, MOBILE ? 1100 : 2400, MOBILE ? 300 : 700, ACTIVE_REGION.drivingSide, bzCentre, zones.marketLanes, zones.busStation, zones.municipal, zones.districtAdmin, zones.mahendraParks, zones.madannChowk, zones.eyeHospital, zones.highway, zones.airportRoad, zones.hospitalRoad, zones.universityRoad, zones.residentialBlock, zones.westernFrontage, zones.madanChowk, zones.mahakaliRiverfront, lifePlaces);
     this.mainThreadSlices.traffic = performance.now() - tTraffic;
+    phase('traffic');
     this.scene.add(this.traffic.group);
     // CROWD CLOSE-UP: the nearest walkers become rigged cast bodies.
     this.crowdCloseUp = new CrowdCloseUpPool(this.traffic.group, { max: MOBILE ? 3 : 6 });

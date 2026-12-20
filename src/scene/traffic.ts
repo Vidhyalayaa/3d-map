@@ -329,6 +329,43 @@ function cachedGeometry(key: string, build: () => THREE.BufferGeometry): THREE.B
   return base.clone();
 }
 
+/** Every base geometry the Traffic constructor clones, under the same keys. */
+function trafficGeometryRecipes(): [string, () => THREE.BufferGeometry][] {
+  const out: [string, () => THREE.BufferGeometry][] = [];
+  for (const kind of VEHICLE_KINDS) {
+    const tones = SKIN_KINDS.has(kind) ? [0, 1] : [0];
+    const variants = kind === 'car' ? [0, 1, 2, 3] : [0];
+    for (const tone of tones) {
+      for (const variant of variants) out.push([`veh:${kind}:${tone}:${variant}`, () => kind === 'car' ? carVariantGeometry(variant) : vehicleGeometry(kind, WALKER_SKINS[tone])]);
+      if (LOD_SPLIT_KINDS.has(kind)) out.push([`vehfar:${kind}:${tone}`, () => vehicleGeometryFar(kind, WALKER_SKINS[tone])]);
+    }
+  }
+  for (const skin of WALKER_SKINS) for (const bag of [false, true]) {
+    out.push([`walker:${skin}:${bag ? 1 : 0}`, () => walkerGeometry(skin, bag)]);
+    out.push([`walkerfar:${skin}:${bag ? 1 : 0}`, () => walkerGeometryFar(skin, bag)]);
+  }
+  return out;
+}
+
+/**
+ * Builds the cached base geometries ahead of the first Traffic, one at a
+ * time while `more()` allows. The scene calls it while the city worker
+ * runs (the main thread is idle then), so the Traffic construction slice
+ * only clones instead of generating ~30 meshes cold. Returns true once
+ * every base is cached.
+ */
+export function warmTrafficGeometry(more: () => boolean = () => true): boolean {
+  for (const [key, build] of trafficGeometryRecipes()) {
+    if (geometryCache.has(key)) continue;
+    if (!more()) return false;
+    geometryCache.set(key, build());
+  }
+  return true;
+}
+
+/** Number of cached base geometries (tests). */
+export function trafficGeometryCacheSize(): number { return geometryCache.size; }
+
 /** Length (m) of each kind, for headlights and spacing. */
 const LENGTH: Record<VehicleKind, number> = { moto: 1.9, car: 4.3, bus: 11, truck: 7.5, bicycle: 1.7, tempu: 2.5 };
 const MAX_LENGTH = Math.max(...Object.values(LENGTH));

@@ -725,7 +725,13 @@ async function build(source: 'osm' | 'demo' | 'snapshot', snapshot?: SnapshotEnt
     };
     city.setColorMode(colorMode);
     city.setQuality(quality);
-    const bench = BENCH ? startBench(city) : null;
+    // Bench: finish the first frame's GPU work (shader compiles) before
+    // timing the build. Under CI's software GPU that compile blocks the
+    // main thread for ~2.5 s, landing on whichever build step happens to
+    // make the next GL call. It is not build work; it is reported
+    // separately as gpuWarmupMs.
+    const gpuWarmupMs = BENCH ? await gpuWarmup(city) : 0;
+    const bench = BENCH ? startBench(city, gpuWarmupMs) : null;
     const stats = await city.build(data, source === 'snapshot' ? arenaProgress : progress);
     if (source === 'snapshot') {
       // Fade the loading overlay FIRST so the staged reveal plays over the
@@ -3045,8 +3051,19 @@ applyGameSettings();
 
 // ---------- Benchmark (?demo&bench, used by CI — issue #8) ----------
 
+/** Waits for the frames already issued, then blocks until the GPU has
+ *  executed them (a 1-pixel readback cannot complete earlier). */
+async function gpuWarmup(scene: CityScene): Promise<number> {
+  const t = performance.now();
+  await new Promise((r) => requestAnimationFrame(() => r(null)));
+  const gl = scene.renderer.getContext();
+  scene.renderer.setRenderTarget(null);
+  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+  return Math.round(performance.now() - t);
+}
+
 /** Starts collecting long tasks; returns a function to call once the build finished. */
-function startBench(scene: CityScene) {
+function startBench(scene: CityScene, gpuWarmupMs = 0) {
   const longTasks: number[] = [];
   let obs: PerformanceObserver | null = null;
   try {
@@ -3070,6 +3087,8 @@ function startBench(scene: CityScene) {
       // Longest synchronous step of our own build code on the main thread.
       mainThreadMaxMs: Math.round(Math.max(0, ...Object.values(scene.mainThreadSlices))),
       mainThreadSlices: scene.mainThreadSlices,
+      buildPhases: scene.buildPhases,
+      gpuWarmupMs,
       trafficInitMs: Number((scene.mainThreadSlices.traffic ?? 0).toFixed(1)),
       jsHeapUsedMB: typeof usedHeapBytes === 'number' ? Number((usedHeapBytes / (1024 * 1024)).toFixed(1)) : null,
       // All long tasks in the window (includes MapLibre etc.); informational only.
