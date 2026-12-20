@@ -331,7 +331,9 @@ export type OneShotKind =
   // Round 123: reversing beeper while backing into a kerb spot.
   | 'reverse-beep'
   // Round 132: bus/truck air-brake hiss settling to a stop.
-  | 'air-brake';
+  | 'air-brake'
+  // Round 141: bicycle thumb bell, ding-ding (Prompt 8 SOUND).
+  | 'bicycle-bell';
 
 /**
  * Stage 7 (A5, round 69): conservative one-shot peak factors.
@@ -360,6 +362,8 @@ export const ONE_SHOT_PEAK: Record<OneShotKind, number> = {
   'reverse-beep': 0.09,
   // Round 132: filtered-noise hiss, below one-shot level.
   'air-brake': 0.08,
+  // Round 141: small brass bell, quieter than a horn.
+  'bicycle-bell': 0.07,
 };
 
 /** Two-note synthesized cue shapes (Hz, seconds) — soft sine
@@ -380,6 +384,9 @@ export const CUE_NOTES: Partial<Record<OneShotKind, readonly (readonly [number, 
   'stall-warning': [[980, 0.16], [980, 0.16]],
   // Round 123: single periodic warning tone (~950 Hz beeper).
   'reverse-beep': [[950, 0.16]],
+  // Round 141: thumb-bell ding-ding -- two bright strikes with a
+  // long-ish ring each; the cue synth's exp decay reads as bell.
+  'bicycle-bell': [[2093, 0.32], [2093, 0.4]],
 };
 
 export interface WorldAudioOptions {

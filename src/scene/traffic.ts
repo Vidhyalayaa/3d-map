@@ -163,6 +163,8 @@ interface Vehicle {
   beepT: number;
   /** ROUND 132: air-brake hiss cooldown (bus/truck). */
   hissCool: number;
+  /** ROUND 141: bicycle bell cooldown (bicycle only). */
+  bellCool: number;
   /** OVERHAUL PHASE 3: claimed by the player (entry/takeover) —
    *  the instanced copy fades out and never rejoins traffic; the
    *  detailed player model becomes this vehicle in the world. */
@@ -1625,6 +1627,29 @@ export function airBrakeHissStep(coolIn: number, kind: VehicleKind, prevSpeedIn:
   const settling = prev >= 1.2 && speed < 1.2 && accel < -0.35;
   if (settling && cool <= 0) return { cool: 12, hiss: true };
   return { cool, hiss: false };
+}
+
+/** ROUND 141: bicycle bell (Prompt 8 SOUND). Audit: NPC horn
+ * taps (R121) explicitly excluded bicycles -- "bell, not horn" --
+ * but no bell ever sounded, so a cyclist closing on a slower
+ * rider, a queue or the player in the road approached in silence.
+ * In Mahendranagar the thumb bell is the bicycle's voice: a quick
+ * ding-ding while still rolling toward whoever is ahead, never at
+ * a standstill (a stopped rider just waits), never from motorised
+ * kinds (they horn). Long per-rider cooldown, seeded, so a lane
+ * of cyclists never choruses. Pure + hostile-safe. */
+export const BICYCLE_BELL_MIN_GAP_S = 2.0;
+export interface BellState { cool: number; ring: boolean }
+export function bicycleBellStep(coolIn: number, kind: VehicleKind, speedIn: number,
+  blockedAhead: boolean, dtIn: number, seed01: number): BellState {
+  const dt = Number.isFinite(dtIn) ? Math.min(1, Math.max(0, dtIn)) : 0;
+  const cool = Math.max(0, (Number.isFinite(coolIn) ? coolIn : 0) - dt);
+  if (kind !== 'bicycle' || !blockedAhead) return { cool, ring: false };
+  const speed = Number.isFinite(speedIn) ? speedIn : 0;
+  if (speed < 0.8) return { cool, ring: false }; // stopped: waits, no bell
+  if (cool > 0) return { cool, ring: false };
+  const seed = Number.isFinite(seed01) ? Math.min(1, Math.max(0, seed01)) : 0.5;
+  return { cool: 7 + 8 * seed, ring: true };
 }
 
 /** ROUND 134: NPC diesel exhaust. Audit: the player's vehicle
@@ -4298,6 +4323,11 @@ export class Traffic {
    * one-shot (distance/pan), sound-toggle gated like every cue. */
   onAirBrake: ((x: number, z: number) => void) | null = null;
   private lastAirBrakeAt = -Infinity;
+  /** ROUND 141: a cyclist rang the thumb bell at world (x, z).
+   * Wired by CityScene to the pooled bicycle-bell one-shot
+   * (distance/pan), sound-toggle gated like every cue. */
+  onBicycleBell: ((x: number, z: number) => void) | null = null;
+  private lastBicycleBellAt = -Infinity;
   /** ROUND 134: an NPC bus/truck is exhaling diesel exhaust at
    * world (x, y, z) with puff velocity (vx, vz). Wired by
    * CityScene to Explore's pooled DamageFx.emitExhaust (same
@@ -4946,7 +4976,7 @@ export class Traffic {
         const bodyKey = bodyKeyOf(kind, skin, variant);
         const slot = perKey.get(bodyKey) ?? 0;
         perKey.set(bodyKey, slot + 1);
-        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, brakeHold: 0, hornWait: 0, hornCool: 0, beepT: 0, hissCool: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100, pedalAmp: 0.6, pedalEffort: 0, wheel: (((this.vehicles.length + 1) * 2246822519) >>> 10) % 628 / 100, bounceY: 0, latCur: 0, filterOff: 0, steer: 0, variant, parkState: 0, parkT: 0, parkStopD: 0, parkSpotD: 0, nextParkAt: 25 + (((this.vehicles.length + 1) * 3266489917) >>> 9) % 140, parkCapable: kind === 'car' && (((this.vehicles.length + 1) * 2246822519) >>> 10) % 4 === 0, ind: 0, door: 0, stopState: 0, stopD: 0, stopT: 0, nextStopAfter: 0, passengers: [], owner: -1 });
+        this.vehicles.push({ path: i, d: r() * p.length, dir, lateral: 0, pace: 0.8 + r() * 0.4, kind, slot, skin, bodyKey, threshold: r(), shown: false, fade: 0, color: new THREE.Color(), speed: -1, yaw: NaN, roll: 0, pitch: 0, accel: 0, brakeHold: 0, hornWait: 0, hornCool: 0, beepT: 0, hissCool: 0, bellCool: 0, pedal: (((this.vehicles.length + 1) * 2654435761) >>> 10) % 628 / 100, pedalAmp: 0.6, pedalEffort: 0, wheel: (((this.vehicles.length + 1) * 2246822519) >>> 10) % 628 / 100, bounceY: 0, latCur: 0, filterOff: 0, steer: 0, variant, parkState: 0, parkT: 0, parkStopD: 0, parkSpotD: 0, nextParkAt: 25 + (((this.vehicles.length + 1) * 3266489917) >>> 9) % 140, parkCapable: kind === 'car' && (((this.vehicles.length + 1) * 2246822519) >>> 10) % 4 === 0, ind: 0, door: 0, stopState: 0, stopD: 0, stopT: 0, nextStopAfter: 0, passengers: [], owner: -1 });
         this.placeInLane(this.vehicles[this.vehicles.length - 1]);
         this.vehicles[this.vehicles.length - 1].latCur = this.vehicles[this.vehicles.length - 1].lateral;
       }
@@ -6165,6 +6195,26 @@ export class Traffic {
             pointAt(p, v.d, vehiclePathOffset(v.latCur, v.dir, this.drivingSide), this.pos, this.dir);
             const wp = this.pos.clone().applyMatrix4(this.group.matrixWorld);
             this.onAirBrake(wp.x, wp.z);
+          }
+        }
+        // ROUND 141: bicycle bell (see bicycleBellStep) — a
+        // cyclist still rolling toward a slower leader close ahead
+        // or yielding to the player in the road rings ding-ding;
+        // claimed/faded excluded, town-wide gap against chorus.
+        if (v.kind === 'bicycle') {
+          const seed01 = (((i + 1) * 2246822519) >>> 10) % 1000 / 1000;
+          const blockedAhead = yieldToPlayer
+            || (!!leader && leaderSpeed < v.speed - 0.4 && this.gapOf[i] < 8);
+          const bl = bicycleBellStep(v.bellCool, v.kind, v.speed,
+            blockedAhead && !v.claimed && v.fade > 0.6 && v.parkState === 0, effDt, seed01);
+          v.bellCool = bl.cool;
+          if (bl.ring && this.onBicycleBell
+            && this.time - this.lastBicycleBellAt >= BICYCLE_BELL_MIN_GAP_S) {
+            this.lastBicycleBellAt = this.time;
+            pointAt(p, v.d, vehiclePathOffset(v.latCur, v.dir, this.drivingSide), this.pos, this.dir);
+            const wp = this.pos.clone().applyMatrix4(this.group.matrixWorld);
+            this.onBicycleBell(wp.x, wp.z);
+            this.honk(wp.x, wp.z); // nearby pedestrians glance/step aside
           }
         }
         // ROUND 134: NPC diesel exhaust on pull-away / hard

@@ -1102,6 +1102,18 @@ export class CityScene {
       const heading = Math.atan2(-fwd.x, -fwd.z);
       this.worldAudio.oneShot('air-brake', Math.max(2, dist), spatialPan(dx, dz, heading));
     };
+    // ROUND 141: bicycle bell — pooled one-shot with real
+    // distance/pan, inaudible beyond ~45 m (a thumb bell carries
+    // far less than a horn), sound-toggle gated.
+    this.traffic.onBicycleBell = (x, z) => {
+      if (!this.worldAudio?.running) return;
+      const dx = x - this.camera.position.x, dz = z - this.camera.position.z;
+      const dist = Math.hypot(dx, Math.max(0, this.camera.position.y - 2), dz);
+      if (dist > 45) return;
+      const fwd = this.camera.getWorldDirection(new THREE.Vector3());
+      const heading = Math.atan2(-fwd.x, -fwd.z);
+      this.worldAudio.oneShot('bicycle-bell', Math.max(2, dist), spatialPan(dx, dz, heading));
+    };
     // ROUND 134: NPC diesel exhaust — forward to Explore's pooled
     // particle FX, only near the camera and only outside map mode
     // (the FX pool ticks in explore modes; stale puffs must not
