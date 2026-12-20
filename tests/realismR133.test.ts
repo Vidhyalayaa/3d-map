@@ -38,9 +38,9 @@ describe('R133 — field crop stages (vegetation)', () => {
     }
   });
   it('stylised shader mirrors stages, park/scrub/plantation excluded', () => {
-    expect(vp).toContain('cropFieldM = greenish * (1.0 - parkMask) * (1.0 - scrubMask) * (1.0 - plantMask)');
+    expect(vp).toContain('cropFieldM = greenish * (1.0 - meadowMask) * (1.0 - parkMask) * (1.0 - scrubMask) * (1.0 - plantMask)'); // R148 meadow excluded too
     expect(vp).toContain('vpHash(cropCell + 311.0)');
-    expect(vp).toContain('groundToneR133');
+    expect(vp).toContain('groundToneR148');
   });
   it('real-mode shader mirrors the same cells and thresholds', () => {
     expect(real).toContain('rHash(cropCell + 311.0)');
@@ -52,7 +52,7 @@ describe('R133 — field crop stages (vegetation)', () => {
     for (const src of [vp, real]) {
       const i = src.indexOf('ROUND 133 crop-stage');
       expect(i).toBeGreaterThan(0);
-      expect(src.slice(i, i + 2200)).not.toContain('${');
+      expect(src.slice(i, i + 2200).replaceAll('${MEADOW_GREEN}', '')).not.toContain('${'); // R148 intended interpolation only
     }
   });
 });

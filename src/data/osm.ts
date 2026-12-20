@@ -41,6 +41,12 @@ export function buildOverpassQuery(b: BBox): string {
   way["aeroway"~"^(runway|airstrip|taxiway)$"](${bb});
   way["leisure"~"^(park|garden|pitch|playground)$"](${bb});
   relation["leisure"="park"](${bb});
+  way["leisure"="nature_reserve"](${bb});
+  relation["leisure"="nature_reserve"](${bb});
+  way["boundary"="protected_area"](${bb});
+  relation["boundary"="protected_area"](${bb});
+  node["tourism"~"^(attraction|museum|viewpoint)$"]["name"](${bb});
+  way["tourism"~"^(attraction|museum|viewpoint)$"]["name"](${bb});
   way["amenity"="parking"](${bb});
   node["natural"="tree"](${bb});
   node["amenity"~"^(place_of_worship|hospital|university|marketplace)$"]["name"](${bb});
@@ -325,7 +331,7 @@ export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
       if (t['natural'] === 'tree') out.trees.push([el.lon, el.lat]);
       // Realism Round 5: mapped transmission towers are real landmarks.
       else if (t['power'] === 'tower') out.powerTowers!.push([el.lon, el.lat]);
-      else if (t['name']) addPoi(out.pois, poiSeen, { id, pos: [el.lon, el.lat], name: t['name'], kind: t['amenity'] ?? (t['public_transport'] === 'station' ? 'bus_station' : '') });
+      else if (t['name']) addPoi(out.pois, poiSeen, { id, pos: [el.lon, el.lat], name: t['name'], kind: t['amenity'] ?? t['tourism'] ?? (t['public_transport'] === 'station' ? 'bus_station' : '') });
       continue;
     }
 
@@ -432,6 +438,34 @@ export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
     if (poiKind && SERVICE_POI_KINDS.has(poiKind) && t['name']) {
       const p = polygonsOf(el)[0]?.[0] ?? (el.geometry ? toLL(el.geometry) : undefined);
       if (p?.length) addPoi(out.pois, poiSeen, { id, pos: centroid(p), name: t['name'], kind: poiKind });
+      continue;
+    }
+
+    // ROUND 148 Suklaphata-1: protected areas (Shuklaphanta NP is
+    // boundary=protected_area / leisure=nature_reserve in OSM) were
+    // never fetched, so loading the park showed anonymous green
+    // with no name/label/search anchor. The boundary polygon is
+    // NOT filled (305 km2 of park-green would bury the real
+    // grassland/forest/water inside); a named POI at its centroid
+    // carries label + search. Elements that also carry a real
+    // land-cover tag fall through and render as that cover.
+    const isProtected = t['leisure'] === 'nature_reserve' || t['boundary'] === 'protected_area';
+    if (isProtected && !t['landuse'] && !t['natural']) {
+      if (t['name']) {
+        const ring = polygonsOf(el)[0]?.[0] ?? (el.geometry ? toLL(el.geometry) : undefined);
+        if (ring?.length) {
+          const kind = /national park/i.test(t['name']) || t['protect_class'] === '2'
+            ? 'national_park' : 'nature_reserve';
+          addPoi(out.pois, poiSeen, { id, pos: centroid(ring), name: t['name'], kind });
+        }
+      }
+      continue;
+    }
+    // ROUND 148: named tourism anchors (park museum/viewpoints/
+    // attractions where OSM maps them) as labelled POIs.
+    if (t['tourism'] && ['attraction', 'museum', 'viewpoint'].includes(t['tourism']) && t['name']) {
+      const ring = polygonsOf(el)[0]?.[0] ?? (el.geometry ? toLL(el.geometry) : undefined);
+      if (ring?.length) addPoi(out.pois, poiSeen, { id, pos: centroid(ring), name: t['name'], kind: t['tourism'] });
       continue;
     }
 

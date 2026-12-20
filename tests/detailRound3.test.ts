@@ -372,6 +372,6 @@ describe('DETAIL ROUND 3 — ground moisture shader', () => {
     // pinned in realismRound7.test.ts). REALISM ROUND 10 re-pin: the
     // shared uGroundAOSun sun-stretch uniform (groundAO.ts, one object
     // for all ground materials) joins them. No OTHER uniforms may appear.
-    expect(Object.keys(shader.uniforms).sort()).toEqual(['uFirefly', 'uGlitterAmt', 'uGroundAO', 'uGroundAOBounds', 'uGroundAOStrength', 'uGroundAOSun', 'uMist', 'uTime', 'uWaterDamp', 'uWaterDampBounds', 'uWaterDampStrength', 'uWet'] /* ROUND 115 re-pin: shared uGlitterAmt joins R114 uMist/uFirefly (canopy dapple) */);
+    expect(Object.keys(shader.uniforms).sort()).toEqual(['uFirefly', 'uGlitterAmt', 'uGroundAO', 'uGroundAOBounds', 'uGroundAOStrength', 'uGroundAOSun', 'uMist', 'uTime', 'uWaterDamp', 'uWaterDampBounds', 'uWaterDampStrength', 'uWet', 'uWind'] /* ROUND 148 re-pin: shared uWind joins (phanta grass sway, serialize-safe) */);
   });
 });

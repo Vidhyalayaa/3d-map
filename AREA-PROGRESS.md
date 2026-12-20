@@ -344,3 +344,16 @@ inner ring, fade as they spread) now dimple calm still water;
 current and rain-soaked state erase them, flowing/rain looks
 unchanged. Fragment shader only, zero new tris/calls.
 QC: hidden_files/REALISM-R147-FISH-RISES-QC.md.
+
+Round 148 (2026-12-20): Suklaphata-1 — user pivot to Kanchanpur
+Smart Tourism plan, "start with suklaphata", ground truth only.
+Audit: Shuklaphanta NP (305 km2, HQ/gate Majhgaun, Shukla Phanta
+~16 km2 tall grassland, Rani Tal east) was anonymous green —
+protected-area boundary/name never fetched, meadow read as lawn.
+Built: OSM query+parse for boundary=protected_area /
+leisure=nature_reserve (named POI label/search anchor, boundary
+NOT filled so real cover inside survives) + named tourism
+museum/viewpoint/attraction POIs; tall phanta grass wind-comb
+shader on meadow polygons (phantaGrassAmount). Plan-proposed
+items NOT built as ground truth. Zero new tris/calls.
+QC: hidden_files/REALISM-R148-SUKLAPHATA-1-QC.md.

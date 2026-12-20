@@ -280,3 +280,22 @@ vec3 r140MilkyWay(vec3 d, float amt) {
     + vec3(0.9, 0.94, 1.0) * micro * core * 0.35;
   return col * amt * horizon;
 }`;
+
+
+/**
+ * ROUND 148 Suklaphata-1 (Kanchanpur Smart Tourism plan, user
+ * directive 2026-12-20 "start with suklaphata"): tall phanta
+ * grass. Audit: Shuklaphanta's defining feature — the great
+ * Imperata/Saccharum grassland (largest continuous grassland
+ * in Nepal, ~16 km2 Shukla Phanta) — rendered as flat light
+ * meadow green, same as a lawn. Meadow polygons (OSM
+ * landuse=meadow, the phanta tag) now read as tall grass:
+ * wind-combed streaks that travel with gusts, straw-green
+ * mix, soaked darker/flatter in rain. Amount pure helper;
+ * GLSL mirror in visualPatches ground shader (meadow colour
+ * mask). Zero in mono is handled by the mode grade as usual.
+ */
+export function phantaGrassAmount(windIn: number, wetIn: number): number {
+  const wind = clamp01(windIn);
+  return clamp01((0.35 + 0.65 * wind) * (1 - 0.55 * clamp01(wetIn)));
+}

@@ -55,6 +55,7 @@ const PLAZA_CREAM = lin3('#e2d8c2'); // AREA_COLORS.plaza
 const FOREST_GREEN = lin3('#639f4b'); // AREA_COLORS.forest
 const ORCHARD_GREEN = lin3('#7da653'); // SUB_COLORS.orchard (Realism Round 4)
 const VINEYARD_GREEN = lin3('#8aa84b'); // SUB_COLORS.vineyard (Realism Round 4)
+const MEADOW_GREEN = lin3('#a9d17f'); // SUB_COLORS.meadow (ROUND 148 phanta)
 
 /**
  * World-space tonal variation for flat ground layers (greens, earth slab): two
@@ -264,6 +265,7 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
     shader.uniforms.uMist = visualUniforms.uMist; // ROUND 114
     shader.uniforms.uFirefly = visualUniforms.uFirefly; // ROUND 114
     shader.uniforms.uGlitterAmt = visualUniforms.uGlitterAmt; // ROUND 115 dapple
+    shader.uniforms.uWind = visualUniforms.uWind; // ROUND 148 phanta sway
     if (bazaarCentre) {
       shader.uniforms.uBazaarCentre = { value: new THREE.Vector2(bazaarCentre[0], bazaarCentre[1]) };
       shader.uniforms.uBazaarRadius = { value: BAZAAR_RADIUS };
@@ -306,7 +308,7 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
       .replace('#include <common>', `#include <common>\n${WORLD_POS}${bazaarCentre ? '\nvarying vec2 vBzLocal;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;' : ''}${lanes ? '\nvarying vec2 vMlLocal;' : ''}${busStationZone ? '\nvarying vec2 vBsLocal;' : ''}${municipalZone ? '\nvarying vec2 vMuLocal;' : ''}${districtAdminZone ? '\nvarying vec2 vDaLocal;' : ''}`)
       .replace('#include <project_vertex>', `#include <project_vertex>\nvVpWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;${bazaarCentre ? '\nvBzLocal = transformed.xz;' : ''}${busParkCentre ? '\nvBpLocal = transformed.xz;' : ''}${hospitalCentre ? '\nvHsLocal = transformed.xz;' : ''}${templeCentre ? '\nvTmLocal = transformed.xz;' : ''}${campusCentre ? '\nvCmLocal = transformed.xz;' : ''}${lanes ? '\nvMlLocal = transformed.xz;' : ''}${busStationZone ? '\nvBsLocal = transformed.xz;' : ''}${municipalZone ? '\nvMuLocal = transformed.xz;' : ''}${districtAdminZone ? '\nvDaLocal = transformed.xz;' : ''}`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${WORLD_POS}\nuniform float uWet;\nuniform float uTime;\nuniform float uMist;\nuniform float uFirefly;\nuniform float uGlitterAmt;\n${NOISE}\n${GROUND_AO_DECLS}\n${WATER_DAMP_DECLS}${bazaarCentre ? '\nvarying vec2 vBzLocal;\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;\nuniform vec2 uBusParkCentre;\nuniform float uBusParkRadius;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;\nuniform vec2 uHospitalCentre;\nuniform float uHospitalRadius;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;\nuniform vec2 uTempleCentre;\nuniform float uTempleRadius;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;\nuniform vec2 uCampusCentre;\nuniform float uCampusRadius;' : ''}${lanes ? '\nvarying vec2 vMlLocal;\nuniform vec2 uLanesMin;\nuniform vec2 uLanesMax;' : ''}${busStationZone ? '\nvarying vec2 vBsLocal;\nuniform vec2 uBsMin;\nuniform vec2 uBsMax;' : ''}${municipalZone ? '\nvarying vec2 vMuLocal;\nuniform vec2 uMuMin;\nuniform vec2 uMuMax;\nuniform vec3 uMuCity;\nuniform vec3 uMuMulti;' : ''}${districtAdminZone ? '\nvarying vec2 vDaLocal;\nuniform vec2 uDaMin;\nuniform vec2 uDaMax;' : ''}`)
+      .replace('#include <common>', `#include <common>\n${WORLD_POS}\nuniform float uWet;\nuniform float uTime;\nuniform float uMist;\nuniform float uFirefly;\nuniform float uGlitterAmt;\nuniform float uWind;\n${NOISE}\n${GROUND_AO_DECLS}\n${WATER_DAMP_DECLS}${bazaarCentre ? '\nvarying vec2 vBzLocal;\nuniform vec2 uBazaarCentre;\nuniform float uBazaarRadius;' : ''}${busParkCentre ? '\nvarying vec2 vBpLocal;\nuniform vec2 uBusParkCentre;\nuniform float uBusParkRadius;' : ''}${hospitalCentre ? '\nvarying vec2 vHsLocal;\nuniform vec2 uHospitalCentre;\nuniform float uHospitalRadius;' : ''}${templeCentre ? '\nvarying vec2 vTmLocal;\nuniform vec2 uTempleCentre;\nuniform float uTempleRadius;' : ''}${campusCentre ? '\nvarying vec2 vCmLocal;\nuniform vec2 uCampusCentre;\nuniform float uCampusRadius;' : ''}${lanes ? '\nvarying vec2 vMlLocal;\nuniform vec2 uLanesMin;\nuniform vec2 uLanesMax;' : ''}${busStationZone ? '\nvarying vec2 vBsLocal;\nuniform vec2 uBsMin;\nuniform vec2 uBsMax;' : ''}${municipalZone ? '\nvarying vec2 vMuLocal;\nuniform vec2 uMuMin;\nuniform vec2 uMuMax;\nuniform vec3 uMuCity;\nuniform vec3 uMuMulti;' : ''}${districtAdminZone ? '\nvarying vec2 vDaLocal;\nuniform vec2 uDaMin;\nuniform vec2 uDaMax;' : ''}`)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -395,7 +397,22 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
           // green carpet. Park lawns, scrub and plantation rows
           // keep their own reads; AA/distance faded, wet soaks
           // stubble and fallow back toward green.
-          float cropFieldM = greenish * (1.0 - parkMask) * (1.0 - scrubMask) * (1.0 - plantMask);
+          // ROUND 148 tall phanta grass (exact meadow colour):
+          // wind-combed streaks travelling with gusts, straw-green
+          // mix; rain soaks it darker and flatter (phantaGrassAmount
+          // mirror). Shuklaphanta's Imperata/Saccharum phanta, not lawn.
+          float meadowMask = 1.0 - smoothstep(0.015, 0.05, distance(baseCol, ${MEADOW_GREEN}));
+          if (meadowMask > 0.001) {
+            float phantaAmt = (0.35 + 0.65 * clamp(uWind, 0.0, 1.0)) * (1.0 - 0.55 * uWet);
+            vec2 combP = vec2(gp.x * 0.22 - uTime * (0.25 + 0.9 * uWind), gp.y * 1.9);
+            float comb = vpNoise(combP) * 0.65 + vpNoise(combP * 2.7 + 149.0) * 0.35;
+            float gust148 = 0.5 + 0.5 * sin(dot(gp, vec2(0.055, 0.038)) - uTime * (0.55 + 1.5 * uWind));
+            diffuseColor.rgb = mix(diffuseColor.rgb,
+              diffuseColor.rgb * mix(vec3(0.82, 0.95, 0.62), vec3(1.22, 1.12, 0.72), comb),
+              meadowMask * phantaAmt * (0.45 + 0.55 * gust148));
+            diffuseColor.rgb *= 1.0 + (comb - 0.5) * 0.22 * meadowMask * vegFade;
+          }
+          float cropFieldM = greenish * (1.0 - meadowMask) * (1.0 - parkMask) * (1.0 - scrubMask) * (1.0 - plantMask);
           if (cropFieldM > 0.001) {
             vec2 cropCell = floor(gp / 48.0);
             float cropH = vpHash(cropCell + 311.0);
@@ -739,7 +756,7 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
         }`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|groundToneR133${bazaarCentre ? 'Bz' : ''}${busParkCentre ? 'Bp' : ''}${hospitalCentre ? 'Hs' : ''}${templeCentre ? 'Tm' : ''}${campusCentre ? 'Cm' : ''}${lanes ? 'Ml' : ''}${busStationZone ? 'Bs' : ''}${municipalZone ? 'Mu' : ''}${districtAdminZone ? 'Da' : ''}`;
+  mat.customProgramCacheKey = () => `${prevKey}|groundToneR148${bazaarCentre ? 'Bz' : ''}${busParkCentre ? 'Bp' : ''}${hospitalCentre ? 'Hs' : ''}${templeCentre ? 'Tm' : ''}${campusCentre ? 'Cm' : ''}${lanes ? 'Ml' : ''}${busStationZone ? 'Bs' : ''}${municipalZone ? 'Mu' : ''}${districtAdminZone ? 'Da' : ''}`;
   mat.needsUpdate = true;
 }
 
