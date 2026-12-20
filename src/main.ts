@@ -3233,6 +3233,7 @@ function openStartLobby(scene: CityScene) {
     defaultMode: 'walk',
     defaultCharacter: gameState.character.archetype,
     searchPlaces: lobbySearchPlaces,
+    onRandom: async () => randomHiddenPlace(),
     room: room(),
     onEnter: async (choice) => {
       entered = true;
@@ -3274,19 +3275,39 @@ async function lobbySearchPlaces(query: string): Promise<LobbyPlace[]> {
   const needle = q.toLowerCase();
   const local = localWorldPlaces()
     .filter((p) => p.name && p.name.toLowerCase().includes(needle) && districtContains(worldDistrict!, p.pos[0], p.pos[1]))
+    .sort((a, b) => a.name!.toLowerCase().indexOf(needle) - b.name!.toLowerCase().indexOf(needle) || a.name!.length - b.name!.length)
     .slice(0, 6)
     .map((p) => ({ name: p.name!, lon: p.pos[0], lat: p.pos[1] }));
-  if (local.length) return local;
+  // Curated landmarks next, then the remote district search fills the rest.
+  const famous = famousMatches(q).slice(0, 4).map((f) => ({ name: `${f.name} gate, ${f.detail}`, lon: f.lon, lat: f.lat }));
+  const key = (p: LobbyPlace) => `${p.lon.toFixed(4)},${p.lat.toFixed(4)}`;
+  const seen = new Set<string>();
+  const merged = [...local, ...famous].filter((p) => { const k = key(p); if (seen.has(k)) return false; seen.add(k); return true; });
+  if (merged.length >= 8) return merged.slice(0, 10);
   try {
     const found = await searchWorldPlaces(q, {
       bbox: WORLD_BBOX,
       contains: (lon, lat) => districtContains(worldDistrict!, lon, lat),
       local: localWorldPlaces(),
     });
-    return found.slice(0, 8).map((p) => ({ name: p.name, lon: p.lon, lat: p.lat }));
-  } catch {
-    return [];
-  }
+    for (const p of found) {
+      const k = key(p);
+      if (!seen.has(k)) { seen.add(k); merged.push({ name: p.name, lon: p.lon, lat: p.lat }); }
+      if (merged.length >= 10) break;
+    }
+  } catch { /* offline: local + famous suggestions still work */ }
+  return merged;
+}
+
+/** A random named spot, biased to quiet streets and buildings over landmarks. */
+function randomHiddenPlace(): LobbyPlace | null {
+  if (!worldDistrict) return null;
+  const pool = localWorldPlaces().filter((p) => p.name && p.name.length > 2 && districtContains(worldDistrict!, p.pos[0], p.pos[1]));
+  if (!pool.length) return null;
+  const quiet = pool.filter((p) => p.id.startsWith('street/') || p.id.startsWith('building/'));
+  const list = quiet.length >= 5 ? quiet : pool;
+  const pick = list[Math.floor(Math.random() * list.length)];
+  return { name: pick.name!, lon: pick.pos[0], lat: pick.pos[1] };
 }
 
 async function enterFromLobby(choice: LobbyChoice, scene: CityScene): Promise<boolean> {

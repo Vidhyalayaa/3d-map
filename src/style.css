@@ -1185,9 +1185,10 @@ button:active .ui-icon { transform: scale(.92); }
 .lobby-row { display: flex; flex-wrap: wrap; gap: 6px; position: relative; z-index: 1; }
 .lobby-cast { max-height: 96px; overflow-y: auto; }
 .lobby-chip {
-  padding: 7px 12px;
-  font-size: 13px;
-  border-radius: 999px;
+  padding: 12px 18px;
+  font-size: 15px;
+  font-weight: 600;
+  border-radius: 18px;
   border: 1px solid rgba(255, 255, 255, .12);
   background: rgba(255, 255, 255, .04);
   color: #d8d8d8;
@@ -1302,3 +1303,43 @@ body.border-crash::after {
   animation: border-flash .85s ease both;
 }
 @keyframes border-flash { 0% { opacity: 0; } 15% { opacity: 1; } 100% { opacity: 0; } }
+
+/* Mahakali custom icons: glossy emblem replaces the letter seal. */
+.brand .logo-img, .lobby-brand .logo-img {
+  width: 46px;
+  height: 46px;
+  flex: none;
+  object-fit: contain;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  filter: drop-shadow(0 3px 8px rgba(0, 0, 0, .45));
+}
+.lobby-brand .logo-img { width: 56px; height: 56px; }
+@media (max-width: 720px) {
+  .brand .logo-img { width: 38px; height: 38px; }
+}
+.lobby-chip.has-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 18px 5px 7px;
+  border-radius: 18px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.lobby-chip-icon {
+  width: 46px;
+  height: 46px;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, .4));
+}
+
+/* Lobby search: bigger field, roomier suggestion list. */
+.lobby-search-row { display: flex; gap: 8px; }
+.lobby-search-row input { flex: 1; height: 48px; font-size: 15px; }
+.lobby-search-row #lobby-random { flex: none; padding: 0 14px; border-radius: 12px; white-space: nowrap; }
+.lobby-results { max-height: 320px; }
+.lobby-results button { padding: 11px 12px; }
+.lobby-results strong { font-size: 14px; }
