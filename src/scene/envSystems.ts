@@ -168,3 +168,73 @@ vec3 r114HeatHaze(vec3 c, vec3 d, float amt, float t) {
     * sin(d.z * 110.0 - t * 3.1);
   return c + vec3(0.035, 0.03, 0.02) * wob * band * amt;
 }`;
+
+/**
+ * ROUND 140 (MASTER REALISM PROMPT 7 — SKY, LIGHT & WEATHER):
+ * faint Milky Way. Audit: sun disc/limb/aureole, golden hour,
+ * lightning + thunder delay, rainbow, heat haze, ground mist,
+ * cloud layer + drifting cloud shadows, hash stars with twinkle
+ * and a terminator moon already existed; the night sky was a
+ * uniform star sprinkle at every phase — no galactic band, and
+ * moonlight never washed the faint sky out. Real Terai nights
+ * away from town glow show the Milky Way as a faint cloudy band
+ * with a dark dust lane, only on clear, deep, moonless nights:
+ * a full moon or overcast erases it, twilight never shows it.
+ * `moonUp01` is how far the moon is above the horizon (0..1);
+ * a bright moon below the horizon does not wash the sky.
+ * Exactly 0 by day / twilight / overcast, so existing looks are
+ * unchanged outside clear deep night. Hostile-safe.
+ */
+export function milkyWayAmount(
+  nightIn: number, cloudIn: number, moonIllumIn: number, moonUpIn: number,
+): number {
+  const night = clamp01(nightIn);
+  const cloud = clamp01(cloudIn);
+  const wash = clamp01(moonIllumIn) * clamp01(moonUpIn);
+  return clamp01(
+    smooth(0.55, 0.95, night)
+    * (1 - smooth(0.05, 0.6, cloud))
+    * (1 - wash * 0.92),
+  );
+}
+
+/**
+ * Shared Milky Way GLSL (stylised dome + real scattering sky):
+ * a fixed generic galactic plane (no constellation or catalogue
+ * position claimed, same honesty as the hash stars) — bright
+ * core band inside a wider faint glow, value-noise cloud
+ * structure along the band, a dark dust lane offset from the
+ * core that eats the glow, and dense faint micro-stars only
+ * inside the band. Horizon haze/light-pollution fade keeps the
+ * feet of the band out of the town glow. `milkyWayAmount`
+ * gates `amt`; peak addition stays faint (~0.1) by design.
+ */
+export const MILKY_WAY_GLSL = `
+float r140Hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float r140Noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(r140Hash(i), r140Hash(i + vec2(1.0, 0.0)), u.x),
+             mix(r140Hash(i + vec2(0.0, 1.0)), r140Hash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+vec3 r140MilkyWay(vec3 d, float amt) {
+  if (amt <= 0.001) return vec3(0.0);
+  float horizon = smoothstep(0.02, 0.32, d.y);
+  if (horizon <= 0.001) return vec3(0.0);
+  vec3 n = normalize(vec3(0.42, 0.78, -0.46));
+  float dist = dot(d, n);
+  float core = exp(-pow(dist / 0.15, 2.0));
+  float glow = exp(-pow(dist / 0.34, 2.0));
+  vec3 ax = normalize(cross(n, vec3(0.0, 1.0, 0.0)));
+  vec3 ay = cross(n, ax);
+  vec2 bp = vec2(dot(d, ax), dot(d, ay));
+  float cloud = 0.45 + 0.55 * r140Noise(bp * 7.0 + r140Noise(bp * 17.0) * 1.6);
+  float lane = exp(-pow((dist - 0.045) / 0.035, 2.0));
+  float band = (core * 0.75 + glow * 0.35) * cloud * (1.0 - lane * 0.72 * cloud);
+  vec3 sp = d * 330.0;
+  float sh = r140Hash(floor(sp).xy + floor(sp).z * 17.0);
+  float micro = smoothstep(0.5, 0.0, length(fract(sp) - 0.5)) * step(0.982, sh);
+  vec3 col = vec3(0.72, 0.80, 1.0) * band * 0.11
+    + vec3(0.9, 0.94, 1.0) * micro * core * 0.35;
+  return col * amt * horizon;
+}`;

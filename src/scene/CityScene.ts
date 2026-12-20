@@ -40,7 +40,7 @@ import { WeatherSystem, cloudDrift, lampFlickerFactor, type WeatherState } from 
 import { presetFor, adaptDecision, ADAPT_INITIAL, type AdaptState, type QualityPreset } from './qualityPresets'; // ROUND 114 hysteresis
 import { exposureFor, adaptExposure, sunGlareFor, shadowRadiusFor, gradeFor, grainFor, GRADE_FRAGMENT, bloomFor, shadowBiasFor, fogRangeFor, sunDiscAmount, starAmount, backingCapFor } from './lightingGrade';
 import { skyGradient, cloudLobes, cloudTint, RAIN_VERTEX, RAIN_FRAGMENT, MOON_DISC_GLSL } from './natureRealism';
-import { rainbowAmount, heatHazeAmount, mistAmount, fireflyAmount, RAINBOW_GLSL, HEAT_HAZE_GLSL } from './envSystems'; // ROUND 114
+import { rainbowAmount, heatHazeAmount, mistAmount, fireflyAmount, milkyWayAmount, RAINBOW_GLSL, HEAT_HAZE_GLSL, MILKY_WAY_GLSL } from './envSystems'; // ROUND 114/140
 import { setTextureQuality } from './texturePipeline';
 import { lighting, sunState, type SunState } from './sun';
 import { Traffic, heatResponseFor } from './traffic'; // ROUND 135 heat response
@@ -806,12 +806,14 @@ export class CityScene {
         uFlash: { value: 0 },
         uRainbow: { value: 0 }, // ROUND 114
         uHeat: { value: 0 }, // ROUND 114
+        uMilky: { value: 0 }, // ROUND 140 faint Milky Way
       },
       vertexShader: 'varying vec3 vDir; void main() { vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: `uniform vec3 uZenith, uHorizon, uGround, uSunDir, uSunTint, uMoonDir; uniform float uSunAmt; uniform float uNight; uniform float uMoonAmt; uniform float uMoonIllum; uniform float uTime; uniform float uFlash; uniform float uRainbow; uniform float uHeat; varying vec3 vDir;
+      fragmentShader: `uniform vec3 uZenith, uHorizon, uGround, uSunDir, uSunTint, uMoonDir; uniform float uSunAmt; uniform float uNight; uniform float uMoonAmt; uniform float uMoonIllum; uniform float uTime; uniform float uFlash; uniform float uRainbow; uniform float uHeat; uniform float uMilky; varying vec3 vDir;
         ${MOON_DISC_GLSL}
         ${RAINBOW_GLSL}
         ${HEAT_HAZE_GLSL}
+        ${MILKY_WAY_GLSL}
         float starHash(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
         void main() {
           vec3 d = normalize(vDir);
@@ -852,6 +854,7 @@ export class CityScene {
           // ROUND 114: antisolar rainbow (wet + low sun + broken
           // cloud) and Terai midday heat-haze horizon shimmer;
           // both amounts gated CPU-side, 0 outside their windows.
+          c += r140MilkyWay(d, uMilky); // ROUND 140 clear moonless deep night only
           c += r114Rainbow(d, uSunDir, uRainbow);
           c = r114HeatHaze(c, d, uHeat, uTime);
           gl_FragColor = vec4(c, 1.0);
@@ -2329,6 +2332,12 @@ export class CityScene {
     this.skyDomeMat.uniforms.uHeat.value = heatHazeAmount(this.sunDir.y, visualUniforms.uWet.value, this.cloud, this.night);
     visualUniforms.uMist.value = mistAmount(this.sunDir.y, visualUniforms.uWet.value, this.weather.fog, this.night);
     visualUniforms.uFirefly.value = fireflyAmount(this.night, visualUniforms.uWet.value, this.weather.rain);
+    // ROUND 140: faint Milky Way on both skies — clear deep
+    // night only, washed out by an up bright moon / overcast.
+    const r140Milky = milkyWayAmount(this.night, this.cloud, this.moonIllum,
+      THREE.MathUtils.smoothstep(this.moonDir.y, -0.02, 0.25));
+    this.skyDomeMat.uniforms.uMilky.value = r140Milky;
+    realUniforms.uMilky.value = r140Milky;
     // ROUND 135 people heat: squint/sweat amounts + sun direction
     // for the crowd cloth shader and cast eyelids.
     const heat135 = heatResponseFor(this.sunDir.y, visualUniforms.uWet.value, this.cloud, this.night, this.weather.rain);
