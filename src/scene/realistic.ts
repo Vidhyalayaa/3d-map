@@ -7,7 +7,7 @@ import type { VehicleKind } from './trafficModel';
 import { lin3, patchClothFlutter, patchCrownSway, patchRootFlare, patchWireSway } from './visualPatches';
 import { ENV_PATCH, patchEnvDetail } from './envRealism';
 import { MOON_DISC_GLSL } from './natureRealism';
-import { RAINBOW_GLSL } from './envSystems'; // ROUND 114
+import { RAINBOW_GLSL, WATER_TURBIDITY_GLSL } from './envSystems'; // ROUND 114/139
 import { patchTextureDetail, type TexKindName } from './texturePipeline';
 import { GROUND_AO_DECLS, groundAOSampleGLSL, type GroundAOUniforms, WATER_DAMP_DECLS, waterDampSampleGLSL, waterDampRoughGLSL, type WaterDampUniforms } from './groundAO';
 
@@ -838,7 +838,7 @@ export function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial 
         .replace('#include <project_vertex>', '#include <project_vertex>\nvFlow = aFlow;\nvLat = aLat;\nvFoam = aFoam;');
     }
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${NOISE}${flow ? '\nvarying vec2 vFlow;\nvarying float vLat;\nvarying float vFoam;' : ''}
+      .replace('#include <common>', `#include <common>\n${NOISE}\n${WATER_TURBIDITY_GLSL}${flow ? '\nvarying vec2 vFlow;\nvarying float vLat;\nvarying float vFoam;' : ''}
         float waveH(vec2 p) {
           float t = uTime;
           ${flow ? `
@@ -906,6 +906,16 @@ export function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial 
           skyR *= 0.2 + 0.8 * clamp(uGlitterAmt, 0.0, 1.0);
           diffuseColor.rgb = mix(diffuseColor.rgb, skyR, fresR * 0.5);
           diffuseColor.rgb += vec3(0.28, 0.32, 0.36) * pow(max(dot(reflR, uGlitterDir), 0.0), 6.0) * uGlitterAmt * fresR;
+          // ROUND 139 monsoon turbidity (mirrors stylised water):
+          // rain-swollen flow runs muddy, still ponds murk
+          // slightly, dry is exactly the old clear look; the mix
+          // mutes reflection/sparkle as turbid water reflects less.
+          float turb139 = r139Turbidity(uWet, ${flow ? 'clamp(length(vFlow) / 1.4, 0.0, 1.0)' : '0.0'});
+          if (turb139 > 0.001) {
+            float siltPatch = 0.65 + 0.55 * rFbm(p * 0.02 + vec2(uTime * 0.01, -uTime * 0.006) + 139.0);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.12, 0.06),
+              clamp(turb139 * 0.7 * siltPatch, 0.0, 0.85));
+          }
           ${flow ? `
           // REALISM ROUND 6: shallow wet margin — darkens toward the
           // banks where the water runs thin over wet earth (foam below
@@ -925,11 +935,11 @@ export function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial 
               + rNoise(vec2(fpC.x * 3.0 - uTime * 3.8 * fAmtC * profC, fpC.y * 12.0)) * 0.4;
             float bankF = smoothstep(0.68, 0.97, abs(vLat));
             float foam = clamp(bankF * smoothstep(0.42, 0.72, foamN) * 0.8 + vFoam * smoothstep(0.3, 0.65, foamN), 0.0, 1.0) * foamFade;
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.85, 0.9, 0.9), foam * 0.8);
+            diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.85, 0.9, 0.9), vec3(0.55, 0.48, 0.34), turb139 * 0.7), foam * 0.8); // R139 silt-stained foam
             // ROUND 95 sediment banks + current streaks + edge foam
             // line (mirrors stylised water).
             float sediment = smoothstep(0.45, 0.95, abs(vLat)) * (0.45 + 0.55 * rNoise(vec2(fpC.x * 0.05 - uTime * 0.10 * fAmtC, fpC.y * 0.22)));
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.14, 0.15, 0.09), sediment * 0.38 * foamFade);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.14, 0.15, 0.09), sediment * (0.38 + 0.4 * turb139) * foamFade); // R139
             float streak = smoothstep(0.58, 0.85, rNoise(vec2(fpC.x * 0.10 - uTime * 0.55 * fAmtC * profC, fpC.y * 2.6)));
             diffuseColor.rgb *= 1.0 + (streak - 0.5) * 0.16 * foamFade * profC;
             float edgeFoam = smoothstep(0.93, 0.995, abs(vLat)) * smoothstep(0.35, 0.7, foamN);
@@ -967,7 +977,7 @@ export function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial 
     prev(shader, r);
     addFade(shader);
   };
-  mat.customProgramCacheKey = () => (flow ? 'real-waterR95F' : 'real-waterR95');
+  mat.customProgramCacheKey = () => (flow ? 'real-waterR139F' : 'real-waterR139');
   return mat;
 }
 

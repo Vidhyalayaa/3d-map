@@ -139,7 +139,7 @@ describe('R111 — shader increments', () => {
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
     patchWaterGlint(mat);
     expect(compile(mat).fragmentShader).toContain('bankRefl');
-    expect(mat.customProgramCacheKey()).toContain('R111');
+    expect(mat.customProgramCacheKey()).toContain('R139');
     const buildings = readFileSync('src/scene/buildings.ts', 'utf8');
     expect(buildings).toContain('splash111');
   });

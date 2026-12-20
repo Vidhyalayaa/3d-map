@@ -9,6 +9,7 @@ import { CITY_HALL_RADIUS, MULTIPURPOSE_RADIUS, type MunicipalZone } from './mun
 import type { DistrictAdminZone } from './districtAdmin';
 import { TEMPLE_RADIUS } from './temple';
 import { visualUniforms } from './colorMode';
+import { WATER_TURBIDITY_GLSL } from './envSystems'; // ROUND 139
 import { createGroundAOUniforms, GROUND_AO_DECLS, groundAOSampleGLSL, createWaterDampUniforms, WATER_DAMP_DECLS, waterDampSampleGLSL } from './groundAO';
 import type { XZ } from './geometry';
 
@@ -784,7 +785,7 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        `#include <common>\n${WORLD_POS}\nuniform float uTime;\nuniform vec3 uGlitterDir;\nuniform float uGlitterAmt;\nuniform vec3 uSkyHorizon;\nuniform vec3 uSkyZenith;\nuniform float uWet;\nfloat vpGlitter = 0.0;${flow ? '\nvarying vec2 vFlow;\nvarying float vLat;\nvarying float vFoam;' : ''}\n${NOISE}
+        `#include <common>\n${WORLD_POS}\nuniform float uTime;\nuniform vec3 uGlitterDir;\nuniform float uGlitterAmt;\nuniform vec3 uSkyHorizon;\nuniform vec3 uSkyZenith;\nuniform float uWet;\nfloat vpGlitter = 0.0;${flow ? '\nvarying vec2 vFlow;\nvarying float vLat;\nvarying float vFoam;' : ''}\n${NOISE}\n${WATER_TURBIDITY_GLSL}
         float vpWave(vec2 p) {
           float t = uTime;
           ${flow ? `
@@ -879,6 +880,18 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
             float duck = mix(0.05, step(0.90, vpHash(floor(vVpWPos.xz * 9.0) + 823.0)), vpCellAA(vVpWPos.xz * 9.0));
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.44, 0.16), duck * algae * sparkleFade * 0.7);
           }
+          // ROUND 139 monsoon turbidity (Prompt 6): rain-swollen
+          // flowing water runs muddy tan-brown with runoff silt,
+          // still ponds only murk slightly; dry = exactly the old
+          // clear look. Patchy drift so the silt load never reads
+          // as a flat fill; the mix also mutes the sky reflection
+          // and sparkle above, as turbid water reflects less.
+          float turb139 = r139Turbidity(uWet, ${flow ? 'clamp(length(vFlow) / 1.4, 0.0, 1.0)' : '0.0'});
+          if (turb139 > 0.001) {
+            float siltPatch = 0.65 + 0.55 * vpFbm(vVpWPos.xz * 0.02 + vec2(uTime * 0.01, -uTime * 0.006) + 139.0);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.36, 0.22),
+              clamp(turb139 * 0.65 * siltPatch, 0.0, 0.85));
+          }
           ${flow ? `
           // REALISM ROUND 6: shallow wet margin — the water darkens
           // toward the banks where it runs thin over wet earth (the foam
@@ -900,7 +913,7 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
               + vpNoise(vec2(fpC.x * 3.5 - uTime * 4.5 * fAmtC * profC, fpC.y * 14.0)) * 0.4;
             float bankF = smoothstep(0.68, 0.97, abs(vLat));
             float foam = clamp(bankF * smoothstep(0.42, 0.72, foamN) * 0.8 + vFoam * smoothstep(0.3, 0.65, foamN), 0.0, 1.0) * foamFade;
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.97, 0.98), foam * 0.85);
+            diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.92, 0.97, 0.98), vec3(0.78, 0.72, 0.58), turb139 * 0.7), foam * 0.85); // R139 silt-stained foam
             // ROUND 95: Mahakali sediment — turbid tan-green water
             // hugging the banks (silt settles where the current
             // slackens) under clearer mid-channel flow, plus long
@@ -908,7 +921,7 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
             // frame) so the surface reads as moving water, and a
             // broken bright foam line right at the water's edge.
             float sediment = smoothstep(0.45, 0.95, abs(vLat)) * (0.45 + 0.55 * vpNoise(vec2(fpC.x * 0.05 - uTime * 0.10 * fAmtC, fpC.y * 0.22)));
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.38, 0.40, 0.26), sediment * 0.38 * foamFade);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.38, 0.40, 0.26), sediment * (0.38 + 0.4 * turb139) * foamFade); // R139
             float streak = smoothstep(0.58, 0.85, vpNoise(vec2(fpC.x * 0.10 - uTime * 0.55 * fAmtC * profC, fpC.y * 2.6)));
             diffuseColor.rgb *= 1.0 + (streak - 0.5) * 0.16 * foamFade * profC;
             float edgeFoam = smoothstep(0.93, 0.995, abs(vLat)) * smoothstep(0.35, 0.7, foamN);
@@ -941,7 +954,7 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
         #include <opaque_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|waterGlintR111${flow ? 'F' : ''}`;
+  mat.customProgramCacheKey = () => `${prevKey}|waterGlintR139${flow ? 'F' : ''}`;
   mat.needsUpdate = true;
 }
 

@@ -99,6 +99,33 @@ export function fireflyAmount(nightIn: number, wetIn: number, rainIn: number): n
 }
 
 /**
+ * ROUND 139 (MASTER REALISM PROMPT 6 — WATER & RIVER): monsoon
+ * turbidity. Audit: flow/current profile, bank+pier foam, algae
+ * on still water, static bank sediment, rain dimples, fresnel
+ * sky/bank reflection and sun glitter all already existed; the
+ * water colour itself never answered the weather — a monsoon
+ * downpour left the Mahakali/canal the same clear blue-green as
+ * a dry winter morning. Real Terai rivers run muddy tan-brown
+ * when rain swells them (runoff carries the silt load) and
+ * clear back as the ground dries. `wet01` is the shared soaked
+ * ground state (uWet: rises in rain, dries after), so turbidity
+ * lags the shower and settles slowly, like the real river.
+ * Flowing water carries the full load; still ponds only murk
+ * slightly from bank runoff (0.25 floor). Exactly 0 when dry,
+ * so the dry look is unchanged. Hostile-safe.
+ */
+export function waterTurbidityFor(wetIn: number, flowIn: number): number {
+  return clamp01(smooth(0.15, 0.85, clamp01(wetIn)) * (0.25 + 0.75 * clamp01(flowIn)));
+}
+
+/** GLSL mirror of waterTurbidityFor (stylised + real water). */
+export const WATER_TURBIDITY_GLSL = `
+float r139Turbidity(float wet, float flow01) {
+  return smoothstep(0.15, 0.85, clamp(wet, 0.0, 1.0))
+    * (0.25 + 0.75 * clamp(flow01, 0.0, 1.0));
+}`;
+
+/**
  * Shared rainbow GLSL (stylised dome + real scattering sky):
  * primary bow at 42 deg from the antisolar point, secondary at
  * 51 deg with reversed spectrum and ~1/3 strength, Alexander's
