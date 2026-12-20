@@ -27,6 +27,10 @@ export interface AircraftCockpitState {
   warning: boolean;
   elevator: number;
   aileron: number;
+  /** FIGHTER HUD extras (optional; trainer ignores them). */
+  mach?: number;
+  loadFactor?: number;
+  afterburner?: number;
 }
 
 interface Display {
@@ -38,6 +42,8 @@ interface Display {
 }
 
 const finite = (n: number) => (Number.isFinite(n) ? n : 0);
+/** FIGHTER HUD combiner: width, centre height and distance (m, camera-local). */
+const HUD_W = 0.6, HUD_Y = -0.02, HUD_Z = 1.06;
 
 /** Bounded display-ready readings (pure, unit-tested). */
 export function aircraftReadings(s: AircraftCockpitState) {
@@ -103,15 +109,51 @@ export function createAircraftCockpit(kind: AircraftClass): THREE.Group {
   box(2.12, 0.06, 0.3, rubber, 0, -0.26, -1.05);
   box(1.9, 0.42, 0.03, trim, 0, -0.52, -0.97);
   box(0.44, 0.5, 0.42, shell, 0, -0.88, -0.82);
-  text(kind === 'prop' ? 'VNMN  /  LIGHT PROP' : 'VNMN  /  SMALL JET',
+  text(kind === 'prop' ? 'VNMN  /  LIGHT PROP' : 'VNMN  /  FIGHTER',
     0.6, 0.035, 0, -0.31, -0.9, '#9eadb6');
-  // Windscreen pillars + roof bar (centre stays open to the world).
-  for (const side of [-1, 1]) {
-    tube(new THREE.Vector3(side * 1.02, -0.28, -1.0), new THREE.Vector3(side * 1.3, 0.82, -1.04), 0.04, shell);
-    box(0.09, 1.15, 0.13, shell, side * 1.42, 0.02, -0.62);
-    box(0.26, 0.11, 0.6, rubber, side * 1.06, -0.68, -0.5);
+  if (kind === 'prop') {
+    // Windscreen pillars + roof bar (centre stays open to the world).
+    for (const side of [-1, 1]) {
+      tube(new THREE.Vector3(side * 1.02, -0.28, -1.0), new THREE.Vector3(side * 1.3, 0.82, -1.04), 0.04, shell);
+      box(0.09, 1.15, 0.13, shell, side * 1.42, 0.02, -0.62);
+      box(0.26, 0.11, 0.6, rubber, side * 1.06, -0.68, -0.5);
+    }
+    box(2.7, 0.1, 0.2, shell, 0, 0.84, -1.02);
+  } else {
+    // FIGHTER: frameless bubble canopy — no pillars; only the canopy
+    // rails low at the sides and consoles beside the seat.
+    for (const side of [-1, 1]) {
+      box(0.06, 0.05, 1.6, rubber, side * 0.74, -0.3, -0.4);
+      box(0.26, 0.1, 0.6, shell, side * 0.66, -0.74, -0.32); // side console
+    }
+    // HUD: combiner glass on a frame above the glareshield, drawn as a
+    // conformal canvas (pitch ladder, speed/alt boxes, heading tape).
+    const hudFrame = new THREE.Group();
+    hudFrame.name = 'fighter-hud-frame';
+    root.add(hudFrame);
+    for (const side of [-1, 1]) box(0.016, 0.3, 0.016, rubber, side * HUD_W / 2 + side * 0.01, -0.2, -1.07, hudFrame);
+    box(HUD_W * 0.7, 0.03, 0.1, shell, 0, -0.36, -1.06, hudFrame);
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+      const canvas = document.createElement('canvas');
+      canvas.width = 640; canvas.height = 560;
+      const context = canvas.getContext('2d');
+      if (context) {
+        const texture = new THREE.CanvasTexture(canvas);
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.minFilter = THREE.LinearFilter;
+        textures.push(texture);
+        const hud = mesh(new THREE.PlaneGeometry(HUD_W, HUD_W * 560 / 640), new THREE.MeshBasicMaterial({
+          // Normal blending + a dark halo drawn under each symbol: additive
+          // green vanished against the bright hazy sky.
+          map: texture, transparent: true, depthWrite: false, depthTest: false,
+          fog: false, toneMapped: false,
+        }), 0, HUD_Y, -HUD_Z);
+        hud.name = 'fighter-hud';
+        hud.renderOrder = 10;
+        hud.userData.hud = { canvas, context, texture, lastDraw: -Infinity, lastKey: '' } satisfies Display;
+      }
+    }
   }
-  box(2.7, 0.1, 0.2, shell, 0, 0.84, -1.02);
 
   function gauge(name: string, label: string, x: number, y: number,
     min: number, max: number, r = 0.115) {
@@ -135,7 +177,7 @@ export function createAircraftCockpit(kind: AircraftClass): THREE.Group {
     text(label, 0.15, 0.023, 0, -r * 0.46, 0.02, '#a8b9bc', group);
     return group;
   }
-  gauge('airspeed', 'IAS KM/H', -0.68, -0.5, 0, kind === 'prop' ? 260 : 520);
+  gauge('airspeed', 'IAS KM/H', -0.68, -0.5, 0, kind === 'prop' ? 260 : 1300);
   gauge('altitude', 'ALT M', -0.38, -0.5, 0, 900);
   gauge('vertical-speed', 'VSI M/S', -0.92, -0.5, -15, 15, 0.085);
   gauge('throttle', 'THR %', -0.92, -0.74, 0, 100, 0.085);
@@ -194,20 +236,38 @@ export function createAircraftCockpit(kind: AircraftClass): THREE.Group {
     }
   }
 
-  // Yoke + throttle quadrant (move with the controls).
+  // Yoke (trainer) / right side-stick (fighter) + throttle (move with the controls).
   const yoke = new THREE.Group();
-  yoke.name = 'cockpit-yoke'; yoke.position.set(-0.42, -0.72, -0.78); root.add(yoke);
-  tube(new THREE.Vector3(-0.42, -0.78, -0.95), new THREE.Vector3(-0.42, -0.72, -0.8), 0.022, steel);
-  box(0.34, 0.045, 0.05, rubber, 0, 0.05, 0, yoke);
-  box(0.05, 0.16, 0.05, rubber, -0.15, -0.02, 0, yoke);
-  box(0.05, 0.16, 0.05, rubber, 0.15, -0.02, 0, yoke);
+  yoke.name = 'cockpit-yoke';
+  root.add(yoke);
+  if (kind === 'prop') {
+    yoke.position.set(-0.42, -0.72, -0.78);
+    tube(new THREE.Vector3(-0.42, -0.78, -0.95), new THREE.Vector3(-0.42, -0.72, -0.8), 0.022, steel);
+    box(0.34, 0.045, 0.05, rubber, 0, 0.05, 0, yoke);
+    box(0.05, 0.16, 0.05, rubber, -0.15, -0.02, 0, yoke);
+    box(0.05, 0.16, 0.05, rubber, 0.15, -0.02, 0, yoke);
+  } else {
+    yoke.position.set(0.5, -0.62, -0.42);
+    box(0.06, 0.2, 0.07, rubber, 0, 0.1, 0, yoke); // side-stick grip
+    box(0.07, 0.04, 0.09, shell, 0, 0.21, -0.01, yoke);
+    box(0.02, 0.02, 0.02, mat('#a53e34'), 0, 0.235, -0.03, yoke); // trigger/button
+  }
   const quadrant = new THREE.Group();
-  quadrant.name = 'cockpit-throttle'; quadrant.position.set(0, -0.8, -0.78); root.add(quadrant);
+  quadrant.name = 'cockpit-throttle';
+  quadrant.position.set(kind === 'prop' ? 0 : -0.5, kind === 'prop' ? -0.8 : -0.6, kind === 'prop' ? -0.78 : -0.4);
+  root.add(quadrant);
   box(0.2, 0.06, 0.34, rubber, 0, -0.06, 0, quadrant);
   const lever = box(0.035, 0.2, 0.05, steel, 0, 0.05, 0, quadrant);
   lever.name = 'throttle-lever';
   box(0.09, 0.05, 0.07, mat('#a53e34'), 0, 0.16, 0, quadrant).name = 'throttle-knob';
 
+  if (kind === 'jet') {
+    // Fighter seating: the panel sits well below the HUD for the long
+    // over-the-nose view; the HUD stays on the boresight.
+    for (const child of root.children) {
+      if (child.name !== 'fighter-hud' && child.name !== 'fighter-hud-frame') child.position.y -= 0.16;
+    }
+  }
   root.userData.dispose = () => { textures.forEach((t) => t.dispose()); };
   return root;
 }
@@ -246,9 +306,15 @@ export function updateAircraftCockpit(root: THREE.Group, s: AircraftCockpitState
   }
   const yoke = root.getObjectByName('cockpit-yoke');
   if (yoke) {
-    yoke.rotation.z = -s.aileron * 0.5;
-    yoke.position.z = -0.78 + s.elevator * 0.07;
+    if (root.getObjectByName('fighter-hud-frame')) {
+      yoke.rotation.z = -s.aileron * 0.18; // force-sensing stick: tiny travel
+      yoke.rotation.x = s.elevator * 0.12;
+    } else {
+      yoke.rotation.z = -s.aileron * 0.5;
+      yoke.position.z = -0.78 + s.elevator * 0.07;
+    }
   }
+  drawFighterHud(root, s, readings);
   const quadrant = root.getObjectByName('cockpit-throttle');
   if (quadrant) quadrant.rotation.x = 0.45 - THREE.MathUtils.clamp(s.throttle, 0, 1) * 0.9;
 
@@ -279,4 +345,92 @@ export function updateAircraftCockpit(root: THREE.Group, s: AircraftCockpitState
     c.fillText(value, x, row === 0 ? 118 : 292);
   });
   display.texture.needsUpdate = true;
+}
+
+
+/** FIGHTER HUD: conformal green symbology on the combiner (≈ 20 Hz,
+ *  redrawn only when a rounded value changes). Every number is the
+ *  live simulation state. */
+function drawFighterHud(root: THREE.Group, s: AircraftCockpitState, readings: ReturnType<typeof aircraftReadings>): void {
+  const hud = root.getObjectByName('fighter-hud') as THREE.Mesh | undefined;
+  const d = hud?.userData.hud as Display | undefined;
+  if (!d) return;
+  const pitchDeg = finite(s.pitch) * 180 / Math.PI;
+  const rollRad = finite(s.roll);
+  const g = finite(s.loadFactor ?? 1), mach = finite(s.mach ?? 0), ab = finite(s.afterburner ?? 0);
+  const key = [Math.round(pitchDeg * 4), Math.round(rollRad * 200), readings.iasKmh, readings.altitudeM,
+    Math.round(readings.vsiMs), readings.headingDeg, Math.round(g * 10), Math.round(mach * 100),
+    ab > 0.05, readings.throttlePct, readings.gear, s.stallWarning, s.stalled].join('|');
+  const now = performance.now();
+  if (key === d.lastKey || now - d.lastDraw < 50) return;
+  d.lastKey = key; d.lastDraw = now;
+  const c = d.context, W = 640, H = 560, cx = W / 2;
+  // Conformal: px per degree across the combiner; the canvas centre is
+  // HUD_Y below the eye, so the boresight sits that many degrees above it.
+  const ppd = W / (2 * Math.atan(HUD_W / 2 / HUD_Z) * 180 / Math.PI);
+  // (The cockpit camera looks 0.04 rad below the nose → boresight is higher.)
+  const cy = H / 2 + (Math.atan(HUD_Y / HUD_Z) - 0.04) * 180 / Math.PI * ppd;
+  c.clearRect(0, 0, W, H);
+  const green = '#66ff88';
+  c.strokeStyle = green; c.fillStyle = green; c.lineWidth = 4;
+  // Dark halo under every stroke/glyph keeps it legible on sky and ground.
+  c.shadowColor = 'rgba(0, 28, 8, 0.95)'; c.shadowBlur = 5;
+  c.font = '700 28px monospace'; c.textBaseline = 'middle';
+  // Pitch ladder (every 5°), rotated with bank.
+  c.save();
+  c.beginPath(); c.rect(70, 70, W - 140, H - 130); c.clip();
+  c.translate(cx, cy); c.rotate(rollRad);
+  for (let p = -90; p <= 90; p += 5) {
+    const y = (pitchDeg - p) * ppd;
+    if (Math.abs(y) > H) continue;
+    const half = p === 0 ? 230 : 95, gap = 40;
+    c.setLineDash(p < 0 ? [14, 10] : []);
+    c.beginPath();
+    c.moveTo(-half, y); c.lineTo(-gap, y);
+    c.moveTo(gap, y); c.lineTo(half, y);
+    if (p !== 0) { c.moveTo(-half, y); c.lineTo(-half, y + (p > 0 ? 14 : -14)); c.moveTo(half, y); c.lineTo(half, y + (p > 0 ? 14 : -14)); }
+    c.stroke();
+    if (p !== 0) { c.textAlign = 'right'; c.fillText(String(Math.abs(p)), -half - 8, y); c.textAlign = 'left'; c.fillText(String(Math.abs(p)), half + 8, y); }
+  }
+  c.setLineDash([]);
+  c.restore();
+  // Waterline / boresight "W".
+  c.beginPath();
+  c.moveTo(cx - 46, cy); c.lineTo(cx - 24, cy); c.lineTo(cx - 12, cy + 16); c.lineTo(cx, cy);
+  c.lineTo(cx + 12, cy + 16); c.lineTo(cx + 24, cy); c.lineTo(cx + 46, cy); c.stroke();
+  // Speed (left) and altitude (right) boxes.
+  const boxed = (x: number, text: string, align: CanvasTextAlign) => {
+    c.strokeRect(x, cy - 22, 120, 44);
+    c.textAlign = align; c.font = '800 36px monospace';
+    c.fillText(text, align === 'right' ? x + 112 : x + 8, cy);
+  };
+  boxed(18, String(readings.iasKmh), 'right');
+  boxed(W - 138, String(readings.altitudeM), 'right');
+  c.font = '700 24px monospace'; c.textAlign = 'left';
+  c.fillText('KM/H', 22, cy + 40);
+  c.fillText('R  M', W - 134, cy + 40);
+  c.fillText(`${readings.vsiMs >= 0 ? '+' : ''}${readings.vsiMs.toFixed(0)} VS`, W - 134, cy + 66);
+  // Heading tape (top).
+  c.save();
+  c.beginPath(); c.rect(150, 8, W - 300, 62); c.clip();
+  const hdg = readings.headingDeg;
+  for (let h = Math.floor(hdg / 5) * 5 - 30; h <= hdg + 30; h += 5) {
+    const x = cx + (h - hdg) * 8;
+    c.beginPath(); c.moveTo(x, 60); c.lineTo(x, h % 10 === 0 ? 44 : 52); c.stroke();
+    if (h % 10 === 0) { c.textAlign = 'center'; c.font = '600 20px monospace'; c.fillText(String(((h % 360) + 360) % 360 / 10).padStart(2, '0'), x, 28); }
+  }
+  c.restore();
+  c.beginPath(); c.moveTo(cx, 64); c.lineTo(cx - 8, 76); c.lineTo(cx + 8, 76); c.closePath(); c.fill();
+  // Bottom data: G, Mach, throttle / AB, gear, stall.
+  c.font = '800 32px monospace'; c.textAlign = 'left';
+  c.fillText(`G ${g.toFixed(1)}`, 22, H - 70);
+  c.fillText(`M ${mach.toFixed(2)}`, 22, H - 36);
+  c.textAlign = 'right';
+  c.fillText(ab > 0.05 ? `AB ${readings.throttlePct}` : `THR ${readings.throttlePct}`, W - 22, H - 70);
+  if (readings.gear !== 'UP') c.fillText(readings.gear === 'DOWN' ? 'GEAR' : 'GEAR ~', W - 22, H - 36);
+  if (s.stalled || s.stallWarning) {
+    c.textAlign = 'center'; c.font = '800 34px monospace';
+    if (!s.stalled || Math.floor(now / 250) % 2 === 0) c.fillText(s.stalled ? 'STALL' : 'AOA', cx, H - 52);
+  }
+  d.texture.needsUpdate = true;
 }

@@ -1,12 +1,13 @@
-# Tiny Map: hướng dẫn cho agent
+# Tiny Map: guidance for agents
 
-Trước khi làm gì, đọc **checkpoint mới nhất** trong `docs/releases/` (hiện là [`docs/releases/v0.0.5.md`](docs/releases/v0.0.5.md)). Sau đó xem [issue #1 (Roadmap)](https://github.com/danny-exnodes/3d-map/issues/1) trên GitHub để biết trạng thái hiện tại.
+Before doing anything, read the **latest checkpoint** in `docs/releases/` and then check the [Roadmap issue](https://github.com/danny-exnodes/3d-map/issues/1) on GitHub for the current status.
 
-Tóm tắt:
-- Web app Vite + TypeScript + Three.js + MapLibre, chạy hoàn toàn phía client. UI tiếng Việt.
-- Có 2 trang: `index.html` là bản Google 3D (`src/google/`, cần key của người dùng), `openstreetmap/index.html` là bản dựng OSM (`src/main.ts`). Tài nguyên trong `public/` lấy theo `APP_ROOT`.
-- Quy trình: mỗi việc là một issue, có PO đề xuất và TechLead phân tích. Chỉ code khi cả hai đã đồng ý (label `status: ready`).
-- Nhánh mặc định là `master`. Làm trên `feature/*` hoặc `fix/*`, mở PR, chờ CI xanh rồi merge. Merge vào `master` sẽ tự deploy GitHub Pages.
-- Trước khi push: `npm run typecheck && npm test && npm run build`. Với thay đổi về hiệu năng, chạy thêm `npm run bench`.
-- Sandbox cloud không gọi được Overpass (đường mặc định giờ không cần Overpass); khi test nhánh Overpass, mock bằng Playwright.
-- Khi kết thúc một đợt việc, viết checkpoint mới `docs/releases/vX.Y.Z.md` theo đúng cấu trúc của bản trước.
+Summary:
+- Web app built with Vite + TypeScript + Three.js + MapLibre, fully client-side. The UI is Nepali/English.
+- There are two entries: `index.html` is the Google 3D version (`src/google/`, needs the user's own key), `openstreetmap/index.html` is the OSM build (`src/main.ts`). Assets in `public/` are resolved through `APP_ROOT`.
+- Workflow: each piece of work is an issue with a PO proposal and a TechLead analysis. Only write code once both agree (label `status: ready`).
+- The default branch is `master`. Work on `feature/*` or `fix/*`, open a PR, wait for green CI, then merge. Merging into `master` deploys GitHub Pages automatically.
+- Before pushing: `npm run typecheck && npm test && npm run build`. For performance changes, also run `npm run bench`.
+- The cloud sandbox cannot reach Overpass (the default path no longer needs it); when testing the Overpass path, mock it with Playwright.
+- Performance: read [`docs/plans/PERFORMANCE-PLAN.md`](docs/plans/PERFORMANCE-PLAN.md) before doing any performance work; follow the phases in order, measure before/after (`npm run bench` + `bench/world.cjs`), keep the guardrails in §6 and update the measurement table.
+- When a round of work finishes, write a new checkpoint `docs/releases/vX.Y.Z.md` following the structure of the previous one.

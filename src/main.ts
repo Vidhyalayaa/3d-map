@@ -6,6 +6,7 @@ import { MAHENDRANAGAR_AIRPORT } from './world/airport';
 import { cacheClearUnpinned, cacheUsage } from './data/cache';
 import { type CityId, deletePackage, downloadPackage, listPackages, loadWards, packageSize, registerServiceWorker, searchWards, type Ward, wardAreaKm2 } from './data/offline';
 import { loadCity } from './data/loader';
+import { loadTerrainGrid } from './data/terrain';
 import type { BBox, Building, CityData, FootprintSource, HeightSource, ProgressStep } from './data/types';
 import { bboxAreaKm2, bboxAround, pointInRing, LocalProjection } from './geo/projection';
 import type { CityScene } from './scene/CityScene';
@@ -26,6 +27,9 @@ import type { SpaceView } from './ui/SpaceView';
 import { WorldStreamer } from './world/WorldStreamer';
 import { computeStats } from './data/enrich';
 import { icon, type IconName } from './ui/icons';
+import { openLobby, type LobbyChoice, type LobbyPlace, type LobbyRoom } from './ui/Lobby';
+import { RoomSession } from './net/session';
+import { broadcastTransport } from './net/transport';
 import { AmbientAudio, clampVolume } from './scene/ambientAudio';
 import { WorldAudio } from './scene/worldAudio';
 import { WEATHER_LABEL, WEATHER_STATES, type WeatherState } from './scene/weather';
@@ -240,7 +244,7 @@ function pinDestination(p:Place) {
   destination=p;placePanel.hidden=true;placeQuery.value=p.name.split(',')[0];
   city.setDestination(p.lon,p.lat,p.name.split(',')[0]);
   $('destination-card').hidden=false;$('destination-name').textContent=p.name;
-  $('destination-status').textContent='Pinned. Travel here to load and explore this place.';
+  $('destination-status').textContent='Pinned. Travel here flies above to this place while its streets load.';
   let marker:Element|null=document.getElementById('world-target');
   if(!marker){marker=document.createElementNS('http://www.w3.org/2000/svg','circle');marker.id='world-target';marker.setAttribute('r','3');document.querySelector('.world-minimap svg')!.append(marker);}
   const point=worldMapPoint(p.lon,p.lat);marker.setAttribute('cx',String(point[0]));marker.setAttribute('cy',String(point[1]));
@@ -254,29 +258,32 @@ async function travelDestination(walk:boolean, target=destination, helicopter=fa
   const p=target,scene=city;if(!p||!scene||!worldStreamer)return;
   const token=++travelToken;travelFocus=p;scene.exploration.stop();
   const go=$<HTMLButtonElement>('destination-go'),view=$<HTMLButtonElement>('destination-focus');go.disabled=view.disabled=true;
-  showArenaLoad(`Travelling to ${p.name.split(',')[0]}`);
-  const cancel=document.createElement('button');cancel.className='ghost';cancel.textContent='Cancel';
-  cancel.onclick=()=>{travelToken++;travelFocus=null;hideArenaLoad();go.disabled=view.disabled=false;$('destination-status').textContent='Travel cancelled. The destination stays pinned.';};arenaEl?.append(cancel);
+  // Fly above to the destination while its streets stream in, instead
+  // of hiding behind a loading screen and then starting walk back at
+  // the old camera target. The streamer follows travelFocus, so the
+  // destination loads during the flight; walk only starts on arrival.
+  $('destination-status').textContent=`Flying above to ${p.name.split(',')[0]}… streets load on the way.`;
   worldStreamer.update(p.lon,p.lat);
   try {
+    const flightMs=scene.flyTo(p.lon,p.lat);scene.setDestination(p.lon,p.lat,p.name.split(',')[0]);
+    const flightEnd=performance.now()+flightMs;
     const deadline=performance.now()+45000;
-    while(!destinationLoaded(p)) {
+    while(performance.now()<flightEnd||!destinationLoaded(p)) {
       if(token!==travelToken)return;
+      if(!scene.flying&&performance.now()<flightEnd-250)throw new Error('Flight interrupted. The destination stays pinned; Travel here to try again.');
       if(performance.now()>deadline)throw new Error('Destination streets could not load. Check the connection and retry.');
       await new Promise(r=>setTimeout(r,150));
     }
     if(token!==travelToken)return;
-    arenaStage(1,'Destination ready');
-    scene.flyTo(p.lon,p.lat);scene.setDestination(p.lon,p.lat,p.name.split(',')[0]);
     if((helicopter||aircraft)&&scene.worldData){scene.exploration.setHelicopterAirport(scene.worldCoordinate(p.lon,p.lat),MAHENDRANAGAR_AIRPORT.heading,scene.worldCoordinate(MAHENDRANAGAR_AIRPORT.runway.endpoints[0].lon,MAHENDRANAGAR_AIRPORT.runway.endpoints[0].lat).distanceTo(scene.worldCoordinate(MAHENDRANAGAR_AIRPORT.runway.endpoints[1].lon,MAHENDRANAGAR_AIRPORT.runway.endpoints[1].lat)),MAHENDRANAGAR_AIRPORT.runway.width);scene.exploration.start(helicopter?'helicopter':'jet',scene.worldData,scene.worldRoadPaths);scene.clearDestination();destination=null;$('destination-card').hidden=true;document.getElementById('world-target')?.remove();}
-    else if(walk&&scene.worldData)scene.exploration.start('walk',scene.worldData,scene.worldRoadPaths);
+    else if(walk&&scene.worldData){const at=scene.worldCoordinate(p.lon,p.lat);scene.exploration.start('walk',scene.worldData,scene.worldRoadPaths,undefined,{x:at.x,z:at.z});}
     $('destination-status').textContent=helicopter?'Airport ready. Hold Lift + to take off.':aircraft?'Airstrip ready. G start engine, taxi to the runway centreline, rotate at Vr. The prop trainer is parked beside the jet.':walk?'Arrived near the pin. Explore the surrounding streets.':'Destination in view. Choose a travel mode to explore.';
   } catch(error) { if(token===travelToken)$('destination-status').textContent=(error as Error).message; }
   finally {if(token===travelToken){travelFocus=null;hideArenaLoad();go.disabled=view.disabled=false;}}
 }
 $('destination-go').addEventListener('click',()=>void travelDestination(true));
 $('destination-focus').addEventListener('click',()=>void travelDestination(false));
-$('destination-clear').addEventListener('click',()=>{travelToken++;travelFocus=null;destination=null;city?.clearDestination();$('destination-card').hidden=true;document.getElementById('world-target')?.remove();});
+$('destination-clear').addEventListener('click',()=>{travelToken++;travelFocus=null;destination=null;city?.cancelFlight();city?.clearDestination(); $('destination-card').hidden=true;document.getElementById('world-target')?.remove();});
 
 // ---------- Map view ----------
 
@@ -464,11 +471,27 @@ let arenaPctEl: HTMLDivElement | null = null;
 /** Eased percentage shown by the loader, so the bar glides instead of jumping. */
 let arenaShown = 2;
 
+/** UI ROUND (reload): hand the HTML first-paint boot screen over to the app.
+ * Called once the app's CSS is live; fades the static screen out. */
+function releaseBootLoader(handoff = false) {
+  document.body.classList.add('app-ready');
+  const boot = document.getElementById('boot-loader');
+  if (!boot) return;
+  if (handoff) { boot.remove(); return; } // the arena loader paints the same frame in its place
+  boot.classList.add('leaving');
+  setTimeout(() => boot.remove(), 400);
+}
+
 function showArenaLoad(name: string) {
+  // Taking over from the boot screen: skip the entrance animation so the
+  // hand-off is one continuous loader, not a second one starting over.
+  // Same for a later stage replacing an earlier arena loader (world → start area).
+  const continuing = !!document.getElementById('boot-loader') || !!arenaEl;
   hideArenaLoad();
-  arenaShown = 2;
+  // A continuing loader keeps its bar position; it never jumps back to 2%.
+  arenaShown = continuing ? Math.max(2, arenaShown) : 2;
   const el = document.createElement('div');
-  el.className = 'arena-load';
+  el.className = continuing ? 'arena-load arena-continue' : 'arena-load';
   const scan = document.createElement('div');
   scan.className = 'arena-scan';
   const kicker = document.createElement('div');
@@ -490,10 +513,12 @@ function showArenaLoad(name: string) {
   track.append(arenaFillEl);
   arenaPctEl = document.createElement('div');
   arenaPctEl.className = 'arena-pct';
-  arenaPctEl.textContent = '2%';
+  arenaPctEl.textContent = `${Math.round(arenaShown)}%`;
+  arenaFillEl.style.width = `${Math.round(arenaShown)}%`;
   el.append(scan, kicker, title, arenaStageEl, track, arenaPctEl);
   document.body.append(el);
   arenaEl = el;
+  releaseBootLoader(true);
 }
 
 function arenaStage(f: number, label?: string) {
@@ -592,6 +617,8 @@ let loadAbort: AbortController | null = null;
 
 /** Height grids: bundled under public/heights/, plus an on-demand endpoint in dev or when configured (#3, #4). */
 const HEIGHTS_BASE = new URL('heights/', APP_ROOT).href;
+/** Real ground terrain (Copernicus GLO-30) converted by tools/terrain-tiles.mjs. */
+const TERRAIN_BASE = new URL('terrain/kanchanpur/', APP_ROOT).href;
 const HEIGHTS_API = (import.meta.env.VITE_HEIGHTS_API as string | undefined) || (import.meta.env.DEV ? new URL('/api/heights', location.href).href : undefined);
 
 // OSM source (#17): Overture's OSM-derived data by default, Overpass on request.
@@ -973,6 +1000,11 @@ function enterGameMode() {
   document.getElementById('btn-to-game')?.remove();
   document.body.classList.add('game-world');
   showCity();
+  const cityView = document.getElementById('city-view');
+  if (cityView) {
+    cityView.classList.add('city-entering');
+    requestAnimationFrame(() => requestAnimationFrame(() => cityView.classList.remove('city-entering')));
+  }
   syncPause();
 }
 
@@ -1322,6 +1354,35 @@ function currentDate(): Date {
 
 const clockLabel = (mins: number) => `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(Math.floor(mins % 60)).padStart(2, '0')}`;
 
+// Count-up for the traffic readout: values glide to their new totals
+// instead of snapping when the clock or the simulation changes density.
+let trafficShown: number[] | null = null;
+let trafficRaf = 0;
+
+function showTrafficCounts(values: number[]) {
+  const el = $('i-traffic');
+  const paint = (v: number[]) => {
+    el.textContent = `${fmt(v[0])} motorbikes · ${fmt(v[1])} cars/buses/trucks · ${fmt(v[2])} bicycles · ${fmt(v[3])} people · ~${fmt(v[4])}% of typical speed (simulated)`;
+  };
+  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+  const from = trafficShown;
+  cancelAnimationFrame(trafficRaf);
+  if (!from || reduced) {
+    trafficShown = values;
+    paint(values);
+    return;
+  }
+  const t0 = performance.now();
+  const step = (now: number) => {
+    const t = Math.min(1, (now - t0) / 600);
+    const e = 1 - Math.pow(1 - t, 3);
+    trafficShown = from.map((f, i) => f + (values[i] - f) * e);
+    paint(trafficShown);
+    if (t < 1) trafficRaf = requestAnimationFrame(step);
+  };
+  trafficRaf = requestAnimationFrame(step);
+}
+
 function applyTime() {
   if (!city) return;
   const mins = Number(slider.value);
@@ -1331,7 +1392,7 @@ function applyTime() {
   $('t-sun').textContent = s.altitudeDeg > 0 ? `Sun ${fmt(s.altitudeDeg)}° · ${s.compass}` : s.night > 0.9 ? 'Night · lights on' : 'Sunrise / sunset';
   const ts = city.trafficStats;
   const bk = ts.byKind as Record<string, number>;
-  $('i-traffic').textContent = `${fmt(bk.moto ?? 0)} motorbikes · ${fmt((bk.car ?? 0) + (bk.bus ?? 0) + (bk.truck ?? 0))} cars/buses/trucks · ${fmt(bk.bicycle ?? 0)} bicycles · ${fmt(ts.people)} people · ~${fmt(ts.flow * 100)}% of typical speed (simulated)`;
+  showTrafficCounts([bk.moto ?? 0, (bk.car ?? 0) + (bk.bus ?? 0) + (bk.truck ?? 0), bk.bicycle ?? 0, ts.people, ts.flow * 100]);
   document.querySelector('#city-view .info')?.classList.toggle('night', s.night > 0.5);
 }
 slider.addEventListener('input', applyTime);
@@ -1455,6 +1516,7 @@ function tick(t: number) {
     const crash=city.exploration.helicopterCrash??city.exploration.aircraftCrash;
     if(crash&&!shownHelicopterCrash){shownHelicopterCrash=true;onCrashDetected(crash);}
     if(!crash)shownHelicopterCrash=false;
+    renderDriveHud(city.exploration.mode);
     if (active) {
       $('explore-status').textContent = city.exploration.status;
       const mode = city.exploration.mode;
@@ -1534,6 +1596,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-explore]').forEach(button =>
     // Picking a mode is a clear intent to play: close any open menu first,
     // otherwise the menu keeps the game paused and the keys seem dead.
     userChoseMode = true;
+    worldHashTracking = true;
     if (menuState.screen !== 'none') closeMenu();
     const mode = button.dataset.explore as 'walk' | 'helicopter' | 'jet' | 'race' | 'tuktuk' | 'bike';
     if (mode==='helicopter'&&city.exploration.mode==='helicopter')city.exploration.toggleHelicopterView();
@@ -1634,7 +1697,34 @@ document.querySelectorAll<HTMLButtonElement>('[data-tap]').forEach(button => {
   button.addEventListener('click', e => { if (e.detail === 0) city?.exploration.tapAction(button.dataset.tap!); }); // keyboard activation
 });
 
+let lobbyEntry: { x: number; z: number; mode: string } | null = null;
+let borderResetAt = 0;
+
+/**
+ * Leaving the district is not allowed: a crash flash, then you are put back
+ * at the drop point you entered from. Walking is already blocked by the
+ * world boundary; this covers flight and any other way out.
+ */
+function borderGuard() {
+  if (!lobbyEntry || !city || !worldDistrict || performance.now() < borderResetAt) return;
+  const p = city.playerLocation;
+  if (!p || districtContains(worldDistrict, p.lon, p.lat)) return;
+  borderResetAt = performance.now() + 3500;
+  const entry = lobbyEntry;
+  showToast('You crossed the edge of Kanchanpur - crashed and returned to your drop point.');
+  document.body.classList.add('border-crash');
+  window.setTimeout(() => {
+    document.body.classList.remove('border-crash');
+    if (!city || !city.data) return;
+    city.exploration.start('walk', city.worldData ?? city.data, city.worldRoadPaths, undefined, { x: entry.x, z: entry.z });
+    if (entry.mode !== 'walk' && entry.mode !== 'helicopter' && entry.mode !== 'jet') {
+      city.exploration.start(entry.mode as Parameters<CityScene['exploration']['start']>[0], city.worldData ?? city.data, city.worldRoadPaths);
+    }
+  }, 800);
+}
+
 function updateHud() {
+  borderGuard();
   if (!city) return;
   const player = city.playerLocation;
   const location = travelFocus ?? player;
@@ -1664,7 +1754,7 @@ function writeWorldLocationHash(position: WorldLocation, force = false) {
   const hash = worldLocationHash(position);
   if (hash === worldHashPosition) return;
   const now = performance.now();
-  if (!force && now - worldHashUpdatedAt < 1000) return;
+  if (!force && now - worldHashUpdatedAt < 250) return;
   history.replaceState(null, '', `${window.location.pathname}${window.location.search}${hash}`);
   worldHashPosition = hash;
   worldHashUpdatedAt = now;
@@ -1981,6 +2071,11 @@ let toastTimer = 0;
 const menuOverlay = document.createElement('div');
 menuOverlay.id = 'game-menu';
 menuOverlay.hidden = true;
+menuOverlay.addEventListener('pointermove', (e) => {
+  const r = menuOverlay.getBoundingClientRect();
+  menuOverlay.style.setProperty('--mx', `${e.clientX - r.left}px`);
+  menuOverlay.style.setProperty('--my', `${e.clientY - r.top}px`);
+});
 document.body.appendChild(menuOverlay);
 const hudEl = document.createElement('div');
 hudEl.id = 'game-hud';
@@ -1996,13 +2091,56 @@ hudEl.innerHTML = `
 document.body.appendChild(hudEl);
 if (BENCH) hudEl.style.display = 'none';
 
+// UI ROUND (in-vehicle HUD): one steady speed read-out for the ground
+// vehicles (race car, driven cars, tuk-tuk, motorbike) instead of a
+// km/h number buried in the long status line. Lives in #city-view so
+// the per-mode CSS (#city-view[data-player-mode]) places it.
+const driveHudEl = document.createElement('div');
+driveHudEl.id = 'drive-hud';
+driveHudEl.className = 'drive-hud';
+driveHudEl.hidden = true;
+driveHudEl.setAttribute('aria-live', 'off');
+driveHudEl.innerHTML = `
+  <div class="drive-hud-speed"><b id="drive-hud-kmh">0</b><small>km/h</small></div>
+  <div class="drive-hud-side"><span id="drive-hud-gear" class="drive-hud-gear" hidden></span><span id="drive-hud-kind" class="drive-hud-kind"></span><span id="drive-hud-note" class="drive-hud-note"></span></div>`;
+$('city-view').appendChild(driveHudEl);
+let driveHudKey = '';
+function renderDriveHud(mode: string) {
+  const hud = ['race', 'drive', 'tuktuk', 'bike'].includes(mode) ? city?.exploration.driveHud ?? null : null;
+  const key = hud ? `${hud.kind}|${hud.speedKmh}|${hud.gear}|${hud.reverse}|${hud.note}` : '';
+  if (key === driveHudKey) return;
+  driveHudKey = key;
+  driveHudEl.hidden = !hud;
+  if (!hud) return;
+  $('drive-hud-kmh').textContent = String(hud.speedKmh);
+  const gear = hud.reverse && !hud.gear ? 'R' : hud.gear;
+  $('drive-hud-gear').hidden = !gear;
+  $('drive-hud-gear').textContent = gear ?? '';
+  $('drive-hud-kind').textContent = hud.kind;
+  $('drive-hud-note').textContent = hud.note;
+  driveHudEl.classList.toggle('reverse', hud.reverse);
+}
+
+let toastHideTimer = 0;
+
 function showToast(text: string, seconds = 5) {
   if (BENCH) return;
   const el = $('hud-toast');
   el.textContent = text;
   el.hidden = false;
+  el.classList.remove('toast-out', 'toast-in');
+  void el.offsetWidth; // restart the entrance animation
+  el.classList.add('toast-in');
   window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => { el.hidden = true; }, seconds * 1000);
+  window.clearTimeout(toastHideTimer);
+  toastTimer = window.setTimeout(() => {
+    el.classList.remove('toast-in');
+    el.classList.add('toast-out');
+    toastHideTimer = window.setTimeout(() => {
+      el.hidden = true;
+      el.classList.remove('toast-out');
+    }, 240);
+  }, seconds * 1000);
 }
 
 function applyCharacterToWorld() {
@@ -2503,7 +2641,7 @@ menuOverlay.addEventListener('click', (e) => {
   else if (act === 'map-mode') enterMapMode();
   else if (act === 'resume') closeMenu();
   else if (act === 'back') menuBack();
-  else if (act === 'quit-main') { menuState = menuTransition(menuState, { type: 'quit-to-main' }); renderMenu(); }
+  else if (act === 'quit-main') { returnToLobby(); }
   else if (act === 'new-game') openMenu('slots', 'new');
   else if (act === 'load') openMenu('slots', 'load');
   else if (act === 'save') openMenu('slots', 'save');
@@ -3046,8 +3184,164 @@ function worldMapPoint(lon:number,lat:number):[number,number] {
   return [25+(lon-80.0570812)/(80.5572489-80.0570812)*130,10+(29.1373657-lat)/(29.1373657-28.5507237)*180];
 }
 
+function returnToLobby() {
+  if (!city) return;
+  city.exploration.stop();
+  closeMenu();
+  openStartLobby(city);
+}
+
+/**
+ * Entry lobby: mode, character and place before the world opens. Choosing a
+ * place streams only the streets around it (the WorldStreamer's perimeter).
+ */
+function openStartLobby(scene: CityScene) {
+  // Room code: friends open the invite link (?room=CODE) and join the same squad.
+  const params = new URLSearchParams(location.search);
+  const invited = (params.get('room') ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+  const code = invited || Math.random().toString(36).slice(2, 8).toUpperCase();
+  const session = new RoomSession(broadcastTransport(code), {
+    code,
+    name: characterLabel(gameState.character),
+    host: !invited,
+  });
+  let entered = false;
+  document.body.classList.add('in-lobby');
+
+  const room = (): LobbyRoom => {
+    const state = session.state;
+    const players = state ? Object.values(state.players) : [];
+    players.sort((a, b) => (a.id === session.id ? -1 : b.id === session.id ? 1 : a.id.localeCompare(b.id)));
+    return {
+      code,
+      selfId: session.id,
+      isHost: session.isHost,
+      players: players.map((p) => ({ id: p.id, name: p.name, ready: p.ready, isHost: p.id === state!.hostId })),
+      onReady: (ready) => session.dispatch({ type: 'ready', id: session.id, ready }),
+      onStart: () => { if (session.isHost) session.dispatch({ type: 'start', id: session.id }); },
+      onInvite: () => {
+        const url = `${location.origin}${location.pathname}?room=${code}`;
+        navigator.clipboard?.writeText(url).then(() => showToast(`Invite link copied · room ${code}`), () => showToast(`Room code: ${code}`));
+      },
+    };
+  };
+
+  const lobby = openLobby({
+    // Keep the choice short: three ways to move, four faces.
+    modes: [
+      { id: 'walk', label: 'Walk' },
+      { id: 'bike', label: 'Motorbike' },
+      { id: 'helicopter', label: 'Helicopter' },
+    ],
+    characters: lobbyCast(),
+    defaultMode: 'walk',
+    defaultCharacter: gameState.character.archetype,
+    searchPlaces: lobbySearchPlaces,
+    room: room(),
+    onEnter: async (choice) => {
+      entered = true;
+      const ok = await enterFromLobby(choice, scene);
+      if (ok) lobby.close();
+    },
+  });
+
+  session.onState((state) => {
+    lobby.update({ room: room() });
+    // Friends follow the host into the world when the round starts.
+    if (!session.isHost && state && state.phase !== 'lobby' && !entered) {
+      entered = true;
+      lobby.close();
+      void enterFromLobby({ mode: 'walk', characterId: gameState.character.archetype, location: null }, scene);
+    }
+  });
+  window.addEventListener('pagehide', () => session.leave(), { once: true });
+}
+
+function lobbyCast() {
+  const shortlist = NEPALI_CAST.slice(0, 4);
+  const current = NEPALI_CAST.find((a) => a.id === gameState.character.archetype);
+  if (current && !shortlist.some((a) => a.id === current.id)) shortlist[shortlist.length - 1] = current;
+  return shortlist.map((a) => ({ id: a.id, label: a.label }));
+}
+
+async function lobbySearchPlaces(query: string): Promise<LobbyPlace[]> {
+  const q = query.trim();
+  if (q.length < 2 || !worldDistrict) return [];
+  // "lat,lon" typed directly.
+  const pair = q.match(/^(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)$/);
+  if (pair) {
+    const lat = Number(pair[1]), lon = Number(pair[2]);
+    if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && districtContains(worldDistrict, lon, lat)) {
+      return [{ name: `${lat.toFixed(5)}, ${lon.toFixed(5)}`, lon, lat }];
+    }
+  }
+  const needle = q.toLowerCase();
+  const local = localWorldPlaces()
+    .filter((p) => p.name && p.name.toLowerCase().includes(needle) && districtContains(worldDistrict!, p.pos[0], p.pos[1]))
+    .slice(0, 6)
+    .map((p) => ({ name: p.name!, lon: p.pos[0], lat: p.pos[1] }));
+  if (local.length) return local;
+  try {
+    const found = await searchWorldPlaces(q, {
+      bbox: WORLD_BBOX,
+      contains: (lon, lat) => districtContains(worldDistrict!, lon, lat),
+      local: localWorldPlaces(),
+    });
+    return found.slice(0, 8).map((p) => ({ name: p.name, lon: p.lon, lat: p.lat }));
+  } catch {
+    return [];
+  }
+}
+
+async function enterFromLobby(choice: LobbyChoice, scene: CityScene): Promise<boolean> {
+  userChoseMode = true;
+  document.body.classList.remove('in-lobby');
+  gameState.character.archetype = choice.characterId as NepaliArchetypeId;
+  applyCharacterToWorld();
+  saveGameState();
+  let target: { x: number; z: number } | undefined;
+  const loc = choice.location;
+  if (loc) {
+    if (!worldDistrict || !districtContains(worldDistrict, loc.lon, loc.lat)) {
+      showToast('That place is outside Kanchanpur.');
+      return false;
+    }
+    worldStreamer?.update(loc.lon, loc.lat);
+    if (!worldLocationLoaded(loc)) {
+      // Stream the perimeter around the place, but never trap the player in
+      // the lobby: after a short grace period enter anyway and let the
+      // remaining streets arrive around them.
+      showArenaLoad('Loading nearby streets');
+      const deadline = performance.now() + 25000;
+      while (!worldLocationLoaded(loc) && performance.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+      hideArenaLoad();
+    }
+    const point = scene.worldCoordinate(loc.lon, loc.lat);
+    target = { x: point.x, z: point.z };
+  }
+  const world = scene.worldData ?? scene.data!;
+  if (choice.mode === 'helicopter') await startAirportHelicopter();
+  else if (choice.mode === 'jet') await startAirportAircraft();
+  else if (target && choice.mode !== 'walk') {
+    // Vehicles spawn on the nearest road to the player, so stand at the place first.
+    scene.exploration.start('walk', world, scene.worldRoadPaths, undefined, target);
+    scene.exploration.start(choice.mode as Parameters<CityScene['exploration']['start']>[0], world, scene.worldRoadPaths);
+  } else {
+    scene.exploration.start(choice.mode as Parameters<CityScene['exploration']['start']>[0], world, scene.worldRoadPaths, undefined, target);
+  }
+  worldHashTracking = true;
+  hasStarted = true;
+  syncPause();
+  const at = scene.exploration.position;
+  lobbyEntry = at ? { x: at.x, z: at.z, mode: choice.mode } : null;
+  return true;
+}
+
 async function boot() {
   if (/[?&]demo\b/.test(location.search)) {
+    releaseBootLoader();
     if (!BENCH) await ensureMapView();
     await build('demo');
     return;
@@ -3070,6 +3364,11 @@ async function boot() {
     await build('snapshot',{...snapshot,bbox:{...START_BBOX},name:'Kanchanpur · Bhimdatta start'});
     const scene=city as CityScene|null;
     if(!scene?.data)throw new Error('Starting scene could not load');
+    // Real ground around the city: the DEM is optional, a missing pack
+    // only means the horizon stays flat.
+    const terrain=await loadTerrainGrid(TERRAIN_BASE,'kanchanpur').catch(()=>null);
+    if(terrain)scene.addTerrainBackdrop(terrain,[WORLD_SPAWN.lon,WORLD_SPAWN.lat],(lon,lat)=>districtContains(district,lon,lat));
+    scene.addWorldBoundary(district);
     const seed=scene.data;
     worldAreas.set('tile/0/0',START_BBOX);
     const inside=(x:number,z:number)=>{const [lon,lat]=worldProjection.unproject(x,z);return districtContains(district,lon,lat);};
@@ -3129,7 +3428,9 @@ async function boot() {
       // start only when the user picks them from the toolbar.
       scene.topView();
     }
-    if(scene.exploration.mode==='walk'&&scene.playerLocation){
+    // Keep the shareable location slug live from the start, in any mode,
+    // so moving around always updates the URL (not only a walk-mode entry).
+    if(scene.playerLocation){
       worldHashTracking=true;
       writeWorldLocationHash(scene.playerLocation,true);
     }
@@ -3138,8 +3439,8 @@ async function boot() {
       hasStarted = false;
       if (!gameState.missions.some((m) => m.state === 'active')) advanceTutorial();
       // A mode picked while the world was still loading wins over the
-      // welcome menu, which would otherwise pause the game on top of it.
-      if (!userChoseMode) openMenu('main');
+      // lobby, which would otherwise sit on top of it.
+      if (!userChoseMode) openStartLobby(scene);
     }
     window.addEventListener('pagehide',()=>worldStreamer?.dispose(),{once:true});
   } catch(error) {
