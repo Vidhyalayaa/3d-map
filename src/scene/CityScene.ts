@@ -1439,6 +1439,23 @@ export class CityScene {
       group.add(new THREE.Mesh(wallGeo, new THREE.MeshBasicMaterial({
         color: '#ff3b4d', transparent: true, opacity: 0.07, side: THREE.DoubleSide, depthWrite: false,
       })));
+      // Translucent interior so the zone reads as a volume, not just an edge.
+      const shape = new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x, -z)));
+      for (const hole of rings.slice(1)) {
+        if (hole.length < 3) continue;
+        shape.holes.push(new THREE.Path(hole.map(([lon, lat]) => {
+          const [x, z] = proj.project([lon, lat] as [number, number]);
+          return new THREE.Vector2(x, -z);
+        })));
+      }
+      const fillGeo = new THREE.ShapeGeometry(shape);
+      fillGeo.rotateX(-Math.PI / 2);
+      const fill = new THREE.Mesh(fillGeo, new THREE.MeshBasicMaterial({
+        color: '#ff3b4d', transparent: true, opacity: 0.05, side: THREE.DoubleSide, depthWrite: false,
+      }));
+      fill.position.y = 0.4;
+      fill.renderOrder = 1;
+      group.add(fill);
     }
     this.scene.add(group);
     this.boundary = group;
