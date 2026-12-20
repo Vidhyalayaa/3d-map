@@ -106,7 +106,7 @@ describe('COMPLETENESS ROUND — OSM parser coverage (jungles, river, roads)', (
     const q = buildOverpassQuery(obbox);
     expect(q).toContain('ditch');
     expect(q).toContain('relation["landuse"="forest"]');
-    expect(q).toContain('natural"~"^(wood|scrub|sand|beach|wetland)$');
+    expect(q).toContain('natural"~"^(wood|scrub|sand|beach|wetland|grassland)$');
     expect(q).toContain('relation["natural"="wood"]');
   });
 });

@@ -65,6 +65,10 @@ export const SUB_COLORS: Record<string, string> = {
   wetland: '#5f8a63', // dark wet green
   meadow: '#a9d17f', // lighter meadow grass
   'sal-forest': '#527f3c', // ROUND 149 deep sal canopy floor (tag-keyed only)
+  grassland: '#b5cf7d', // ROUND 150 natural=grassland phanta (distinct from meadow)
+  'riverine-forest': '#4f7d46', // ROUND 150 khair/sissoo riverine (tag-keyed only)
+  'wetland-marsh': '#5f8a63', 'wetland-reedbed': '#5f8a63', 'wetland-swamp': '#5f8a63',
+  'wetland-wet_meadow': '#5f8a63', 'wetland-bog': '#5f8a63', 'wetland-fen': '#5f8a63', // = wetland (one shader mask)
   'cover-forest': '#639f4b', // = AREA_COLORS.forest (intentional mask share)
   'cover-crop': '#a2ba6c', // = AREA_COLORS.field
   'cover-barren': '#d6c096', // satellite bare earth

@@ -122,6 +122,20 @@ export interface PowerLine {
   line: LngLat[];
 }
 
+/**
+ * ROUND 150 Shuklaphanta twin: OSM protected-area boundary retained as
+ * data (boundary=protected_area / leisure=nature_reserve). Geometry is
+ * community-mapped APPROXIMATION, never a surveyed gazette polygon;
+ * it is NOT filled (the real grassland/forest/water inside renders),
+ * it anchors habitat classification + wildlife placement only.
+ */
+export interface ProtectedArea {
+  id: string;
+  name?: string;
+  protectClass?: string;
+  polygon: Polygon;
+}
+
 export interface CityStats {
   footprints: Record<FootprintSource, number>;
   heights: Record<HeightSource, number>;
@@ -147,6 +161,8 @@ export interface CityData {
   barriers?: Barrier[];
   powerTowers?: LngLat[];
   powerLines?: PowerLine[];
+  /** ROUND 150: OSM protected boundaries (Shuklaphanta NP); absent in snapshots. */
+  protectedAreas?: ProtectedArea[];
   source: string;
 }
 

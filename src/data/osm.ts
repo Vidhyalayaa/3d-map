@@ -35,7 +35,9 @@ export function buildOverpassQuery(b: BBox): string {
   way["waterway"~"^(river|canal|stream|drain|ditch|riverbank)$"](${bb});
   way["landuse"~"^(grass|forest|recreation_ground|meadow|village_green|cemetery)$"](${bb});
   relation["landuse"="forest"](${bb});
-  way["natural"~"^(wood|scrub|sand|beach|wetland)$"](${bb});
+  way["natural"~"^(wood|scrub|sand|beach|wetland|grassland)$"](${bb});
+  relation["natural"~"^(wetland|grassland)$"](${bb});
+  relation["landuse"~"^(meadow|grass)$"](${bb});
   relation["natural"="wood"](${bb});
   way["landuse"~"^(farmland|orchard|vineyard|plant_nursery|aquaculture)$"](${bb});
   way["aeroway"~"^(runway|airstrip|taxiway)$"](${bb});
@@ -229,7 +231,7 @@ const KEPT_TAGS = new Set([
   // runs before parse in the loader — without them the POI/sal parse below
   // never saw the tags on the cached path.
   'boundary', 'protect_class', 'tourism', 'office', 'man_made', 'tower:type',
-  'leaf_type', 'species', 'genus',
+  'leaf_type', 'species', 'genus', 'wetland', 'water', // ROUND 150 habitat subtypes
   'addr:housenumber', 'addr:street', 'addr:district', 'addr:city',
 ]);
 
@@ -477,6 +479,14 @@ export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
     // carries label + search. Elements that also carry a real
     // land-cover tag fall through and render as that cover.
     const isProtected = t['leisure'] === 'nature_reserve' || t['boundary'] === 'protected_area';
+    // ROUND 150: retain the boundary polygon itself as habitat-layer
+    // data (APPROXIMATION community geometry, never filled, never a
+    // surveyed gazette line) even when a land-cover tag also renders.
+    if (isProtected) {
+      for (const polygon of polygonsOf(el)) {
+        (out.protectedAreas ??= []).push({ id, name: t['name'], protectClass: t['protect_class'], polygon });
+      }
+    }
     if (isProtected && !t['landuse'] && !t['natural']) {
       if (t['name']) {
         const ring = polygonsOf(el)[0]?.[0] ?? (el.geometry ? toLL(el.geometry) : undefined);
@@ -517,6 +527,9 @@ export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
       kind = 'water';
       // AREA-010: keep fish-pond identity where tagged.
       if (t['landuse'] === 'aquaculture') sub = 'aquaculture';
+      // ROUND 150: tal/lake identity only from OSM water tag or the
+      // mapped name (Rani Tal etc.); unnamed water stays generic.
+      else if (t['water'] === 'lake' || /\btal\b|lake/i.test(t['name'] ?? '')) sub = 'tal';
     }
     else if (t['leisure'] === 'park' || t['leisure'] === 'garden' || t['landuse'] === 'recreation_ground' || t['landuse'] === 'village_green') kind = 'park';
     // Completeness Round: natural=wood is the same tree cover as
@@ -530,13 +543,26 @@ export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
       // alone is generic Terai forest, never promoted to sal.
       const salTag = `${t['species'] ?? ''} ${t['genus'] ?? ''} ${t['name'] ?? ''}`;
       if (/shorea|\bsal\b/i.test(salTag)) sub = 'sal-forest';
+      // ROUND 150 riverine forest: ONLY where tags name the verified
+      // riverine dominants khair (Acacia catechu) / sissoo (Dalbergia
+      // sissoo); generic forest is never promoted by proximity guess.
+      else if (/acacia|dalbergia|khair|sissoo/i.test(salTag)) sub = 'riverine-forest';
     }
     else if (t['natural'] === 'sand' || t['natural'] === 'beach') kind = 'sand';
     // Realism Round 4: keep the finer source class — scrub, wetland, meadow
     // and cemetery are not lawn grass, and orchards/vineyards are plantations
     // (no paddy bunds), not crop fields. The renderer keys on `sub`.
     else if (t['natural'] === 'scrub') { kind = 'grass'; sub = 'scrub'; }
-    else if (t['natural'] === 'wetland') { kind = 'grass'; sub = 'wetland'; }
+    else if (t['natural'] === 'wetland') {
+      kind = 'grass';
+      // ROUND 150: keep OSM wetland subtype (marsh/reedbed/swamp...)
+      // as habitat class; untagged stays plain wetland.
+      const wt = (t['wetland'] ?? '').toLowerCase();
+      sub = ['marsh', 'reedbed', 'swamp', 'wet_meadow', 'bog', 'fen'].includes(wt) ? `wetland-${wt}` : 'wetland';
+    }
+    // ROUND 150: natural=grassland (the other phanta tag) was never
+    // fetched; distinct sub so habitat layer separates it from meadow.
+    else if (t['natural'] === 'grassland') { kind = 'grass'; sub = 'grassland'; }
     else if (t['landuse'] === 'grass' || t['landuse'] === 'meadow' || t['landuse'] === 'cemetery' || t['leisure'] === 'pitch' || t['leisure'] === 'playground') {
       kind = 'grass';
       if (t['leisure'] === 'pitch') sub = 'pitch';
@@ -553,6 +579,12 @@ export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
       if (t['name'] && t['amenity']) {
         const p = polygonsOf(el)[0]?.[0];
         if (p) addPoi(out.pois, poiSeen, { id, pos: centroid(p), name: t['name'], kind: t['amenity'] });
+      }
+      // ROUND 150: named tal/lake gets label+search anchor at its OSM
+      // centroid (only where OSM maps+names it; nothing pinned by us).
+      if (t['name'] && kind === 'water' && sub === 'tal') {
+        const p = polygonsOf(el)[0]?.[0];
+        if (p) addPoi(out.pois, poiSeen, { id, pos: centroid(p), name: t['name'], kind: 'lake' });
       }
     }
   }
