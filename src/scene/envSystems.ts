@@ -299,3 +299,29 @@ export function phantaGrassAmount(windIn: number, wetIn: number): number {
   const wind = clamp01(windIn);
   return clamp01((0.35 + 0.65 * wind) * (1 - 0.55 * clamp01(wetIn)));
 }
+
+/**
+ * ROUND 149 Suklaphata-2: managed phanta mosaic. Shuklaphanta's
+ * grassland is not one uniform sward — park management cuts and
+ * burns plots in rotation (Kathmandu Post reporting on phanta
+ * management), with cleared fire lines between plots; that
+ * rotation is also the swamp-deer habitat character (tall cover
+ * beside fresh regrowth). Experience class only: NO deer/herd
+ * geometry, NO pinned wildlife location, NO surveyed plot
+ * boundary claimed — the mosaic is parametric character on the
+ * meadow class, like R148's wind comb. Stage thresholds on the
+ * plot hash: tall / cut / fresh-burn / regrowth. Rain and wet
+ * ground erase the burn/cut contrast (soaked, greening back).
+ * GLSL mirror in visualPatches meadow block.
+ */
+export const PHANTA_PLOT_STAGES = { cut: 0.22, burn: 0.34, regrowth: 0.52 } as const;
+export function phantaMosaicAmount(wetIn: number): number {
+  return clamp01(1 - 0.6 * clamp01(wetIn));
+}
+export function phantaPlotStage(hashIn: number): 'cut' | 'burn' | 'regrowth' | 'tall' {
+  const h = Number.isFinite(hashIn) ? hashIn - Math.floor(hashIn) : 0.99;
+  if (h < PHANTA_PLOT_STAGES.cut) return 'cut';
+  if (h < PHANTA_PLOT_STAGES.burn) return 'burn';
+  if (h < PHANTA_PLOT_STAGES.regrowth) return 'regrowth';
+  return 'tall';
+}

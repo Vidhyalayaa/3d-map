@@ -56,6 +56,7 @@ const FOREST_GREEN = lin3('#639f4b'); // AREA_COLORS.forest
 const ORCHARD_GREEN = lin3('#7da653'); // SUB_COLORS.orchard (Realism Round 4)
 const VINEYARD_GREEN = lin3('#8aa84b'); // SUB_COLORS.vineyard (Realism Round 4)
 const MEADOW_GREEN = lin3('#a9d17f'); // SUB_COLORS.meadow (ROUND 148 phanta)
+const SAL_GREEN = lin3('#527f3c'); // SUB_COLORS['sal-forest'] (ROUND 149)
 
 /**
  * World-space tonal variation for flat ground layers (greens, earth slab): two
@@ -411,6 +412,37 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
               diffuseColor.rgb * mix(vec3(0.82, 0.95, 0.62), vec3(1.22, 1.12, 0.72), comb),
               meadowMask * phantaAmt * (0.45 + 0.55 * gust148));
             diffuseColor.rgb *= 1.0 + (comb - 0.5) * 0.22 * meadowMask * vegFade;
+            // ROUND 149 managed phanta mosaic (phantaPlotStage mirror):
+            // ~180 m management plots in cut/burn/regrowth/tall rotation
+            // with dark cleared fire lines on plot borders. Parametric
+            // character on the meadow class — no surveyed plot boundary,
+            // no pinned deer/herd. Wet ground erases burn/cut contrast.
+            float mosaicAmt = (1.0 - 0.6 * uWet) * meadowMask;
+            vec2 plotCell = floor(gp / 180.0);
+            float plotH = vpHash(plotCell + 149.0);
+            float plotCut = step(plotH, 0.22);
+            float plotBurn = step(0.22, plotH) * step(plotH, 0.34);
+            float plotRegrow = step(0.34, plotH) * step(plotH, 0.52);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.55, 0.48, 0.26),
+              mosaicAmt * plotCut * 0.55);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.13, 0.10),
+              mosaicAmt * plotBurn * 0.7);
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.72, 1.08, 0.62),
+              mosaicAmt * plotRegrow * 0.6);
+            vec2 plotF = fract(gp / 180.0);
+            float plotEdge = min(min(plotF.x, 1.0 - plotF.x), min(plotF.y, 1.0 - plotF.y)) * 180.0;
+            float fireLine = 1.0 - smoothstep(1.2, 3.0, plotEdge);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.24, 0.16),
+              mosaicAmt * fireLine * 0.65);
+          }
+          // ROUND 149 sal-forest floor (exact sal sub colour, tag-keyed
+          // in osm.ts): deep closed-canopy shade, heavy leaf litter.
+          float salMask = 1.0 - smoothstep(0.015, 0.05, distance(baseCol, ${SAL_GREEN}));
+          if (salMask > 0.001) {
+            diffuseColor.rgb *= mix(1.0, 0.72 + 0.34 * vpFbm(gp * 0.22 + 149.0), salMask);
+            float salLitter = mix(0.18, step(0.82, vpHash(floor(gp * 5.0) + 151.0)), vpCellAA(gp * 5.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.34, 0.27, 0.16),
+              salMask * salLitter * 0.35 * vegFade);
           }
           float cropFieldM = greenish * (1.0 - meadowMask) * (1.0 - parkMask) * (1.0 - scrubMask) * (1.0 - plantMask);
           if (cropFieldM > 0.001) {
@@ -756,7 +788,7 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
         }`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|groundToneR148${bazaarCentre ? 'Bz' : ''}${busParkCentre ? 'Bp' : ''}${hospitalCentre ? 'Hs' : ''}${templeCentre ? 'Tm' : ''}${campusCentre ? 'Cm' : ''}${lanes ? 'Ml' : ''}${busStationZone ? 'Bs' : ''}${municipalZone ? 'Mu' : ''}${districtAdminZone ? 'Da' : ''}`;
+  mat.customProgramCacheKey = () => `${prevKey}|groundToneR149${bazaarCentre ? 'Bz' : ''}${busParkCentre ? 'Bp' : ''}${hospitalCentre ? 'Hs' : ''}${templeCentre ? 'Tm' : ''}${campusCentre ? 'Cm' : ''}${lanes ? 'Ml' : ''}${busStationZone ? 'Bs' : ''}${municipalZone ? 'Mu' : ''}${districtAdminZone ? 'Da' : ''}`;
   mat.needsUpdate = true;
 }
 

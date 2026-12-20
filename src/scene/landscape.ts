@@ -64,6 +64,7 @@ export const SUB_COLORS: Record<string, string> = {
   scrub: '#a39a63', // dry olive scrub, not lawn
   wetland: '#5f8a63', // dark wet green
   meadow: '#a9d17f', // lighter meadow grass
+  'sal-forest': '#527f3c', // ROUND 149 deep sal canopy floor (tag-keyed only)
   'cover-forest': '#639f4b', // = AREA_COLORS.forest (intentional mask share)
   'cover-crop': '#a2ba6c', // = AREA_COLORS.field
   'cover-barren': '#d6c096', // satellite bare earth

@@ -132,6 +132,6 @@ describe('R114 — environment + systems deep detail', () => {
     expect(fragmentShader).toContain('uFirefly');
     expect(uniforms.uMist).toBeDefined();
     expect(uniforms.uFirefly).toBeDefined();
-    expect(mat.customProgramCacheKey()).toContain('groundToneR148');
+    expect(mat.customProgramCacheKey()).toContain('groundToneR149');
   });
 });

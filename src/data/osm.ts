@@ -47,6 +47,11 @@ export function buildOverpassQuery(b: BBox): string {
   relation["boundary"="protected_area"](${bb});
   node["tourism"~"^(attraction|museum|viewpoint)$"]["name"](${bb});
   way["tourism"~"^(attraction|museum|viewpoint)$"]["name"](${bb});
+  node["office"="government"]["name"](${bb});
+  way["office"="government"]["name"](${bb});
+  node["man_made"="tower"](${bb});
+  way["man_made"="tower"](${bb});
+  node["barrier"="gate"](${bb});
   way["amenity"="parking"](${bb});
   node["natural"="tree"](${bb});
   node["amenity"~"^(place_of_worship|hospital|university|marketplace)$"]["name"](${bb});
@@ -219,6 +224,12 @@ const KEPT_TAGS = new Set([
   'building:colour', 'building:material', 'name', 'amenity', 'religion', 'highway', 'lanes', 'width', 'oneway',
   'junction', 'layer', 'bridge', 'tunnel', 'area', 'railway', 'waterway', 'natural', 'landuse', 'leisure', 'shop', 'surface',
   'public_transport', 'aeroway', 'intermittent', 'barrier', 'power',
+  // ROUND 149: boundary/protect_class/tourism (R148) plus office/man_made/
+  // tower:type/leaf_type/species/genus (R149) must survive slimming, which
+  // runs before parse in the loader — without them the POI/sal parse below
+  // never saw the tags on the cached path.
+  'boundary', 'protect_class', 'tourism', 'office', 'man_made', 'tower:type',
+  'leaf_type', 'species', 'genus',
   'addr:housenumber', 'addr:street', 'addr:district', 'addr:city',
 ]);
 
@@ -331,6 +342,17 @@ export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
       if (t['natural'] === 'tree') out.trees.push([el.lon, el.lat]);
       // Realism Round 5: mapped transmission towers are real landmarks.
       else if (t['power'] === 'tower') out.powerTowers!.push([el.lon, el.lat]);
+      // ROUND 149 Suklaphata-2: park gate / HQ / watchtower anchors at
+      // their OSM positions only (Majhgaun gate exact coords UNVERIFIED
+      // in sources — never hardcoded; an unnamed gate/tower gets no
+      // invented label and is dropped, like every other unnamed POI).
+      else if (t['name'] && (t['barrier'] === 'gate' || t['man_made'] === 'tower' || t['office'] === 'government')) {
+        const kind = t['barrier'] === 'gate' ? 'gate'
+          : t['man_made'] === 'tower'
+            ? (t['tower:type'] === 'observation' || /watch|observation/i.test(t['name']) ? 'watchtower' : 'tower')
+            : 'government_office';
+        addPoi(out.pois, poiSeen, { id, pos: [el.lon, el.lat], name: t['name'], kind });
+      }
       else if (t['name']) addPoi(out.pois, poiSeen, { id, pos: [el.lon, el.lat], name: t['name'], kind: t['amenity'] ?? t['tourism'] ?? (t['public_transport'] === 'station' ? 'bus_station' : '') });
       continue;
     }
@@ -338,9 +360,9 @@ export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
     const isPart = !!t['building:part'] && t['building:part'] !== 'no';
     if ((t['building'] && t['building'] !== 'no') || isPart) {
       for (const polygon of polygonsOf(el)) out.buildings.push(buildingFromOsm(id, polygon, t, isPart));
-      if (t['name'] && t['amenity'] && !isPart) {
+      if (t['name'] && (t['amenity'] || t['office'] === 'government') && !isPart) {
         const p = polygonsOf(el)[0]?.[0];
-        if (p) addPoi(out.pois, poiSeen, { id, pos: centroid(p), name: t['name'], kind: t['amenity'] });
+        if (p) addPoi(out.pois, poiSeen, { id, pos: centroid(p), name: t['name'], kind: t['amenity'] ?? 'government_office' });
       }
       continue;
     }
@@ -368,7 +390,12 @@ export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
         bridge: !!t['bridge'] && t['bridge'] !== 'no',
         tunnel: !!t['tunnel'] && t['tunnel'] !== 'no',
         name: t['name'],
-        surface: t['surface'],
+        // ROUND 149 firebreak-track audit: highway=track/bridleway is an
+        // unpaved route by OSM definition (park fire lines, forest
+        // tracks), but untagged ones fell through roadSurfaceKind to
+        // 'asphalt', losing dirt shoulders/dust in the road shader.
+        // Default the surface tag; an explicit OSM surface always wins.
+        surface: t['surface'] ?? (t['highway'] === 'track' || t['highway'] === 'bridleway' ? 'dirt' : undefined),
       });
       continue;
     }
@@ -468,6 +495,21 @@ export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
       if (ring?.length) addPoi(out.pois, poiSeen, { id, pos: centroid(ring), name: t['name'], kind: t['tourism'] });
       continue;
     }
+    // ROUND 149: named government-office / tower / gate ways (HQ grounds,
+    // watchtower footprint) as POIs at their OSM centroid. Land-cover
+    // tags fall through and render as that cover, as in R148.
+    if (t['name'] && !t['landuse'] && !t['natural']
+      && (t['office'] === 'government' || t['man_made'] === 'tower' || t['barrier'] === 'gate')) {
+      const ring = polygonsOf(el)[0]?.[0] ?? (el.geometry ? toLL(el.geometry) : undefined);
+      if (ring?.length) {
+        const kind = t['barrier'] === 'gate' ? 'gate'
+          : t['man_made'] === 'tower'
+            ? (t['tower:type'] === 'observation' || /watch|observation/i.test(t['name']) ? 'watchtower' : 'tower')
+            : 'government_office';
+        addPoi(out.pois, poiSeen, { id, pos: centroid(ring), name: t['name'], kind });
+      }
+      continue;
+    }
 
     let kind: AreaFeature['kind'] | null = null;
     let sub: string | undefined;
@@ -481,7 +523,14 @@ export function parseOverpass(bbox: BBox, data: OverpassResponse): CityData {
     // landuse=forest (jungle polygons in Kanchanpur use both tags, often
     // as multipolygon relations); scrub and wetland are vegetated ground;
     // sand/beach are the mapped river bars.
-    else if (t['landuse'] === 'forest' || t['natural'] === 'wood') kind = 'forest';
+    else if (t['landuse'] === 'forest' || t['natural'] === 'wood') {
+      kind = 'forest';
+      // ROUND 149 sal-forest sub: ONLY where OSM tags say so (species/
+      // genus Shorea, or sal in the mapped name). leaf_type=broadleaved
+      // alone is generic Terai forest, never promoted to sal.
+      const salTag = `${t['species'] ?? ''} ${t['genus'] ?? ''} ${t['name'] ?? ''}`;
+      if (/shorea|\bsal\b/i.test(salTag)) sub = 'sal-forest';
+    }
     else if (t['natural'] === 'sand' || t['natural'] === 'beach') kind = 'sand';
     // Realism Round 4: keep the finer source class — scrub, wetland, meadow
     // and cemetery are not lawn grass, and orchards/vineyards are plantations

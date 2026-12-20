@@ -40,7 +40,7 @@ describe('R133 — field crop stages (vegetation)', () => {
   it('stylised shader mirrors stages, park/scrub/plantation excluded', () => {
     expect(vp).toContain('cropFieldM = greenish * (1.0 - meadowMask) * (1.0 - parkMask) * (1.0 - scrubMask) * (1.0 - plantMask)'); // R148 meadow excluded too
     expect(vp).toContain('vpHash(cropCell + 311.0)');
-    expect(vp).toContain('groundToneR148');
+    expect(vp).toContain('groundToneR149');
   });
   it('real-mode shader mirrors the same cells and thresholds', () => {
     expect(real).toContain('rHash(cropCell + 311.0)');
