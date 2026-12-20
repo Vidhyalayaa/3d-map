@@ -332,3 +332,15 @@ build, midday dip, evening peak, silent deep night), rain
 dampens, altitude fades; far from shops exactly 0, existing
 layer gains unchanged. Synth only, no voices; zero tris/calls.
 QC: hidden_files/REALISM-R146-BAZAAR-MURMUR-QC.md.
+
+Round 147 (2026-12-20): fish rises — MASTER REALISM
+PROMPT 14 RIVER, BRIDGE & BARRAGE; fishRiseAmount +
+FISH_RISE_GLSL in envSystems.ts, applied in both water
+shaders (visualPatches.ts stylised, realistic.ts real).
+Audit: flow, foam, algae, sediment, turbidity, rain dimples,
+glitter existed; still ponds/slack margins were lifeless
+glass. Expanding rise rings (~1 in 5 hash cells, own cycle,
+inner ring, fade as they spread) now dimple calm still water;
+current and rain-soaked state erase them, flowing/rain looks
+unchanged. Fragment shader only, zero new tris/calls.
+QC: hidden_files/REALISM-R147-FISH-RISES-QC.md.

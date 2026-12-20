@@ -128,7 +128,7 @@ describe('R95 — water: algae, sediment, streaks, edge foam, live sky', () => {
     for (const tok of ['stillK', 'algae', 'duck', 'sediment', 'streak', 'edgeFoam']) {
       expect(fragment).toContain(tok);
     }
-    expect(mat.customProgramCacheKey()).toContain('waterGlintR139F');
+    expect(mat.customProgramCacheKey()).toContain('waterGlintR147F');
   });
   it('stylised still water (park) gets algae without flow attributes', () => {
     const mat = new THREE.MeshStandardMaterial();
@@ -147,7 +147,7 @@ describe('R95 — water: algae, sediment, streaks, edge foam, live sky', () => {
     for (const tok of ['algae', 'sediment', 'edgeFoam', 'dimple']) {
       expect(fragment).toContain(tok);
     }
-    expect(mat.customProgramCacheKey()).toContain('real-waterR139F');
+    expect(mat.customProgramCacheKey()).toContain('real-waterR147F');
   });
 });
 

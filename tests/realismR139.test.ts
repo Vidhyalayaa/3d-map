@@ -56,8 +56,8 @@ describe('R139 — monsoon turbidity (water & river)', () => {
       expect(src).toContain('turb139');
       expect(src).toContain('silt-stained foam');
     }
-    expect(vp).toContain('waterGlintR139');
-    expect(real).toContain('real-waterR139');
+    expect(vp).toContain('waterGlintR147');
+    expect(real).toContain('real-waterR147');
   });
 
   it('no uninterpolated template fragments in the R139 shader code', () => {

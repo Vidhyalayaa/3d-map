@@ -9,7 +9,7 @@ import { CITY_HALL_RADIUS, MULTIPURPOSE_RADIUS, type MunicipalZone } from './mun
 import type { DistrictAdminZone } from './districtAdmin';
 import { TEMPLE_RADIUS } from './temple';
 import { visualUniforms } from './colorMode';
-import { WATER_TURBIDITY_GLSL } from './envSystems'; // ROUND 139
+import { WATER_TURBIDITY_GLSL, FISH_RISE_GLSL } from './envSystems'; // ROUND 139/147
 import { createGroundAOUniforms, GROUND_AO_DECLS, groundAOSampleGLSL, createWaterDampUniforms, WATER_DAMP_DECLS, waterDampSampleGLSL } from './groundAO';
 import type { XZ } from './geometry';
 
@@ -785,7 +785,7 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        `#include <common>\n${WORLD_POS}\nuniform float uTime;\nuniform vec3 uGlitterDir;\nuniform float uGlitterAmt;\nuniform vec3 uSkyHorizon;\nuniform vec3 uSkyZenith;\nuniform float uWet;\nfloat vpGlitter = 0.0;${flow ? '\nvarying vec2 vFlow;\nvarying float vLat;\nvarying float vFoam;' : ''}\n${NOISE}\n${WATER_TURBIDITY_GLSL}
+        `#include <common>\n${WORLD_POS}\nuniform float uTime;\nuniform vec3 uGlitterDir;\nuniform float uGlitterAmt;\nuniform vec3 uSkyHorizon;\nuniform vec3 uSkyZenith;\nuniform float uWet;\nfloat vpGlitter = 0.0;${flow ? '\nvarying vec2 vFlow;\nvarying float vLat;\nvarying float vFoam;' : ''}\n${NOISE}\n${WATER_TURBIDITY_GLSL}\n${FISH_RISE_GLSL}
         float vpWave(vec2 p) {
           float t = uTime;
           ${flow ? `
@@ -892,6 +892,11 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.36, 0.22),
               clamp(turb139 * 0.65 * siltPatch, 0.0, 0.85));
           }
+          // ROUND 147 fish rises on calm still water / slack
+          // margins: expanding rings, rain/current erase them.
+          float rise147 = r147FishRise(vVpWPos.xz, uTime,
+            stillK * stillK * (1.0 - smoothstep(0.08, 0.55, uWet)));
+          diffuseColor.rgb += vec3(0.35, 0.42, 0.45) * rise147 * sparkleFade * 0.5;
           ${flow ? `
           // REALISM ROUND 6: shallow wet margin — the water darkens
           // toward the banks where it runs thin over wet earth (the foam
@@ -954,7 +959,7 @@ export function patchWaterGlint(mat: THREE.Material, flow = false) {
         #include <opaque_fragment>`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|waterGlintR139${flow ? 'F' : ''}`;
+  mat.customProgramCacheKey = () => `${prevKey}|waterGlintR147${flow ? 'F' : ''}`;
   mat.needsUpdate = true;
 }
 

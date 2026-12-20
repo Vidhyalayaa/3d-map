@@ -126,6 +126,48 @@ float r139Turbidity(float wet, float flow01) {
 }`;
 
 /**
+ * ROUND 147 (MASTER REALISM PROMPT 14 — RIVER, BRIDGE & BARRAGE):
+ * fish rises. Audit: flow profile, bank/pier foam, algae,
+ * sediment, turbidity (R139), rain dimples and glitter all
+ * existed; still ponds and slack river margins were lifeless
+ * glass — no fish ever broke the surface. Real Terai ponds and
+ * canal/river margins dimple with rising fish, expanding rings
+ * that fade in seconds, most visible on calm dry days; rain
+ * dimples and current erase them. Amount: still water only
+ * (flow kills it), dry/calm only (wet ground state suppresses),
+ * exactly 0 in flowing or rain-soaked water so those looks are
+ * unchanged. Generic rings only — no species claimed.
+ */
+export function fishRiseAmount(wetIn: number, flowIn: number): number {
+  const still = 1 - clamp01(flowIn);
+  return clamp01(still * still * (1 - smooth(0.08, 0.55, clamp01(wetIn))));
+}
+
+/** Shared fish-rise GLSL (stylised + real water): hash cells of
+ * ~3 m, ~1 in 5 cells hosts a rise on its own 9–17 s cycle —
+ * a bright expanding ring (0.1→1.15 m) plus a fainter inner
+ * ring, both fading as they spread. `amt` gates (fishRiseAmount
+ * mirror computed by caller from stillK/uWet). */
+export const FISH_RISE_GLSL = `
+float r147Hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float r147FishRise(vec2 p, float t, float amt) {
+  if (amt <= 0.001) return 0.0;
+  vec2 cell = floor(p / 3.0);
+  float h = r147Hash(cell + 147.0);
+  if (h > 0.2) return 0.0;
+  vec2 centre = (cell + 0.25 + 0.5 * vec2(r147Hash(cell + 31.0), r147Hash(cell + 57.0))) * 3.0;
+  float period = 9.0 + h * 40.0;
+  float phase = fract(t / period + h * 7.0);
+  if (phase > 0.32) return 0.0;
+  float age = phase / 0.32;
+  float radius = 0.1 + age * 1.05;
+  float d = length(p - centre);
+  float ring = smoothstep(0.09, 0.0, abs(d - radius));
+  float ring2 = smoothstep(0.07, 0.0, abs(d - radius * 0.62)) * 0.55;
+  return (ring + ring2) * (1.0 - age) * (1.0 - age) * amt;
+}`;
+
+/**
  * Shared rainbow GLSL (stylised dome + real scattering sky):
  * primary bow at 42 deg from the antisolar point, secondary at
  * 51 deg with reversed spectrum and ~1/3 strength, Alexander's

@@ -7,7 +7,7 @@ import type { VehicleKind } from './trafficModel';
 import { lin3, patchClothFlutter, patchCrownSway, patchRootFlare, patchWireSway } from './visualPatches';
 import { ENV_PATCH, patchEnvDetail } from './envRealism';
 import { MOON_DISC_GLSL } from './natureRealism';
-import { RAINBOW_GLSL, WATER_TURBIDITY_GLSL, MILKY_WAY_GLSL } from './envSystems'; // ROUND 114/139/140
+import { RAINBOW_GLSL, WATER_TURBIDITY_GLSL, MILKY_WAY_GLSL, FISH_RISE_GLSL } from './envSystems'; // ROUND 114/139/140/147
 import { patchTextureDetail, type TexKindName } from './texturePipeline';
 import { BUILDING_WET_GLSL } from './lightingGrade'; // ROUND 144
 import { GROUND_AO_DECLS, groundAOSampleGLSL, type GroundAOUniforms, WATER_DAMP_DECLS, waterDampSampleGLSL, waterDampRoughGLSL, type WaterDampUniforms } from './groundAO';
@@ -842,7 +842,7 @@ export function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial 
         .replace('#include <project_vertex>', '#include <project_vertex>\nvFlow = aFlow;\nvLat = aLat;\nvFoam = aFoam;');
     }
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${NOISE}\n${WATER_TURBIDITY_GLSL}${flow ? '\nvarying vec2 vFlow;\nvarying float vLat;\nvarying float vFoam;' : ''}
+      .replace('#include <common>', `#include <common>\n${NOISE}\n${WATER_TURBIDITY_GLSL}\n${FISH_RISE_GLSL}${flow ? '\nvarying vec2 vFlow;\nvarying float vLat;\nvarying float vFoam;' : ''}
         float waveH(vec2 p) {
           float t = uTime;
           ${flow ? `
@@ -920,6 +920,11 @@ export function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial 
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.12, 0.06),
               clamp(turb139 * 0.7 * siltPatch, 0.0, 0.85));
           }
+          // ROUND 147 fish rises (mirrors stylised water).
+          float rise147 = r147FishRise(p, uTime,
+            stillK * stillK * (1.0 - smoothstep(0.08, 0.55, uWet)));
+          diffuseColor.rgb += vec3(0.20, 0.26, 0.28) * rise147
+            * clamp(1.0 - length(vViewPosition) / 500.0, 0.0, 1.0) * 0.5;
           ${flow ? `
           // REALISM ROUND 6: shallow wet margin — darkens toward the
           // banks where the water runs thin over wet earth (foam below
@@ -981,7 +986,7 @@ export function waterMaterial(orig: THREE.Material): THREE.MeshStandardMaterial 
     prev(shader, r);
     addFade(shader);
   };
-  mat.customProgramCacheKey = () => (flow ? 'real-waterR139F' : 'real-waterR139');
+  mat.customProgramCacheKey = () => (flow ? 'real-waterR147F' : 'real-waterR147');
   return mat;
 }
 
