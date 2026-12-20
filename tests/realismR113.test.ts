@@ -127,7 +127,7 @@ describe('R113 — vehicles + buildings/streets deep detail', () => {
       const { fragmentShader } = compile(mat);
       expect(fragmentShader).not.toContain('${');
       expect(fragmentShader).toContain('ROUND 113');
-      expect(mat.customProgramCacheKey()).toContain('envDetailR113-');
+      expect(mat.customProgramCacheKey()).toContain('envDetailR137-');
     }
   });
 });

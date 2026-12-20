@@ -216,3 +216,19 @@ roll/pitch, wipers, lamps, horns, beeper, breaker, dust/spray,
 diesel exhaust, air-brake and wear already existed. Pure-logic +
 fragment shader, zero new tris/calls.
 QC: hidden_files/REALISM-R136-DRIVER-HANDS-QC.md.
+
+Round 137 (2026-12-20): roller shutters by time of day —
+shutterSchedule/shutterOpenFor in envRealism.ts; bazaar roller
+shutters (detail kind 11, was a static closed panel at every
+hour) roll up 06:30–09:30 and down 19:00–22:30 seeded per shop
+(half-hour travel, so partial states show on the clock slider),
+a subset stays half-open, a subset dips half-closed over the
+early-afternoon lull, a few stay shut; below the curtain a dark
+shop interior (generic shelves/counter, warm evening glow),
+bottom bar + rolled drum at the open line. Audit: curtains,
+glow, balcony, laundry, signboards, meter, AC, rooftop and
+shop interiors already existed. Pure-logic + fragment shader
+(uShopHour from CityScene.setTime), zero new tris/calls.
+Also fixes R136 vertex varying vVehSteer (fragment-only
+declaration broke vehicle program compile at 5cb3973).
+QC: hidden_files/REALISM-R137-ROLLER-SHUTTERS-QC.md.

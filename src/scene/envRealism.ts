@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { hashString } from '../data/rand';
+import { visualUniforms } from './colorMode'; // ROUND 137 shop-hour uniform
 
 /**
  * ROUND 87 — buildings / environment / materials close-up uplift.
@@ -67,6 +68,61 @@ export function shopfrontProfile(seed: number): { awningStripes: number; awningF
     shutterWear: frac01(h, 16),
     signFade: 0.1 + frac01(h, 24) * 0.6,
   };
+}
+
+/**
+ * ROUND 137 — roller shutters open/close by time of day. Audit:
+ * curtains/glow/balcony/laundry/signboards/meter/AC/rooftop and
+ * shop interiors (display shelves R94, enterable interiors) all
+ * existed, but every bazaar roller shutter (detail kind 11) was
+ * a static closed panel at every hour — midday bazaar read shut.
+ * Seeded per-shutter schedule from the instance seed the detail
+ * shader already carries (vEnvSeed): most shops roll up between
+ * 06:30–09:30 and down between 19:00–22:30 (half-hour travel, so
+ * partial states show while the clock slider moves), a subset
+ * stays half-open all day, a subset dips half-closed over the
+ * early-afternoon lull, and a few stay shut. Generic schedule
+ * only — no business, name or hours claim for any real shop.
+ * The GLSL in patchEnvDetail mirrors this exactly.
+ */
+export function shutterSchedule(seed01: number): {
+  openHour: number; closeHour: number; maxOpen: number; afternoonDip: boolean; staysShut: boolean;
+} {
+  const s = Number.isFinite(seed01) ? Math.min(0.9999, Math.max(0, seed01)) : 0.5;
+  const frac = (x: number) => x - Math.floor(x);
+  const r1 = frac(s * 7.13 + 0.31);
+  const r2 = frac(s * 13.7 + 0.57);
+  const r3 = frac(s * 29.3 + 0.11);
+  const r4 = frac(s * 43.7 + 0.73);
+  const staysShut = r3 < 0.08;
+  const maxOpen = staysShut ? 0 : r3 < 0.2 ? 0.45 + r4 * 0.2 : 0.88 + r4 * 0.08;
+  return {
+    openHour: 6.5 + r1 * 3,
+    closeHour: 19 + r2 * 3.5,
+    maxOpen,
+    afternoonDip: !staysShut && r4 < 0.15,
+    staysShut,
+  };
+}
+
+/** Open fraction 0..0.96 of one shutter at a clock hour (hostile-safe). */
+export function shutterOpenFor(hour: number, seed01: number): number {
+  const h = Number.isFinite(hour) ? ((hour % 24) + 24) % 24 : 12;
+  const sc = shutterSchedule(seed01);
+  if (sc.staysShut) return 0;
+  const smooth = (a: number, b: number, x: number) => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  let open = sc.maxOpen
+    * smooth(sc.openHour, sc.openHour + 0.5, h)
+    * (1 - smooth(sc.closeHour - 0.5, sc.closeHour, h));
+  if (sc.afternoonDip) {
+    // Early-afternoon lull: half down 13:30–15:30, then back up.
+    const dip = smooth(13.5, 14, h) * (1 - smooth(15, 15.5, h));
+    open *= 1 - 0.55 * dip;
+  }
+  return Math.min(0.96, Math.max(0, open));
 }
 
 export type TreeCharacter = 'mango' | 'peepal' | 'neem' | 'sal' | 'slim';
@@ -248,6 +304,28 @@ float envCellAA(vec2 c) { return clamp(1.0 - max(fwidth(c.x), fwidth(c.y)) * 1.4
  */
 const ENV_PATCH_VARIANTS: ReadonlySet<number> = new Set(Object.values(ENV_PATCH));
 
+/** ROUND 137 GLSL mirror of shutterOpenFor (same seeded schedule). */
+const ENV_SHUTTER_GLSL = /* glsl */ `
+float envShutterOpen(float hour, float seed) {
+  float r1 = fract(seed * 7.13 + 0.31);
+  float r2 = fract(seed * 13.7 + 0.57);
+  float r3 = fract(seed * 29.3 + 0.11);
+  float r4 = fract(seed * 43.7 + 0.73);
+  if (r3 < 0.08) return 0.0;
+  float maxOpen = r3 < 0.2 ? 0.45 + r4 * 0.2 : 0.88 + r4 * 0.08;
+  float openHour = 6.5 + r1 * 3.0;
+  float closeHour = 19.0 + r2 * 3.5;
+  float open = maxOpen
+    * smoothstep(openHour, openHour + 0.5, hour)
+    * (1.0 - smoothstep(closeHour - 0.5, closeHour, hour));
+  if (r4 < 0.15) {
+    float dip = smoothstep(13.5, 14.0, hour) * (1.0 - smoothstep(15.0, 15.5, hour));
+    open *= 1.0 - 0.55 * dip;
+  }
+  return clamp(open, 0.0, 0.96);
+}
+`;
+
 export function patchEnvDetail(mat: THREE.Material, variant: number) {
   // R88 QA: an unknown/fractional/NaN variant (corrupt worker
   // userData) baked invalid GLSL (`vEnvKind = NaN.0`), and patching
@@ -263,6 +341,7 @@ export function patchEnvDetail(mat: THREE.Material, variant: number) {
   const useAttr = variant === ENV_PATCH.boxes;
   mat.onBeforeCompile = (shader, renderer) => {
     prev(shader, renderer);
+    shader.uniforms.uShopHour = visualUniforms.uShopHour; // ROUND 137
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
         ${useAttr ? 'attribute float aDetailKind;' : ''}
@@ -288,7 +367,9 @@ export function patchEnvDetail(mat: THREE.Material, variant: number) {
       .replace('#include <common>', `#include <common>
         varying vec3 vEnvWPos; varying vec3 vEnvWNormal; varying vec3 vEnvLocal;
         varying float vEnvKind; varying float vEnvSeed;
-        ${ENV_NOISE}`)
+        uniform float uShopHour;
+        ${ENV_NOISE}
+        ${ENV_SHUTTER_GLSL}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         {
           // ROUND 87 detail-mesh close-up pass. Distance-faded past
@@ -606,8 +687,58 @@ export function patchEnvDetail(mat: THREE.Material, variant: number) {
               diffuseColor.rgb *= 1.0 - lines * 0.15 * envClose * envCellAA(vec2(eWall.x / 0.14, 0.0));
             }
           }
+          // ROUND 137 roller shutters by time of day (kind 11,
+          // front face): NOT distance-faded like the close-up pass
+          // above — an open bazaar must read open from the air too.
+          // Below the rolled curtain: dark shop interior (generic
+          // shelf silhouettes + counter, never goods/text), jamb
+          // shadow at the guide rails, warm interior glow toward
+          // evening; the bottom bar rides at the open line and the
+          // curtain above it compresses into the drum. Closed
+          // (night) is byte-identical to the static panel.
+          if (vEnvKind > 10.5 && vEnvKind < 11.5 && vEnvLocal.z > 0.45) {
+            float open137 = envShutterOpen(uShopHour, vEnvSeed);
+            if (open137 > 0.003) {
+              vec2 sUv = vec2(vEnvLocal.x + 0.5, vEnvLocal.y);
+              float inside = 1.0 - smoothstep(open137 - 0.004, open137 + 0.004, sUv.y);
+              float rows137 = 2.0 + floor(vEnvSeed * 3.0);
+              float shelfY137 = fract(sUv.y * rows137);
+              float shelfLine137 = 1.0 - smoothstep(0.0, 0.07, min(shelfY137, 1.0 - shelfY137));
+              float blockH137 = envHash(vec2(floor(sUv.x * 5.0), floor(sUv.y * rows137)) + vEnvSeed * 31.0);
+              float block137 = step(0.35, blockH137) * step(shelfY137, 0.25 + 0.55 * blockH137)
+                * step(0.12, fract(sUv.x * 5.0)) * step(fract(sUv.x * 5.0), 0.88);
+              vec3 interior137 = mix(vec3(0.07, 0.06, 0.055), vec3(0.20, 0.17, 0.13), sUv.y);
+              interior137 *= 1.0 - 0.45 * block137 - 0.3 * shelfLine137;
+              // Counter band across the lower front, worn top edge.
+              float counter137 = 1.0 - smoothstep(0.26, 0.30, sUv.y);
+              interior137 = mix(interior137, vec3(0.13, 0.10, 0.08), counter137 * 0.8);
+              interior137 *= 1.0 + 0.35 * (1.0 - smoothstep(0.0, 0.02, abs(sUv.y - 0.30)));
+              // Warm shop light toward evening while still open.
+              float glow137 = smoothstep(16.5, 19.0, uShopHour)
+                * (1.0 - smoothstep(21.5, 23.0, uShopHour));
+              interior137 = mix(interior137, vec3(0.42, 0.28, 0.14)
+                * (0.75 + 0.45 * sUv.y), glow137 * 0.55);
+              // Guide-rail jambs + shadow under the bottom bar.
+              float jamb137 = 1.0 - smoothstep(0.0, 0.045, min(sUv.x, 1.0 - sUv.x));
+              interior137 *= 1.0 - 0.55 * jamb137;
+              interior137 *= 1.0 - 0.4 * smoothstep(open137 - 0.16, open137, sUv.y);
+              diffuseColor.rgb = mix(diffuseColor.rgb, interior137, inside);
+              // Bottom bar at the open line, centre hasp.
+              float bar137 = 1.0 - smoothstep(0.028, 0.042, abs(sUv.y - open137));
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.16, 0.17), bar137 * 0.9);
+              float hasp137 = (1.0 - smoothstep(0.02, 0.045, abs(vEnvLocal.x)))
+                * (1.0 - smoothstep(0.0, 0.05, abs(sUv.y - open137)));
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.10, 0.10, 0.10), hasp137 * 0.85);
+              // Rolled drum: compressed slat bands just above the bar.
+              float drum137 = smoothstep(open137, open137 + 0.02, sUv.y)
+                * (1.0 - smoothstep(open137 + 0.07, open137 + 0.13, sUv.y));
+              float drumSlat137 = 0.5 + 0.5 * sin(sUv.y * 340.0);
+              diffuseColor.rgb *= 1.0 - drum137 * (0.18 + 0.22 * drumSlat137)
+                * envCellAA(vec2(sUv.y * 54.0, 0.0));
+            }
+          }
         }`);
   };
-  mat.customProgramCacheKey = () => `${prevKey}|envDetailR113-${variant}`;
+  mat.customProgramCacheKey = () => `${prevKey}|envDetailR137-${variant}`;
   mat.needsUpdate = true;
 }

@@ -48,6 +48,10 @@ export const visualUniforms = {
   uHeatSquint: { value: 0 },
   uHeatSweat: { value: 0 },
   uPeopleSunDir: { value: new THREE.Vector3(0, 1, 0) },
+  /** ROUND 137: local clock hour 0..24 for roller-shutter
+   *  open/close schedules (envRealism.shutterOpenFor); driven
+   *  by CityScene.setTime from the time slider. */
+  uShopHour: { value: 12 },
 };
 
 const LUMA = new THREE.Vector3(0.299, 0.587, 0.114);

@@ -1499,6 +1499,10 @@ export class CityScene {
   /** Apply time of day. `localHour` is the clock hour at the area (drives traffic density). */
   setTime(date: Date, localHour: number) {
     this.localHour = localHour;
+    // ROUND 137: roller shutters follow the clock (open morning,
+    // close night, seeded per shop; envRealism.shutterOpenFor).
+    visualUniforms.uShopHour.value = Number.isFinite(localHour)
+      ? ((localHour % 24) + 24) % 24 : 12;
     this.lastTimeDate = date;
     this.appliedCloud = this.cloud;
     if (!this.proj) return;

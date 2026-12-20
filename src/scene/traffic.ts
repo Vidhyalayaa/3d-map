@@ -2545,7 +2545,8 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
         varying float vVehVar;
         varying float vVehVar2;
         varying float vVehInd;
-        varying float vVehDoor;`,
+        varying float vVehDoor;
+        varying float vVehSteer;`,
       )
       .replace(
         '#include <beginnormal_vertex>',

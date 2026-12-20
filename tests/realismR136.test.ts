@@ -62,6 +62,9 @@ describe('R136 — driver hands on the wheel (vehicles)', () => {
   it('shader draws hands/forearms/spokes from vVehSteer; cache key bumped', () => {
     expect(traffic).toContain('// ROUND 136 driver hands on the wheel (driverWheelFor');
     expect(traffic).toContain('vVehSteer = clamp(aAnim.y, -0.55, 0.55);');
+    // R137 fix: vertex varying must be declared too (was fragment-
+    // only at 5cb3973, vehicle programs failed to compile).
+    expect(traffic).toContain('varying float vVehDoor;\n        varying float vVehSteer;`,');
     expect(traffic).toContain('float hand136 = max(');
     expect(traffic).toContain('float arm136 = max(');
     expect(traffic).toContain('vehdetail-r96-r113-r127-r129-r136/');
