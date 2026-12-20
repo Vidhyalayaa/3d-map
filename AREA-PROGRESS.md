@@ -309,3 +309,14 @@ window glass excluded, source view exact, dry unchanged;
 real mode also drops roughness (wet sheen). Pure-logic +
 fragment shader, zero new tris/calls.
 QC: hidden_files/REALISM-R144-WET-BUILDINGS-QC.md.
+
+Round 145 (2026-12-20): stray dogs — MASTER REALISM
+PROMPT 12 ANIMALS & BIRDS; dogs.ts (DogPack/ParkDogs),
+wired in CityScene beside the park birds. Audit: bird flight,
+frog chorus, fireflies existed; no ground animal anywhere.
+Seven generic unmarked dogs (user-approved experience class,
+like park birds) rest/wander only inside the real park derived
+from data — never in traffic, never harmed. Trot leg-swing +
+tail wag in vertex shader, rest cycle grows at night/rain/heat,
+coat tints vary. One instanced draw call, ~90 tris/dog.
+QC: hidden_files/REALISM-R145-STRAY-DOGS-QC.md.

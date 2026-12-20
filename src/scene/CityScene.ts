@@ -23,6 +23,7 @@ import { PeopleManager } from './people';
 import { RoadGroundSampler } from './groundContact';
 import { AmbientHelicopter } from './helicopter';
 import { ParkBirds, parkBirdCentre } from './birds';
+import { ParkDogs } from './dogs'; // ROUND 145 stray dogs
 import { loadCharacters } from './humanModel';
 import { loadRideTukTuk } from './rideVehicles';
 import { loadPradipCharacter } from './pradipCharacter';
@@ -299,6 +300,8 @@ export class CityScene {
   private helicopter: AmbientHelicopter | null = null;
   /** Peak Detailing Round: ambient birds circling the park (user-requested experience feature). */
   private birds: ParkBirds | null = null;
+  /** ROUND 145: stray dogs resting/wandering in the same real park. */
+  private dogs: ParkDogs | null = null;
   private fwuGate: FwuGateController | null = null;
   private fwuEngGate: FwuGateController | null = null;
   /** Movable FWU gate API: vehicle/truck hit swings leaves on hinges. */
@@ -1147,6 +1150,8 @@ export class CityScene {
     if (birdPark) {
       this.birds = new ParkBirds(birdPark.centre, birdPark.radius);
       this.scene.add(this.birds.mesh);
+      this.dogs = new ParkDogs(birdPark.centre, birdPark.radius); // R145
+      this.scene.add(this.dogs.mesh);
     }
 
     this.addPlaceLabels(data, 'base');
@@ -1504,6 +1509,10 @@ export class CityScene {
     if (this.birds) {
       this.birds.dispose();
       this.birds = null;
+    }
+    if (this.dogs) {
+      this.dogs.dispose();
+      this.dogs = null;
     }
     for (const l of this.labels) l.el.remove();
     this.labels = [];
@@ -2341,6 +2350,7 @@ export class CityScene {
     this.updateFwuGate(dt, player ? [{ x: player.x, z: player.z }] : []);
     this.helicopter?.update(dt);
     this.birds?.update(dt, this.night, this.weather.wind * this.weather.gust, this.weather.windDirection, this.weather.rain); // R122 wind/rain flight
+    this.dogs?.update(dt, this.night, this.weather.rain, Math.max(0, this.sunDir.y) * (1 - this.cloud) * (1 - this.weather.wet)); // R145 rest more night/rain/heat
     this.pin.update(dt, this.camera);
     const now = performance.now();
     if (this.lightDirty && now - this.lastLightUpdate > 120) {
