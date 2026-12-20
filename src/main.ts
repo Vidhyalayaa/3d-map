@@ -3357,6 +3357,7 @@ async function boot() {
     // only means the horizon stays flat.
     const terrain=await loadTerrainGrid(TERRAIN_BASE,'kanchanpur').catch(()=>null);
     if(terrain)scene.addTerrainBackdrop(terrain,[WORLD_SPAWN.lon,WORLD_SPAWN.lat],(lon,lat)=>districtContains(district,lon,lat));
+    scene.addWorldBoundary(district);
     const seed=scene.data;
     worldAreas.set('tile/0/0',START_BBOX);
     const inside=(x:number,z:number)=>{const [lon,lat]=worldProjection.unproject(x,z);return districtContains(district,lon,lat);};

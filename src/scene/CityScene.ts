@@ -1406,6 +1406,55 @@ export class CityScene {
     this.renderer.shadowMap.needsUpdate = true;
   }
 
+  private boundary: THREE.Group | null = null;
+
+  /**
+   * Visible district boundary (Free Fire-style zone edge): a glowing line on
+   * the ground plus a soft translucent wall, following the district polygon.
+   */
+  addWorldBoundary(feature: { geometry: { type: string; coordinates: unknown } }): void {
+    if (!this.proj) return;
+    this.removeWorldBoundary();
+    const proj = this.proj;
+    const polygons = (feature.geometry.type === 'Polygon'
+      ? [feature.geometry.coordinates]
+      : feature.geometry.coordinates) as number[][][][];
+    const group = new THREE.Group();
+    group.name = 'world-boundary';
+    const H = 30;
+    for (const rings of polygons) {
+      const outer = rings[0];
+      if (!outer || outer.length < 3) continue;
+      const pts = outer.map(([lon, lat]) => proj.project([lon, lat] as [number, number]));
+      const lineGeo = new THREE.BufferGeometry().setFromPoints(pts.map(([x, z]) => new THREE.Vector3(x, 1.2, z)));
+      group.add(new THREE.LineLoop(lineGeo, new THREE.LineBasicMaterial({ color: '#ff3b4d', transparent: true, opacity: 0.9 })));
+      const pos: number[] = [];
+      for (let i = 0; i < pts.length; i++) {
+        const [x0, z0] = pts[i];
+        const [x1, z1] = pts[(i + 1) % pts.length];
+        pos.push(x0, 0, z0, x1, 0, z1, x1, H, z1, x0, 0, z0, x1, H, z1, x0, H, z0);
+      }
+      const wallGeo = new THREE.BufferGeometry();
+      wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      group.add(new THREE.Mesh(wallGeo, new THREE.MeshBasicMaterial({
+        color: '#ff3b4d', transparent: true, opacity: 0.07, side: THREE.DoubleSide, depthWrite: false,
+      })));
+    }
+    this.scene.add(group);
+    this.boundary = group;
+  }
+
+  removeWorldBoundary(): void {
+    if (!this.boundary) return;
+    this.scene.remove(this.boundary);
+    this.boundary.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      mesh.geometry?.dispose();
+      (mesh.material as THREE.Material | undefined)?.dispose();
+    });
+    this.boundary = null;
+  }
+
   /**
    * Real DEM ground around the city (terrainBackdrop.ts). The playable area
    * stays flat; only the distance shows the district's true relief.
