@@ -419,7 +419,10 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
   boss.rotation.x = Math.PI / 2;
   strut([P.seats.driver[0], dashY - 0.05, dashZ + 0.1], [P.seats.driver[0], dashY + 0.02, dashZ + 0.34], 0.035, dark);
   // Rear-view mirror
-  box(0.3, 0.1, 0.03, dark, 0, roofY - 0.22, cabFront + 0.5, body, 'rearview-mirror');
+  // CAR FIX: hung at roofY - 0.22 the mirror sat at the driver's eye
+  // height (car: 1.19 m vs eye 1.18 m), a dark block in the middle of the
+  // windscreen. It now hangs from the headliner, above the eye line.
+  box(0.24, 0.07, 0.03, dark, 0, roofY - 0.1, cabFront + 0.5, body, 'rearview-mirror');
   // Centre console + gear selector + handbrake + pedals
   if (family || kind === 'truck') {
     box(0.34, 0.3, 0.95, cabin, 0, 0.62, dashZ + 0.75, body, 'console');
@@ -475,7 +478,9 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
     strut([0.95, 1.1, cabFront + 0.6], [0.95, 2.5, cabFront + 0.6], 0.03, trim); // entry grab rail
   }
   // Interior rear-view + sun visors
-  for (const s of [-1, 1]) box(0.42, 0.02, 0.2, cabin, s * W * 0.24, roofY - 0.14, cabFront + 0.55, body, 'sun-visor');
+  // Stowed flush against the headliner (they hung 10 cm above the eye
+  // and filled the top of the cockpit view).
+  for (const s of [-1, 1]) box(0.42, 0.02, 0.2, cabin, s * W * 0.24, roofY - 0.035, cabFront + 0.4, body, 'sun-visor');
 
   // Round 78: opening trunk / tailgate / luggage door on a hinge
   // pivot (storage contents are R79; the aperture + capacity

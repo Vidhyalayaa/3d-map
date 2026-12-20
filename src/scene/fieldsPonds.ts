@@ -5,7 +5,7 @@ import type { XZ } from './geometry';
 
 /**
  * AREA-010 — Fields / rural south + fish ponds, Round 72
- * (see AREA-010-GEOGRAPHIC-REFERENCE.md).
+ * (see docs/areas/AREA-010-GEOGRAPHIC-REFERENCE.md).
  *
  * The landscape base layer already tints farmland, draws a
  * FLAT bund ribbon on field edges, renders water areas and

@@ -22,7 +22,6 @@ import { CarPhysics } from './carPhysics';
 import { buildRaceRoute } from './raceRoute';
 import { createWalker, animateWalker } from './walker';
 import { createCharacterBody, charactersReady, type CharacterBody, type ClothingPart, type ClothingTint } from './humanModel';
-import { createPradipBody, pradipReady, pradipFailed } from './pradipCharacter';
 import type { CharacterModel, PlayerCharacter } from './characterModels';
 import { findWalkSpawn, type WalkSpawn } from './walkSpawn';
 import { clampFov, clampPitch, clampZoom, closeScale, dampAngle, lookDelta, pinchFactor, wheelFactor, LOOK_DAMPING, WALK_FOV, ZOOM_DAMPING, ZOOM_MIN } from './lookMath';
@@ -68,6 +67,8 @@ import {
 import { LocationPin } from './locationPin';
 import type { TouchContext } from './touchActions';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { patchTextureDetail } from './texturePipeline';
+import { quadsGeometry, runwayMarkingLayout } from './runwayMarkings';
 import {
   WaterIndex, SwimState, SplashPool, LadderClimb, findMantle, mantlePose,
   waterPace, currentPush, swimEyeY, swimBodyPose,
@@ -212,6 +213,8 @@ export class Explore {
       parked: Object.keys(this.parkedAircraft),
       meshes: [...this.aircraftMeshes.keys()],
       grounded: a?.grounded ?? null, airspeed: a?.airspeed ?? null,
+      heading: a?.heading ?? null, pitch: a?.pitch ?? null, throttle: a?.throttle ?? null,
+      rotationSpeedMs: a?.rotationSpeedMs ?? null,
       flap: a?.flap ?? null, turbulence: a?.turbulence ?? null,
       storm: this.weatherStorm,
       agl: a?.agl ?? null, gearDown: a?.gearDown ?? null,
@@ -278,7 +281,7 @@ export class Explore {
    * member the player is, and clothing tints. Applied at
    * walk start, on the model-load swap, and live through
    * the setters below. */
-  playerModel: PlayerCharacter = 'pradip';
+  playerModel: PlayerCharacter = 'hoodie';
   playerTint: Required<ClothingTint> = { top: null, trousers: null };
   /** Round 80: chosen Nepali cast archetype (null = model default). */
   playerArchetype: NepaliArchetypeId | null = null;
@@ -903,7 +906,7 @@ export class Explore {
       if(e.code==='KeyR'&&(this.mode==='walk'||this.mode==='drive')){e.preventDefault();if(!e.repeat)this.tapAction('KeyR');return;}
       if(e.code==='KeyT'&&(this.mode==='walk'||this.mode==='drive')){e.preventDefault();if(!e.repeat)this.tapAction('KeyT');return;}
       if(e.code==='KeyP'&&this.mode==='walk'){e.preventDefault();if(!e.repeat)this.tapAction('KeyP',{shift:e.shiftKey});return;}
-      if (['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyR','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','Space'].includes(e.code)) { e.preventDefault(); this.keys.add(e.code); }
+      if (['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','KeyR','KeyZ','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','Space'].includes(e.code)) { e.preventDefault(); this.keys.add(e.code); }
     }, options);
     window.addEventListener('keyup', e => { this.keys.delete(this.keyRemap.get(e.code) ?? e.code);
       if(e.code==='KeyE'&&this.search)this.releaseSearch(); }, options);
@@ -1267,8 +1270,7 @@ export class Explore {
       this.walkGroundY=Math.max(0,this.camera.position.y-EYE_HEIGHT);
       this.walkGround.snap(this.walkGroundY);
       this.walkEye=this.camera.position.clone();
-      // Use the rigged character (or the static Pradip scan) when
-      // available; the procedural walker is replaced if the
+      // Use the rigged character when available; the procedural walker is replaced if the
       // background model load finishes during a walk.
       const body = this.buildPlayerBody();
       if (body) { this.walkerBody = body; this.walker = body.root; }
@@ -1435,14 +1437,14 @@ export class Explore {
     return { hit: true, nx, nz, depth: radius - dist };
   }
 
-  private probeCircle(x: number, z: number, y = 1.7, radius = 0, minY = 0, checkWater = true): { hit: boolean; nx: number; nz: number; depth: number } {
+  private probeCircle(x: number, z: number, y = 1.7, radius = 0, minY = 0, checkWater = true, dynamic = true): { hit: boolean; nx: number; nz: number; depth: number } {
     let bestHit = false, bestDepth = -1, bestNx = 0, bestNz = 0;
     const consider = (res: { hit: boolean; nx: number; nz: number; depth: number }) => {
       if (!res.hit) return;
       bestHit = true;
       if (res.depth > bestDepth) { bestDepth = res.depth; bestNx = res.nx; bestNz = res.nz; }
     };
-    if (radius > 0) {
+    if (radius > 0 && dynamic) {
       if (this.dynamicResolve) consider(this.dynamicResolve(x, z, radius));
       else if (this.dynamicCollision?.(x, z, radius)) consider({ hit: true, nx: 0, nz: 0, depth: 0.05 });
     }
@@ -1493,8 +1495,8 @@ export class Explore {
     return bestHit ? { hit: true, nx: bestNx, nz: bestNz, depth: Math.max(0, bestDepth) } : { hit: false, nx: 0, nz: 0, depth: 0 };
   }
 
-  private blocked(x:number,z:number,y=1.7,radius=0,minY=0,checkWater=true):boolean {
-    return this.probeCircle(x, z, y, radius, minY, checkWater).hit;
+  private blocked(x:number,z:number,y=1.7,radius=0,minY=0,checkWater=true,dynamic=true):boolean {
+    return this.probeCircle(x, z, y, radius, minY, checkWater, dynamic).hit;
   }
 
   private chase(position: THREE.Vector3, yaw: number, distance: number, height: number, dt: number, snap=false, orbitYaw=0, orbitHeight=0) {
@@ -1507,14 +1509,17 @@ export class Explore {
     let clear=anchor.clone();
     for(let i=1;i<=samples;i++){
       const p=anchor.clone().lerp(desired,i/samples);
-      if(this.blocked(p.x,p.z,p.y,.35,Math.max(0,p.y-.35))) {
+      // CAR FIX: the camera avoids buildings/walls only. Counting traffic
+      // and pedestrians pulled it onto the player's own roof whenever a car
+      // queued behind or someone walked past.
+      if(this.blocked(p.x,p.z,p.y,.35,Math.max(0,p.y-.35),false,false)) {
         clear.lerp(anchor, 0.05);
         break;
       }
       clear.copy(p);
     }
     this.camera.position.lerp(clear,snap?1:1-Math.exp(-5*dt));
-    if(this.blocked(this.camera.position.x,this.camera.position.z,this.camera.position.y,.35,Math.max(0,this.camera.position.y-.35)))this.camera.position.copy(clear);
+    if(this.blocked(this.camera.position.x,this.camera.position.z,this.camera.position.y,.35,Math.max(0,this.camera.position.y-.35),false,false))this.camera.position.copy(clear);
     const lookAhead = Math.abs(orbitYaw) < .05 ? distance * .55 : 0;
     this.controls.target.copy(position).addScaledVector(forward,lookAhead).add(new THREE.Vector3(0,1,0));
     this.camera.lookAt(this.controls.target);
@@ -1783,15 +1788,26 @@ export class Explore {
     runway.name = 'airstrip-strip';
     runway.position.copy(this.airport.position).setY(.025);
     runway.rotation.y = this.airport.yaw;
+    const stripMat = new THREE.MeshStandardMaterial({ color: '#9a8b6c', roughness: 1 });
+    // RUNWAY MARKINGS: the shared world-space dirt detail texture breaks up
+    // the flat colour (same texture the soil ground uses, cached per kind).
+    patchTextureDetail(stripMat, 'dirt');
     const strip = new THREE.Mesh(
-      new THREE.BoxGeometry(this.airport.runwayWidth, .03, this.airport.runwayLength),
-      new THREE.MeshStandardMaterial({ color: '#9a8b6c', roughness: 1 }));
+      new THREE.BoxGeometry(this.airport.runwayWidth, .03, this.airport.runwayLength), stripMat);
+    strip.receiveShadow = true;
     runway.add(strip);
-    for (let z = -this.airport.runwayLength / 2 + 20; z < this.airport.runwayLength / 2; z += 35) {
-      const mark = new THREE.Mesh(new THREE.BoxGeometry(.7, .02, 12),
-        new THREE.MeshBasicMaterial({ color: '#e6ddc4' }));
-      mark.position.set(0, .035, z); runway.add(mark);
-    }
+    // Paint and tyre rubber are one merged mesh each (was ~25 dash meshes
+    // with a MeshBasicMaterial apiece, which also glowed at night).
+    const layout = runwayMarkingLayout(this.airport.runwayLength, this.airport.runwayWidth,
+      ((-this.airport.yaw * 180) / Math.PI % 360 + 360) % 360);
+    const paint = new THREE.Mesh(quadsGeometry(layout.paint, .022), new THREE.MeshStandardMaterial({
+      color: '#e6ddc4', roughness: .85, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    paint.name = 'airstrip-paint'; paint.receiveShadow = true;
+    const rubber = new THREE.Mesh(quadsGeometry(layout.rubber, .019), new THREE.MeshStandardMaterial({
+      color: '#2a241d', roughness: .7, transparent: true, opacity: .42, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+    rubber.name = 'airstrip-rubber'; rubber.receiveShadow = true;
+    runway.add(paint, rubber);
     this.objects.add(runway);
   }
 
@@ -1922,8 +1938,8 @@ export class Explore {
     this.status = a.engineFailed
       ? `${a.spec.label} is wrecked — engine will not start · F get out`
       : a.spec.dryThrustN
-        ? `${a.spec.label} lined up on the runway · G start engine · Shift full power (afterburner) · ↑ rotate at ${Math.round(a.rotationSpeedMs * 3.6)} km/h · A/D roll · L gear · C camera · F get out`
-        : `${a.spec.label} parked beside the strip · G start engine · W/S throttle · Q/E steer · C camera · F get out`;
+        ? `${a.spec.label} lined up on the runway · G start engine · hold Shift for full power (afterburner) · S/↓ pull up at ${Math.round(a.rotationSpeedMs * 3.6)} km/h · A/D steer · L gear · C camera · F get out`
+        : `${a.spec.label} parked beside the strip · G start engine · Shift/Z throttle · A/D steer · C camera · F get out`;
     return true;
   }
 
@@ -2007,11 +2023,17 @@ export class Explore {
     const aircraftWasCrashed = a.crashed;
     const wasGrounded = a.grounded;
     let boundary = false;
+    // JET CONTROLS (flight-sim layout, same keys as the car's WASD/arrows):
+    // W/↑ push the nose down, S/↓ pull it up (stick forward/back), A/← D/→
+    // bank — the physics turns from bank angle, so turns are coordinated —
+    // and steer the nose wheel on the ground. Shift/Z move the throttle,
+    // Q/E are the rudder, Space the brakes.
+    const bank = k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft');
     a.update(dt, {
-      throttle: k('ShiftLeft','ShiftRight') ? 1 : k('KeyW') - k('KeyS'),
-      pitch: k('ArrowUp') - k('ArrowDown'),
-      roll: k('KeyD', 'ArrowRight') - k('KeyA', 'ArrowLeft'),
-      yaw: k('KeyE') - k('KeyQ'),
+      throttle: k('ShiftLeft', 'ShiftRight') - k('KeyZ'),
+      pitch: k('KeyS', 'ArrowDown') - k('KeyW', 'ArrowUp'),
+      roll: bank,
+      yaw: THREE.MathUtils.clamp(k('KeyE') - k('KeyQ') + (a.grounded ? bank : 0), -1, 1),
       brake: !!k('Space'),
       level: !!k('KeyR'),
     });
@@ -2172,7 +2194,7 @@ export class Explore {
       if (a.grounded) {
         guidance = g.onRunway
           ? (Math.abs(g.headingErrorDeg) < 10
-            ? ` · On runway HDG ${hdg} — full throttle, rotate at ${Math.round(a.rotationSpeedMs * 3.6)} km/h`
+            ? ` · On runway HDG ${hdg} — Shift full throttle, S/↓ pull up at ${Math.round(a.rotationSpeedMs * 3.6)} km/h`
             : ` · On runway — align HDG ${hdg}`)
           : ' · Taxi to the runway centreline';
       } else if (a.agl < 160) {
@@ -2190,7 +2212,7 @@ export class Explore {
         : `${label} · ${a.grounded
           ? (this.waitingForWorld ? 'Holding — loading runway area…'
             : a.engineOn
-              ? (a.spec.dryThrustN ? `Shift afterburner · ↑ rotate at ${Math.round(a.rotationSpeedMs * 3.6)} km/h · G engine off` : 'G engine off · F get out')
+              ? (a.spec.dryThrustN ? `Shift afterburner · S/↓ pull up at ${Math.round(a.rotationSpeedMs * 3.6)} km/h · G engine off` : 'G engine off · F get out')
               : 'Engine off · G start · F get out')
           : `${Math.round(a.agl)} m`} · IAS ${Math.round(a.airspeed * 3.6)} km/h${a.spec.dryThrustN && a.mach > 0.3 ? ` · M ${a.mach.toFixed(2)}` : ''}${a.afterburner01 > 0.05 ? ' · AFTERBURNER' : ''}`
           + ` · ${a.verticalSpeed >= 0 ? '+' : ''}${a.verticalSpeed.toFixed(1)} m/s`
@@ -3424,6 +3446,9 @@ export class Explore {
     }
     this.applyGroundFeelCamera(car.speed, car.accel, Math.min(1, car.shake01 + brk128.shake), feelFor(entry.vehicle.kind).fovSpeed, dt, this.driveView === 'cockpit' ? 68 : 62);
     const label = P.label;
+    // CAR FIX: the speed panel stays up while a notice (police, impact…)
+    // takes over the status line — it used to vanish until the notice ended.
+    this.driveHud = { kind: label, speedKmh: Math.round(Math.abs(car.speed) * 3.6), gear: entry.seat === 'passenger' || !entry.engineOn ? null : gearLabel(this.gearbox), reverse: car.speed < -0.1, note: this.driveHud?.note ?? '' };
     if (this.noticeT > 0) { this.status = this.notice; if (this.waitingForWorld) this.status += ' · Loading nearby streets…'; return; }
     const dmg = this.damageState.health < 97 || this.damageState.fire > 0
       ? ` · ${damageLabel(this.damageState)}${Math.abs(car.speed) < 0.5 && repairCost(this.damageState) > 0 ? ` · R repair Rs ${repairCost(this.damageState)}` : ''}`
@@ -3470,14 +3495,8 @@ export class Explore {
   /** Build the body for the current player model; null while its
    * GLB is still downloading (the procedural walker covers the gap).
    * OVERHAUL PHASE 2: cast models wear the matching Nepali archetype
-   * dressing; Pradip's rigged scan is its own body. */
+   * dressing. */
   private buildPlayerBody(): CharacterBody | null {
-    if (this.playerModel === 'pradip') {
-      if (pradipReady()) return createPradipBody(PLAYER_HEIGHT);
-      // A missing/broken Pradip GLB must not leave the player
-      // body-less: fall back to the rigged default cast.
-      return pradipFailed() && charactersReady() ? createCharacterBody('casual', PLAYER_HEIGHT, this.playerTint) : null;
-    }
     if (!charactersReady()) return null;
     const byModel: Partial<Record<CharacterModel, NepaliArchetypeId>> = {
       hoodie: 'hoodieYouth', casual: 'studentBoy', businessman: 'shopkeeper',
@@ -3491,8 +3510,7 @@ export class Explore {
 
   refreshWalkerModel() {
     if (this.mode !== 'walk' || this.walkerBody || !this.walker) return;
-    const ready = this.playerModel === 'pradip' ? pradipReady() || (pradipFailed() && charactersReady()) : charactersReady();
-    if (!ready) return;
+    if (!charactersReady()) return;
     this.replaceWalkerBody();
   }
 

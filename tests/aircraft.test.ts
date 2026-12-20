@@ -332,25 +332,67 @@ describe('aircraft explore integration (Round 77)', () => {
     } finally { explore.dispose(); vi.unstubAllGlobals(); }
   });
 
-  it('G starts the engine, W taxis, F steps out and the jet stays parked', () => {
+  it('flight-sim keys: Shift/Z throttle, A/D steer on the ground, S/↓ pull up, W and ↑ are the same stick', () => {
+    const { explore, data, runFor, key } = setup();
+    try {
+      explore.setHelicopterAirport(new Vector3(0, 0, 0), 0, 884, 30);
+      explore.start('jet', data);
+      key('KeyG');
+      explore.hold('ShiftLeft', true); runFor(1); explore.hold('ShiftLeft', false);
+      const thr = explore.debugAircraft().throttle!;
+      expect(thr).toBeGreaterThan(0.3);
+      explore.hold('KeyZ', true); runFor(0.3); explore.hold('KeyZ', false);
+      expect(explore.debugAircraft().throttle!).toBeLessThan(thr);
+      // W alone no longer moves the throttle (it is the stick now).
+      const before = explore.debugAircraft().throttle!;
+      explore.hold('KeyW', true); runFor(0.5); explore.hold('KeyW', false);
+      expect(explore.debugAircraft().throttle!).toBeCloseTo(before, 5);
+      // Taxi, then D (and →) steers right on the ground.
+      runFor(4);
+      const hdg0 = explore.debugAircraft().heading!;
+      explore.hold('KeyD', true); runFor(2); explore.hold('KeyD', false);
+      const turned = ((explore.debugAircraft().heading! - hdg0 + 540) % 360) - 180;
+      expect(turned).toBeGreaterThan(2);
+      const hdg1 = explore.debugAircraft().heading!;
+      explore.hold('ArrowRight', true); runFor(2); explore.hold('ArrowRight', false);
+      expect(((explore.debugAircraft().heading! - hdg1 + 540) % 360) - 180).toBeGreaterThan(2);
+      // Full power down the runway, S/↓ pulls up at rotation speed.
+      explore.hold('ShiftLeft', true);
+      for (let i = 0; i < 40 * 4 && explore.debugAircraft().airspeed! < explore.debugAircraft().rotationSpeedMs! * 1.05; i++) runFor(0.25);
+      explore.hold('ArrowDown', true); runFor(3); explore.hold('ArrowDown', false);
+      const air = explore.debugAircraft();
+      expect(air.grounded).toBe(false);
+      expect(air.agl!).toBeGreaterThan(2);
+      // W and ↑ both push the nose down.
+      const p0 = explore.debugAircraft().pitch!;
+      explore.hold('KeyW', true); runFor(0.6); explore.hold('KeyW', false);
+      const p1 = explore.debugAircraft().pitch!;
+      expect(p1).toBeLessThan(p0);
+      explore.hold('ArrowUp', true); runFor(0.6); explore.hold('ArrowUp', false);
+      expect(explore.debugAircraft().pitch!).toBeLessThan(p1);
+      explore.hold('ShiftLeft', false);
+    } finally { explore.dispose(); vi.unstubAllGlobals(); }
+  });
+
+  it('G starts the engine, Shift taxis, F steps out and the jet stays parked', () => {
     const { explore, data, runFor, key } = setup();
     try {
       explore.setHelicopterAirport(new Vector3(0, 0, 0), 0, 884, 30);
       explore.start('jet', data);
       const start = explore.position!.clone();
       key('KeyG');
-      // Fighter taxi power: a short W tap leaves the throttle near half
-      // (holding W runs it into afterburner — a take-off roll, not a taxi).
-      explore.hold('KeyW', true);
+      // Fighter taxi power: a short Shift tap leaves the throttle near half
+      // (holding Shift runs it into afterburner — a take-off roll, not a taxi).
+      explore.hold('ShiftLeft', true);
       runFor(0.9);
-      explore.hold('KeyW', false);
+      explore.hold('ShiftLeft', false);
       runFor(5.1);
       expect(explore.position!.distanceTo(start)).toBeGreaterThan(15);
       expect(explore.status).toContain('Fighter jet');
-      explore.hold('KeyS', true);
+      explore.hold('KeyZ', true);
       explore.hold('Space', true);
       runFor(8);
-      explore.hold('KeyS', false);
+      explore.hold('KeyZ', false);
       explore.hold('Space', false);
       key('KeyF');
       expect(explore.mode).toBe('walk');

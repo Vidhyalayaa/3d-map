@@ -23,7 +23,7 @@ import {
 } from '../src/scene/residentialBlocks';
 
 // MAH-013 — Central Residential Blocks
-// (see MAH-013-GEOGRAPHIC-REFERENCE.md). Synthetic scene:
+// (see docs/areas/MAH-013-GEOGRAPHIC-REFERENCE.md). Synthetic scene:
 // the L-shaped Ward 18 housing around a bazaar notch —
 // Sadak ५ (west boundary) at x=0, Airport Road at z=-300
 // (north boundary; z+ = south), Hospital Road at z=0,

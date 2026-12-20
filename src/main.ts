@@ -25,7 +25,7 @@ import { ACTIVE_REGION, APP_ROOT, DEFAULT_AREA_HALF_M, DEFAULT_LOCATION, EXAMPLE
 import { getBrowserPosition, permissionDenied } from './services/location';
 import type { MapView } from './ui/MapView';
 import type { SpaceView } from './ui/SpaceView';
-import { WorldStreamer } from './world/WorldStreamer';
+import { WorldStreamer, residentTileLimit } from './world/WorldStreamer';
 import { computeStats } from './data/enrich';
 import { icon, type IconName } from './ui/icons';
 import { openLobby, type LobbyChoice, type LobbyPlace, type LobbyRoom } from './ui/Lobby';
@@ -105,12 +105,13 @@ let longTaskObserverAvailable = false;
 // starts; the panel's controls call the live setters.
 const PLAYER_PREFS_KEY = 'player-customisation-v2';
 interface PlayerPrefs { model: PlayerCharacter; top: string | null; trousers: string | null; }
-const DEFAULT_PLAYER_PREFS: PlayerPrefs = { model: 'pradip', top: null, trousers: null };
+const DEFAULT_PLAYER_PREFS: PlayerPrefs = { model: 'hoodie', top: null, trousers: null };
 function loadPlayerPrefs(): PlayerPrefs {
   try {
     const raw = JSON.parse(localStorage.getItem(PLAYER_PREFS_KEY) ?? 'null') as Partial<PlayerPrefs> | null;
     const saved = raw?.model;
-    if (raw && (saved === 'pradip' || CHARACTER_MODELS.includes(saved as CharacterModel))) return { model: saved as PlayerCharacter, top: typeof raw.top === 'string' ? raw.top : null, trousers: typeof raw.trousers === 'string' ? raw.trousers : null };
+    // A saved 'pradip' (removed model) is not in the cast, so it falls back to the default.
+    if (raw && CHARACTER_MODELS.includes(saved as CharacterModel)) return { model: saved as PlayerCharacter, top: typeof raw.top === 'string' ? raw.top : null, trousers: typeof raw.trousers === 'string' ? raw.trousers : null };
   } catch { /* fall through to defaults */ }
   return { ...DEFAULT_PLAYER_PREFS };
 }
@@ -732,7 +733,13 @@ async function build(source: 'osm' | 'demo' | 'snapshot', snapshot?: SnapshotEnt
     };
     city.setColorMode(colorMode);
     city.setQuality(quality);
-    const bench = BENCH ? startBench(city) : null;
+    // Bench: finish the first frame's GPU work (shader compiles) before
+    // timing the build. Under CI's software GPU that compile blocks the
+    // main thread for ~2.5 s, landing on whichever build step happens to
+    // make the next GL call. It is not build work; it is reported
+    // separately as gpuWarmupMs.
+    const gpuWarmupMs = BENCH ? await gpuWarmup(city) : 0;
+    const bench = BENCH ? startBench(city, gpuWarmupMs) : null;
     const stats = await city.build(data, source === 'snapshot' ? arenaProgress : progress);
     if (source === 'snapshot') {
       // Fade the loading overlay FIRST so the staged reveal plays over the
@@ -1521,14 +1528,17 @@ function tick(t: number) {
     if (active) {
       $('explore-status').textContent = city.exploration.status;
       const mode = city.exploration.mode;
-      const jetLabels: Record<string,string> = { KeyW:'Throttle +',KeyS:'Throttle −',KeyA:'Bank ←',KeyD:'Bank →',KeyQ:'Rudder ←',KeyE:'Rudder →',Space:'Brake',ArrowUp:'Nose ↑',ArrowDown:'Nose ↓',KeyR:'Level',ShiftLeft:'Full thr' };
+      const jetLabels: Record<string,string> = { KeyW:'Nose ↓',KeyS:'Nose ↑',KeyA:'Bank ←',KeyD:'Bank →',KeyQ:'Rudder ←',KeyE:'Rudder →',Space:'Brake',KeyR:'Level',ShiftLeft:'Thr +',KeyZ:'Thr −' };
       const heliLabels:Record<string,string>={KeyQ:'Yaw left',KeyE:'Yaw right',ArrowUp:'Lift up',ArrowDown:'Lower'};
       const heliIcons:Record<string,IconName>={KeyQ:'rotateLeft',KeyE:'rotateRight',ArrowUp:'arrowUp',ArrowDown:'arrowDown'};
       const defaultLabels: Record<string,string> = {KeyW:'↑',KeyS:'↓',KeyA:'←',KeyD:'→',KeyQ:'◀ Ind',KeyE:'Ind ▶',Space:'Brake'};
       document.querySelectorAll<HTMLButtonElement>('[data-hold]').forEach(b => {
         const code=b.dataset.hold!;
-        const jetOnly=['ArrowUp','ArrowDown','KeyR','ShiftLeft'].includes(code);
-        b.hidden = jetOnly ? mode !== 'jet' : code === 'Space' ? !['jet','race','drive'].includes(mode) : ['KeyQ','KeyE'].includes(code) && (mode==='race'||mode==='walk'); // R107 touch handbrake in drive
+        // Jet: W/S are the stick now (same keys as ↑/↓), so the arrow pads
+        // stay helicopter-only and Shift/Z pads carry the throttle.
+        const jetOnly=['KeyR','ShiftLeft','KeyZ'].includes(code);
+        const heliOnly=['ArrowUp','ArrowDown'].includes(code);
+        b.hidden = jetOnly ? mode !== 'jet' : heliOnly ? true : code === 'Space' ? !['jet','race','drive'].includes(mode) : ['KeyQ','KeyE'].includes(code) && (mode==='race'||mode==='walk'); // R107 touch handbrake in drive
         if(mode==='walk')b.hidden=true;
         if(mode==='tuktuk'||mode==='bike')b.hidden=code!=='Space';
         if(mode==='helicopter')b.hidden=!['KeyQ','KeyE','ArrowUp','ArrowDown'].includes(code);
@@ -1545,7 +1555,7 @@ function tick(t: number) {
         // aria flips take/cancel with the errand state.
         if (spec && b.dataset.controlLabel !== `${mode}:${spec.label}:${spec.aria}`) { b.dataset.controlLabel = `${mode}:${spec.label}:${spec.aria}`; b.textContent = spec.label; b.setAttribute('aria-label', spec.aria); }
       });
-      $('explore-help').textContent = riding?'Drag the circle: forward accelerates, back brakes/reverses, sideways steers · Right-drag or Ctrl + left-drag to orbit the camera · Space brake · WASD also works · Scroll zooms camera · Exit to walk':mode === 'race' ? 'W / ↑ accelerate · S / ↓ brake/reverse · A/D steer · Right-drag or Ctrl + left-drag to orbit the camera · Space handbrake · Scroll zooms camera · Drive through gates in order · Esc exit' : mode === 'drive' ? 'W accelerate · S brake/reverse · A/D steer · Space handbrake · G engine · B gear selector P-R-N-D-M · [ ] manual shift · Q/E indicators · Y hazard · U trunk · J glovebox · K lock · L light bar (emergency) · C cockpit/chase camera · V switch seat · F get out · R repair (stopped) · T errand · I inventory/save · Drag to look around the interior' : mode === 'walk' ? 'Drag the circle to walk · Release to stop · Drag the scene to look · Scroll/pinch zooms (pace slows up close) · WASD also works · Shift run · C switch view · F get in a parked/stopped vehicle · K lock your vehicle · U trunk · O hire/buy at a workshop · E greet/interact · Hold E search · J buy/sell · P pick up/drop · Z throw · M give · R repair · T errand · I inventory/save' : mode === 'jet' ? 'G engine · W/S throttle · Q/E steer/rudder · A/D bank · ↑/↓ nose up/down · L gear · B flaps · Space brake/airbrake · Shift full throttle · Hold R to level · C cockpit/chase/outside · F get out when stopped · Esc exit' : 'C camera (cockpit/passenger/outside) · Drag to look around · G engine start/stop · Lift first · W accelerate / S brake and reverse · A/D strafe · Q/E turn · ↑/↓ collective · Release to coast and descend gently · Shift boost · Land on open ground, F get out · Esc exit';
+      $('explore-help').textContent = riding?'Drag the circle: forward accelerates, back brakes/reverses, sideways steers · Right-drag or Ctrl + left-drag to orbit the camera · Space brake · WASD also works · Scroll zooms camera · Exit to walk':mode === 'race' ? 'W / ↑ accelerate · S / ↓ brake/reverse · A/D steer · Right-drag or Ctrl + left-drag to orbit the camera · Space handbrake · Scroll zooms camera · Drive through gates in order · Esc exit' : mode === 'drive' ? 'W accelerate · S brake/reverse · A/D steer · Space handbrake · G engine · B gear selector P-R-N-D-M · [ ] manual shift · Q/E indicators · Y hazard · U trunk · J glovebox · K lock · L light bar (emergency) · C cockpit/chase camera · V switch seat · F get out · R repair (stopped) · T errand · I inventory/save · Drag to look around the interior' : mode === 'walk' ? 'Drag the circle to walk · Release to stop · Drag the scene to look · Scroll/pinch zooms (pace slows up close) · WASD also works · Shift run · C switch view · F get in a parked/stopped vehicle · K lock your vehicle · U trunk · O hire/buy at a workshop · E greet/interact · Hold E search · J buy/sell · P pick up/drop · Z throw · M give · R repair · T errand · I inventory/save' : mode === 'jet' ? 'G engine · W / ↑ nose down · S / ↓ pull up · A / ← D / → bank and turn (steer on the ground) · Shift throttle up · Z throttle down · Q/E rudder · Space brakes · L gear · B flaps · Hold R to level · C cockpit/chase/outside · F get out when stopped · Esc exit' : 'C camera (cockpit/passenger/outside) · Drag to look around · G engine start/stop · Lift first · W accelerate / S brake and reverse · A/D strafe · Q/E turn · ↑/↓ collective · Release to coast and descend gently · Shift boost · Land on open ground, F get out · Esc exit';
     }
     document.querySelectorAll<HTMLButtonElement>('[data-explore]').forEach(b => {
       const on = b.dataset.explore === city?.exploration.mode;
@@ -1638,11 +1648,9 @@ document.querySelectorAll<HTMLButtonElement>('[data-explore]').forEach(button =>
 }
 $('explore-exit').addEventListener('click', () => city?.exploration.exit());
 
-// Merge integration: the Settings button opens Pradip's character
-// picker dialog (incl. the rigged Pradip model, which the round-80
-// game menu's archetype list does not carry); the game menu's
-// Settings + Character & Wardrobe screens stay reachable via the
-// pause/main menu. Both write the same playerPrefs.
+// Merge integration: the Settings button opens the character picker
+// dialog; the game menu's Settings + Character & Wardrobe screens stay
+// reachable via the pause/main menu. Both write the same playerPrefs.
 // Settings panel: character picker + clothing colours.
 // The dialog is native and modal, so the cursor is always
 // available while it is open, Escape closes it, and the
@@ -2047,7 +2055,7 @@ function loadGameState(): GameSaveState {
     farmer: 'elderTopi', worker: 'worker', adventurer: 'worker',
     'woman-casual': 'kurtaWoman', 'woman-dress': 'kurtaWoman', anne: 'kurtaWoman',
   };
-  g.character.archetype = (playerPrefs.model === 'pradip' ? undefined : byModel[playerPrefs.model]) ?? 'hoodieYouth';
+  g.character.archetype = byModel[playerPrefs.model] ?? 'hoodieYouth';
   g.character.top = playerPrefs.top;
   g.character.trousers = playerPrefs.trousers;
   return g;
@@ -3146,8 +3154,19 @@ applyGameSettings();
 
 // ---------- Benchmark (?demo&bench, used by CI — issue #8) ----------
 
+/** Waits for the frames already issued, then blocks until the GPU has
+ *  executed them (a 1-pixel readback cannot complete earlier). */
+async function gpuWarmup(scene: CityScene): Promise<number> {
+  const t = performance.now();
+  await new Promise((r) => requestAnimationFrame(() => r(null)));
+  const gl = scene.renderer.getContext();
+  scene.renderer.setRenderTarget(null);
+  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+  return Math.round(performance.now() - t);
+}
+
 /** Starts collecting long tasks; returns a function to call once the build finished. */
-function startBench(scene: CityScene) {
+function startBench(scene: CityScene, gpuWarmupMs = 0) {
   const longTasks: number[] = [];
   let obs: PerformanceObserver | null = null;
   try {
@@ -3171,6 +3190,8 @@ function startBench(scene: CityScene) {
       // Longest synchronous step of our own build code on the main thread.
       mainThreadMaxMs: Math.round(Math.max(0, ...Object.values(scene.mainThreadSlices))),
       mainThreadSlices: scene.mainThreadSlices,
+      buildPhases: scene.buildPhases,
+      gpuWarmupMs,
       trafficInitMs: Number((scene.mainThreadSlices.traffic ?? 0).toFixed(1)),
       jsHeapUsedMB: typeof usedHeapBytes === 'number' ? Number((usedHeapBytes / (1024 * 1024)).toFixed(1)) : null,
       // All long tasks in the window (includes MapLibre etc.); informational only.
@@ -3455,7 +3476,7 @@ async function boot() {
       }
     };
     worldStreamer=new WorldStreamer({
-      origin:WORLD_SPAWN,tileSizeM:WORLD_TILE_METRES,radius:1,maxResident:10,
+      origin:WORLD_SPAWN,tileSizeM:WORLD_TILE_METRES,radius:1,maxResident:Math.min(10,residentTileLimit({deviceMemoryGb:(navigator as Navigator&{deviceMemory?:number}).deviceMemory,coarsePointer:matchMedia('(pointer: coarse)').matches,shortSidePx:Math.min(innerWidth,innerHeight)})),
       contains:(lon,lat)=>districtContains(district,lon,lat),
       load:async(bbox,signal)=>{
         const centre=[(bbox.west+bbox.east)/2,(bbox.south+bbox.north)/2];

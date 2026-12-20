@@ -83,6 +83,9 @@ interface Vehicle {
    *  tier change or a low-fps frame never gains/loses simulation time. */
   tier?: 1 | 2 | 4;
   accDt?: number;
+  /** P2: frame-start position + index in its sorted path bucket (follow clamp). */
+  bd0?: number;
+  bix?: number;
   /** SMOOTHNESS ROUND: last fully-packed instance (matrix 16 + phase +
    *  wheel + anim 3 + pos 3 + dir 3) and lights (3 matrices + 3 colours),
    *  reused verbatim on tiered map-mode frames — the vehicle has not
@@ -186,6 +189,19 @@ interface Vehicle {
    *  owner parks at the kerb near a real place, exits, goes in,
    *  later returns and drives on. Capped (NPC_CAPS.ownerTrips). */
   owner: number;
+}
+
+/**
+ * CROWD CLOSE-UP: optional drawer for the nearest walkers as rigged bodies
+ * (crowdCloseUp.ts, injected by CityScene so this module never imports the
+ * GLB character code). A walker it `wants` skips its box instance.
+ */
+export interface CloseUpCrowd {
+  beginFrame(): void;
+  consider(id: number, dist: number, archetype: number): void;
+  wants(id: number): boolean;
+  place(id: number, pos: THREE.Vector3, yaw: number, speed: number, headYaw: number, hScale: number, colour: THREE.Color, dt: number): void;
+  endFrame(): void;
 }
 
 interface Walker {
@@ -332,8 +348,47 @@ function cachedGeometry(key: string, build: () => THREE.BufferGeometry): THREE.B
   return base.clone();
 }
 
+/** Every base geometry the Traffic constructor clones, under the same keys. */
+function trafficGeometryRecipes(): [string, () => THREE.BufferGeometry][] {
+  const out: [string, () => THREE.BufferGeometry][] = [];
+  for (const kind of VEHICLE_KINDS) {
+    const tones = SKIN_KINDS.has(kind) ? [0, 1] : [0];
+    const variants = kind === 'car' ? [0, 1, 2, 3] : [0];
+    for (const tone of tones) {
+      for (const variant of variants) out.push([`veh:${kind}:${tone}:${variant}`, () => kind === 'car' ? carVariantGeometry(variant) : vehicleGeometry(kind, WALKER_SKINS[tone])]);
+      if (LOD_SPLIT_KINDS.has(kind)) out.push([`vehfar:${kind}:${tone}`, () => vehicleGeometryFar(kind, WALKER_SKINS[tone])]);
+    }
+  }
+  for (const skin of WALKER_SKINS) for (const bag of [false, true]) {
+    out.push([`walker:${skin}:${bag ? 1 : 0}`, () => walkerGeometry(skin, bag)]);
+    out.push([`walkerfar:${skin}:${bag ? 1 : 0}`, () => walkerGeometryFar(skin, bag)]);
+  }
+  return out;
+}
+
+/**
+ * Builds the cached base geometries ahead of the first Traffic, one at a
+ * time while `more()` allows. The scene calls it while the city worker
+ * runs (the main thread is idle then), so the Traffic construction slice
+ * only clones instead of generating ~30 meshes cold. Returns true once
+ * every base is cached.
+ */
+export function warmTrafficGeometry(more: () => boolean = () => true): boolean {
+  for (const [key, build] of trafficGeometryRecipes()) {
+    if (geometryCache.has(key)) continue;
+    if (!more()) return false;
+    geometryCache.set(key, build());
+  }
+  return true;
+}
+
+/** Number of cached base geometries (tests). */
+export function trafficGeometryCacheSize(): number { return geometryCache.size; }
+
 /** Length (m) of each kind, for headlights and spacing. */
 const LENGTH: Record<VehicleKind, number> = { moto: 1.9, car: 4.3, bus: 11, truck: 7.5, bicycle: 1.7, tempu: 2.5 };
+const MAX_LENGTH = Math.max(...Object.values(LENGTH));
+const byFrameStartD = (a: Vehicle, b: Vehicle) => a.bd0! - b.bd0!;
 const WIDTH: Record<VehicleKind, number> = { moto: .46, car: 1.9, bus: 2.52, truck: 2.5, bicycle: .42, tempu: 1.35 };
 const PACE: Record<VehicleKind, number> = { moto: 1, car: 1.05, bus: 0.75, truck: 0.8, bicycle: 0.45, tempu: 0.7 };
 
@@ -2223,6 +2278,16 @@ export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
             transformed.z = pivot.y + uv2.x * us + uv2.y * uc;
           }
         }
+        // GAIT 2: adult weight transfer. The body rides highest at
+        // mid-stance (legs together, aPhase 0/π) and dips at double
+        // support, and shifts sideways over the stance leg (+x leg is in
+        // stance while cos(aPhase) > 0: a positive hip angle swings the
+        // foot back). Faded out below the knee so soles stay planted.
+        {
+          float gw = smoothstep(0.4, 0.95, position.y) * aAnim.x;
+          transformed.y += (abs(cos(aPhase)) - 0.64) * 0.032 * gw;
+          transformed.x += cos(aPhase) * 0.022 * gw;
+        }
         // Elder stoop: upper body leans gently forward (+Z front).
         if ((abs(aCast - 4.0) < 0.5 || abs(aCast - 5.0) < 0.5) && transformed.y > 0.85) {
           transformed.z += (transformed.y - 0.85) * 0.11;
@@ -2249,7 +2314,7 @@ export function applyLimbMotion(mat: THREE.Material, cfg: LimbMotionConfig) {
         }` : ''}`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|limb2/${cfg.amp12}/${cfg.amp3}/${cfg.kneeAmp ?? 0}/${cfg.kneeY ?? 0}/${cfg.gait12 ?? '-'}/${cfg.gait3 ? 1 : 0}/${cfg.head ? 1 : 0}/${cfg.wheels ? 1 : 0}/${cfg.steer ? 1 : 0}/${cfg.door ? 1 : 0}/${cfg.elbows ? 1 : 0}/${cfg.cast ? 1 : 0}${cfg.cast ? '/r86-r130' : ''}`;
+  mat.customProgramCacheKey = () => `${prevKey}|limb2/${cfg.amp12}/${cfg.amp3}/${cfg.kneeAmp ?? 0}/${cfg.kneeY ?? 0}/${cfg.gait12 ?? '-'}/${cfg.gait3 ? 1 : 0}/${cfg.head ? 1 : 0}/${cfg.wheels ? 1 : 0}/${cfg.steer ? 1 : 0}/${cfg.door ? 1 : 0}/${cfg.elbows ? 1 : 0}/${cfg.cast ? 1 : 0}${cfg.cast ? '/r86-r130/g2' : ''}`;
   return mat;
 }
 
@@ -4295,6 +4360,8 @@ export class Traffic {
    *  allocated every frame — steady GC pressure at 60 fps). */
   private walkerByPath = new Map<number, Walker[]>();
   private walkerCounts: number[] = [];
+  /** CROWD CLOSE-UP drawer (null: every walker is an instance). */
+  closeUp: CloseUpCrowd | null = null;
   private walkerDirty: boolean[] = [];
   /** Animation Round 3: cached junction keys per path end ([start, end])
    *  and whether each end connects to another drivable path — avoids
@@ -4375,6 +4442,11 @@ export class Traffic {
   private obstacleScale=new THREE.Vector3();
   private obstacles=new MovingObstacleIndex();
   private pathBuckets: Vehicle[][];
+  /** P2: every vehicle per path (any fade), rebuilt each update; a vehicle
+   *  that changes path mid-frame is appended to its new path's list. Only
+   *  valid while `pathAllLive` (inside update). Readers re-check u.path. */
+  private pathAll: Vehicle[][] = [];
+  private pathAllLive = false;
 
   blocksCircle(x:number,z:number,radius:number):boolean {return this.obstacles.blocksCircle(x,z,radius);}
   /** OVERHAUL PHASE 3 (§4): nearest vehicle the player could enter
@@ -4928,6 +5000,7 @@ export class Traffic {
     this.tmp.rotation.order = 'YXZ';
     const n = paths.length;
     this.pathBuckets = Array.from({ length: n }, () => []);
+    this.pathAll = Array.from({ length: n }, () => []);
     this.ratio = new Float32Array(n);
     this.speedRatio = new Float32Array(n).fill(1);
     this.boost = new Float32Array(n).fill(1);
@@ -5815,12 +5888,30 @@ export class Traffic {
     // so reset every key, not just VEHICLE_KINDS (main).
     for (const k of Object.keys(written)) { written[k] = 0; changed[k] = false; }
     for (let i = 0; i < this.pathBuckets.length; i++) this.pathBuckets[i].length = 0;
+    // P2 traffic: buckets are sorted by frame-start position so the hard
+    // follow clamp scans only nearby vehicles (it was all-pairs per road:
+    // 12 ms/frame for ~360 vehicles on one long road). `moveWindow` bounds
+    // how far any vehicle can travel this frame, so the local scan sees
+    // every vehicle the all-pairs loop could have clamped against.
+    let moveWindow = 0;
     if (dt > 0) {
+      let maxSpeed = 0, maxAcc = 0;
       for (let i = 0; i < this.vehicles.length; i++) {
         const v = this.vehicles[i];
-        if (this.peak[v.path] && v.fade > 0.6 && !v.far) this.pathBuckets[v.path].push(v);
+        if (v.speed > maxSpeed) maxSpeed = v.speed;
+        if ((v.accDt ?? 0) > maxAcc) maxAcc = v.accDt!;
+        if (this.peak[v.path] && v.fade > 0.6 && !v.far) { v.bd0 = v.d; this.pathBuckets[v.path].push(v); }
       }
+      for (let i = 0; i < this.pathBuckets.length; i++) {
+        const b = this.pathBuckets[i];
+        if (b.length > 1) b.sort(byFrameStartD);
+        for (let j = 0; j < b.length; j++) b[j].bix = j;
+      }
+      moveWindow = maxSpeed * (maxAcc + dt) * 1.5 + 2;
     }
+    for (let i = 0; i < this.pathAll.length; i++) this.pathAll[i].length = 0;
+    for (let i = 0; i < this.vehicles.length; i++) this.pathAll[this.vehicles[i].path]?.push(this.vehicles[i]);
+    this.pathAllLive = true;
     let lit = 0;
     // Animation Round 3: behaviour pass — car-following groups, junction
     // claims and pedestrian crossings, rebuilt each frame from current
@@ -5968,17 +6059,26 @@ export class Traffic {
       // branch speed-easing following below.
       if (!slow && step > 0 && v.fade > 0.6 && !v.far) {
         const bucket = this.pathBuckets[v.path];
-        for (let j = 0; j < bucket.length; j++) {
-          const other = bucket[j];
-          if (other === v || other.dir !== v.dir) continue;
-          if (Math.abs(other.lateral - v.lateral) > (WIDTH[v.kind] + WIDTH[other.kind]) * 0.52) continue;
+        // Window of frame-start positions that can still be "ahead within
+        // minGap + step" now: up to `reach` ahead, and up to moveWindow
+        // behind (a same-direction vehicle that moved past this frame).
+        const reach = (LENGTH[v.kind] + MAX_LENGTH) * 0.5 + 1.5 + step;
+        const lo = v.dir > 0 ? v.d - moveWindow : v.d - reach;
+        const hi = v.dir > 0 ? v.d + reach : v.d + moveWindow;
+        const clampTo = (other: Vehicle) => {
+          if (other === v || other.dir !== v.dir) return;
+          if (Math.abs(other.lateral - v.lateral) > (WIDTH[v.kind] + WIDTH[other.kind]) * 0.52) return;
           const ahead = (other.d - v.d) * v.dir;
-          if (ahead <= 0) continue;
+          if (ahead <= 0) return;
           const minGap = (LENGTH[v.kind] + LENGTH[other.kind]) * 0.5 + 1.5;
-          if (ahead < minGap + step) {
-            step = Math.max(0, Math.min(step, ahead - minGap));
-            if (step === 0) break;
-          }
+          if (ahead < minGap + step) step = Math.max(0, Math.min(step, ahead - minGap));
+        };
+        const ix = bucket[v.bix ?? -1] === v ? v.bix! : -1;
+        if (ix < 0) {
+          for (let j = 0; j < bucket.length && step > 0; j++) clampTo(bucket[j]);
+        } else {
+          for (let j = ix + 1; j < bucket.length && step > 0 && bucket[j].bd0! <= hi; j++) clampTo(bucket[j]);
+          for (let j = ix - 1; j >= 0 && step > 0 && bucket[j].bd0! >= lo; j--) clampTo(bucket[j]);
         }
       }
       let yieldToPlayer=false;
@@ -6299,7 +6399,8 @@ export class Traffic {
           // whole manoeuvre window; committed passes finish even
           // as speed eases toward the leader's.
           let oncomingClear = true;
-          for (const u of this.vehicles) {
+          // P2: path-local (was every vehicle in the city, per overtaker).
+          for (const u of this.pathAll[v.path] ?? this.vehicles) {
             if (u.path !== v.path || u.dir === v.dir || u.fade < 0.3) continue;
             if (Math.abs(u.d - v.d) < 38) { oncomingClear = false; break; }
           }
@@ -6607,6 +6708,7 @@ export class Traffic {
       camPos ? this.group.worldToLocal(this.localCam.copy(camPos)) : undefined,
       player,
     );
+    this.pathAllLive = false;
     this.updateTrains(dt);
   }
 
@@ -6616,6 +6718,10 @@ export class Traffic {
     const active = this.walk * (1 - this.night * 0.6);
     const counts = this.walkerCounts;
     const dirty = this.walkerDirty;
+    // CROWD CLOSE-UP: only in ground modes (a player focus); in map view
+    // nobody is considered, so endFrame releases every rigged body.
+    const closeUp = this.closeUp;
+    closeUp?.beginFrame();
     counts.length = this.walkers.length; counts.fill(0);
     dirty.length = this.walkers.length; dirty.fill(false);
     // SMOOTHNESS ROUND: walker integration tier from last frame's focus
@@ -6992,6 +7098,16 @@ export class Traffic {
       // Last packed world position for greeting/collision queries.
       this.scratchWorld.copy(this.pos).applyMatrix4(this.group.matrixWorld);
       w.wx = this.scratchWorld.x; w.wz = this.scratchWorld.z;
+      if (closeUp && focus) {
+        closeUp.consider(wi, camDist, w.archetype);
+        // Falling and rotor-wash pushes stay on the instance (they move the
+        // drawn figure off the path position the rigged body would use).
+        if (closeUp.wants(wi) && walkFade >= 1 && w.fallT <= 0 && !this.rotorWash) {
+          closeUp.place(wi, this.pos, w.yaw, w.curSpeed, w.headYaw, w.hScale, w.color, frameDt);
+          counts[mi]--; // the slot taken above is reused by the next walker
+          continue;
+        }
+      }
       const gait = Math.min(1, w.curSpeed / 1.2);
       t.position.copy(this.pos);
       t.position.y += Math.abs(Math.sin(w.phase)) * 0.035 * gait;
@@ -7052,6 +7168,7 @@ export class Traffic {
         c[21] = mi; // ROUND 100 near/far mesh index
       }
     }
+    closeUp?.endFrame();
     this.walkers.forEach((mesh, si) => {
       if (!mesh) return;
       mesh.count = counts[si];
@@ -7271,7 +7388,7 @@ export class Traffic {
    *  close ahead? Vehicles wait at the junction instead of entering on
    *  top of each other. */
   private entryBlocked(pathIdx: number, dir: 1 | -1, d: number, kind: VehicleKind, self: Vehicle): boolean {
-    for (const u of this.vehicles) {
+    for (const u of (this.pathAllLive && this.pathAll[pathIdx]) || this.vehicles) {
       if (u === self || u.path !== pathIdx || u.dir !== dir || u.fade < 0.3) continue;
       const gap = (u.d - d) * dir - (LENGTH[kind] + LENGTH[u.kind]) / 2;
       if (gap < MIN_FOLLOW_GAP) return true;
@@ -7313,6 +7430,7 @@ export class Traffic {
       const nd = o.atStart ? 0.01 : np.length - 0.01;
       if (this.entryBlocked(o.path, ndir as 1 | -1, nd, v.kind, v)) return false;
       v.path = o.path;
+      if (this.pathAllLive) this.pathAll[o.path]?.push(v);
       v.dir = ndir as 1 | -1;
       v.d = nd;
       v.shown = this.shownAllowed(v, end[0], end[1]);

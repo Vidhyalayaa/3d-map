@@ -5,6 +5,7 @@ import { BAZAAR_RADIUS } from './bazaar';
 import { applyLimbMotion, applyTint, applyVehicleDetail, BICYCLE_LIMBS, WALKER_LIMBS } from './traffic';
 import type { VehicleKind } from './trafficModel';
 import { lin3, patchClothFlutter, patchCrownSway, patchRootFlare, patchWireSway } from './visualPatches';
+import { CARD_NAME, patchLeafCard } from './leafCards';
 import { ENV_PATCH, patchEnvDetail } from './envRealism';
 import { MOON_DISC_GLSL } from './natureRealism';
 import { RAINBOW_GLSL, WATER_TURBIDITY_GLSL, MILKY_WAY_GLSL, FISH_RISE_GLSL } from './envSystems'; // ROUND 114/139/140/147
@@ -1884,6 +1885,14 @@ export class Realism {
           // Same gentle wind sway as the stylised crowns (visualPatches.ts).
           const fol = surfaceMaterial(m, 'foliage', { envMapIntensity: 0.6 });
           patchCrownSway(fol);
+          return fol;
+        }
+        case CARD_NAME: {
+          // Tree leaf cards keep their cluster mask and sway in real mode.
+          const fol = surfaceMaterial(m, 'foliage', { envMapIntensity: 0.6 });
+          patchCrownSway(fol);
+          delete fol.userData.leafCardPatched;
+          patchLeafCard(fol);
           return fol;
         }
         case 'trunks':

@@ -17,7 +17,7 @@ import {
 } from '../src/scene/mahakaliRiverfront';
 
 // MAH-016 — Mahakali riverfront (AREA-008; see
-// MAH-016-GEOGRAPHIC-REFERENCE.md). Synthetic scene
+// docs/areas/MAH-016-GEOGRAPHIC-REFERENCE.md). Synthetic scene
 // mirroring the verified form: a wide river running
 // north–south (z+ = south), the Dodhara Chandani
 // suspension footbridge crossing it east–west (long,

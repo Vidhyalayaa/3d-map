@@ -8,9 +8,10 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { buildGroundDetails } from './groundDetails';
 import { buildLandmarkDetails } from './landmarkDetails';
 import { minAreaRect } from './roofs';
-import { segmentCrossing, type RoadPath } from './roads';
+import { patchGrassBreakup, segmentCrossing, type RoadPath } from './roads';
 import type { SpatialGrid } from './spatial';
 import { patchBarkTone, patchCrownSway, patchFoliageTone, patchGroundTone, patchWaterGlint } from './visualPatches';
+import { CARD_NAME, leafCardGeometry, patchLeafCard } from './leafCards';
 import { patchTextureDetail } from './texturePipeline';
 import { bazaarCentre, BAZAAR_RADIUS } from './bazaar';
 import { busParkCentre, BUS_PARK_RADIUS } from './busPark';
@@ -616,6 +617,7 @@ export function buildLandscape(
   if (greenGeo) {
     const greenMat = new THREE.MeshLambertMaterial({ vertexColors: true, depthWrite: false });
     patchGroundTone(greenMat, bazaar, busPark, hospital, temple, campus, lanes, station, municipal, districtAdmin);
+    greenMat.userData.grassBreakup = 1; patchGrassBreakup(greenMat); // dusty, patchy grass
     patchTextureDetail(greenMat, 'dirt'); // ROUND 89 earthy grain under field/grass tints
     const m = new THREE.Mesh(greenGeo, greenMat);
     m.renderOrder = -9;
@@ -1582,6 +1584,26 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
   crowns.castShadow = trunks.castShadow = true;
   crowns.receiveShadow = true;
   g.add(trunks, crowns);
+  // TREE SILHOUETTES: leaf-cluster cards around every crown, same
+  // transform and tone. Shipped with all instances; LeafCardLod draws only
+  // the nearest trees (count is set at runtime). No shadow pass.
+  if (spots.length) {
+    const cardMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    patchCrownSway(cardMat);
+    patchFoliageTone(cardMat, 2.2, 3.5, 1, 0.35, 0);
+    patchLeafCard(cardMat);
+    patchTextureDetail(cardMat, 'leaf'); // same world-space leaf texture as the crown
+    const cards = new THREE.InstancedMesh(leafCardGeometry(), cardMat, crowns.count);
+    (cards.instanceMatrix.array as Float32Array).set(crowns.instanceMatrix.array as Float32Array);
+    if (crowns.instanceColor) cards.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(crowns.instanceColor.array as Float32Array), 3);
+    cards.name = CARD_NAME;
+    // Ships drawing nothing: the instance buffer holds every tree, and
+    // LeafCardLod raises count to the nearest few at runtime.
+    cards.count = 0;
+    cards.castShadow = false;
+    cards.receiveShadow = false;
+    g.add(cards);
+  }
   return g;
 }
 
@@ -1671,7 +1693,41 @@ export function crownGeometry(): THREE.BufferGeometry {
     g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(keptCol), 3));
     return g;
   });
-  return mergeGeometries(culled)!;
+  return foliageShade(mergeGeometries(culled)!);
+}
+
+/** Crown mass centre for foliage normals (a little below the main lobe so
+ *  the top faces the sky and the skirt faces the ground). */
+export const CROWN_NORMAL_CENTRE = new THREE.Vector3(0, 3.6, 0);
+/** Share of the radial (mass) normal vs the flat face normal. */
+export const CROWN_NORMAL_BLEND = 0.72;
+
+/**
+ * FOLIAGE NORMALS: the low-poly crown lit per face read as a cut gem
+ * (each facet one flat slab of light). Real canopies light as one soft
+ * mass of leaves, so every vertex normal bends toward the direction out
+ * of the crown centre, keeping some of the face normal so the lumps
+ * still show. A seeded ±9 % per-vertex brightness jitter breaks up the
+ * faces under the leaf texture. Zero extra triangles.
+ */
+function foliageShade(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  const pos = g.getAttribute('position') as THREE.BufferAttribute;
+  const nor = g.getAttribute('normal') as THREE.BufferAttribute;
+  const col = g.getAttribute('color') as THREE.BufferAttribute;
+  const p = new THREE.Vector3(), n = new THREE.Vector3(), r = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    p.fromBufferAttribute(pos, i);
+    n.fromBufferAttribute(nor, i);
+    r.copy(p).sub(CROWN_NORMAL_CENTRE).normalize();
+    n.lerp(r, CROWN_NORMAL_BLEND).normalize();
+    nor.setXYZ(i, n.x, n.y, n.z);
+    // Position-seeded so shared corners of adjacent faces match (no seams).
+    const h = Math.sin(p.x * 12.9898 + p.y * 78.233 + p.z * 37.719) * 43758.5453;
+    const jitter = 0.91 + 0.18 * (h - Math.floor(h));
+    col.setXYZ(i, col.getX(i) * jitter, col.getY(i) * jitter, col.getZ(i) * jitter);
+  }
+  nor.needsUpdate = true; col.needsUpdate = true;
+  return g;
 }
 
 /** Palm frond crown: two tiers of drooping flattened cones at 7.6 m. */

@@ -5,7 +5,7 @@ import type { XZ } from './geometry';
 
 /**
  * MAH-009 — Mahendra Highway Commercial Frontage
- * (see MAH-009-GEOGRAPHIC-REFERENCE.md).
+ * (see docs/areas/MAH-009-GEOGRAPHIC-REFERENCE.md).
  *
  * The 2026-11-30 imagery study (MAH-009-verification-notes.md)
  * identified the core commercial frontage of NH01 (Mahendra

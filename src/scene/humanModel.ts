@@ -604,6 +604,10 @@ export function loadCharacters(): Promise<void> {
   return loadPromise;
 }
 
+/** GAIT 2: rig-axis signs, verified by side/front captures in game. */
+const LEAN_SIGN = -1;
+const FINGER_CURL_RAD = 0.55;
+
 export function charactersReady(): boolean {
   return templates.size === CHARACTER_MODELS.length;
 }
@@ -1272,6 +1276,10 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
   const wristR = boneNamed(/(wrist|palm)\.?r$/i);
   const lowerLegL = boneNamed(/lowerleg\.?l$/i), lowerLegR = boneNamed(/lowerleg\.?r$/i);
   const footL = boneNamed(/foot\.?l$/i), footR = boneNamed(/foot\.?r$/i);
+  // GAIT 2: finger chains (Index1-3 / Thumb1-2 per hand) curl into a
+  // loose fist at a run instead of the clip's flat open hands.
+  const fingerBones: THREE.Bone[] = [];
+  inner.traverse((o) => { if ((o as THREE.Bone).isBone && /^index[123]\.?[lr]$/i.test(o.name)) fingerBones.push(o as THREE.Bone); });
   const anchorBones: Record<AccessoryAnchor, THREE.Bone | null> = {
     // CHARACTER FIX: clothing detail is authored from the upper-chest
     // bone (hem band 0.43 m below it). /^(chest|torso)$/ matched the
@@ -1382,6 +1390,7 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
   const poseBones = [...new Set([
     headBone, chestBone, hipsBone, upperArmL, upperArmR, lowerArmL, lowerArmR,
     wristL, wristR, lowerLegL, lowerLegR, footL, footR, ...legBones.thighs, ...legBones.shins,
+    ...fingerBones,
   ].filter((b): b is THREE.Bone => !!b))];
   const poseRest = poseBones.map((b) => b.quaternion.clone());
   const resetPoseBones = () => { for (let i = 0; i < poseBones.length; i++) poseBones[i].quaternion.copy(poseRest[i]); };
@@ -1399,6 +1408,10 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
   const walk = action('Walk');
   const run = action('Run');
   idle?.setEffectiveWeight(1);
+  // GAIT 2: motion state measured from the body itself (works for the
+  // player and every cast member without changing callers).
+  let lastSpeed = 0, accelS = 0, turnS = 0, lastHeading: number | null = null;
+  const headingDir = new THREE.Vector3();
 
   return {
     root,
@@ -1464,11 +1477,26 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
         greetClock = gesture === 'greet' ? (greetClock ?? 0) + dt : null;
         const dominant = (run?.getEffectiveWeight() ?? 0) > (walk?.getEffectiveWeight() ?? 0) ? run : walk;
         const clip = dominant?.getClip();
+        // GAIT 2: smoothed acceleration + heading rate from frame deltas.
+        if (dt > 0) {
+          root.getWorldDirection(headingDir);
+          const heading = Math.atan2(headingDir.x, headingDir.z);
+          const rawTurn = lastHeading === null ? 0
+            : Math.atan2(Math.sin(heading - lastHeading), Math.cos(heading - lastHeading)) / dt;
+          lastHeading = heading;
+          const rawAccel = (speed - lastSpeed) / dt;
+          lastSpeed = speed;
+          const k = 1 - Math.exp(-6 * Math.min(dt, 0.1));
+          accelS += (THREE.MathUtils.clamp(rawAccel, -12, 12) - accelS) * k;
+          turnS += (THREE.MathUtils.clamp(rawTurn, -6, 6) - turnS) * k;
+        }
         const pose = closeUpPose({
           time: t, speed,
           phase: dominant && clip && clip.duration > 0 ? dominant.time / clip.duration : 0,
-          greeting: greetClock, slope,
+          greeting: greetClock, slope, accel: accelS, turnRate: turnS,
         }, CAST_PROFILES[archetype.id], life ?? undefined);
+        hipsBone?.rotateZ(pose.leanRoll * LEAN_SIGN);
+        for (const b of fingerBones) b.rotateZ(pose.fingerCurl * FINGER_CURL_RAD * (/l$/i.test(b.name) ? 1 : -1));
         chestBone?.rotateX(pose.chestPitch);
         chestBone?.rotateZ(pose.chestRoll);
         chestBone?.rotateY(pose.chestYaw);

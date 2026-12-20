@@ -3,6 +3,9 @@ import * as THREE from 'three';
 const CELL = 400;
 const EVICT_AFTER_MS = 5000;
 const dynamicLamp = (name: string) => /^(lampBulbs|lampPools)$/.test(name);
+/** Never split into cells: tree leaf cards pick their nearest instances at
+ *  runtime (leafCards.ts LeafCardLod), so a far twin would draw them all. */
+const runtimeInstanced = (name: string) => name === 'tree-leaf-cards';
 /** PERF PLAN P1: a feature whose projected radius is below this many
  * pixels at its nearest point is skipped (small-feature culling). */
 export const MIN_FEATURE_PX = 1.5;
@@ -262,7 +265,7 @@ export class SpatialGraphics {
     this.meshes = meshes;
     this.chunks = [];
     meshes.forEach((mesh, i) => {
-      if (dynamicLamp(mesh.name)) return;
+      if (dynamicLamp(mesh.name) || runtimeInstanced(mesh.name)) return;
       mesh.updateWorldMatrix(true, false);
       const bounds = new THREE.Box3().setFromObject(mesh);
       const detail = detailName(mesh.name);
@@ -383,7 +386,7 @@ export async function prepareSpatialGraphics(root: THREE.Object3D, onYield: () =
     if (!parent) { done++; continue; }
     let visible = source.visible;
     for (let p = source.parent; p && p !== root.parent; p = p.parent) visible &&= p.visible;
-    const chunks = dynamicLamp(source.name) || fitsSingleCell(source) ? [source] : (source as THREE.InstancedMesh).isInstancedMesh ? await instanceChunks(source as THREE.InstancedMesh, slicer) : await triangleChunks(source, slicer);
+    const chunks = dynamicLamp(source.name) || runtimeInstanced(source.name) || fitsSingleCell(source) ? [source] : (source as THREE.InstancedMesh).isInstancedMesh ? await instanceChunks(source as THREE.InstancedMesh, slicer) : await triangleChunks(source, slicer);
     const wasSliced = chunks.length > 0 && chunks[0] !== source;
     if (wasSliced) {
       // Keep the source in the graph as the far twin; the slices join it under

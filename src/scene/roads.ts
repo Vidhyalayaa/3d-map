@@ -109,7 +109,7 @@ export const UNPAVED_KINDS: ReadonlySet<RoadSurfaceKind> = new Set(['dirt', 'gra
  * pre-Round-2 `roadColor`, so untagged roads render exactly as before. A road
  * whose surface is unverified in imagery (e.g. Gobralya-18) is never forced:
  * the data tag (or this inference) governs, and the derivation is recorded in
- * DETAIL-PLAN.md.
+ * docs/DETAIL-PLAN.md.
  */
 export function roadSurfaceKind(road: Road): RoadSurfaceKind {
   const s = road.surface?.toLowerCase().split(';')[0].trim();
@@ -799,6 +799,57 @@ export function patchRoadWear(mat: THREE.Material, bazaarCentre: XZ | null = nul
 /** DETAIL ROUND 2 — grass verge tones (Street View verified as a class: concrete
  *  curb/drain + grass verge on residential lanes; placement parametric, flagged). */
 export const VERGE_COLORS = ['#7fae56', '#74a34e', '#8ab864'] as const;
+
+/**
+ * GRASS BREAKUP: lawns, parks and verges were flat, saturated lime. Terai
+ * grass is dusty and patchy: olive clumps, dry straw patches and bare
+ * earth where people walk. Applied in the fragment shader only where the
+ * vertex colour is grass-green (paving, soil and brown fields untouched),
+ * from world-space value noise (no UVs needed). Each noise octave fades
+ * to its mean once a pixel covers it, so it never shimmers from the air.
+ * Used on the sidewalks mesh (verges) and the landscape `greens` mesh,
+ * chained after their road-wear / ground-tone patches.
+ */
+export function patchGrassBreakup(mat: THREE.Material) {
+  if (mat.userData.grassBreakupPatched) return;
+  mat.userData.grassBreakupPatched = true;
+  const prev = mat.onBeforeCompile.bind(mat);
+  const prevKey = mat.customProgramCacheKey();
+  mat.onBeforeCompile = (shader, renderer) => {
+    prev(shader, renderer);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vGrassW;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvGrassW = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec3 vGrassW;
+        float vgHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float vgNoise(vec2 p) {
+          vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(vgHash(i), vgHash(i + vec2(1, 0)), f.x), mix(vgHash(i + vec2(0, 1)), vgHash(i + vec2(1, 1)), f.x), f.y);
+        }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        {
+          vec3 vc = diffuseColor.rgb;
+          float grassy = smoothstep(0.03, 0.09, vc.g - max(vc.r, vc.b) * 0.93);
+          if (grassy > 0.0) {
+            vec2 gp = vGrassW.xz;
+            float fw = length(fwidth(gp));
+            float big = mix(vgNoise(gp * 0.45), 0.5, clamp(fw * 0.45 * 1.2, 0.0, 1.0));
+            float clump = mix(vgNoise(gp * 2.1 + 17.0), 0.5, clamp(fw * 2.1 * 1.2, 0.0, 1.0));
+            float blade = mix(vgHash(floor(gp * 14.0)), 0.5, clamp(fw * 14.0 * 0.8, 0.0, 1.0));
+            float lum = dot(vc, vec3(0.3, 0.59, 0.11));
+            vec3 olive = mix(vc, vec3(lum), 0.2) * vec3(0.95, 0.9, 0.72) * (0.8 + 0.32 * clump) * (0.9 + 0.2 * blade);
+            vec3 straw = vec3(0.55, 0.51, 0.35) * (0.86 + 0.28 * clump);
+            vec3 earth = vec3(0.46, 0.38, 0.28) * (0.9 + 0.2 * blade);
+            vec3 g = mix(olive, straw, smoothstep(0.58, 0.86, big) * 0.6);
+            g = mix(g, earth, smoothstep(0.66, 0.92, clump * 0.55 + big * 0.5) * 0.75);
+            diffuseColor.rgb = mix(vc, g, grassy);
+          }
+        }`);
+  };
+  mat.customProgramCacheKey = () => `${prevKey}|grass2`;
+}
 /** DETAIL ROUND 2 — concrete drain-cover slab tone (parametric, flagged). */
 export const COVER_COLOR = '#b9b4a8';
 /** DETAIL ROUND 2 — culvert slab tone (data-gated on waterway crossings). */
@@ -1148,7 +1199,7 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection, 
   const caps: [number, number, number, number, number][] = [];
   const tunnelCover = new MeshBuilder().setColor('#1d2027');
   const lampSpots: number[][] = [];
-  // DETAIL ROUND 2 counters/caps (deterministic path order; see DETAIL-PLAN.md).
+  // DETAIL ROUND 2 counters/caps (deterministic path order; see docs/DETAIL-PLAN.md).
   let vergeSegs = 0;
   let drainCovers = 0;
 
@@ -1198,7 +1249,7 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection, 
       // DETAIL ROUND 2 — grass verges on paved residential/tertiary lanes
       // (Street View verified as a class: concrete curb/drain + grass verge;
       // which lanes carry them is parametric, hash-gated per road, flagged
-      // in DETAIL-PLAN.md). Rides in the sidewalks mesh outside the drain.
+      // in docs/DETAIL-PLAN.md). Rides in the sidewalks mesh outside the drain.
       const kind = roadSurfaceKind(road);
       if (!UNPAVED_KINDS.has(kind) && (road.cls === 'residential' || road.cls === 'tertiary') && hashString(road.id) % 100 < 55 && vergeSegs < MAX_VERGE_SEGS) {
         const vc = VERGE_COLORS[hashString(road.id) % VERGE_COLORS.length];
@@ -1441,7 +1492,7 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection, 
     mat.userData.streetGlow = glow;
     // Road wear shader (re-applied after the worker boundary via this flag).
     // Sidewalks share it: the shader's slab branch keys on their colour.
-    if (name === 'roads' || name === 'sidewalks') { mat.userData.roadWear = 1; patchRoadWear(mat, bazaarCentre, busParkCentre, hospitalCentre, templeCentre, campusCentre, marketLanesZone, busStationZone, municipalZone, districtAdminZone); patchTextureDetail(mat, name === 'roads' ? 'asphalt' : 'plaster'); } // ROUND 89
+    if (name === 'roads' || name === 'sidewalks') { mat.userData.roadWear = 1; patchRoadWear(mat, bazaarCentre, busParkCentre, hospitalCentre, templeCentre, campusCentre, marketLanesZone, busStationZone, municipalZone, districtAdminZone); if (name === 'sidewalks') { mat.userData.grassBreakup = 1; patchGrassBreakup(mat); } patchTextureDetail(mat, name === 'roads' ? 'asphalt' : 'plaster'); } // ROUND 89
     // Realism Round 11: worn paint on the markings mesh (see patchMarkingWear).
     if (name === 'markings') patchMarkingWear(mat);
     const m = new THREE.Mesh(mb.build(false, false, name === 'roads' || name === 'sidewalks'), mat);

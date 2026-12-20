@@ -5,7 +5,7 @@ reference FIRST, then build, then QC — same MAH method as
 MAH-001..016 / AREA-007/009/010/011. Sources actually used
 in this task: `AREA-PROGRESS.md` (AREA-012 roadmap line
 "Remaining outskirts — everything not covered above"),
-`DETAIL-PLAN.md` tail (Rounds 71–73), the MAH-013/014 and
+`../DETAIL-PLAN.md` tail (Rounds 71–73), the MAH-013/014 and
 AREA-007/010/011 geographic references,
 `GOOGLE-EARTH-CATALOGUE-2026-11-29.md` (2026-11-29 imagery
 study: rectangular paddy/wheat plots with earthen bunds

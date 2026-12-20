@@ -3,7 +3,7 @@
 Date: 2026-12-12 (+0545), Round 72. Method: geographic reference
 FIRST, then build, then QC — same MAH method as MAH-001..016 /
 AREA-007/009. Sources actually used in this task:
-`AREA-PROGRESS.md`, `DETAIL-PLAN.md` tail, the MAH-013/014
+`AREA-PROGRESS.md`, `../DETAIL-PLAN.md` tail, the MAH-013/014
 geographic references (south block to fields EST lat
 28.9585–28.9595; Kiran Tol / Harit Tole rural farmstead fringe in
 paddy), `GOOGLE-EARTH-CATALOGUE-2026-11-29.md` (2026-11-29

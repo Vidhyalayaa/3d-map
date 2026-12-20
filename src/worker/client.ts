@@ -60,8 +60,9 @@ class CityWorkerClient {
     return this.call<CityData>('loadCity', { bbox, opts }, onProgress, signal);
   }
 
-  build(data: CityData, onProgress?: Pending['onProgress']) {
-    return this.call<BuildResult>('build', { data }, onProgress);
+  /** `zones`: also derive the Traffic zones off the main thread (main city build only). */
+  build(data: CityData, onProgress?: Pending['onProgress'], zones = false) {
+    return this.call<BuildResult>('build', zones ? { data, zones } : { data }, onProgress);
   }
 
   parseOverpass(bbox: BBox, text: string) {

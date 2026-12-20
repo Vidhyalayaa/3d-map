@@ -6,7 +6,7 @@ same MAH method as MAH-001..016 / AREA-007/009/010/011/012.
 Sources actually used in this task: `AREA-PROGRESS.md`
 (AREA-006 line "Siddhanath Science Campus / maidan — Grass
 maidan, dirt cricket pitch (catalogue)", NOT STARTED),
-`DETAIL-PLAN.md` tail (Rounds 71–74), the MAH-012 study
+`../DETAIL-PLAN.md` tail (Rounds 71–74), the MAH-012 study
 (`MAH-012-GEOGRAPHIC-REFERENCE.md` + `universityRoad.ts`
 header), `GOOGLE-EARTH-CATALOGUE-2026-11-29.md`, the bundled
 Bhimdatta snapshot + its 8 surrounding tiles, the offline

@@ -244,6 +244,10 @@ export interface CloseUpPoseInput {
   greeting: number | null;
   /** ROUND 99 ground pitch along facing, radians (+ uphill). */
   slope?: number;
+  /** GAIT 2: smoothed forward acceleration, m/s² (+ speeding up). */
+  accel?: number;
+  /** GAIT 2: smoothed heading rate, rad/s (+ turning left, scene yaw). */
+  turnRate?: number;
 }
 
 export interface CloseUpPose {
@@ -274,7 +278,23 @@ export interface CloseUpPose {
   wristR: number;
   wristRollL: number;
   wristRollR: number;
+  /** GAIT 2: whole-body bank into a turn, radians (applied at the hips). */
+  leanRoll: number;
+  /** GAIT 2: finger curl 0 (open) .. 1 (loose running fist). */
+  fingerCurl: number;
 }
+
+/** GAIT 2: running and dynamic-lean tuning (pure numbers, unit-tested). */
+export const GAIT_DYNAMICS = {
+  /** Extra forward lean at full run, on top of the clip (rad). */
+  runLean: 0.16,
+  /** Lean per m/s² of acceleration; clamps keep starts/stops subtle. */
+  accelLean: 0.035, accelLeanMax: 0.14, brakeLeanMax: 0.1,
+  /** Fraction of the physical bank angle atan(v·ω/g) the body shows. */
+  bankShare: 0.6, bankMax: 0.32,
+  /** Running arm carriage: elbow bend (rad) and extra swing amplitude. */
+  runElbow: 0.62, runSwing: 0.2,
+} as const;
 
 /**
  * Additive close-up pose layer. Amplitudes are deliberately
@@ -335,12 +355,23 @@ export function closeUpPose(
   const slope = Number.isFinite(input.slope) ? Math.max(-0.4, Math.min(0.4, input.slope!)) : 0;
   const fidget = life ? fidgetAt(time, life) : { headTilt: 0, armLift: 0 };
   const asymL = 1 + asym * 0.07, asymR = 1 - asym * 0.07;
+  // GAIT 2 dynamics: a body leans into what it is doing. Forward when
+  // it speeds up (and further at a run), back as it brakes, and it banks
+  // into a turn by a share of the true balance angle atan(v·ω/g), so a
+  // sprinting turn leans visibly and a walking turn barely at all.
+  const G = GAIT_DYNAMICS;
+  const accel = Number.isFinite(input.accel) ? input.accel! : 0;
+  const turnRate = Number.isFinite(input.turnRate) ? input.turnRate! : 0;
+  const accelLean = Math.max(-G.brakeLeanMax, Math.min(G.accelLeanMax, accel * G.accelLean))
+    * Math.min(1, speed / 0.6 + (accel > 0 ? 0.5 : 0));
+  const bank = Math.max(-G.bankMax, Math.min(G.bankMax,
+    Math.atan((speed * turnRate) / 9.81) * G.bankShare)) * moving;
 
   // Locomotion polish, counter-phased like a real gait: arms
   // swing opposite their same-side leg, elbows bend a little
   // more on the forward swing, the swing knee lifts, and the
   // ankle rolls heel-to-toe through stance.
-  const swingAmp = (0.07 + runFactor * 0.10) * moving * profile.armSwing;
+  const swingAmp = (0.07 + runFactor * G.runSwing) * moving * profile.armSwing;
   const swingL = Math.sin(gait);
   const swingR = Math.sin(gait + Math.PI);
   const kneeAmp = (0.10 + runFactor * 0.16) * moving * (0.6 + bounce * 0.4);
@@ -349,8 +380,8 @@ export function closeUpPose(
   const pose: CloseUpPose = {
     // R86: profile stoop (elders lean, police upright) rides the
     // breathing pitch; chest roll carries the profile bounce.
-    chestPitch: breath * breathAmp + runFactor * 0.09 + moving * 0.02 + profile.stoop
-      + stoopJitter + slope * 0.30 * moving,
+    chestPitch: breath * breathAmp + runFactor * G.runLean + moving * 0.02 + profile.stoop
+      + stoopJitter + slope * 0.30 * moving + accelLean,
     chestRoll: shift * 0.02 + Math.sin(gait) * 0.025 * moving * bounce
       + shoulderDrop * 0.55,
     // ROUND 91: shoulders counter-rotate against the pelvis each
@@ -359,19 +390,21 @@ export function closeUpPose(
     // stays steadier than the chest, elbows keep a natural idle
     // bend + carry angle instead of hanging dead straight.
     chestYaw: Math.sin(gait) * 0.055 * moving * profile.armSwing,
-    headPitch: -breath * breathAmp * 0.4 - runFactor * 0.04 + gazePitch
+    // Runner's head stays on the horizon (fighter-p2) + ROUND 112 glance-down.
+    headPitch: -breath * breathAmp * 0.4 - runFactor * (G.runLean * 0.7) - accelLean * 0.6 + gazePitch
       + Math.sin(gait * 2 + 0.6) * 0.014 * moving * bounce - slope * 0.18 * moving
-      + (life ? glanceDownAt(time, life) * 0.16 * idle : 0), // ROUND 112 glance-down
+      + (life ? glanceDownAt(time, life) * 0.16 * idle : 0),
     headYaw: gaze - Math.sin(gait) * 0.02 * moving,
-    headRoll: (headTilt - shoulderDrop * 0.35) + fidget.headTilt * idle,
+    headRoll: (headTilt - shoulderDrop * 0.35) + fidget.headTilt * idle - bank * 0.55,
     shoulderL: -swingL * swingAmp * asymL,
     shoulderR: -swingR * swingAmp * asymR,
-    // ROUND 112 breathing shoulder rise: arms lift a hint on
-    // the inhale at rest (chest pitch alone read as nodding).
+    // ROUND 112 breathing shoulder rise + fighter-p2 running carriage.
     armRollL: 0.05 + 0.02 * moving + breath * 0.012 * idle,
     armRollR: -0.05 - 0.02 * moving - breath * 0.012 * idle,
-    elbowL: -0.07 * idle - fidget.armLift * idle - 0.12 * moving * Math.max(0, swingL) * asymL - 0.05 * moving,
-    elbowR: -0.07 * idle - 0.12 * moving * Math.max(0, swingR) * asymR - 0.05 * moving,
+    elbowL: -0.07 * idle - fidget.armLift * idle - (0.12 + runFactor * 0.16) * moving * Math.max(0, swingL) * asymL
+      - 0.05 * moving - runFactor * G.runElbow,
+    elbowR: -0.07 * idle - (0.12 + runFactor * 0.16) * moving * Math.max(0, swingR) * asymR
+      - 0.05 * moving - runFactor * G.runElbow,
     kneeL: kneeAmp * asymL * Math.pow(Math.max(0, Math.sin(gait - 0.7)), 1.5),
     kneeR: kneeAmp * asymR * Math.pow(Math.max(0, Math.sin(gait + Math.PI - 0.7)), 1.5),
     // Foot roll with a toe-off push: the extra lobe just before
@@ -390,6 +423,9 @@ export function closeUpPose(
     wristR: -0.10 * idle + Math.sin(gait + Math.PI - 0.8) * 0.09 * moving * asymR,
     wristRollL: 0.06 * idle + Math.sin(gait - 0.5) * 0.04 * moving,
     wristRollR: -0.06 * idle + Math.sin(gait + Math.PI - 0.5) * 0.04 * moving,
+    leanRoll: bank,
+    // Relaxed half-curl at rest/walk, loose fist at a run.
+    fingerCurl: 0.3 + 0.1 * moving + 0.6 * runFactor,
   };
 
   // Greeting, enveloped so it eases in and out and overrides the

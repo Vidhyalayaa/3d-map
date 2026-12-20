@@ -10,7 +10,7 @@ import { accelPush, brakeReverseFeel, controlHeaviness, flapGearDrag, gCamera, l
  * Experience feature like the helicopter: two neutral-livery
  * aircraft parked beside the real Mahendranagar airstrip (OSM
  * runway way 27281293, 17/35, 884x30 m, ground surface — see
- * AREA-011-GEOGRAPHIC-REFERENCE.md). No airline, terminal,
+ * docs/areas/AREA-011-GEOGRAPHIC-REFERENCE.md). No airline, terminal,
  * hangar, taxiway or airport building is invented; the parked
  * positions are gameplay placement beside the evidenced strip,
  * not a surveyed claim.

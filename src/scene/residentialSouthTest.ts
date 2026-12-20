@@ -7,7 +7,7 @@ import type {
 
 /**
  * AREA-009 — Residential South, Stage 3 AAA test area
- * (see AREA-009-GEOGRAPHIC-REFERENCE.md).
+ * (see docs/areas/AREA-009-GEOGRAPHIC-REFERENCE.md).
  *
  * MAH-013 already covers the residential south at area
  * scale (plot walls/gates, rooftop tanks, corner shops,

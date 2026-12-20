@@ -2279,7 +2279,7 @@ lane corner; bike rows in the built demo); no new person or
 vehicle, no MAH-013 rebuild. Courtyard geometries merge into the
 existing detail-residential-blocks mesh (`src/scene/poiDetails.ts`),
 no new draw call; anchor/layout in `src/scene/residentialSouthTest.ts`.
-Geographic reference AREA-009-GEOGRAPHIC-REFERENCE.md (asset IDs
+Geographic reference areas/AREA-009-GEOGRAPHIC-REFERENCE.md (asset IDs
 A09-*; no live Google Earth access used, recorded; south-block
 local name UNVERIFIED). 1040/1040 tests (+7 residentialSouthTest),
 bench 39/251,442 (budget 40/300k), GLSL 0 errors color/mono/real,
@@ -2510,7 +2510,7 @@ Agent clone only, NOT pushed — queued after rounds 61-69;
 snapshot tar hidden_files/round70-stage8-optimize-sync.tar.
 
 ## Round 71 — Stage 9 AREA-007 NH01 corridor north (2026-12-12)
-Geographic reference first (AREA-007-GEOGRAPHIC-REFERENCE.md;
+Geographic reference first (areas/AREA-007-GEOGRAPHIC-REFERENCE.md;
 no live Google Earth used — MAH-009/015 studies + bundled data,
 UNVERIFIED labelled). Roadmap items already covered: MAH-009
 corridor + petrol (dark/rusty)/EV, MAH-015 canal bridge disc,
@@ -2528,7 +2528,7 @@ Agent clone only, NOT pushed — queued after rounds 61-70;
 snapshot tar hidden_files/round71-area007-sync.tar.
 
 ## Round 72 — AREA-010 fields / rural south + fish ponds (2026-12-12)
-Geographic reference first (AREA-010-GEOGRAPHIC-REFERENCE.md;
+Geographic reference first (areas/AREA-010-GEOGRAPHIC-REFERENCE.md;
 no live Google Earth used — catalogue/MAH-013/014 studies +
 bundled data, UNVERIFIED labelled). Already covered:
 landscape flat bund ribbons + water areas/waterways,
@@ -2551,7 +2551,7 @@ pushed — queued after rounds 61-71; snapshot tar
 hidden_files/round72-area010-sync.tar.
 
 ## Round 73 — AREA-011 airstrip west (2026-12-12)
-Geographic reference first (AREA-011-GEOGRAPHIC-REFERENCE.md;
+Geographic reference first (areas/AREA-011-GEOGRAPHIC-REFERENCE.md;
 no live Google Earth used — docs/AIRPORT-SPAWN.md OSM/CAAN
 verification 2026-11-29 + bundled data, UNVERIFIED labelled).
 Runway evidenced (OSM way 27281293, ground, 30 m, endpoints
@@ -2574,7 +2574,7 @@ only, NOT pushed — queued after rounds 61-72; snapshot tar
 hidden_files/round73-area011-sync.tar.
 
 ## Round 74 — AREA-012 remaining outskirts (2026-12-12)
-Geographic reference first (AREA-012-GEOGRAPHIC-REFERENCE.md;
+Geographic reference first (areas/AREA-012-GEOGRAPHIC-REFERENCE.md;
 no live Google Earth used — catalogue/MAH studies + bundled
 snapshot/tiles, UNVERIFIED labelled). Residual area defined
 by exclusion from data, no village names/buildings invented:
@@ -2602,7 +2602,7 @@ Agent clone only, NOT pushed — queued after rounds 61-73;
 snapshot tar hidden_files/round74-area012-sync.tar.
 
 ## Round 75 — AREA-006 campus/maidan (2026-12-12, final Stage 9)
-Geographic reference first (AREA-006-GEOGRAPHIC-REFERENCE.md;
+Geographic reference first (areas/AREA-006-GEOGRAPHIC-REFERENCE.md;
 no live Google Earth used — catalogue/MAH-012 study +
 bundled snapshot/tiles, UNVERIFIED labelled). MAH-012
 correction: huge maidan is FWU/Multiple Campus, NOT

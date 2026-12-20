@@ -5,7 +5,7 @@ import type { XZ } from './geometry';
 
 /**
  * AREA-011 — Airstrip area (west), Round 73
- * (see AREA-011-GEOGRAPHIC-REFERENCE.md).
+ * (see docs/areas/AREA-011-GEOGRAPHIC-REFERENCE.md).
  *
  * The dirt runway is evidenced (OSM way 27281293,
  * aeroway=runway, surface=ground, width=30, endpoints

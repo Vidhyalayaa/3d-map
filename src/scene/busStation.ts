@@ -6,7 +6,7 @@ import type { XZ } from './geometry';
 /**
  * MAH-003 — Mahendranagar Bus Station and Transport Area as a "place":
  * the single bus park on Mahendra Rajmarg NH01 (verified from Google
- * Maps/Earth imagery 2026-11-30, see MAH-003-GEOGRAPHIC-REFERENCE.md).
+ * Maps/Earth imagery 2026-11-30, see docs/areas/MAH-003-GEOGRAPHIC-REFERENCE.md).
  * This deepens the AREA-003 bus-park band (busPark.ts, 110 m disc):
  * the disc keeps driving the established AREA-003 treatments, and the
  * rectangle derived here gates the MAH-003 station layout (shelters,

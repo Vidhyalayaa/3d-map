@@ -17,7 +17,7 @@ import { Traffic } from '../src/scene/traffic';
 import type { RoadPath } from '../src/scene/roads';
 
 // MAH-009 — Mahendra Highway Commercial Frontage
-// (see MAH-009-GEOGRAPHIC-REFERENCE.md). Synthetic scene: an
+// (see docs/areas/MAH-009-GEOGRAPHIC-REFERENCE.md). Synthetic scene: an
 // E–W Mahendra-named primary highway with four named
 // crossing roads (Campus Road sharing a vertex, the rest
 // geometric crossings), a bus park south of it, fuel + EV

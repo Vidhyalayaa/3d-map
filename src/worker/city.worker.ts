@@ -4,6 +4,8 @@ import { loadCity } from '../data/loader';
 import { parseOverpass, type OverpassResponse } from '../data/osm';
 import { buildCity } from '../scene/buildCity';
 import { serializeObject } from '../scene/serialize';
+import { trafficZones } from '../scene/trafficZones';
+import { LocalProjection } from '../geo/projection';
 import type { BuildResult, WorkerRequest, WorkerResponse } from './protocol';
 
 const post = (msg: WorkerResponse, transfer: Transferable[] = []) => (self as DedicatedWorkerGlobalScope).postMessage(msg, transfer);
@@ -29,9 +31,13 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest>) => {
       return;
     }
     if (req.op === 'build') {
+      const tw = performance.now();
       const built = buildCity(req.data, (f, detail) => post({ id: req.id, type: 'progress', f, detail }));
       const { objects, transfer } = serializeObject(built.group);
-      const result: BuildResult = { objects, paths: built.paths, railPaths: built.railPaths, buildings: built.buildings, trees: built.trees, buildingIds: built.buildingIds };
+      // Same (unclipped) data and projection the scene uses, so the zones
+      // match what the main thread would derive.
+      const zones = req.zones ? trafficZones(req.data, new LocalProjection(req.data.bbox)) : undefined;
+      const result: BuildResult = { objects, paths: built.paths, railPaths: built.railPaths, buildings: built.buildings, trees: built.trees, buildingIds: built.buildingIds, workerMs: Math.round(performance.now() - tw), ...(zones ? { zones } : {}) };
       post({ id: req.id, type: 'result', result }, transfer);
     } else if (req.op === 'parseOverpass') {
       post({ id: req.id, type: 'result', result: parseOverpass(req.bbox, JSON.parse(req.text) as OverpassResponse) });

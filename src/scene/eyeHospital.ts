@@ -5,7 +5,7 @@ import type { XZ } from './geometry';
 
 /**
  * MAH-008 — Eye Hospital and Surrounding Urban Blocks
- * (see MAH-008-GEOGRAPHIC-REFERENCE.md).
+ * (see docs/areas/MAH-008-GEOGRAPHIC-REFERENCE.md).
  *
  * The 2026-11-30 imagery study (MAH-008-verification-notes.md)
  * identified the real hospital: "Mahendranagar Eye Hospital"

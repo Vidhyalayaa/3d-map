@@ -166,3 +166,16 @@ export class WorldStreamer {
     this.emit();
   }
 }
+
+/**
+ * P2 mobile profile: tiles kept resident. Radius 1 needs the 3×3
+ * neighbourhood (9) to avoid evict/reload thrash; desktops keep 12 for a
+ * margin around the player. Phones (coarse pointer + small screen) and
+ * devices reporting ≤ 4 GB (`navigator.deviceMemory`) keep 9: each tile
+ * costs ~25–35 MB of heap (PERFORMANCE-PLAN §5).
+ */
+export function residentTileLimit(env: { deviceMemoryGb?: number; coarsePointer?: boolean; shortSidePx?: number }): number {
+  const lowMemory = typeof env.deviceMemoryGb === 'number' && env.deviceMemoryGb > 0 && env.deviceMemoryGb <= 4;
+  const phone = !!env.coarsePointer && typeof env.shortSidePx === 'number' && env.shortSidePx < 600;
+  return lowMemory || phone ? 9 : 12;
+}

@@ -6,7 +6,7 @@ import type { XZ } from './geometry';
 /**
  * MAH-004 — Municipal Town Hall and Institutional Surroundings,
  * Bhimdatta Municipality, as a "place" (verified from Google
- * Maps/Earth imagery 2026-11-30, see MAH-004-GEOGRAPHIC-REFERENCE.md).
+ * Maps/Earth imagery 2026-11-30, see docs/areas/MAH-004-GEOGRAPHIC-REFERENCE.md).
  * The imagery study found NO single town hall — THREE distinct
  * municipal buildings, all modelled here:
  *
