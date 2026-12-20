@@ -27,6 +27,7 @@ import type { SpaceView } from './ui/SpaceView';
 import { WorldStreamer } from './world/WorldStreamer';
 import { computeStats } from './data/enrich';
 import { icon, type IconName } from './ui/icons';
+import { openLobby, type LobbyChoice, type LobbyPlace } from './ui/Lobby';
 import { AmbientAudio, clampVolume } from './scene/ambientAudio';
 import { WorldAudio } from './scene/worldAudio';
 import { WEATHER_LABEL, WEATHER_STATES, type WeatherState } from './scene/weather';
@@ -3143,6 +3144,103 @@ function worldMapPoint(lon:number,lat:number):[number,number] {
   return [25+(lon-80.0570812)/(80.5572489-80.0570812)*130,10+(29.1373657-lat)/(29.1373657-28.5507237)*180];
 }
 
+/**
+ * Entry lobby: mode, character and place before the world opens. Choosing a
+ * place streams only the streets around it (the WorldStreamer's perimeter).
+ */
+function openStartLobby(scene: CityScene) {
+  const lobby = openLobby({
+    modes: [
+      { id: 'walk', label: 'Walk' },
+      { id: 'bike', label: 'Motorbike' },
+      { id: 'tuktuk', label: 'Tuk-tuk' },
+      { id: 'race', label: 'Race car' },
+      { id: 'helicopter', label: 'Helicopter' },
+      { id: 'jet', label: 'Jet' },
+    ],
+    characters: NEPALI_CAST.map((a) => ({ id: a.id, label: a.label })),
+    defaultMode: 'walk',
+    defaultCharacter: gameState.character.archetype,
+    searchPlaces: lobbySearchPlaces,
+    onEnter: async (choice) => {
+      const entered = await enterFromLobby(choice, scene);
+      if (entered) lobby.close();
+    },
+  });
+}
+
+async function lobbySearchPlaces(query: string): Promise<LobbyPlace[]> {
+  const q = query.trim();
+  if (q.length < 2 || !worldDistrict) return [];
+  // "lat,lon" typed directly.
+  const pair = q.match(/^(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)$/);
+  if (pair) {
+    const lat = Number(pair[1]), lon = Number(pair[2]);
+    if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && districtContains(worldDistrict, lon, lat)) {
+      return [{ name: `${lat.toFixed(5)}, ${lon.toFixed(5)}`, lon, lat }];
+    }
+  }
+  const needle = q.toLowerCase();
+  const local = localWorldPlaces()
+    .filter((p) => p.name && p.name.toLowerCase().includes(needle) && districtContains(worldDistrict!, p.pos[0], p.pos[1]))
+    .slice(0, 6)
+    .map((p) => ({ name: p.name!, lon: p.pos[0], lat: p.pos[1] }));
+  if (local.length) return local;
+  try {
+    const found = await searchWorldPlaces(q, {
+      bbox: WORLD_BBOX,
+      contains: (lon, lat) => districtContains(worldDistrict!, lon, lat),
+      local: localWorldPlaces(),
+    });
+    return found.slice(0, 8).map((p) => ({ name: p.name, lon: p.lon, lat: p.lat }));
+  } catch {
+    return [];
+  }
+}
+
+async function enterFromLobby(choice: LobbyChoice, scene: CityScene): Promise<boolean> {
+  userChoseMode = true;
+  gameState.character.archetype = choice.characterId as NepaliArchetypeId;
+  applyCharacterToWorld();
+  saveGameState();
+  let target: { x: number; z: number } | undefined;
+  const loc = choice.location;
+  if (loc) {
+    if (!worldDistrict || !districtContains(worldDistrict, loc.lon, loc.lat)) {
+      showToast('That place is outside Kanchanpur.');
+      return false;
+    }
+    worldStreamer?.update(loc.lon, loc.lat);
+    if (!worldLocationLoaded(loc)) {
+      // Stream the perimeter around the place, but never trap the player in
+      // the lobby: after a short grace period enter anyway and let the
+      // remaining streets arrive around them.
+      showArenaLoad('Loading nearby streets');
+      const deadline = performance.now() + 25000;
+      while (!worldLocationLoaded(loc) && performance.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+      hideArenaLoad();
+    }
+    const point = scene.worldCoordinate(loc.lon, loc.lat);
+    target = { x: point.x, z: point.z };
+  }
+  const world = scene.worldData ?? scene.data!;
+  if (choice.mode === 'helicopter') await startAirportHelicopter();
+  else if (choice.mode === 'jet') await startAirportAircraft();
+  else if (target && choice.mode !== 'walk') {
+    // Vehicles spawn on the nearest road to the player, so stand at the place first.
+    scene.exploration.start('walk', world, scene.worldRoadPaths, undefined, target);
+    scene.exploration.start(choice.mode as Parameters<CityScene['exploration']['start']>[0], world, scene.worldRoadPaths);
+  } else {
+    scene.exploration.start(choice.mode as Parameters<CityScene['exploration']['start']>[0], world, scene.worldRoadPaths, undefined, target);
+  }
+  worldHashTracking = true;
+  hasStarted = true;
+  syncPause();
+  return true;
+}
+
 async function boot() {
   if (/[?&]demo\b/.test(location.search)) {
     releaseBootLoader();
@@ -3242,8 +3340,8 @@ async function boot() {
       hasStarted = false;
       if (!gameState.missions.some((m) => m.state === 'active')) advanceTutorial();
       // A mode picked while the world was still loading wins over the
-      // welcome menu, which would otherwise pause the game on top of it.
-      if (!userChoseMode) openMenu('main');
+      // lobby, which would otherwise sit on top of it.
+      if (!userChoseMode) openStartLobby(scene);
     }
     window.addEventListener('pagehide',()=>worldStreamer?.dispose(),{once:true});
   } catch(error) {
