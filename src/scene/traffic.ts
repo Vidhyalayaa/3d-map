@@ -1475,6 +1475,44 @@ export function steerFor(yawRate: number, speed: number, kind: VehicleKind): num
 }
 
 /**
+ * ROUND 136 (MASTER REALISM PROMPT 3 VEHICLES): driver hands on the
+ * wheel. Audit: NPC front wheels already steer (Vehicle Round 1,
+ * aAnim.y), interiors/seats/dashboard/steering-wheel geometry and
+ * driver/passenger silhouettes exist (R2/R113), whole-body bounce,
+ * roll and pitch exist — but the windscreen driver was a floating
+ * head/shoulders behind a STATIC steering ring: no arms, no hands,
+ * and the ring never turned while the road wheels did. This pure
+ * mirror gives the cabin wheel angle from the real road-wheel steer
+ * (rack ratio per kind: car matches the player car's 2.6, bus/truck
+ * slower heavier steering) and the two hand offsets on the rim.
+ * Hands start at 9-and-3 and ride the rim as the wheel turns; in
+ * vehicle coordinates (+x = vehicle left, driver at -x) a left turn
+ * (positive steer) drops the left hand and lifts the right, exactly
+ * as seen through the windscreen. Kinds with real rider geometry
+ * (moto/bicycle/tempu) have no silhouette driver and return null.
+ * Hostile-safe: non-finite steer reads as straight ahead.
+ */
+const WHEEL_RATIO: Partial<Record<VehicleKind, number>> = { car: 2.6, bus: 3.4, truck: 3.2 };
+export const DRIVER_WHEEL_R = 0.165; // rim radius (m), matches the R2 ring
+export function driverWheelFor(steer: number, kind: VehicleKind): {
+  wheelAngle: number;
+  leftHand: [number, number];
+  rightHand: [number, number];
+} | null {
+  const ratio = WHEEL_RATIO[kind];
+  if (ratio === undefined) return null;
+  const st = Number.isFinite(steer) ? THREE.MathUtils.clamp(steer, -0.55, 0.55) : 0;
+  const wheelAngle = st * ratio;
+  const c = Math.cos(wheelAngle), sn = Math.sin(wheelAngle);
+  // Rim is drawn as an ellipse (y compressed by 1/1.35, R2 ring).
+  return {
+    wheelAngle,
+    leftHand: [DRIVER_WHEEL_R * c, -DRIVER_WHEEL_R * sn / 1.35],
+    rightHand: [-DRIVER_WHEEL_R * c, DRIVER_WHEEL_R * sn / 1.35],
+  };
+}
+
+/**
  * Vehicle Round 1: cruise-speed factor on narrow data roads for large
  * vehicles — a bus or truck on a 5 m lane cannot carry full cruise; it
  * threads through slowly. Other kinds are unaffected (they fit).
@@ -2545,7 +2583,10 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
         ${limbs ? 'vVehInd = aAnim.z;' : 'vVehInd = 0.0;'}
         // Completion Round 3: door openness 0..1 (aAnim.x hinge angle
         // for cars; parked vehicles have no aAnim and stay closed).
-        ${limbs ? 'vVehDoor = clamp(abs(aAnim.x) / 0.7, 0.0, 1.0);' : 'vVehDoor = 0.0;'}`,
+        ${limbs ? 'vVehDoor = clamp(abs(aAnim.x) / 0.7, 0.0, 1.0);' : 'vVehDoor = 0.0;'}
+        // ROUND 136: road-wheel steer (aAnim.y) for the cabin wheel
+        // + driver hands; parked vehicles stay straight and empty.
+        ${limbs ? 'vVehSteer = clamp(aAnim.y, -0.55, 0.55);' : 'vVehSteer = 0.0;'}`,
       )
       .replace(
         '#include <project_vertex>',
@@ -2567,6 +2608,7 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
         varying float vVehVar2;
         varying float vVehInd;
         varying float vVehDoor;
+        varying float vVehSteer;
         uniform float uVehNight;
         uniform float uVehLamp;
         uniform vec3 uVehSkyHorizon;
@@ -2576,6 +2618,11 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
         uniform float uVehRain;
         vec3 vehGlow = vec3(0.0);
         float vehHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        float vehSeg(vec2 p, vec2 a, vec2 b) {
+          vec2 pa = p - a, ba = b - a;
+          float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-5), 0.0, 1.0);
+          return length(pa - ba * h);
+        }
         float vehNoise(vec2 p) {
           vec2 i = floor(p), q = fract(p);
           q = q * q * (3.0 - 2.0 * q);
@@ -2701,7 +2748,30 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
               float belt = (1.0 - smoothstep(0.018, 0.034, beltD))
                 * step(${f(P.glassY0 + 0.05)}, vp.y) * step(vp.y, ${f(P.glassY0 + 0.42)});
               shade *= 1.0 - 0.55 * belt * micro;
-              vehKeep = max(vehKeep, belt);` : ''}
+              vehKeep = max(vehKeep, belt);
+              // ROUND 136 driver hands on the wheel (driverWheelFor
+              // mirror): the cabin wheel turns with the real
+              // road-wheel steer (vVehSteer, rack ratio baked per
+              // kind) and both hands ride the rim from 9-and-3,
+              // forearms reaching from the shoulders. Spokes + hub
+              // rotate inside the R2 ring so the turn reads even
+              // before the hands resolve. Silhouette only, kept on
+              // the pane like the head/shoulders.
+              float wheelAng136 = vVehSteer * ${f(driverX === -0.7 ? 3.4 : driverX === -0.55 ? 3.2 : 2.6)};
+              vec2 wc136 = vec2(${f(driverX)}, ${f(P.glassY0 + 0.30)});
+              vec2 lh136 = wc136 + vec2(0.165 * cos(wheelAng136), -0.165 * sin(wheelAng136) / 1.35);
+              vec2 rh136 = wc136 + vec2(-0.165 * cos(wheelAng136), 0.165 * sin(wheelAng136) / 1.35);
+              float hand136 = max(
+                1.0 - smoothstep(0.030, 0.052, length(vec2(vp.x - lh136.x, (vp.y - lh136.y) * 1.2))),
+                1.0 - smoothstep(0.030, 0.052, length(vec2(vp.x - rh136.x, (vp.y - rh136.y) * 1.2))));
+              float arm136 = max(
+                1.0 - smoothstep(0.022, 0.045, vehSeg(vp.xy, vec2(${f(driverX + 0.17)}, ${f(P.glassY0 + 0.30)}), lh136)),
+                1.0 - smoothstep(0.022, 0.045, vehSeg(vp.xy, vec2(${f(driverX - 0.17)}, ${f(P.glassY0 + 0.30)}), rh136)));
+              float spoke136 = (1.0 - smoothstep(0.010, 0.026, vehSeg(vp.xy, lh136, rh136)))
+                * step(swD, 0.165);
+              float hub136 = 1.0 - smoothstep(0.028, 0.048, swD);
+              shade *= 1.0 - (0.62 * hand136 + 0.50 * arm136 + 0.55 * max(spoke136, hub136)) * micro;
+              vehKeep = max(vehKeep, max(hand136, max(arm136, max(spoke136, hub136))));` : ''}
             }
             if (vn.z < -0.5) {
               // Rear glass: two headrest bumps seen from behind.
@@ -3325,7 +3395,7 @@ export function applyVehicleDetail(mat: THREE.Material, kind: VehicleKind, limbs
         totalEmissiveRadiance += vehGlow;`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|vehdetail-r96-r113-r127-r129/${kind}/${limbs ? 1 : 0}/${variant}`;
+  mat.customProgramCacheKey = () => `${prevKey}|vehdetail-r96-r113-r127-r129-r136/${kind}/${limbs ? 1 : 0}/${variant}`;
   return mat;
 }
 

@@ -204,3 +204,15 @@ exertion (R118), rain-soaked walkers (R125), sky heat haze
 (R114) existed; people never reacted to heat themselves.
 Pure-logic + fragment shader, zero new tris/calls.
 QC: hidden_files/REALISM-R135-HEAT-SQUINT-SWEAT-QC.md.
+
+Round 136 (2026-12-20): driver hands on the wheel — driverWheelFor
+in traffic.ts (MASTER REALISM PROMPT 3 VEHICLES); the windscreen
+driver silhouette gains forearms and both hands riding the rim
+from 9-and-3, and the cabin wheel spokes/hub turn with the real
+road-wheel steer (aAnim.y, rack ratio car 2.6 / truck 3.2 / bus
+3.4) instead of a static ring behind floating head/shoulders.
+Audit: NPC steering angle, interiors, passenger heads, bounce/
+roll/pitch, wipers, lamps, horns, beeper, breaker, dust/spray,
+diesel exhaust, air-brake and wear already existed. Pure-logic +
+fragment shader, zero new tris/calls.
+QC: hidden_files/REALISM-R136-DRIVER-HANDS-QC.md.
