@@ -1084,10 +1084,10 @@ export function applyTint(mat: THREE.Material, cloth = false) {
   mat.onBeforeCompile = (shader, r) => {
     prev(shader, r);
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nattribute float tint;${cloth ? '\nvarying vec3 vClothPos;\nvarying float vClothTint;\nvarying float vClothHash;' : ''}`)
+      .replace('#include <common>', `#include <common>\nattribute float tint;${cloth ? '\nvarying vec3 vClothPos;\nvarying float vClothTint;\nvarying float vClothHash;\nvarying float vClothSunFace;\nuniform vec3 uPeopleSunDir;' : ''}`)
       .replace(
         '#include <color_vertex>',
-        `${cloth ? 'vClothPos = position;\nvClothTint = tint;\n#ifdef USE_INSTANCING\nvClothHash = fract(sin(float(gl_InstanceID) * 39.7) * 24634.6);\n#else\nvClothHash = 0.3;\n#endif\n' : ''}vColor = vec4(1.0);
+        `${cloth ? 'vClothPos = position;\nvClothTint = tint;\n#ifdef USE_INSTANCING\nvClothHash = fract(sin(float(gl_InstanceID) * 39.7) * 24634.6);\n#else\nvClothHash = 0.3;\n#endif\nvClothSunFace = 0.0;\n#ifdef USE_INSTANCING\n{ vec3 face135 = normalize(mat3(instanceMatrix) * vec3(0.0, 0.0, 1.0)); float sl135 = length(uPeopleSunDir.xz); if (sl135 > 0.001) vClothSunFace = dot(normalize(face135.xz + vec2(0.0001)), uPeopleSunDir.xz / sl135); }\n#endif\n' : ''}vColor = vec4(1.0);
         #ifdef USE_COLOR
           vColor.rgb *= color.rgb;
           // DETAIL ROUND 6: glass tint variety — glass-coloured vertices
@@ -1151,12 +1151,15 @@ export function applyTint(mat: THREE.Material, cloth = false) {
     if (cloth) {
       shader.uniforms.uTime = visualUniforms.uTime; // ROUND 93 walker blink clock
       shader.uniforms.uWet = visualUniforms.uWet; // ROUND 125 cloth soak
+      shader.uniforms.uHeatSquint = visualUniforms.uHeatSquint; // ROUND 135
+      shader.uniforms.uHeatSweat = visualUniforms.uHeatSweat; // ROUND 135
+      shader.uniforms.uPeopleSunDir = visualUniforms.uPeopleSunDir; // ROUND 135
       // QUALITY ROUND 2: clothing pattern breakup (deferred in Detail R6).
       // A per-instance hash subset of shirts (tint=1) gets woven stripes or
       // checks in local space; the pattern fades to plain cloth when its
       // period goes sub-pixel, so distant crowds never sparkle.
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vClothPos;\nvarying float vClothTint;\nvarying float vClothHash;\nuniform float uTime;\nuniform float uWet;')
+        .replace('#include <common>', '#include <common>\nvarying vec3 vClothPos;\nvarying float vClothTint;\nvarying float vClothHash;\nvarying float vClothSunFace;\nuniform float uTime;\nuniform float uWet;\nuniform float uHeatSquint;\nuniform float uHeatSweat;')
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
@@ -1206,6 +1209,12 @@ export function applyTint(mat: THREE.Material, cloth = false) {
               float eyeX109 = 0.045 + (fract(vClothHash * 7.13) - 0.5) * 0.008;
               float eyeY109 = 1.605 + (fract(vClothHash * 13.71) - 0.5) * 0.010;
               float mouthW109 = 0.024 * (0.85 + fract(vClothHash * 29.31) * 0.3);
+              // ROUND 135 heat squint (squintForPerson mirror):
+              // eyelids narrow in bright heat, strongest facing
+              // the sun, per-person seeded, never fully shut.
+              float squint135 = min(0.85, uHeatSquint * (0.3 + 0.7 * max(vClothSunFace, 0.0)) * (0.7 + 0.55 * fract(vClothHash * 9.31)));
+              float lidHalf135 = mix(0.011, 0.0045, squint135);
+              float lid135 = 1.0 - smoothstep(lidHalf135, lidHalf135 + 0.004, abs(vClothPos.y - eyeY109));
               float eyeD = length(vec2((abs(vClothPos.x) - eyeX109) * 1.6, vClothPos.y - eyeY109));
               float eye = 1.0 - smoothstep(0.008, 0.016, eyeD);
               // ROUND 93 instanced walkers blink: per-instance
@@ -1217,8 +1226,8 @@ export function applyTint(mat: THREE.Material, cloth = false) {
               float blink = smoothstep(0.0, 0.09, blinkLocal) * (1.0 - smoothstep(0.16, 0.32, blinkLocal));
               float lash = (1.0 - smoothstep(0.003, 0.007, abs(vClothPos.y - (eyeY109 - 0.003))))
                 * (1.0 - smoothstep(0.016, 0.026, abs(abs(vClothPos.x) - eyeX109)));
-              eye = mix(eye, lash * 0.9, blink);
-              float brow = (1.0 - smoothstep(0.006, 0.013, abs(vClothPos.y - (eyeY109 + 0.047))))
+              eye = mix(eye, lash * 0.9, blink) * (1.0 - 0.45 * squint135);
+              float brow = (1.0 - smoothstep(0.006, 0.013, abs(vClothPos.y - (eyeY109 + 0.047 - 0.008 * squint135))))
                 * (1.0 - smoothstep(0.02, 0.032, abs(abs(vClothPos.x) - eyeX109)));
               float nose = (1.0 - smoothstep(0.006, 0.014, abs(vClothPos.x)))
                 * step(eyeY109 - 0.08, vClothPos.y) * step(vClothPos.y, eyeY109 - 0.005);
@@ -1229,7 +1238,7 @@ export function applyTint(mat: THREE.Material, cloth = false) {
               // ROUND 99 walker eye catchlight + lip tint: eyes
               // were flat dark dots, mouth a dark line only.
               float catchD = length(vec2((abs(vClothPos.x) - (eyeX109 - 0.008)) * 1.6, vClothPos.y - (eyeY109 + 0.008)));
-              float catch99 = (1.0 - smoothstep(0.002, 0.006, catchD)) * (1.0 - blink);
+              float catch99 = (1.0 - smoothstep(0.002, 0.006, catchD)) * (1.0 - blink) * mix(1.0, lid135, step(0.001, uHeatSquint));
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.94, 0.96), faceFade * catch99 * 0.85);
               // ROUND 131 eyes alive: sclera almond, brown iris
               // (per-person shade) and pupil, gaze stepping between
@@ -1247,10 +1256,10 @@ export function applyTint(mat: THREE.Material, cloth = false) {
                 vec2 gaze = mix(gazeA, gazeB, gk) * vec2(0.006, 0.003);
                 float almond = 1.0 - smoothstep(0.010, 0.016, length(vec2((abs(vClothPos.x) - eyeX109) * 1.15, (vClothPos.y - eyeY109) * 1.9)));
                 float irisD = length(vec2((abs(vClothPos.x) - eyeX109 - gaze.x) * 1.35, vClothPos.y - eyeY109 - gaze.y));
-                float iris = (1.0 - smoothstep(0.0055, 0.0085, irisD)) * (1.0 - blink);
-                float pupil = (1.0 - smoothstep(0.0022, 0.0042, irisD)) * (1.0 - blink);
+                float iris = (1.0 - smoothstep(0.0055, 0.0085, irisD)) * (1.0 - blink) * mix(1.0, lid135, step(0.001, uHeatSquint));
+                float pupil = (1.0 - smoothstep(0.0022, 0.0042, irisD)) * (1.0 - blink) * mix(1.0, lid135, step(0.001, uHeatSquint));
                 vec3 irisCol = mix(vec3(0.10, 0.06, 0.035), vec3(0.23, 0.14, 0.08), fract(vClothHash * 17.77));
-                diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.88, 0.86, 0.82), faceFade * almond * (1.0 - blink) * 0.85);
+                diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.88, 0.86, 0.82), faceFade * almond * (1.0 - blink) * mix(1.0, lid135, step(0.001, uHeatSquint)) * 0.85);
                 diffuseColor.rgb = mix(diffuseColor.rgb, irisCol, faceFade * iris * 0.95);
                 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.015, 0.012, 0.01), faceFade * pupil * 0.97);
                 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.94, 0.96), faceFade * catch99 * 0.85);
@@ -1258,6 +1267,18 @@ export function applyTint(mat: THREE.Material, cloth = false) {
               float lip = (1.0 - smoothstep(0.006, 0.012, abs(vClothPos.y - (eyeY109 - 0.109))))
                 * (1.0 - smoothstep(mouthW109 * 0.67, mouthW109 * 1.08, abs(vClothPos.x)));
               diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.42, 0.20, 0.16), faceFade * lip * 0.55);
+              // ROUND 135 sweat sheen (sweatSheenFor mirror): a
+              // continuous forehead-led sheen in genuine heat,
+              // never droplets; eases with the shared uniform
+              // (cloud shade / wet / rain / night all zero it).
+              if (uHeatSweat > 0.001) {
+                float fore135 = smoothstep(eyeY109 + 0.045, eyeY109 + 0.075, vClothPos.y)
+                  * (1.0 - smoothstep(eyeY109 + 0.105, eyeY109 + 0.135, vClothPos.y))
+                  * (1.0 - smoothstep(0.05, 0.10, abs(vClothPos.x)));
+                float sheen135 = min(0.3, uHeatSweat * (0.65 + 0.6 * fract(vClothHash * 5.77)) * (0.3 + 0.7 * fore135) * 0.3);
+                float eyeZone135 = 1.0 - smoothstep(0.02, 0.035, abs(vClothPos.y - eyeY109));
+                diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.98, 0.90, 0.80), faceFade * sheen135 * (1.0 - 0.85 * eyeZone135) * 0.35);
+              }
             }
             if (vClothTint > 0.5 && vClothTint < 1.5 && vClothPos.z > 0.13 && vClothPos.y > 0.88 && vClothPos.y < 1.45) {
               float folds = 0.5 + 0.5 * sin(vClothPos.x * 46.0 + vClothHash * 19.0);
@@ -1309,7 +1330,7 @@ export function applyTint(mat: THREE.Material, cloth = false) {
       }
     }
   };
-  mat.customProgramCacheKey = () => 'tinted-' + mat.type + (cloth ? '-cloth-r86-r109-r125-r131' : '');
+  mat.customProgramCacheKey = () => 'tinted-' + mat.type + (cloth ? '-cloth-r86-r109-r125-r131-r135' : '');
   return mat;
 }
 
@@ -1699,6 +1720,56 @@ export function gazeOffsetFor(timeIn: number, hashIn: number): { x: number; y: n
   const k0 = Math.min(1, frac / 0.045); // ~0.12 s saccade, then hold
   const k = k0 * k0 * (3 - 2 * k0);
   return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k };
+}
+
+/** ROUND 135: heat squint + sweat (people). Audit: crowd eyes
+ * blink/gaze (R93/R99/R131), sun glare is camera-only (R119),
+ * exertion breath is the player (R118), rain-soaked walkers
+ * hunch/darken (R125) and heat haze shimmers the sky (R114) —
+ * but people themselves never reacted to Terai heat: eyes wide
+ * open facing the midday sun, skin bone-dry. Squint follows
+ * bright sun (ramps earlier, like real glare response); sweat
+ * needs genuine high-sun heat (the heatHazeAmount window).
+ * Both ease to exactly 0 at night, under cloud (shade), on wet
+ * ground and in rain. Pure + hostile-safe; mirrored in the
+ * cloth fragment shader, cast eyelids read the same uniform. */
+function heatSmooth(a: number, b: number, v: number): number {
+  const t = Math.min(1, Math.max(0, (v - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+export function heatResponseFor(
+  sunDirYIn: number, wetIn: number, cloudIn: number, nightIn: number, rainIn: number,
+): { squint: number; sweat: number } {
+  const y = Number.isFinite(sunDirYIn) ? Math.min(1, Math.max(-1, sunDirYIn)) : -1;
+  const c01 = (v: number) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
+  const dry = (1 - heatSmooth(0.05, 0.45, c01(wetIn)))
+    * (1 - heatSmooth(0.03, 0.35, c01(rainIn)));
+  const day = 1 - c01(nightIn);
+  const squint = heatSmooth(0.10, 0.55, y)
+    * (1 - heatSmooth(0.25, 0.75, c01(cloudIn))) * dry * day;
+  const sweat = heatSmooth(0.42, 0.78, y)
+    * (1 - heatSmooth(0.35, 0.8, c01(cloudIn))) * dry * day;
+  return { squint: Math.min(1, Math.max(0, squint)), sweat: Math.min(1, Math.max(0, sweat)) };
+}
+/** Per-person squint 0..0.85 (never fully shut — people still
+ * see where they walk): strongest facing the sun, a mild
+ * ambient narrowing with the sun behind, seeded variation so
+ * the crowd never squints in unison. Shader mirror. */
+export function squintForPerson(heatSquintIn: number, sunFacingIn: number, hashIn: number): number {
+  const base = Number.isFinite(heatSquintIn) ? Math.min(1, Math.max(0, heatSquintIn)) : 0;
+  const facing = Number.isFinite(sunFacingIn) ? Math.min(1, Math.max(-1, sunFacingIn)) : 0;
+  const hash = Number.isFinite(hashIn) ? hashIn - Math.floor(hashIn) : 0.5;
+  const person = 0.7 + 0.55 * hash;
+  return Math.min(0.85, base * (0.3 + 0.7 * Math.max(0, facing)) * person);
+}
+/** Sweat sheen mix amount 0..0.3: a continuous forehead-led
+ * sheen, never cartoon droplets; forehead 1 = brow band,
+ * 0 = general face skin. Shader mirror. */
+export function sweatSheenFor(heatSweatIn: number, hashIn: number, foreheadIn: number): number {
+  const base = Number.isFinite(heatSweatIn) ? Math.min(1, Math.max(0, heatSweatIn)) : 0;
+  const hash = Number.isFinite(hashIn) ? hashIn - Math.floor(hashIn) : 0.5;
+  const forehead = Number.isFinite(foreheadIn) ? Math.min(1, Math.max(0, foreheadIn)) : 0;
+  return Math.min(0.3, base * (0.65 + 0.6 * hash) * (0.3 + 0.7 * forehead) * 0.3);
 }
 
 /** ROUND 127: NPC windscreen wipers. Audit: the player's wipers

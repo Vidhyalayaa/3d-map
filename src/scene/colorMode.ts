@@ -41,6 +41,13 @@ export const visualUniforms = {
    * amounts, driven per frame by CityScene; ground-tone shader). */
   uMist: { value: 0 },
   uFirefly: { value: 0 },
+  /** ROUND 135: people heat response (traffic.heatResponseFor,
+   * driven per frame by CityScene): eyelid squint + sweat sheen
+   * amounts 0..1 and the sun direction crowd faces compare
+   * against, so squint is strongest facing the sun. */
+  uHeatSquint: { value: 0 },
+  uHeatSweat: { value: 0 },
+  uPeopleSunDir: { value: new THREE.Vector3(0, 1, 0) },
 };
 
 const LUMA = new THREE.Vector3(0.299, 0.587, 0.114);

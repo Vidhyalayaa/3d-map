@@ -43,7 +43,7 @@ import { skyGradient, cloudLobes, cloudTint, RAIN_VERTEX, RAIN_FRAGMENT, MOON_DI
 import { rainbowAmount, heatHazeAmount, mistAmount, fireflyAmount, RAINBOW_GLSL, HEAT_HAZE_GLSL } from './envSystems'; // ROUND 114
 import { setTextureQuality } from './texturePipeline';
 import { lighting, sunState, type SunState } from './sun';
-import { Traffic } from './traffic';
+import { Traffic, heatResponseFor } from './traffic'; // ROUND 135 heat response
 import { classifyLifePlace, type LifePlace } from './cityLife';
 import { bazaarCentre } from './bazaar';
 import { marketLanesZone } from './marketLanes';
@@ -2325,6 +2325,12 @@ export class CityScene {
     this.skyDomeMat.uniforms.uHeat.value = heatHazeAmount(this.sunDir.y, visualUniforms.uWet.value, this.cloud, this.night);
     visualUniforms.uMist.value = mistAmount(this.sunDir.y, visualUniforms.uWet.value, this.weather.fog, this.night);
     visualUniforms.uFirefly.value = fireflyAmount(this.night, visualUniforms.uWet.value, this.weather.rain);
+    // ROUND 135 people heat: squint/sweat amounts + sun direction
+    // for the crowd cloth shader and cast eyelids.
+    const heat135 = heatResponseFor(this.sunDir.y, visualUniforms.uWet.value, this.cloud, this.night, this.weather.rain);
+    visualUniforms.uHeatSquint.value = heat135.squint;
+    visualUniforms.uHeatSweat.value = heat135.sweat;
+    visualUniforms.uPeopleSunDir.value.copy(this.sunDir);
     this.gradePass.uniforms.uTime.value = realUniforms.uTime.value;
     // REALISM ROUND 7: ambient-audio environment feed (~2 Hz, only
     // while the sound runs — a single boolean check when off, so the

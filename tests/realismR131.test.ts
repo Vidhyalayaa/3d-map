@@ -35,11 +35,11 @@ describe('R131 — crowd eyes alive: sclera/iris/pupil/gaze (people)', () => {
     expect(traffic).toContain('// ROUND 131 eyes alive: sclera almond, brown iris');
     expect(traffic).toContain('vec2 gaze = mix(gazeA, gazeB, gk) * vec2(0.006, 0.003);');
     expect(traffic).toContain('vec3 irisCol = mix(vec3(0.10, 0.06, 0.035), vec3(0.23, 0.14, 0.08), fract(vClothHash * 17.77));');
-    expect(traffic).toContain("'-cloth-r86-r109-r125-r131'");
+    expect(traffic).toContain("'-cloth-r86-r109-r125-r131-r135'");
   });
   it('blink still closes the eye over iris and pupil', () => {
-    expect(traffic).toContain('float iris = (1.0 - smoothstep(0.0055, 0.0085, irisD)) * (1.0 - blink);');
-    expect(traffic).toContain('float pupil = (1.0 - smoothstep(0.0022, 0.0042, irisD)) * (1.0 - blink);');
+    expect(traffic).toContain('float iris = (1.0 - smoothstep(0.0055, 0.0085, irisD)) * (1.0 - blink) * mix(1.0, lid135, step(0.001, uHeatSquint));'); // R135 lid mask
+    expect(traffic).toContain('float pupil = (1.0 - smoothstep(0.0022, 0.0042, irisD)) * (1.0 - blink) * mix(1.0, lid135, step(0.001, uHeatSquint));'); // R135 lid mask
   });
   it('catchlight rides on top of the pupil', () => {
     const pupilAt = traffic.indexOf('faceFade * pupil * 0.97');

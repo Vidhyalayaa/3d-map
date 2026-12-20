@@ -9,6 +9,7 @@ import type { GestureKind, NepaliArchetype } from './nepaliCast';
 import { blinkAmount, closeUpPose, greetingEnvelope, listenerNod, mouthAmount, seatBlendStep, strideTimeScale } from './closeUpCharacter';
 import { CAST_PROFILES, castVariation, faceVariation, greyBlendHex, lifeVariation } from './castRealism';
 import { textureFor } from './texturePipeline';
+import { visualUniforms } from './colorMode'; // ROUND 135 heat squint
 export { CHARACTER_MODELS, type CharacterModel } from './characterModels';
 
 /**
@@ -1470,10 +1471,14 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
           if (faceU) {
             const greetEnv = greetClock !== null ? greetingEnvelope(greetClock) : 0;
             const talking = gesture === 'talk' ? 1 : gesture === 'vendor' ? 0.65 : greetEnv * 0.55;
+            // ROUND 135: heat squint partly lowers the eyelid
+            // shells and brows (negative brow = lowered) in
+            // bright heat; blink still wins when it fires.
+            const squint135 = Math.min(0.85, visualUniforms.uHeatSquint.value * 0.85);
             faceU.value.set(
-              blinkAmount(t, life),
+              Math.max(blinkAmount(t, life), squint135 * 0.45),
               mouthAmount(t, life, talking),
-              Math.min(1, greetEnv * 0.85 + (gesture === 'talk' ? 0.3 + mouthAmount(t, life, 1) * 0.3 : 0)),
+              Math.min(1, greetEnv * 0.85 + (gesture === 'talk' ? 0.3 + mouthAmount(t, life, 1) * 0.3 : 0)) - squint135 * 0.55,
             );
           }
         }

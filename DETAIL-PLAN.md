@@ -4085,3 +4085,15 @@ outlet/soot shader existed, NPC heavy vehicles pulled away in
 clean air. Pooled DamageFx Points via CityScene distance/mode
 gate, zero new tris/calls, no shader change.
 QC: hidden_files/REALISM-R134-DIESEL-EXHAUST-QC.md.
+
+Round 135 (2026-12-20): heat squint/sweat — heatResponseFor/
+squintForPerson/sweatSheenFor in traffic.ts; in bright heat
+crowd eyelids narrow (strongest facing the sun, per-person
+seeded, never shut), brows lower, forehead-led sweat sheen
+(no droplets); cast eyelid shells/brows share the uniform.
+Eases to zero at night, cloud shade, wet ground and rain.
+Audit: blink/gaze (R131), camera glare (R119), player
+exertion (R118), rain-soaked walkers (R125), sky heat haze
+(R114) existed; people never reacted to heat themselves.
+Pure-logic + fragment shader, zero new tris/calls.
+QC: hidden_files/REALISM-R135-HEAT-SQUINT-SWEAT-QC.md.
