@@ -1456,6 +1456,17 @@ export class CityScene {
       fill.position.y = 0.4;
       fill.renderOrder = 1;
       group.add(fill);
+      // The zone in the air (Free Fire-style bubble): a soft dome over the whole
+      // district so the boundary reads overhead too, not only at ground level.
+      const minX = Math.min(...pts.map((p) => p[0])), maxX = Math.max(...pts.map((p) => p[0]));
+      const minZ = Math.min(...pts.map((p) => p[1])), maxZ = Math.max(...pts.map((p) => p[1]));
+      const dome = new THREE.Mesh(
+        new THREE.SphereGeometry(1, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2),
+        new THREE.MeshBasicMaterial({ color: '#ff3b4d', transparent: true, opacity: 0.06, side: THREE.BackSide, depthWrite: false, fog: false }),
+      );
+      dome.scale.set((maxX - minX) / 2, Math.max(800, (maxX - minX) * 0.15), (maxZ - minZ) / 2);
+      dome.position.set((minX + maxX) / 2, 0, (minZ + maxZ) / 2);
+      group.add(dome);
     }
     this.scene.add(group);
     this.boundary = group;
