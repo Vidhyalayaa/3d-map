@@ -45,6 +45,8 @@ export interface TerrainBackdropOptions {
   stride?: number;
   inner?: number;
   outer?: number;
+  /** District test in lon/lat: ground outside the boundary is not drawn. */
+  contains?: (lon: number, lat: number) => boolean;
 }
 
 export function buildTerrainBackdrop(
@@ -77,6 +79,7 @@ export function buildTerrainBackdrop(
       if (raw === 0) continue;
       const elev = raw / 10;
       const [lon, lat] = demProj.unproject((i + 0.5) * cell - (width * cell) / 2, (j + 0.5) * cell - (depth * cell) / 2);
+      if (opts.contains && !opts.contains(lon, lat)) continue;
       const [x, z] = cityProj.project([lon, lat]);
       const dist = Math.hypot(x - sx, z - sz);
       pos[v * 3] = x;

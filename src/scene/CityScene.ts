@@ -21,6 +21,8 @@ import { applyFwuTextures, FwuGateController, FWU_GATE_REAL } from './fwu';
 import { buildCentralPark, centralParkColliders, centralParkGateBands, updateParkGates } from './park';
 import { PeopleManager } from './people';
 import { RoadGroundSampler } from './groundContact';
+import { buildTerrainBackdrop } from './terrainBackdrop';
+import type { TerrainGrid } from '../data/terrain';
 import { AmbientHelicopter } from './helicopter';
 import { ParkBirds, parkBirdCentre } from './birds';
 import { loadCharacters } from './humanModel';
@@ -334,6 +336,8 @@ export class CityScene {
   private lampPools: THREE.Group | null = null;
   /** REALISM ROUND 3: contact-AO textures by build key ('base' or chunk id), disposed with their builds. */
   private groundAOTextures = new Map<string, THREE.Texture>();
+  /** Real DEM ground around the city (terrainBackdrop.ts). */
+  private terrainBackdrop: THREE.Mesh | null = null;
   /** REALISM ROUND 7: water-damp textures by build key, disposed alongside the AO ones. */
   private waterDampTextures = new Map<string, THREE.Texture>();
   /**
@@ -1400,6 +1404,25 @@ export class CityScene {
     this.refreshWaterSegments();
     this.disposeChunkObjects(chunk.group);
     this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  /**
+   * Real DEM ground around the city (terrainBackdrop.ts). The playable area
+   * stays flat; only the distance shows the district's true relief.
+   */
+  addTerrainBackdrop(grid: TerrainGrid, spawn: [number, number], contains?: (lon: number, lat: number) => boolean): void {
+    if (!this.proj) return;
+    this.removeTerrainBackdrop();
+    this.terrainBackdrop = buildTerrainBackdrop(grid, this.proj, spawn, { contains });
+    this.scene.add(this.terrainBackdrop);
+  }
+
+  removeTerrainBackdrop(): void {
+    if (!this.terrainBackdrop) return;
+    this.scene.remove(this.terrainBackdrop);
+    this.terrainBackdrop.geometry.dispose();
+    (this.terrainBackdrop.material as THREE.Material).dispose();
+    this.terrainBackdrop = null;
   }
 
   private disposeChunkObjects(root: THREE.Object3D) {

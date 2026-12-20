@@ -27,7 +27,9 @@ import type { SpaceView } from './ui/SpaceView';
 import { WorldStreamer } from './world/WorldStreamer';
 import { computeStats } from './data/enrich';
 import { icon, type IconName } from './ui/icons';
-import { openLobby, type LobbyChoice, type LobbyPlace } from './ui/Lobby';
+import { openLobby, type LobbyChoice, type LobbyPlace, type LobbyRoom } from './ui/Lobby';
+import { RoomSession } from './net/session';
+import { broadcastTransport } from './net/transport';
 import { AmbientAudio, clampVolume } from './scene/ambientAudio';
 import { WorldAudio } from './scene/worldAudio';
 import { WEATHER_LABEL, WEATHER_STATES, type WeatherState } from './scene/weather';
@@ -1685,7 +1687,34 @@ document.querySelectorAll<HTMLButtonElement>('[data-tap]').forEach(button => {
   button.addEventListener('click', e => { if (e.detail === 0) city?.exploration.tapAction(button.dataset.tap!); }); // keyboard activation
 });
 
+let lobbyEntry: { x: number; z: number; mode: string } | null = null;
+let borderResetAt = 0;
+
+/**
+ * Leaving the district is not allowed: a crash flash, then you are put back
+ * at the drop point you entered from. Walking is already blocked by the
+ * world boundary; this covers flight and any other way out.
+ */
+function borderGuard() {
+  if (!lobbyEntry || !city || !worldDistrict || performance.now() < borderResetAt) return;
+  const p = city.playerLocation;
+  if (!p || districtContains(worldDistrict, p.lon, p.lat)) return;
+  borderResetAt = performance.now() + 3500;
+  const entry = lobbyEntry;
+  showToast('You crossed the edge of Kanchanpur - crashed and returned to your drop point.');
+  document.body.classList.add('border-crash');
+  window.setTimeout(() => {
+    document.body.classList.remove('border-crash');
+    if (!city || !city.data) return;
+    city.exploration.start('walk', city.worldData ?? city.data, city.worldRoadPaths, undefined, { x: entry.x, z: entry.z });
+    if (entry.mode !== 'walk' && entry.mode !== 'helicopter' && entry.mode !== 'jet') {
+      city.exploration.start(entry.mode as Parameters<CityScene['exploration']['start']>[0], city.worldData ?? city.data, city.worldRoadPaths);
+    }
+  }, 800);
+}
+
 function updateHud() {
+  borderGuard();
   if (!city) return;
   const player = city.playerLocation;
   const location = travelFocus ?? player;
@@ -2602,7 +2631,7 @@ menuOverlay.addEventListener('click', (e) => {
   else if (act === 'map-mode') enterMapMode();
   else if (act === 'resume') closeMenu();
   else if (act === 'back') menuBack();
-  else if (act === 'quit-main') { menuState = menuTransition(menuState, { type: 'quit-to-main' }); renderMenu(); }
+  else if (act === 'quit-main') { returnToLobby(); }
   else if (act === 'new-game') openMenu('slots', 'new');
   else if (act === 'load') openMenu('slots', 'load');
   else if (act === 'save') openMenu('slots', 'save');
@@ -3144,11 +3173,48 @@ function worldMapPoint(lon:number,lat:number):[number,number] {
   return [25+(lon-80.0570812)/(80.5572489-80.0570812)*130,10+(29.1373657-lat)/(29.1373657-28.5507237)*180];
 }
 
+function returnToLobby() {
+  if (!city) return;
+  city.exploration.stop();
+  closeMenu();
+  openStartLobby(city);
+}
+
 /**
  * Entry lobby: mode, character and place before the world opens. Choosing a
  * place streams only the streets around it (the WorldStreamer's perimeter).
  */
 function openStartLobby(scene: CityScene) {
+  // Room code: friends open the invite link (?room=CODE) and join the same squad.
+  const params = new URLSearchParams(location.search);
+  const invited = (params.get('room') ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+  const code = invited || Math.random().toString(36).slice(2, 8).toUpperCase();
+  const session = new RoomSession(broadcastTransport(code), {
+    code,
+    name: characterLabel(gameState.character),
+    host: !invited,
+  });
+  let entered = false;
+  document.body.classList.add('in-lobby');
+
+  const room = (): LobbyRoom => {
+    const state = session.state;
+    const players = state ? Object.values(state.players) : [];
+    players.sort((a, b) => (a.id === session.id ? -1 : b.id === session.id ? 1 : a.id.localeCompare(b.id)));
+    return {
+      code,
+      selfId: session.id,
+      isHost: session.isHost,
+      players: players.map((p) => ({ id: p.id, name: p.name, ready: p.ready, isHost: p.id === state!.hostId })),
+      onReady: (ready) => session.dispatch({ type: 'ready', id: session.id, ready }),
+      onStart: () => { if (session.isHost) session.dispatch({ type: 'start', id: session.id }); },
+      onInvite: () => {
+        const url = `${location.origin}${location.pathname}?room=${code}`;
+        navigator.clipboard?.writeText(url).then(() => showToast(`Invite link copied · room ${code}`), () => showToast(`Room code: ${code}`));
+      },
+    };
+  };
+
   const lobby = openLobby({
     modes: [
       { id: 'walk', label: 'Walk' },
@@ -3162,11 +3228,24 @@ function openStartLobby(scene: CityScene) {
     defaultMode: 'walk',
     defaultCharacter: gameState.character.archetype,
     searchPlaces: lobbySearchPlaces,
+    room: room(),
     onEnter: async (choice) => {
-      const entered = await enterFromLobby(choice, scene);
-      if (entered) lobby.close();
+      entered = true;
+      const ok = await enterFromLobby(choice, scene);
+      if (ok) lobby.close();
     },
   });
+
+  session.onState((state) => {
+    lobby.update({ room: room() });
+    // Friends follow the host into the world when the round starts.
+    if (!session.isHost && state && state.phase !== 'lobby' && !entered) {
+      entered = true;
+      lobby.close();
+      void enterFromLobby({ mode: 'walk', characterId: gameState.character.archetype, location: null }, scene);
+    }
+  });
+  window.addEventListener('pagehide', () => session.leave(), { once: true });
 }
 
 async function lobbySearchPlaces(query: string): Promise<LobbyPlace[]> {
@@ -3200,6 +3279,7 @@ async function lobbySearchPlaces(query: string): Promise<LobbyPlace[]> {
 
 async function enterFromLobby(choice: LobbyChoice, scene: CityScene): Promise<boolean> {
   userChoseMode = true;
+  document.body.classList.remove('in-lobby');
   gameState.character.archetype = choice.characterId as NepaliArchetypeId;
   applyCharacterToWorld();
   saveGameState();
@@ -3238,6 +3318,8 @@ async function enterFromLobby(choice: LobbyChoice, scene: CityScene): Promise<bo
   worldHashTracking = true;
   hasStarted = true;
   syncPause();
+  const at = scene.exploration.position;
+  lobbyEntry = at ? { x: at.x, z: at.z, mode: choice.mode } : null;
   return true;
 }
 
@@ -3269,7 +3351,7 @@ async function boot() {
     // Real ground around the city: the DEM is optional, a missing pack
     // only means the horizon stays flat.
     const terrain=await loadTerrainGrid(TERRAIN_BASE,'kanchanpur').catch(()=>null);
-    if(terrain)scene.addTerrainBackdrop(terrain,[WORLD_SPAWN.lon,WORLD_SPAWN.lat]);
+    if(terrain)scene.addTerrainBackdrop(terrain,[WORLD_SPAWN.lon,WORLD_SPAWN.lat],(lon,lat)=>districtContains(district,lon,lat));
     const seed=scene.data;
     worldAreas.set('tile/0/0',START_BBOX);
     const inside=(x:number,z:number)=>{const [lon,lat]=worldProjection.unproject(x,z);return districtContains(district,lon,lat);};
