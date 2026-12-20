@@ -3442,7 +3442,7 @@ async function boot() {
       }
     };
     worldStreamer=new WorldStreamer({
-      origin:WORLD_SPAWN,tileSizeM:WORLD_TILE_METRES,radius:1,maxResident:12,
+      origin:WORLD_SPAWN,tileSizeM:WORLD_TILE_METRES,radius:1,maxResident:10,
       contains:(lon,lat)=>districtContains(district,lon,lat),
       load:async(bbox,signal)=>{
         const centre=[(bbox.west+bbox.east)/2,(bbox.south+bbox.north)/2];
