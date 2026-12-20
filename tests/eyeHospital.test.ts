@@ -19,7 +19,7 @@ import { Traffic } from '../src/scene/traffic';
 import type { RoadPath } from '../src/scene/roads';
 
 // MAH-008 — Eye Hospital and Surrounding Urban Blocks
-// (see MAH-008-GEOGRAPHIC-REFERENCE.md). Synthetic scene: an
+// (see docs/areas/MAH-008-GEOGRAPHIC-REFERENCE.md). Synthetic scene: an
 // E–W road with the Eye Hospital POI on it (compound to the
 // south), a Provincial Hospital POI ~150 m NE, N–S roads
 // bounding the compound, and shop-houses around.

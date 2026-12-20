@@ -16,7 +16,7 @@ import { classifyInstitution } from './universityRoad';
 
 /**
  * MAH-014 — Western Frontage (Option B narrow scope)
- * (see MAH-014-GEOGRAPHIC-REFERENCE.md).
+ * (see docs/areas/MAH-014-GEOGRAPHIC-REFERENCE.md).
  *
  * The 2026-11-30 imagery study (MAH-014-verification-
  * notes.md) established plainly: there are NO distinct

@@ -8,6 +8,43 @@ Mahendranagar 3D Map turns open geodata into a navigable 3D town. The centre of 
 
 A second mode, the area builder, generates a 3D diorama of any map area you select: draw a rectangle on the 2D map and the app builds that neighbourhood in 3D.
 
+## Start here (agents and contributors)
+
+This README is the **single master guide**. Every other document lives in [`docs/`](docs/) and is listed in the [documentation index](#documentation-index) below. Read in this order:
+
+1. **This README**: what the app is, how to run it, the rules below.
+2. **The latest release checkpoint**, [`docs/releases/v0.0.12.md`](docs/releases/v0.0.12.md): what changed most recently, what was verified, and the handoff notes.
+3. **The roadmap issue**: [issue #1](https://github.com/danny-exnodes/3d-map/issues/1) on GitHub, for current status.
+4. **The topic doc for your task**:
+   - performance → [`docs/PERFORMANCE-PLAN.md`](docs/PERFORMANCE-PLAN.md) (mandatory before any performance work);
+   - a map area → its geographic reference and QC report in [`docs/areas/`](docs/areas/);
+   - scene detail → [`docs/DETAIL-PLAN.md`](docs/DETAIL-PLAN.md).
+
+### Rules
+
+- **Workflow:** each piece of work is a GitHub issue. Code only once the PO and the TechLead have both agreed (label `status: ready`).
+- **Branches:** `main` is the default and deploys to GitHub Pages on merge. Work on `feature/*` or `fix/*`, open a PR, and merge only on green CI.
+- **Before every push:** `npm run typecheck && npm test && npm run build`. For performance changes, also run `npm run bench` (budgets in `bench/budget.json`; CI fails at 20 % over) and the world benchmark (`bench/world.cjs`). Record the numbers in the performance plan.
+- **Keep the performance guardrails** ([plan §6](docs/PERFORMANCE-PLAN.md)). See also the [performance plan section](#performance-plan-read-before-performance-work) below.
+- **Only real places:** area work uses imagery and OSM-grounded items only, and is recorded in that area's reference and QC report.
+- **End of a work batch:** write or extend a release checkpoint `docs/releases/vX.Y.Z.md`, using the same structure as the previous one.
+- **New documents go in `docs/`** (area material in `docs/areas/`) and get a line in the index below. Don't add Markdown files at the repository root. `CLAUDE.md` stays at the root only because Claude Code loads it from there; it points back here.
+- **Cloud sandboxes can't reach Overpass.** The default path no longer needs it; to test the Overpass branch, mock it with Playwright.
+
+### Code map
+
+| Path | What it holds |
+| --- | --- |
+| `openstreetmap/index.html`, `src/main.ts` | The OSM build (the main app): world loader, menus, HUD, settings |
+| `index.html`, `src/google/` | The Google 3D Tiles page (needs the user's own key) |
+| `src/scene/` | Scene construction: `CityScene.ts` (build and frame loop), `explore.ts` (walk, drive, fly), roads, buildings, landscape, traffic, characters, landmarks |
+| `src/worker/` | City build web worker (`city.worker.ts`) and its protocol and client |
+| `src/world/`, `src/data/`, `src/geo/`, `src/services/` | World streaming, data loading and caching, projection, external services |
+| `src/ui/` | UI components |
+| `public/` | Models, snapshots and height grids (loaded via `APP_ROOT`) |
+| `bench/` | CI benchmark (`run.cjs`, `budget.json`) and world benchmark (`world.cjs`) |
+| `tests/` | Vitest suites (single worker, `--no-isolate`; prefer dependency injection to `vi.mock`) |
+
 ## Features
 
 - **Streamed Kanchanpur world** — the app opens directly into the world (`#world=kanchanpur`): the bazaar snapshot loads first, surrounding district tiles stream in as you travel, and exploration starts on foot.
@@ -87,6 +124,67 @@ coding agents:
 
 The app is **CPU-bound** today (traffic simulation is the largest single cost), so prefer CPU
 and main-thread fixes over GPU-side tweaks. Don't migrate to WebGPU yet (see plan P5).
+
+## Documentation index
+
+All documentation lives in [`docs/`](docs/). This README is the only Markdown file at the root, apart from `CLAUDE.md`, which points here.
+
+**Plans and status**
+
+| Document | About |
+| --- | --- |
+| [docs/releases/](docs/releases/) | Release checkpoints v0.0.1 – v0.0.12; the newest is the handoff |
+| [docs/PERFORMANCE-PLAN.md](docs/PERFORMANCE-PLAN.md) | Streamed-world performance plan: phases, guardrails, measurement log |
+| [docs/DETAIL-PLAN.md](docs/DETAIL-PLAN.md) | Detail pass: round-by-round realism plan and log |
+| [docs/SPRINT-ASSIGNMENTS.md](docs/SPRINT-ASSIGNMENTS.md) | Bhimdatta sprint assignments |
+| [docs/PHASE-1-HANDOFF.md](docs/PHASE-1-HANDOFF.md) | Phase 1 handoff: Bhimdatta preview |
+| [docs/PHASE-2-DATA-PROVENANCE.md](docs/PHASE-2-DATA-PROVENANCE.md) | Phase 2 data provenance |
+| [docs/PHASE-3-TRAFFIC-HANDOFF.md](docs/PHASE-3-TRAFFIC-HANDOFF.md) | Phase 3 traffic foundation |
+
+**World and gameplay**
+
+| Document | About |
+| --- | --- |
+| [docs/FIXED-KANCHANPUR-WORLD.md](docs/FIXED-KANCHANPUR-WORLD.md) | Fixed Kanchanpur game world |
+| [docs/KANCHANPUR-BOUNDARY.md](docs/KANCHANPUR-BOUNDARY.md) | Game-world boundary |
+| [docs/EXPLORATION-HANDOFF.md](docs/EXPLORATION-HANDOFF.md) | Vehicle exploration and road race |
+| [docs/DRIVING-AND-GRAPHICS.md](docs/DRIVING-AND-GRAPHICS.md) | Free driving and nearby graphics |
+| [docs/WALKING-FIX.md](docs/WALKING-FIX.md) | Walking blank-view fix |
+| [docs/HELICOPTER-CONTROLS.md](docs/HELICOPTER-CONTROLS.md) | Helicopter controls and airport start |
+| [docs/JET-FLIGHT.md](docs/JET-FLIGHT.md) | Jet flight |
+| [docs/AIRPORT-SPAWN.md](docs/AIRPORT-SPAWN.md) | Airport takeoff anchor |
+| [docs/PLACES-AND-UI.md](docs/PLACES-AND-UI.md) | Place navigation, labels and SVG UI |
+
+**Areas, imagery and calibration**
+
+| Document | About |
+| --- | --- |
+| [docs/areas/AREA-PROGRESS.md](docs/areas/AREA-PROGRESS.md) | Section-by-section progress record and the 15-point checklist |
+| [docs/areas/GOOGLE-EARTH-CATALOGUE-2026-11-29.md](docs/areas/GOOGLE-EARTH-CATALOGUE-2026-11-29.md) | Google Earth / Maps catalogue of the town |
+| [docs/visual-calibration/CALIBRATION.md](docs/visual-calibration/CALIBRATION.md) | Visual calibration measured from satellite imagery |
+| [docs/Far-Western-University/README.md](docs/Far-Western-University/README.md) | Far Western University model handover |
+
+Each area has a geographic reference (`docs/areas/<ID>-GEOGRAPHIC-REFERENCE.md`). MAH areas also have a QC report (`docs/areas/<ID>-QC-REPORT.md`).
+
+| ID | Area | ID | Area |
+| --- | --- | --- | --- |
+| [AREA-006](docs/areas/AREA-006-GEOGRAPHIC-REFERENCE.md) | Campus / Maidan | [MAH-005](docs/areas/MAH-005-GEOGRAPHIC-REFERENCE.md) · [QC](docs/areas/MAH-005-QC-REPORT.md) | District Administration Office and Government Offices |
+| [AREA-007](docs/areas/AREA-007-GEOGRAPHIC-REFERENCE.md) | NH01 Highway Corridor (North) | [MAH-006](docs/areas/MAH-006-GEOGRAPHIC-REFERENCE.md) · [QC](docs/areas/MAH-006-QC-REPORT.md) | Mahendranagar Park and Surrounding Urban Blocks |
+| [AREA-009](docs/areas/AREA-009-GEOGRAPHIC-REFERENCE.md) | Residential South, Stage 3 AAA test area | [MAH-007](docs/areas/MAH-007-GEOGRAPHIC-REFERENCE.md) · [QC](docs/areas/MAH-007-QC-REPORT.md) | Madann Chowk and Connecting Streets |
+| [AREA-010](docs/areas/AREA-010-GEOGRAPHIC-REFERENCE.md) | Fields / Rural South + Fish Ponds | [MAH-008](docs/areas/MAH-008-GEOGRAPHIC-REFERENCE.md) · [QC](docs/areas/MAH-008-QC-REPORT.md) | Eye Hospital and Surrounding Urban Blocks |
+| [AREA-011](docs/areas/AREA-011-GEOGRAPHIC-REFERENCE.md) | Airstrip Area (West) | [MAH-009](docs/areas/MAH-009-GEOGRAPHIC-REFERENCE.md) · [QC](docs/areas/MAH-009-QC-REPORT.md) | Mahendra Highway Commercial Frontage |
+| [AREA-012](docs/areas/AREA-012-GEOGRAPHIC-REFERENCE.md) | Remaining Outskirts | [MAH-010](docs/areas/MAH-010-GEOGRAPHIC-REFERENCE.md) · [QC](docs/areas/MAH-010-QC-REPORT.md) | Airport Road and Adjoining Built-Up Area |
+| [MAH-001](docs/areas/MAH-001-GEOGRAPHIC-REFERENCE.md) · [QC](docs/areas/MAH-001-QC-REPORT.md) | Central Mahendranagar Bazaar | [MAH-011](docs/areas/MAH-011-GEOGRAPHIC-REFERENCE.md) · [QC](docs/areas/MAH-011-QC-REPORT.md) | Hospital Road and Medical Facilities |
+| [MAH-002](docs/areas/MAH-002-GEOGRAPHIC-REFERENCE.md) · [QC](docs/areas/MAH-002-QC-REPORT.md) | Planned Market Lanes | [MAH-012](docs/areas/MAH-012-GEOGRAPHIC-REFERENCE.md) · [QC](docs/areas/MAH-012-QC-REPORT.md) | University Road and Educational Institutions |
+| [MAH-003](docs/areas/MAH-003-GEOGRAPHIC-REFERENCE.md) · [QC](docs/areas/MAH-003-QC-REPORT.md) | Mahendranagar Bus Station and Transport Area | [MAH-013](docs/areas/MAH-013-GEOGRAPHIC-REFERENCE.md) · [QC](docs/areas/MAH-013-QC-REPORT.md) | Central Residential Blocks |
+| [MAH-004](docs/areas/MAH-004-GEOGRAPHIC-REFERENCE.md) · [QC](docs/areas/MAH-004-QC-REPORT.md) | Municipal Town Hall and Institutional Surroundings | [MAH-014](docs/areas/MAH-014-GEOGRAPHIC-REFERENCE.md) · [QC](docs/areas/MAH-014-QC-REPORT.md) | Western Frontage (Option B narrow scope) |
+
+**Assets**
+
+| Document | About |
+| --- | --- |
+| [docs/humans/ASSET-LICENCE.md](docs/humans/ASSET-LICENCE.md) | Human character assets: source and licence |
+| [docs/humans/ULTIMATE-PACK-REPORT.md](docs/humans/ULTIMATE-PACK-REPORT.md) | Human character pack: asset pick report |
 
 ## Data sources and credits
 

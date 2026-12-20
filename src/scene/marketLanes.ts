@@ -7,7 +7,7 @@ import type { XZ } from './geometry';
  * MAH-002 — the planned market lanes of central Mahendranagar as a "place":
  * the regular grid of numbered lanes (Street-1…5 / सडक १–५, Galli No. 3)
  * around the bazaar core, verified from Google Maps/Earth imagery
- * 2026-11-30 (see MAH-002-GEOGRAPHIC-REFERENCE.md). The MAH-001 bazaar disc
+ * 2026-11-30 (see docs/areas/MAH-002-GEOGRAPHIC-REFERENCE.md). The MAH-001 bazaar disc
  * sits INSIDE this grid, so the MAH-002 zone is the grid rectangle MINUS
  * the MAH-001 disc: objects inside the disc stay MAH-001-owned and
  * untouched, the rest of the grid gets the same deep market treatment.

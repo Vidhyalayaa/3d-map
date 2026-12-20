@@ -18,7 +18,7 @@ import { sunState } from '../src/scene/sun';
 import type { CityData, LngLat, RoadClass } from '../src/data/types';
 
 // AREA-009 — Residential South, Stage 3 AAA test area
-// (see AREA-009-GEOGRAPHIC-REFERENCE.md). MAH-013 already
+// (see docs/areas/AREA-009-GEOGRAPHIC-REFERENCE.md). MAH-013 already
 // covers the residential south at area scale; this round
 // adds ONLY the close-up courtyard on ONE south-block
 // plot: courtyard stones, clay pots, a bucket at the

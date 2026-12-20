@@ -6,7 +6,7 @@ import type { XZ } from './geometry';
 /**
  * MAH-016 — Mahakali riverfront (AREA-008): the river, its
  * bridges and the riverside roads at Mahendranagar/Bhimdatta
- * (see MAH-016-GEOGRAPHIC-REFERENCE.md).
+ * (see docs/areas/MAH-016-GEOGRAPHIC-REFERENCE.md).
  *
  * Verified geography (fresh OSM API extracts + Nominatim +
  * published sources, 2026-12-08; no live Google Maps/Earth

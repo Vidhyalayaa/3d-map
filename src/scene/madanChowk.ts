@@ -6,7 +6,7 @@ import { highwayAnchors } from './highwayFrontage';
 
 /**
  * MAH-015 — Madan Chowk (single-n) and the NH01 canal bridge
- * (see MAH-015-GEOGRAPHIC-REFERENCE.md).
+ * (see docs/areas/MAH-015-GEOGRAPHIC-REFERENCE.md).
  *
  * This is the NH01 (Mahendra Rajmarg) × Mahakali Canal bridge
  * junction at the NW terminus of the MAH-009 corridor

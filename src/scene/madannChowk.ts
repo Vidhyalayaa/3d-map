@@ -6,7 +6,7 @@ import { minAreaRect } from './roofs';
 
 /**
  * MAH-007 — Madann Chowk and Connecting Streets
- * (see MAH-007-GEOGRAPHIC-REFERENCE.md).
+ * (see docs/areas/MAH-007-GEOGRAPHIC-REFERENCE.md).
  *
  * The 2026-11-30 imagery study resolved the name confusion:
  * there are TWO different junctions with similar names, and

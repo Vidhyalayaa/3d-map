@@ -7,7 +7,7 @@ import { classifyCorridorRoad } from './universityRoad';
 
 /**
  * MAH-013 — Central Residential Blocks
- * (see MAH-013-GEOGRAPHIC-REFERENCE.md).
+ * (see docs/areas/MAH-013-GEOGRAPHIC-REFERENCE.md).
  *
  * The 2026-11-30 imagery study (MAH-013-verification-
  * notes.md) found the housing adjoining the central

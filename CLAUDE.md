@@ -1,13 +1,10 @@
 # Tiny Map: hướng dẫn cho agent
 
-Trước khi làm gì, đọc **checkpoint mới nhất** trong `docs/releases/` (hiện là [`docs/releases/v0.0.12.md`](docs/releases/v0.0.12.md)). Sau đó xem [issue #1 (Roadmap)](https://github.com/danny-exnodes/3d-map/issues/1) trên GitHub để biết trạng thái hiện tại.
+**Đọc [`README.md`](README.md) trước.** Đó là hướng dẫn chính duy nhất (master guide): cách chạy, quy trình, quy tắc, sơ đồ code và mục lục toàn bộ tài liệu. Mọi tài liệu khác nằm trong [`docs/`](docs/). File này chỉ ở thư mục gốc vì Claude Code tự đọc nó từ đây.
 
-Tóm tắt:
-- Web app Vite + TypeScript + Three.js + MapLibre, chạy hoàn toàn phía client. UI tiếng Việt.
-- Có 2 trang: `index.html` là bản Google 3D (`src/google/`, cần key của người dùng), `openstreetmap/index.html` là bản dựng OSM (`src/main.ts`). Tài nguyên trong `public/` lấy theo `APP_ROOT`.
-- Quy trình: mỗi việc là một issue, có PO đề xuất và TechLead phân tích. Chỉ code khi cả hai đã đồng ý (label `status: ready`).
-- Nhánh mặc định là `main`. Làm trên `feature/*` hoặc `fix/*`, mở PR, chờ CI xanh rồi merge. Merge vào `main` sẽ tự deploy GitHub Pages.
-- Trước khi push: `npm run typecheck && npm test && npm run build`. Với thay đổi về hiệu năng, chạy thêm `npm run bench`.
-- Sandbox cloud không gọi được Overpass (đường mặc định giờ không cần Overpass); khi test nhánh Overpass, mock bằng Playwright.
-- Hiệu năng: đọc [`docs/PERFORMANCE-PLAN.md`](docs/PERFORMANCE-PLAN.md) trước khi làm bất cứ việc gì về hiệu năng; làm theo thứ tự các phase, đo trước/sau (`npm run bench` + `bench/world.cjs`), giữ các guardrail ở §6 và cập nhật bảng đo.
+Tóm tắt nhanh (chi tiết trong README, mục "Start here"):
+- Đọc checkpoint mới nhất trong `docs/releases/` (hiện là [`docs/releases/v0.0.12.md`](docs/releases/v0.0.12.md)), rồi [issue #1 (Roadmap)](https://github.com/danny-exnodes/3d-map/issues/1).
+- Làm trên `feature/*` hoặc `fix/*`, mở PR, chờ CI xanh rồi merge. Merge vào `main` sẽ tự deploy GitHub Pages.
+- Trước khi push: `npm run typecheck && npm test && npm run build`. Với thay đổi về hiệu năng: đọc [`docs/PERFORMANCE-PLAN.md`](docs/PERFORMANCE-PLAN.md) trước, chạy thêm `npm run bench`.
+- Tài liệu mới đặt trong `docs/` (tài liệu khu vực trong `docs/areas/`) và thêm một dòng vào mục lục trong README. Không thêm file Markdown ở thư mục gốc.
 - Khi kết thúc một đợt việc, viết checkpoint mới `docs/releases/vX.Y.Z.md` theo đúng cấu trúc của bản trước.

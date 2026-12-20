@@ -4,7 +4,7 @@ import type { XZ } from './geometry';
 
 /**
  * MAH-011 — Hospital Road and Medical Facilities
- * (see MAH-011-GEOGRAPHIC-REFERENCE.md).
+ * (see docs/areas/MAH-011-GEOGRAPHIC-REFERENCE.md).
  *
  * The 2026-11-30 imagery study (MAH-011-verification-notes.md)
  * corrected the earlier single-road picture: there are TWO

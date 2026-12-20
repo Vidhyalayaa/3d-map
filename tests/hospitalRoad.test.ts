@@ -18,7 +18,7 @@ import { Traffic } from '../src/scene/traffic';
 import type { RoadPath } from '../src/scene/roads';
 
 // MAH-011 — Hospital Road and Medical Facilities
-// (see MAH-011-GEOGRAPHIC-REFERENCE.md). Synthetic scene: TWO
+// (see docs/areas/MAH-011-GEOGRAPHIC-REFERENCE.md). Synthetic scene: TWO
 // parallel E–W corridors (अस्पताल रोड upper at z=0 with a
 // bridge-flagged middle segment, आँखा अस्पताल मार्ग lower at
 // z=170), Hospital Link joining the upper road from the

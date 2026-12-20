@@ -4,7 +4,7 @@ import type { HighwayZone } from './highwayFrontage';
 
 /**
  * AREA-007 — NH01 highway corridor (north), Round 71
- * (see AREA-007-GEOGRAPHIC-REFERENCE.md).
+ * (see docs/areas/AREA-007-GEOGRAPHIC-REFERENCE.md).
  *
  * MAH-009 already owns the corridor band (shelter, speed
  * sign, apron, tempus, power/bench/tree density, fuel/EV

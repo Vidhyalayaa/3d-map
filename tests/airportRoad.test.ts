@@ -16,7 +16,7 @@ import { Traffic } from '../src/scene/traffic';
 import type { RoadPath } from '../src/scene/roads';
 
 // MAH-010 — Airport Road and Adjoining Built-Up Area
-// (see MAH-010-GEOGRAPHIC-REFERENCE.md). Synthetic scene: an
+// (see docs/areas/MAH-010-GEOGRAPHIC-REFERENCE.md). Synthetic scene: an
 // E–W Airport-named residential road with four named
 // crossing roads (Campus Road sharing a vertex, the rest
 // geometric crossings), shop-houses around, and a

@@ -5,7 +5,7 @@ import type { XZ } from './geometry';
 
 /**
  * AREA-012 — Remaining outskirts, Round 74
- * (see AREA-012-GEOGRAPHIC-REFERENCE.md).
+ * (see docs/areas/AREA-012-GEOGRAPHIC-REFERENCE.md).
  *
  * The residual roadmap area, defined by exclusion from
  * data — no village name, settlement boundary or building

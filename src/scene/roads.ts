@@ -109,7 +109,7 @@ export const UNPAVED_KINDS: ReadonlySet<RoadSurfaceKind> = new Set(['dirt', 'gra
  * pre-Round-2 `roadColor`, so untagged roads render exactly as before. A road
  * whose surface is unverified in imagery (e.g. Gobralya-18) is never forced:
  * the data tag (or this inference) governs, and the derivation is recorded in
- * DETAIL-PLAN.md.
+ * docs/DETAIL-PLAN.md.
  */
 export function roadSurfaceKind(road: Road): RoadSurfaceKind {
   const s = road.surface?.toLowerCase().split(';')[0].trim();
@@ -1161,7 +1161,7 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection, 
   const caps: [number, number, number, number, number][] = [];
   const tunnelCover = new MeshBuilder().setColor('#1d2027');
   const lampSpots: number[][] = [];
-  // DETAIL ROUND 2 counters/caps (deterministic path order; see DETAIL-PLAN.md).
+  // DETAIL ROUND 2 counters/caps (deterministic path order; see docs/DETAIL-PLAN.md).
   let vergeSegs = 0;
   let drainCovers = 0;
 
@@ -1211,7 +1211,7 @@ export function buildRoads(roads: Road[], rails: Rail[], proj: LocalProjection, 
       // DETAIL ROUND 2 — grass verges on paved residential/tertiary lanes
       // (Street View verified as a class: concrete curb/drain + grass verge;
       // which lanes carry them is parametric, hash-gated per road, flagged
-      // in DETAIL-PLAN.md). Rides in the sidewalks mesh outside the drain.
+      // in docs/DETAIL-PLAN.md). Rides in the sidewalks mesh outside the drain.
       const kind = roadSurfaceKind(road);
       if (!UNPAVED_KINDS.has(kind) && (road.cls === 'residential' || road.cls === 'tertiary') && hashString(road.id) % 100 < 55 && vergeSegs < MAX_VERGE_SEGS) {
         const vc = VERGE_COLORS[hashString(road.id) % VERGE_COLORS.length];
