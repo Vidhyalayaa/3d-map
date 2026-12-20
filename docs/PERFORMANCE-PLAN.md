@@ -128,6 +128,14 @@ long task over 50 ms.
       creation and never shared. Checked in game: after evictions, 190 disposes and no disposed material
       still in use.
 - [ ] Same for realism replacements (`replacementFor`): one real material per source material, not per mesh.
+- [x] **City build: Traffic slice off the main thread's critical path.** The single longest main-thread task
+      of a city build was the Traffic construction slice (~72 ms on the demo, CI `mainThreadMaxMs` 58–114 ms
+      against 60). Two causes, both fixed: (1) ~50 ms re-deriving the 15 district zones (residential blocks
+      and western frontage alone ~32 ms) that the worker already had the data for. The build worker now
+      returns them (`trafficZones.ts`, from the same unclipped data and projection, so results are
+      identical); the inline fallback still derives them locally. (2) ~25 ms generating the cached
+      vehicle/walker base meshes cold. `warmTrafficGeometry()` builds them in ≤ 8 ms idle slices while the
+      worker runs. Demo bench: traffic slice 72 → 22 ms.
 - [ ] **Staged shader compile.** Warm a new tile's *new* program variants a few per frame (bound to
       `composer.renderTarget1`, using `KHR_parallel_shader_compile` where present) before the tile becomes
       visible. Never compile a whole tile in one task. Watch `renderer.info.programs.length`.
@@ -203,6 +211,8 @@ Add a row per merged change (same machine and method, or say what differs).
 | 2026-12-19 | **P2 traffic scans** | walk | 12 | 172 | 0.24 M | 320 | 345 MB | 19.9 ms¹ | — |
 | 2026-12-20 | P2 material cache: off (A/B) | walk | 12 | 172 | 0.24 M | 320 | 370 MB | 13.6 ms | 268 ms |
 | 2026-12-20 | **P2 material cache** | walk | 12 | 172 | 0.24 M | 320 | 366 MB | 14.2 ms² | 253 ms |
+| 2026-12-20 | P2 city build, before (CI bench, demo) | demo | — | 41 | 0.26 M | — | — | — | 72 ms³ |
+| 2026-12-20 | **P2 city build: worker zones + geometry warm-up** | demo | — | 39 | 0.25 M | — | — | — | **22 ms**³ |
 
 ¹ CPU/frame is within run-to-run noise on a heavily loaded machine (load average 10–25 during the
 run; the same build measured 14.1–24.1 ms across quality steps that differ only in GPU work). The
@@ -212,6 +222,14 @@ the same steady-state window (27 % → 22 % of busy time).
 ² Unique materials in the whole scene 1531 → 896 (−41 %); 575 → 106 inside the 8 town tiles. Programs, frame time
 and heap are unchanged within noise: three.js already shared one program per identical material, so the win is
 fewer material objects and patch closures (memory, GC, per-tile setup), not GPU time.
+
+³ `node bench/run.cjs …?demo&bench` (SwiftShader, as in CI), longest main-thread slice of the build. Same runs:
+`buildMs` 3,150–3,290 → 760–890 ms. Most of that drop is *not* build work: the bench now finishes the first
+frame's GPU work (shader compile, ~2.5–4.5 s under SwiftShader) before it starts timing, and reports it as
+`gpuWarmupMs`. Before, that compile blocked the main thread inside the timed window, and the worker's
+result message sat queued behind it (worker compute itself is ~450 ms; see `buildPhases`). On a real GPU
+the same first-frame compile still costs seconds on the first load: that is the "Staged shader compile"
+item above.
 
 P1 reading: draw calls −11 % to −36 % and triangles −21 % to −39 % (deterministic). CPU per frame
 is unchanged within run-to-run noise (±5 ms on this machine), because it's dominated by
