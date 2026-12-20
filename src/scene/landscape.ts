@@ -11,6 +11,7 @@ import { minAreaRect } from './roofs';
 import { patchGrassBreakup, segmentCrossing, type RoadPath } from './roads';
 import type { SpatialGrid } from './spatial';
 import { patchBarkTone, patchCrownSway, patchFoliageTone, patchGroundTone, patchWaterGlint } from './visualPatches';
+import { CARD_NAME, leafCardGeometry, patchLeafCard } from './leafCards';
 import { patchTextureDetail } from './texturePipeline';
 import { bazaarCentre, BAZAAR_RADIUS } from './bazaar';
 import { busParkCentre, BUS_PARK_RADIUS } from './busPark';
@@ -1537,6 +1538,26 @@ function buildTrees(spots: [number, number, number, boolean?][], r: () => number
   crowns.castShadow = trunks.castShadow = true;
   crowns.receiveShadow = true;
   g.add(trunks, crowns);
+  // TREE SILHOUETTES: leaf-cluster cards around every crown, same
+  // transform and tone. Shipped with all instances; LeafCardLod draws only
+  // the nearest trees (count is set at runtime). No shadow pass.
+  if (spots.length) {
+    const cardMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    patchCrownSway(cardMat);
+    patchFoliageTone(cardMat, 2.2, 3.5, 1, 0.35, 0);
+    patchLeafCard(cardMat);
+    patchTextureDetail(cardMat, 'leaf'); // same world-space leaf texture as the crown
+    const cards = new THREE.InstancedMesh(leafCardGeometry(), cardMat, crowns.count);
+    (cards.instanceMatrix.array as Float32Array).set(crowns.instanceMatrix.array as Float32Array);
+    if (crowns.instanceColor) cards.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(crowns.instanceColor.array as Float32Array), 3);
+    cards.name = CARD_NAME;
+    // Ships drawing nothing: the instance buffer holds every tree, and
+    // LeafCardLod raises count to the nearest few at runtime.
+    cards.count = 0;
+    cards.castShadow = false;
+    cards.receiveShadow = false;
+    g.add(cards);
+  }
   return g;
 }
 

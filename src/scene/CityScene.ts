@@ -45,6 +45,7 @@ import { setTextureQuality } from './texturePipeline';
 import { lighting, sunState, type SunState } from './sun';
 import { Traffic, warmTrafficGeometry } from './traffic';
 import { trafficZones, type TrafficZones } from './trafficZones';
+import { LeafCardLod } from './leafCards';
 import { classifyLifePlace, type LifePlace } from './cityLife';
 import { ACTIVE_REGION } from '../config';
 import { Explore } from './explore';
@@ -284,6 +285,8 @@ export class CityScene {
   private traffic: Traffic | null = null;
   /** CROWD CLOSE-UP: rigged bodies for the nearest crowd walkers. */
   private crowdCloseUp: CrowdCloseUpPool | null = null;
+  /** TREE SILHOUETTES: leaf cards on the nearest trees of every tile. */
+  private readonly leafCards = new LeafCardLod();
   /** Animation Round 1: the ambient helicopter circuit (user-requested experience feature). */
   private helicopter: AmbientHelicopter | null = null;
   /** Peak Detailing Round: ambient birds circling the park (user-requested experience feature). */
@@ -981,6 +984,7 @@ export class CityScene {
     onProgress('build', .9, 'Preparing nearby graphics');
     this.spatialGraphics = await prepareSpatialGraphics(built.group, nextFrame, (f) => onProgress('build', .9 + .07 * f, 'Preparing nearby graphics'));
     phase('spatial');
+    this.leafCards.register(built.group);
     // REALISM ROUND 3: ground/road contact darkening from the real
     // building footprints (groundAO.ts). REALISM ROUND 7: the
     // water-damp field is supplied by the same call.
@@ -1333,6 +1337,7 @@ export class CityScene {
       // PERF PLAN P1: the tile is placed and static from here on; only the
       // park (swinging gates) keeps per-frame matrix updates.
       freezeStaticTransforms(group, new Set(parkGroup ? [parkGroup] : []));
+      this.leafCards.register(group);
       // REALISM ROUND 3: contact AO for this chunk (bounds mapped into
       // the spawn frame with the same origin/scale as the group).
       // REALISM ROUND 7: water-damp field rides along.
@@ -1397,6 +1402,7 @@ export class CityScene {
     this.worldJobs.delete(id); // pending jobs become stale and dispose their results
     const chunk = this.worldChunks.get(id);
     if (!chunk) return;
+    this.leafCards.unregister(chunk.group);
     // Realism retains original materials; release this tile's entries before
     // disposing so it cannot retain evicted meshes. PERF PLAN P1: only this
     // tile — the old restore()+applyRealism(true) rebuilt every material in
@@ -1461,6 +1467,7 @@ export class CityScene {
         else mat?.dispose();
       });
     this.realism.reset();
+    this.leafCards.clear();
     clearSharedTileMaterials();
     dispose(this.city);
     this.city.clear();
@@ -2254,6 +2261,7 @@ export class CityScene {
       this.traffic?.update(dt,undefined,undefined,this.controls.target,Math.max(160,camDist*0.35),Math.max(340,camDist*0.75),this.camera.position);
     }
     if (this.colorMode === 'real') this.realism.updateCrownLod(this.camera.position);
+    this.leafCards.update(this.camera.position);
     this.updateFwuGate(dt, player ? [{ x: player.x, z: player.z }] : []);
     this.helicopter?.update(dt);
     this.birds?.update(dt, this.night);

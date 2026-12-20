@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { type BuildingUniforms, createBuildingMaterial } from './buildings';
 import { patchKerbStripes, patchMarkingWear, patchRoadWear, patchGrassBreakup } from './roads';
 import { patchBarkTone, patchCloseUpSurface, patchCrownSway, patchFoliageTone, patchGroundTone, patchParkStone, patchWaterGlint } from './visualPatches';
+import { patchLeafCard } from './leafCards';
 import { patchEnvDetail } from './envRealism';
 import { patchTextureByCode } from './texturePipeline';
 
@@ -236,6 +237,7 @@ function createMaterial(d: MaterialDesc, shared: { buildings?: BuildingUniforms 
   if (d.userData.waterGlint) patchWaterGlint(m, !!d.userData.waterFlow);
   if (d.userData.crownSway) patchCrownSway(m, d.userData.crownSwayBase ?? 2.2, d.userData.crownSwaySpan ?? 3.5, d.userData.crownSwayAmp ?? 0.07);
   if (d.userData.foliageTone) patchFoliageTone(m, d.userData.foliageBase ?? 2.2, d.userData.foliageSpan ?? 3.5, d.userData.foliageStrength ?? 1, d.userData.foliageGrad ?? 0.35, d.userData.foliageEdge ?? 0);
+  if (d.userData.leafCard) { delete m.userData.leafCardPatched; patchLeafCard(m); }
   if (d.userData.barkTone) patchBarkTone(m);
   if (d.userData.closeUpSurface) patchCloseUpSurface(m);
   // ROUND 87 detail-mesh close-up shader (envRealism.ts) — same treatment.
