@@ -320,3 +320,15 @@ from data — never in traffic, never harmed. Trot leg-swing +
 tail wag in vertex shader, rest cycle grows at night/rain/heat,
 coat tints vary. One instanced draw call, ~90 tris/dog.
 QC: hidden_files/REALISM-R145-STRAY-DOGS-QC.md.
+
+Round 146 (2026-12-20): bazaar murmur — MASTER REALISM
+PROMPT 13 SHOPS & MARKET; murmurGainFor/bazaarProximityFor in
+ambientAudio.ts, fed from CityScene nearest real market/shop/
+restaurant place + local hour. Audit: shutters by time of day
+(R137), shop interiors, queues, cloth flutter existed; the
+bazaar itself was silent (town hum only). Band-passed crowd
+murmur now rises inside the bazaar in bazaar hours (morning
+build, midday dip, evening peak, silent deep night), rain
+dampens, altitude fades; far from shops exactly 0, existing
+layer gains unchanged. Synth only, no voices; zero tris/calls.
+QC: hidden_files/REALISM-R146-BAZAAR-MURMUR-QC.md.

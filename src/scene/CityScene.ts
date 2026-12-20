@@ -35,6 +35,7 @@ import { deserializeObjectsSliced } from './serialize';
 import { createLampPools, litShare } from './nightLights';
 import { buildGroundAOField, groundAOTexture, type GroundAOUniforms, buildWaterDampField, waterDampTexture, type WaterDampUniforms, GROUND_AO_SUN, sunShadeOffset } from './groundAO';
 import type { AmbientAudio } from './ambientAudio';
+import { bazaarProximityFor } from './ambientAudio'; // ROUND 146
 import type { WorldAudio } from './worldAudio';
 import { spatialPan } from './worldAudio'; // R98 pass-by pan
 import { WeatherSystem, cloudDrift, lampFlickerFactor, type WeatherState } from './weather';
@@ -2424,7 +2425,14 @@ export class CityScene {
       this.lastCamPos.copy(this.camera.position);
       this.lastCamAt = now;
       const speed = Math.max(0, Math.min(1, camSpeed / 25));
-      this.ambientAudio.setEnvironment({ waterProximity, dayFactor: 1 - this.night, altitude, speed, rain01: this.weather.rain }); // R98 rain silences wildlife
+      // R146 bazaar murmur: nearest real market/shop/restaurant place.
+      let bazaarDist = Infinity;
+      for (const p of this.lifePlaces) {
+        if (p.kind !== 'market' && p.kind !== 'shop' && p.kind !== 'restaurant') continue;
+        const d = Math.hypot(p.x - this.camera.position.x, p.z - this.camera.position.z);
+        if (d < bazaarDist) bazaarDist = d;
+      }
+      this.ambientAudio.setEnvironment({ waterProximity, dayFactor: 1 - this.night, altitude, speed, rain01: this.weather.rain, bazaarProximity: bazaarProximityFor(bazaarDist), localHour: this.localHour }); // R98/R146
     }
     if (this.worldAudio?.running && now - this.lastWorldAudioAt > 120) {
       this.lastWorldAudioAt = now;

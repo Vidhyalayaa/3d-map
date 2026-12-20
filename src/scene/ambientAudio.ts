@@ -46,6 +46,10 @@ export interface AmbientEnvironment {
   speed?: number;
   /** ROUND 98: 0 dry … 1 heavy rain (silences wildlife). */
   rain01?: number;
+  /** ROUND 146: 0 far from shops … 1 inside the bazaar. */
+  bazaarProximity?: number;
+  /** ROUND 146: local clock hour 0..24 (bazaar hours curve). */
+  localHour?: number;
 }
 
 const clamp01 = (v: number): number => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
@@ -157,6 +161,42 @@ export function chirpVariation(seed: number): { freqMul: number; durMul: number;
   return { freqMul: 0.85 + r * 0.45, durMul: 0.8 + r2 * 0.6, notes: 2 + (h % 3) };
 }
 
+/**
+ * ROUND 146 bazaar murmur (MASTER REALISM PROMPT 13 SHOPS &
+ * MARKET): audit found town hum/wildlife/water layers but the
+ * bazaar itself was silent — no crowd murmur near real market/
+ * shop places. Pure gain: proximity to real POIs (CityScene
+ * feeds it), bazaar hours (morning build, slight midday dip,
+ * evening peak, silent deep night), rain dampens, altitude
+ * fades. Peak 0.055, well under the 0.15 layer cap; far from
+ * shops or at night exactly 0, so existing layers/levels are
+ * unchanged. Synthesised band-passed noise only — no voices,
+ * no speech, no recording claimed; NOT listen-checked.
+ */
+export function bazaarProximityFor(distM: number): number {
+  if (!Number.isFinite(distM)) return 0;
+  return smooth01(1 - Math.max(0, distM - 25) / 195); // full <=25 m, none >=220 m
+}
+
+export function murmurGainFor(bazaarProximity01: number, localHour: number, rain01 = 0, altitude01 = 0): number {
+  const prox = smooth01(bazaarProximity01);
+  if (prox <= 0) return 0;
+  const h = Number.isFinite(localHour) ? ((localHour % 24) + 24) % 24 : 12;
+  // Bazaar hours envelope: shut deep night, opens from ~06:30,
+  // busy late morning, slight early-afternoon lull, evening peak,
+  // winding down after 21:00.
+  const seg = (a: number, b: number, x: number) => smooth01((x - a) / (b - a));
+  let hours: number;
+  if (h < 6.5 || h >= 23) hours = 0;
+  else if (h < 10) hours = seg(6.5, 10, h);
+  else if (h < 13) hours = 1 - 0.18 * seg(11, 13, h);
+  else if (h < 16.5) hours = 0.82 + 0.18 * seg(14, 16.5, h);
+  else if (h < 20.5) hours = 1;
+  else hours = 1 - seg(20.5, 23, h);
+  const rain = clamp01(rain01), alt = clamp01(altitude01);
+  return 0.055 * prox * hours * (1 - 0.45 * rain) * (1 - 0.85 * alt);
+}
+
 /** ROUND 98 limiter params (pure; mirrors worldAudio's -- each
  *  context limits its own master, transparent below threshold). */
 export function ambientLimiterParams() {
@@ -174,6 +214,8 @@ interface LayerNodes {
   sources: AudioBufferSourceNode[];
   filters: BiquadFilterNode[];
   gains: Record<keyof AmbientGains, GainNode>;
+  murmurGain: GainNode; // ROUND 146 bazaar murmur layer
+  murmurLfoGain: GainNode;
   master: GainNode;
   lfos: OscillatorNode[];
   lfoGains: GainNode[];
@@ -282,6 +324,7 @@ export class AmbientAudio {
       const water = layer('bandpass', 800, 0.8);
       const town = layer('lowpass', 180, 0.5);
       const nature = layer('highpass', 2500, 0.5);
+      const murmur = layer('bandpass', 520, 0.6); // R146 crowd-band murmur
 
       // Slow swells so the wind breathes and the rustle drifts —
       // gentle LFOs on the layer gains, never sudden sounds.
@@ -301,11 +344,20 @@ export class AmbientAudio {
       };
       swell(wind.gain, 0.07, 0.02);
       swell(nature.gain, 0.05, 0.015);
+      // R146: murmur breathes like a crowd (depth scaled with gain
+      // in applyEnvironment so it never dips below silence).
+      const murmurLfo = ctx.createOscillator();
+      murmurLfo.type = 'sine'; murmurLfo.frequency.value = 0.11;
+      const murmurLfoGain = ctx.createGain(); murmurLfoGain.gain.value = 0;
+      murmurLfo.connect(murmurLfoGain); murmurLfoGain.connect(murmur.gain.gain);
+      murmurLfo.start(); lfos.push(murmurLfo); lfoGains.push(murmurLfoGain);
 
       this.nodes = {
         sources,
-        filters: [wind.filter, water.filter, town.filter, nature.filter],
+        filters: [wind.filter, water.filter, town.filter, nature.filter, murmur.filter],
         gains: { wind: wind.gain, water: water.gain, town: town.gain, nature: nature.gain },
+        murmurGain: murmur.gain,
+        murmurLfoGain,
         master,
         lfos,
         lfoGains,
@@ -336,7 +388,7 @@ export class AmbientAudio {
         /* already stopped */
       }
     }
-    const all: AudioNode[] = [...nodes.sources, ...nodes.filters, ...Object.values(nodes.gains), nodes.master, ...nodes.lfos, ...nodes.lfoGains];
+    const all: AudioNode[] = [...nodes.sources, ...nodes.filters, ...Object.values(nodes.gains), nodes.murmurGain, nodes.master, ...nodes.lfos, ...nodes.lfoGains];
     for (const n of all) {
       try {
         n.disconnect();
@@ -370,7 +422,7 @@ export class AmbientAudio {
     const now = Date.now();
     if (now - this.lastEnvAt < 250) return;
     this.lastEnvAt = now;
-    this.env = { waterProximity: clamp01(env.waterProximity), dayFactor: clamp01(env.dayFactor), altitude: clamp01(env.altitude ?? 0), speed: clamp01(env.speed ?? 0), rain01: clamp01(env.rain01 ?? 0) };
+    this.env = { waterProximity: clamp01(env.waterProximity), dayFactor: clamp01(env.dayFactor), altitude: clamp01(env.altitude ?? 0), speed: clamp01(env.speed ?? 0), rain01: clamp01(env.rain01 ?? 0), bazaarProximity: clamp01(env.bazaarProximity ?? 0), localHour: Number.isFinite(env.localHour) ? env.localHour : 12 };
     this.applyEnvironment(false);
   }
 
@@ -390,6 +442,9 @@ export class AmbientAudio {
     this.nodes.gains.water.gain.setTargetAtTime(g.water, t, 1.5);
     this.nodes.gains.town.gain.setTargetAtTime(g.town, t, 1.5);
     this.nodes.gains.nature.gain.setTargetAtTime(g.nature, t, 1.5);
+    const murmur = murmurGainFor(this.env.bazaarProximity ?? 0, this.env.localHour ?? 12, this.env.rain01 ?? 0, this.env.altitude ?? 0); // R146
+    this.nodes.murmurGain.gain.setTargetAtTime(murmur, t, 1.5);
+    this.nodes.murmurLfoGain.gain.setTargetAtTime(murmur * 0.35, t, 1.5);
     this.scheduleWildlife(t);
   }
 

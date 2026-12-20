@@ -413,16 +413,17 @@ describe('REALISM ROUND 7 — Part B: AmbientAudio graph (fake context)', () => 
     expect(audio.running).toBe(true);
     expect(factoryCalls()).toBe(1);
     // R98: one decorrelated source per layer (was 1 shared mono).
-    expect(fake.sources).toHaveLength(4);
+    // R146: +1 bazaar-murmur layer = 5 sources.
+    expect(fake.sources).toHaveLength(5);
     expect(fake.sources[0].started).toBe(1);
     expect(fake.sources[0].loop).toBe(true);
-    expect(fake.filters.map((f) => f.type)).toEqual(['lowpass', 'bandpass', 'lowpass', 'highpass']);
-    expect(fake.filters.map((f) => f.frequency.value)).toEqual([400, 800, 180, 2500]);
-    expect(fake.oscs).toHaveLength(2); // wind + nature swells
+    expect(fake.filters.map((f) => f.type)).toEqual(['lowpass', 'bandpass', 'lowpass', 'highpass', 'bandpass']); // R146 murmur
+    expect(fake.filters.map((f) => f.frequency.value)).toEqual([400, 800, 180, 2500, 520]); // R146
+    expect(fake.oscs).toHaveLength(3); // wind + nature swells + R146 murmur breathe
     // Double start: no rebuild, no second context.
     expect(audio.start()).toBe(true);
     expect(factoryCalls()).toBe(1);
-    expect(fake.sources).toHaveLength(4);
+    expect(fake.sources).toHaveLength(5); // R146
     audio.stop();
     expect(audio.running).toBe(false);
     expect(fake.sources[0].stopped).toBe(1);
@@ -432,7 +433,7 @@ describe('REALISM ROUND 7 — Part B: AmbientAudio graph (fake context)', () => 
     expect(fake.suspends).toBe(1);
     // Start again rebuilds cleanly on the same context.
     expect(audio.start()).toBe(true);
-    expect(fake.sources).toHaveLength(8); // R98: 4 per rebuild
+    expect(fake.sources).toHaveLength(10); // R98 4 + R146 murmur = 5 per rebuild
     expect(audio.running).toBe(true);
     audio.stop();
   });
