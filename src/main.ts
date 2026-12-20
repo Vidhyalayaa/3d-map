@@ -36,7 +36,7 @@ import { WorldAudio } from './scene/worldAudio';
 import { WEATHER_LABEL, WEATHER_STATES, type WeatherState } from './scene/weather';
 import { SAVE_SLOTS, browserSaveStorage, deleteSave, readSave, slotSummary, writeSave } from './scene/damage';
 import { searchWorldPlaces } from './world/placeSearch';
-import { famousMatches, famousPlaceRow, famousPlacesHeader, installFamousSearchStyles, type FamousPlace } from './ui/famousPlaces';
+import { FAMOUS_PLACES, famousMatches, famousPlaceRow, famousPlacesHeader, installFamousSearchStyles, type FamousPlace } from './ui/famousPlaces';
 import { WORLD_NAME, WORLD_SPAWN, WORLD_TILE_METRES, WORLD_BBOX, START_BBOX, districtContains, filterDistrictData, parseWorldLocationHash, worldLocationHash, type DistrictFeature, type WorldLocation } from './world/kanchanpur';
 import { NEPALI_CAST, type NepaliArchetypeId } from './scene/nepaliCast';
 import { classifyLifePlace } from './scene/cityLife';
@@ -3245,6 +3245,7 @@ function openStartLobby(scene: CityScene) {
     defaultCharacter: gameState.character.archetype,
     searchPlaces: lobbySearchPlaces,
     onRandom: async () => randomHiddenPlace(),
+    suggestDefault: defaultLobbyPlaces,
     room: room(),
     onEnter: async (choice) => {
       entered = true;
@@ -3263,6 +3264,30 @@ function openStartLobby(scene: CityScene) {
     }
   });
   window.addEventListener('pagehide', () => session.leave(), { once: true });
+}
+
+const RECENT_PLACES_KEY = 'kanchanpur.recentPlaces';
+
+function recentLobbyPlaces(): LobbyPlace[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(RECENT_PLACES_KEY) ?? '[]') as LobbyPlace[];
+    return Array.isArray(raw) ? raw.filter((p) => p && typeof p.lon === 'number' && typeof p.lat === 'number').slice(0, 6) : [];
+  } catch { return []; }
+}
+
+function noteLobbyPlace(p: LobbyPlace): void {
+  const rest = recentLobbyPlaces().filter((q) => Math.abs(q.lon - p.lon) > 1e-4 || Math.abs(q.lat - p.lat) > 1e-4);
+  try { localStorage.setItem(RECENT_PLACES_KEY, JSON.stringify([p, ...rest].slice(0, 6))); } catch { /* private mode */ }
+}
+
+/** Focus-time suggestions: where you went before, then the district's landmarks. */
+function defaultLobbyPlaces(): LobbyPlace[] {
+  const recent = recentLobbyPlaces();
+  const key = (p: LobbyPlace) => `${p.lon.toFixed(4)},${p.lat.toFixed(4)}`;
+  const seen = new Set(recent.map(key));
+  const famous = FAMOUS_PLACES.map((f) => ({ name: `${f.name} gate, ${f.detail}`, lon: f.lon, lat: f.lat }))
+    .filter((p) => { const k = key(p); if (seen.has(k)) return false; seen.add(k); return true; });
+  return [...recent, ...famous].slice(0, 10);
 }
 
 function lobbyCast() {
@@ -3346,6 +3371,7 @@ async function enterFromLobby(choice: LobbyChoice, scene: CityScene): Promise<bo
       }
       hideArenaLoad();
     }
+    noteLobbyPlace(loc);
     const point = scene.worldCoordinate(loc.lon, loc.lat);
     target = { x: point.x, z: point.z };
   }
@@ -3427,7 +3453,7 @@ async function boot() {
       }
     };
     worldStreamer=new WorldStreamer({
-      origin:WORLD_SPAWN,tileSizeM:WORLD_TILE_METRES,radius:1,maxResident:12,
+      origin:WORLD_SPAWN,tileSizeM:WORLD_TILE_METRES,radius:1,maxResident:10,
       contains:(lon,lat)=>districtContains(district,lon,lat),
       load:async(bbox,signal)=>{
         const centre=[(bbox.west+bbox.east)/2,(bbox.south+bbox.north)/2];
