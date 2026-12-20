@@ -26,6 +26,7 @@ import type { TerrainGrid } from '../data/terrain';
 import { AmbientHelicopter } from './helicopter';
 import { ParkBirds, parkBirdCentre } from './birds';
 import { ParkDogs } from './dogs'; // ROUND 145 stray dogs
+import { DeerHerd, habitatAnchor } from './shuklaphantaWildlife'; // ROUND 152 SIMULATED deer/wetland birds
 import { loadCharacters } from './humanModel';
 import { loadRideTukTuk } from './rideVehicles';
 import { spawnCameo, type Cameo } from './cameoCharacter';
@@ -302,6 +303,9 @@ export class CityScene {
   private birds: ParkBirds | null = null;
   /** ROUND 145: stray dogs resting/wandering in the same real park. */
   private dogs: ParkDogs | null = null;
+  /** ROUND 152: SIMULATED swamp-deer herd, only on mapped phanta inside OSM protected boundary. */
+  private deer: DeerHerd | null = null;
+  private wetlandBirds: ParkBirds | null = null;
   private fwuGate: FwuGateController | null = null;
   private fwuEngGate: FwuGateController | null = null;
   /** Movable FWU gate API: vehicle/truck hit swings leaves on hinges. */
@@ -1199,6 +1203,21 @@ export class CityScene {
       this.scene.add(this.dogs.mesh);
     }
 
+    // ROUND 152 Shuklaphanta wildlife (SIMULATED, unpinned): herd
+    // only on mapped phanta inside the OSM protected boundary,
+    // wetland flock only over mapped tal/wetland inside it. Town
+    // data has neither -> zero added calls on the bench.
+    const phantaAnchor = habitatAnchor(data, proj, 'phanta');
+    if (phantaAnchor) {
+      this.deer = new DeerHerd(phantaAnchor.centre, phantaAnchor.radius);
+      this.scene.add(this.deer.mesh);
+    }
+    const wetlandAnchor = habitatAnchor(data, proj, 'wetland');
+    if (wetlandAnchor) {
+      this.wetlandBirds = new ParkBirds(wetlandAnchor.centre, Math.min(wetlandAnchor.radius, 90));
+      this.scene.add(this.wetlandBirds.mesh);
+    }
+
     this.addPlaceLabels(data, 'base');
 
     this.placePin();
@@ -1719,6 +1738,8 @@ export class CityScene {
       this.dogs.dispose();
       this.dogs = null;
     }
+    if (this.deer) { this.deer.dispose(); this.deer = null; } // R152
+    if (this.wetlandBirds) { this.wetlandBirds.dispose(); this.wetlandBirds = null; }
     for (const l of this.labels) l.el.remove();
     this.labels = [];
     this.labelCamKey = '';
@@ -2557,6 +2578,8 @@ export class CityScene {
     this.helicopter?.update(dt);
     this.birds?.update(dt, this.night, this.weather.wind * this.weather.gust, this.weather.windDirection, this.weather.rain); // R122 wind/rain flight
     this.dogs?.update(dt, this.night, this.weather.rain, Math.max(0, this.sunDir.y) * (1 - this.cloud) * (1 - this.weather.wet)); // R145 rest more night/rain/heat
+    this.deer?.update(dt, this.night, this.weather.rain); // R152 graze/alert
+    this.wetlandBirds?.update(dt, this.night, this.weather.wind * this.weather.gust, this.weather.windDirection, this.weather.rain); // R152
     this.pin.update(dt, this.camera);
     const now = performance.now();
     if (this.lightDirty && now - this.lastLightUpdate > 120) {
