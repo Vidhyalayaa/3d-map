@@ -6,6 +6,7 @@ import { MAHENDRANAGAR_AIRPORT } from './world/airport';
 import { cacheClearUnpinned, cacheUsage } from './data/cache';
 import { type CityId, deletePackage, downloadPackage, listPackages, loadWards, packageSize, registerServiceWorker, searchWards, type Ward, wardAreaKm2 } from './data/offline';
 import { loadCity } from './data/loader';
+import { loadTerrainGrid } from './data/terrain';
 import type { BBox, Building, CityData, FootprintSource, HeightSource, ProgressStep } from './data/types';
 import { bboxAreaKm2, bboxAround, pointInRing, LocalProjection } from './geo/projection';
 import type { CityScene } from './scene/CityScene';
@@ -613,6 +614,8 @@ let loadAbort: AbortController | null = null;
 
 /** Height grids: bundled under public/heights/, plus an on-demand endpoint in dev or when configured (#3, #4). */
 const HEIGHTS_BASE = new URL('heights/', APP_ROOT).href;
+/** Real ground terrain (Copernicus GLO-30) converted by tools/terrain-tiles.mjs. */
+const TERRAIN_BASE = new URL('terrain/kanchanpur/', APP_ROOT).href;
 const HEIGHTS_API = (import.meta.env.VITE_HEIGHTS_API as string | undefined) || (import.meta.env.DEV ? new URL('/api/heights', location.href).href : undefined);
 
 // OSM source (#17): Overture's OSM-derived data by default, Overpass on request.
@@ -994,6 +997,11 @@ function enterGameMode() {
   document.getElementById('btn-to-game')?.remove();
   document.body.classList.add('game-world');
   showCity();
+  const cityView = document.getElementById('city-view');
+  if (cityView) {
+    cityView.classList.add('city-entering');
+    requestAnimationFrame(() => requestAnimationFrame(() => cityView.classList.remove('city-entering')));
+  }
   syncPause();
 }
 
@@ -1343,6 +1351,35 @@ function currentDate(): Date {
 
 const clockLabel = (mins: number) => `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(Math.floor(mins % 60)).padStart(2, '0')}`;
 
+// Count-up for the traffic readout: values glide to their new totals
+// instead of snapping when the clock or the simulation changes density.
+let trafficShown: number[] | null = null;
+let trafficRaf = 0;
+
+function showTrafficCounts(values: number[]) {
+  const el = $('i-traffic');
+  const paint = (v: number[]) => {
+    el.textContent = `${fmt(v[0])} motorbikes · ${fmt(v[1])} cars/buses/trucks · ${fmt(v[2])} bicycles · ${fmt(v[3])} people · ~${fmt(v[4])}% of typical speed (simulated)`;
+  };
+  const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+  const from = trafficShown;
+  cancelAnimationFrame(trafficRaf);
+  if (!from || reduced) {
+    trafficShown = values;
+    paint(values);
+    return;
+  }
+  const t0 = performance.now();
+  const step = (now: number) => {
+    const t = Math.min(1, (now - t0) / 600);
+    const e = 1 - Math.pow(1 - t, 3);
+    trafficShown = from.map((f, i) => f + (values[i] - f) * e);
+    paint(trafficShown);
+    if (t < 1) trafficRaf = requestAnimationFrame(step);
+  };
+  trafficRaf = requestAnimationFrame(step);
+}
+
 function applyTime() {
   if (!city) return;
   const mins = Number(slider.value);
@@ -1352,7 +1389,7 @@ function applyTime() {
   $('t-sun').textContent = s.altitudeDeg > 0 ? `Sun ${fmt(s.altitudeDeg)}° · ${s.compass}` : s.night > 0.9 ? 'Night · lights on' : 'Sunrise / sunset';
   const ts = city.trafficStats;
   const bk = ts.byKind as Record<string, number>;
-  $('i-traffic').textContent = `${fmt(bk.moto ?? 0)} motorbikes · ${fmt((bk.car ?? 0) + (bk.bus ?? 0) + (bk.truck ?? 0))} cars/buses/trucks · ${fmt(bk.bicycle ?? 0)} bicycles · ${fmt(ts.people)} people · ~${fmt(ts.flow * 100)}% of typical speed (simulated)`;
+  showTrafficCounts([bk.moto ?? 0, (bk.car ?? 0) + (bk.bus ?? 0) + (bk.truck ?? 0), bk.bicycle ?? 0, ts.people, ts.flow * 100]);
   document.querySelector('#city-view .info')?.classList.toggle('night', s.night > 0.5);
 }
 slider.addEventListener('input', applyTime);
@@ -1546,6 +1583,7 @@ document.querySelectorAll<HTMLButtonElement>('[data-explore]').forEach(button =>
     // Picking a mode is a clear intent to play: close any open menu first,
     // otherwise the menu keeps the game paused and the keys seem dead.
     userChoseMode = true;
+    worldHashTracking = true;
     if (menuState.screen !== 'none') closeMenu();
     const mode = button.dataset.explore as 'walk' | 'helicopter' | 'jet' | 'race' | 'tuktuk' | 'bike';
     if (mode==='helicopter'&&city.exploration.mode==='helicopter')city.exploration.toggleHelicopterView();
@@ -1676,7 +1714,7 @@ function writeWorldLocationHash(position: WorldLocation, force = false) {
   const hash = worldLocationHash(position);
   if (hash === worldHashPosition) return;
   const now = performance.now();
-  if (!force && now - worldHashUpdatedAt < 1000) return;
+  if (!force && now - worldHashUpdatedAt < 250) return;
   history.replaceState(null, '', `${window.location.pathname}${window.location.search}${hash}`);
   worldHashPosition = hash;
   worldHashUpdatedAt = now;
@@ -1993,6 +2031,11 @@ let toastTimer = 0;
 const menuOverlay = document.createElement('div');
 menuOverlay.id = 'game-menu';
 menuOverlay.hidden = true;
+menuOverlay.addEventListener('pointermove', (e) => {
+  const r = menuOverlay.getBoundingClientRect();
+  menuOverlay.style.setProperty('--mx', `${e.clientX - r.left}px`);
+  menuOverlay.style.setProperty('--my', `${e.clientY - r.top}px`);
+});
 document.body.appendChild(menuOverlay);
 const hudEl = document.createElement('div');
 hudEl.id = 'game-hud';
@@ -2038,13 +2081,26 @@ function renderDriveHud(mode: string) {
   driveHudEl.classList.toggle('reverse', hud.reverse);
 }
 
+let toastHideTimer = 0;
+
 function showToast(text: string, seconds = 5) {
   if (BENCH) return;
   const el = $('hud-toast');
   el.textContent = text;
   el.hidden = false;
+  el.classList.remove('toast-out', 'toast-in');
+  void el.offsetWidth; // restart the entrance animation
+  el.classList.add('toast-in');
   window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => { el.hidden = true; }, seconds * 1000);
+  window.clearTimeout(toastHideTimer);
+  toastTimer = window.setTimeout(() => {
+    el.classList.remove('toast-in');
+    el.classList.add('toast-out');
+    toastHideTimer = window.setTimeout(() => {
+      el.hidden = true;
+      el.classList.remove('toast-out');
+    }, 240);
+  }, seconds * 1000);
 }
 
 function applyCharacterToWorld() {
@@ -3112,6 +3168,10 @@ async function boot() {
     await build('snapshot',{...snapshot,bbox:{...START_BBOX},name:'Kanchanpur · Bhimdatta start'});
     const scene=city as CityScene|null;
     if(!scene?.data)throw new Error('Starting scene could not load');
+    // Real ground around the city: the DEM is optional, a missing pack
+    // only means the horizon stays flat.
+    const terrain=await loadTerrainGrid(TERRAIN_BASE,'kanchanpur').catch(()=>null);
+    if(terrain)scene.addTerrainBackdrop(terrain,[WORLD_SPAWN.lon,WORLD_SPAWN.lat]);
     const seed=scene.data;
     worldAreas.set('tile/0/0',START_BBOX);
     const inside=(x:number,z:number)=>{const [lon,lat]=worldProjection.unproject(x,z);return districtContains(district,lon,lat);};
@@ -3171,7 +3231,9 @@ async function boot() {
       // start only when the user picks them from the toolbar.
       scene.topView();
     }
-    if(scene.exploration.mode==='walk'&&scene.playerLocation){
+    // Keep the shareable location slug live from the start, in any mode,
+    // so moving around always updates the URL (not only a walk-mode entry).
+    if(scene.playerLocation){
       worldHashTracking=true;
       writeWorldLocationHash(scene.playerLocation,true);
     }

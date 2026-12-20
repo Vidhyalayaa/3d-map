@@ -959,3 +959,84 @@ body.game-world #btn-back { display: none; }
   #city-view .area-info-trigger span { display: none; }
   body.game-world .world-status { left: 62px; right: 100px; transform: none; max-width: none; padding: 7px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
+
+/* ------------------------------------------------------------------
+   MOTION ROUND: interface motion vocabulary.
+   One easing family, one rise animation, press feedback, staggered
+   entrances, a living toast and a cursor-following light in the menu.
+   Everything collapses under prefers-reduced-motion (rule at line 506).
+   ------------------------------------------------------------------ */
+
+@keyframes ui-rise {
+  from { opacity: 0; transform: translateY(10px) scale(.985); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes ui-fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* Press + hover feedback: the button sinks, its icon leans in. */
+button { transition: transform .12s ease; }
+button:active:not(:disabled) { transform: translateY(1px) scale(.96); }
+.ui-icon { transition: transform .18s cubic-bezier(.2, .8, .2, 1); }
+button:hover .ui-icon { transform: translateY(-1px) scale(1.07); }
+button:active .ui-icon { transform: scale(.92); }
+
+/* Staggered reveals: menu rows and the More panel rise in sequence.
+   Menu content is re-rendered per screen, and [hidden] toggles restart
+   CSS animations, so the stagger replays every time it appears. */
+.menu-panel { position: relative; z-index: 1; }
+.menu-panel > * { animation: ui-rise .38s cubic-bezier(.2, .8, .2, 1) both; }
+.menu-panel > *:nth-child(2) { animation-delay: .03s; }
+.menu-panel > *:nth-child(3) { animation-delay: .06s; }
+.menu-panel > *:nth-child(4) { animation-delay: .09s; }
+.menu-panel > *:nth-child(5) { animation-delay: .12s; }
+.menu-panel > *:nth-child(6) { animation-delay: .15s; }
+.menu-panel > *:nth-child(7) { animation-delay: .18s; }
+.menu-panel > *:nth-child(8) { animation-delay: .21s; }
+.menu-panel > *:nth-child(9) { animation-delay: .24s; }
+.menu-panel > *:nth-child(10) { animation-delay: .27s; }
+.menu-panel > *:nth-child(n+11) { animation-delay: .3s; }
+
+#more-tools > button { animation: ui-rise .3s cubic-bezier(.2, .8, .2, 1) both; }
+#more-tools > button:nth-child(2) { animation-delay: .025s; }
+#more-tools > button:nth-child(3) { animation-delay: .05s; }
+#more-tools > button:nth-child(4) { animation-delay: .075s; }
+#more-tools > button:nth-child(5) { animation-delay: .1s; }
+#more-tools > button:nth-child(6) { animation-delay: .125s; }
+#more-tools > button:nth-child(7) { animation-delay: .15s; }
+#more-tools > button:nth-child(8) { animation-delay: .175s; }
+#more-tools > button:nth-child(n+9) { animation-delay: .2s; }
+
+/* HUD chips and vehicle HUD rise in when they appear. */
+#hud-objective, #hud-event, #hud-level, #drive-hud {
+  animation: ui-rise .3s cubic-bezier(.2, .8, .2, 1) both;
+}
+
+/* Area info dialog: panel rises, backdrop fades. */
+#city-view dialog.info[open] { animation: ui-rise .3s cubic-bezier(.2, .8, .2, 1) both; }
+#city-view dialog.info[open]::backdrop { animation: ui-fade .25s ease both; }
+
+/* Toast: enters, rests, leaves before it hides. */
+@keyframes toast-in {
+  from { opacity: 0; transform: translate(-50%, 12px) scale(.96); }
+  to   { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
+@keyframes toast-out {
+  to { opacity: 0; transform: translate(-50%, 8px) scale(.97); }
+}
+#hud-toast.toast-in { animation: toast-in .28s cubic-bezier(.2, .8, .2, 1) both; }
+#hud-toast.toast-out { animation: toast-out .22s ease both; }
+
+/* Cursor-follow light behind the menu panel. */
+#game-menu { --mx: 50%; --my: 35%; }
+#game-menu::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(520px circle at var(--mx) var(--my), rgba(192, 74, 96, .16), transparent 62%);
+  transition: background .1s linear;
+}
+
+/* Map -> game: the 3D view fades back in instead of cutting. */
+#city-view { transition: opacity .4s ease; }
+#city-view.city-entering { opacity: 0; }
