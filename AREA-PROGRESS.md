@@ -170,3 +170,15 @@ toggle gated. Audit: horn taps (R121) and reversing beeper
 (R123) existed, heavy vehicles stopped in silence.
 Pure-logic + wiring, zero new tris/calls, no shader change.
 QC: hidden_files/REALISM-R132-AIR-BRAKE-QC.md.
+
+Round 133 (2026-12-19): field crop stages (MASTER REALISM
+PROMPT 2 VEGETATION) — cropStageFor in visualPatches.ts;
+field-scale cells read as planted rows (four bearings),
+harvested stubble, fallow earth or plain green instead of
+one green carpet, in stylised and real ground shaders;
+park lawns/scrub/plantation rows excluded, wet ground
+soaks stubble/fallow back toward green. Audit: flowering/
+fruiting/flush/backlight/dew already present, fields had
+only a season tint drift. Pure-logic + fragment shader,
+zero new tris/calls.
+QC: hidden_files/REALISM-R133-CROP-STAGES-QC.md.

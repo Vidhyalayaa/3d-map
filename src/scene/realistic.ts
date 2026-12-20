@@ -452,6 +452,27 @@ const SURFACES = {
       float rowCoord = p.x * 0.25;
       float rows = mix(0.5, 0.5 + 0.5 * sin(rowCoord * 6.2831), rAA(rowCoord));
       diffuseColor.rgb *= mix(1.0, 0.90 + 0.16 * rows, plantMask);
+
+      // ROUND 133 crop-stage fields (mirrors stylised ground,
+      // cropStageFor): planted rows / stubble / fallow cells.
+      float cropFieldM = fieldM * (1.0 - plantMask);
+      if (cropFieldM > 0.001) {
+        vec2 cropCell = floor(p / 48.0);
+        float cropH = rHash(cropCell + 311.0);
+        float cropRows = step(cropH, 0.34) * (1.0 - 0.35 * uWet);
+        float cropStubble = step(0.34, cropH) * step(cropH, 0.52) * (1.0 - 0.75 * uWet);
+        float cropFallow = step(0.52, cropH) * step(cropH, 0.64) * (1.0 - 0.7 * uWet);
+        float cropAng = floor(fract(cropH * 7.31) * 4.0) * 0.7854;
+        float cropCoord = dot(p, vec2(cos(cropAng), sin(cropAng))) * 1.4;
+        float cropRow = mix(0.5, 0.5 + 0.5 * sin(cropCoord * 6.2831), rAA(cropCoord));
+        float cropFade = clamp(1.0 - length(vViewPosition) / 220.0, 0.0, 1.0);
+        diffuseColor.rgb *= mix(1.0, 0.88 + 0.20 * cropRow, cropFieldM * cropRows * cropFade);
+        float stubSpeck = mix(0.14, step(0.80, rHash(floor(p * 7.0) + 313.0)), rAA(p.x * 7.0));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.23, 0.11),
+          cropFieldM * cropStubble * (0.35 + 0.45 * stubSpeck) * cropFade);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.20, 0.14, 0.08),
+          cropFieldM * cropFallow * 0.55 * (0.7 + 0.3 * rFbm(p * 0.2 + 317.0)));
+      }
       // REALISM ROUND 10: dew sparkle — sparse hash glints on grass
       // catch the sun/moon glitter light at grazing view angles
       // (view-dependent, AA-faded; strength rides uGlitterAmt so
@@ -763,7 +784,7 @@ export function surfaceMaterial(orig: THREE.Material, surface: Surface, o: Surfa
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\nnormal = rBump(-vViewPosition, normal, rH * rFade());`);
       addFade(shader);
     };
-    mat.customProgramCacheKey = () => `real112-${surface}${bz ? 'Bz' : ''}${ml ? 'Ml' : ''}${bs ? 'Bs' : ''}${mu ? 'Mu' : ''}${da ? 'Da' : ''}${aoU ? 'AOS' : ''}${dampU ? 'WDWR' : ''}${surface === 'greens' ? 'DW' : ''}`;
+    mat.customProgramCacheKey = () => `real133-${surface}${bz ? 'Bz' : ''}${ml ? 'Ml' : ''}${bs ? 'Bs' : ''}${mu ? 'Mu' : ''}${da ? 'Da' : ''}${aoU ? 'AOS' : ''}${dampU ? 'WDWR' : ''}${surface === 'greens' ? 'DW' : ''}`;
   // ROUND 89: real textures under the procedural real-mode surface.
   const texKind: Partial<Record<Surface, TexKindName>> = {
     asphalt: 'asphalt', pavers: 'plaster', greens: 'dirt', soil: 'soil',

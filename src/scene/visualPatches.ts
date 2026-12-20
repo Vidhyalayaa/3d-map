@@ -139,6 +139,32 @@ export function dewAmount(wet: number, backlight: number): number {
   return Math.min(0.5, w * b * 0.5);
 }
 
+/**
+ * ROUND 133 JS mirror: field crop-stage character (MASTER
+ * REALISM PROMPT 2 VEGETATION). Fields carried only a season
+ * tint drift — every field read as the same green carpet.
+ * A field-scale cell hash picks a stage: planted rows,
+ * harvested stubble, fallow earth, or plain green. Parametric
+ * stage character of real mapped fields, never a surveyed
+ * crop state. Wet ground soaks stubble/fallow back toward
+ * green; rows stay but soften. Hostile-safe.
+ */
+export type CropStage = 'rows' | 'stubble' | 'fallow' | 'green';
+export function cropStageFor(hashIn: number, wetIn: number): {
+  stage: CropStage; rows: number; stubble: number; fallow: number; rowAngle: number;
+} {
+  const h = Number.isFinite(hashIn) ? hashIn - Math.floor(hashIn) : 0.9;
+  const w = Number.isFinite(wetIn) ? Math.min(1, Math.max(0, wetIn)) : 0;
+  const stage: CropStage = h < 0.34 ? 'rows' : h < 0.52 ? 'stubble' : h < 0.64 ? 'fallow' : 'green';
+  return {
+    stage,
+    rows: stage === 'rows' ? 1 - 0.35 * w : 0,
+    stubble: stage === 'stubble' ? 1 - 0.75 * w : 0,
+    fallow: stage === 'fallow' ? 1 - 0.7 * w : 0,
+    rowAngle: Math.floor((h * 7.31 % 1) * 4) * Math.PI / 4,
+  };
+}
+
 export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = null, busParkCentre: XZ | null = null, hospitalCentre: XZ | null = null, templeCentre: XZ | null = null, campusCentre: XZ | null = null, marketLanesZone: MarketLanesZone | null = null, busStationZone: BusStationZone | null = null, municipalZone: MunicipalZone | null = null, districtAdminZone: DistrictAdminZone | null = null) {
   // MAH-002 lanes branch needs the bazaar uniforms for its disc
   // exclusion; the zone is only ever derived when a bazaar centre
@@ -360,6 +386,32 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
             float rows = mix(0.5, 0.5 + 0.5 * sin(rowCoord * 6.2831), rowAA);
             diffuseColor.rgb *= mix(1.0, 0.90 + 0.16 * rows, plantMask);
             diffuseColor.rgb *= 1.0 + (vpNoise(gp * 0.8 + 131.0) - 0.5) * 0.18 * plantMask;
+          }
+
+          // ROUND 133 crop-stage fields (cropStageFor mirror):
+          // field-scale cells read as planted rows / harvested
+          // stubble / fallow earth / plain green instead of one
+          // green carpet. Park lawns, scrub and plantation rows
+          // keep their own reads; AA/distance faded, wet soaks
+          // stubble and fallow back toward green.
+          float cropFieldM = greenish * (1.0 - parkMask) * (1.0 - scrubMask) * (1.0 - plantMask);
+          if (cropFieldM > 0.001) {
+            vec2 cropCell = floor(gp / 48.0);
+            float cropH = vpHash(cropCell + 311.0);
+            float cropRows = step(cropH, 0.34) * (1.0 - 0.35 * uWet);
+            float cropStubble = step(0.34, cropH) * step(cropH, 0.52) * (1.0 - 0.75 * uWet);
+            float cropFallow = step(0.52, cropH) * step(cropH, 0.64) * (1.0 - 0.7 * uWet);
+            float cropAng = floor(fract(cropH * 7.31) * 4.0) * 0.7854;
+            vec2 cropDir = vec2(cos(cropAng), sin(cropAng));
+            float cropCoord = dot(gp, cropDir) * 1.4;
+            float cropRowAA = clamp(1.0 - fwidth(cropCoord) * 1.6, 0.0, 1.0);
+            float cropRow = mix(0.5, 0.5 + 0.5 * sin(cropCoord * 6.2831), cropRowAA);
+            diffuseColor.rgb *= mix(1.0, 0.88 + 0.20 * cropRow, cropFieldM * cropRows * vegFade);
+            float stubSpeck = mix(0.14, step(0.80, vpHash(floor(gp * 7.0) + 313.0)), vpCellAA(gp * 7.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.52, 0.30),
+              cropFieldM * cropStubble * (0.35 + 0.45 * stubSpeck) * vegFade);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.45, 0.36, 0.24),
+              cropFieldM * cropFallow * 0.55 * (0.7 + 0.3 * vpFbm(gp * 0.2 + 317.0)));
           }
           // DETAIL ROUND 6: worn desire-path streaks across green ground
           // (pale foot-worn lines on two diagonal axes), leaf litter
@@ -686,7 +738,7 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
         }`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|groundToneR115${bazaarCentre ? 'Bz' : ''}${busParkCentre ? 'Bp' : ''}${hospitalCentre ? 'Hs' : ''}${templeCentre ? 'Tm' : ''}${campusCentre ? 'Cm' : ''}${lanes ? 'Ml' : ''}${busStationZone ? 'Bs' : ''}${municipalZone ? 'Mu' : ''}${districtAdminZone ? 'Da' : ''}`;
+  mat.customProgramCacheKey = () => `${prevKey}|groundToneR133${bazaarCentre ? 'Bz' : ''}${busParkCentre ? 'Bp' : ''}${hospitalCentre ? 'Hs' : ''}${templeCentre ? 'Tm' : ''}${campusCentre ? 'Cm' : ''}${lanes ? 'Ml' : ''}${busStationZone ? 'Bs' : ''}${municipalZone ? 'Mu' : ''}${districtAdminZone ? 'Da' : ''}`;
   mat.needsUpdate = true;
 }
 
