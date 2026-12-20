@@ -57,6 +57,9 @@ const ORCHARD_GREEN = lin3('#7da653'); // SUB_COLORS.orchard (Realism Round 4)
 const VINEYARD_GREEN = lin3('#8aa84b'); // SUB_COLORS.vineyard (Realism Round 4)
 const MEADOW_GREEN = lin3('#a9d17f'); // SUB_COLORS.meadow (ROUND 148 phanta)
 const SAL_GREEN = lin3('#527f3c'); // SUB_COLORS['sal-forest'] (ROUND 149)
+const GRASSLAND_GREEN = lin3('#b5cf7d'); // SUB_COLORS.grassland (ROUND 150/151)
+const WETLAND_GREEN = lin3('#5f8a63'); // SUB_COLORS.wetland* (ROUND 151)
+const RIVERINE_GREEN = lin3('#4f7d46'); // SUB_COLORS['riverine-forest'] (ROUND 150/151)
 
 /**
  * World-space tonal variation for flat ground layers (greens, earth slab): two
@@ -444,6 +447,41 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
             diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.34, 0.27, 0.16),
               salMask * salLitter * 0.35 * vegFade);
           }
+          // ROUND 151 grassland phanta (natural=grassland): denser
+          // seed-head speckle + wind comb than meadow, straw mix;
+          // PROCEDURAL character on mapped polygon only.
+          float grasslandMask = 1.0 - smoothstep(0.015, 0.05, distance(baseCol, ${GRASSLAND_GREEN}));
+          if (grasslandMask > 0.001) {
+            float gAmt = (0.45 + 0.55 * clamp(uWind, 0.0, 1.0)) * (1.0 - 0.45 * uWet);
+            float seed151 = step(0.86, vpHash(floor(gp * 6.0) + 151.0));
+            float comb151 = vpNoise(vec2(gp.x * 0.3 - uTime * (0.3 + uWind), gp.y * 2.2));
+            diffuseColor.rgb = mix(diffuseColor.rgb,
+              diffuseColor.rgb * mix(vec3(0.85, 0.97, 0.6), vec3(1.25, 1.15, 0.7), comb151),
+              grasslandMask * gAmt * 0.55);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.72, 0.62, 0.34),
+              grasslandMask * seed151 * 0.35 * vegFade * (1.0 - 0.6 * uWet));
+          }
+          // ROUND 151 wetland reed fringe: vertical reed streaks +
+          // dark wet mud between, flood sheen when wet (Phragmites/
+          // Saccharum marsh character, PROCEDURAL).
+          float wetlandMask = 1.0 - smoothstep(0.015, 0.05, distance(baseCol, ${WETLAND_GREEN}));
+          if (wetlandMask > 0.001) {
+            float reed151 = vpNoise(vec2(gp.x * 3.5, gp.y * 0.35));
+            diffuseColor.rgb *= mix(1.0, 0.68 + 0.5 * reed151, wetlandMask);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.23, 0.2, 0.14),
+              wetlandMask * (1.0 - reed151) * (0.25 + 0.45 * uWet) * vegFade);
+            diffuseColor.rgb *= 1.0 + wetlandMask * uWet * 0.18;
+          }
+          // ROUND 151 riverine khair/sissoo floor: damper alluvial
+          // shade + pale sand-silt patches (tag-keyed sub only).
+          float riverineMask = 1.0 - smoothstep(0.015, 0.05, distance(baseCol, ${RIVERINE_GREEN}));
+          if (riverineMask > 0.001) {
+            float damp151 = 0.35 + 0.65 * uWet;
+            diffuseColor.rgb *= mix(1.0, 0.66 + 0.3 * vpFbm(gp * 0.18 + 151.0), riverineMask * damp151);
+            float silt151 = smoothstep(0.62, 0.8, vpFbm(gp * 0.06 + 153.0));
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.66, 0.58, 0.42),
+              riverineMask * silt151 * 0.3 * (1.0 - 0.7 * uWet));
+          }
           float cropFieldM = greenish * (1.0 - meadowMask) * (1.0 - parkMask) * (1.0 - scrubMask) * (1.0 - plantMask);
           if (cropFieldM > 0.001) {
             vec2 cropCell = floor(gp / 48.0);
@@ -788,7 +826,7 @@ export function patchGroundTone(mat: THREE.Material, bazaarCentre: XZ | null = n
         }`,
       );
   };
-  mat.customProgramCacheKey = () => `${prevKey}|groundToneR149${bazaarCentre ? 'Bz' : ''}${busParkCentre ? 'Bp' : ''}${hospitalCentre ? 'Hs' : ''}${templeCentre ? 'Tm' : ''}${campusCentre ? 'Cm' : ''}${lanes ? 'Ml' : ''}${busStationZone ? 'Bs' : ''}${municipalZone ? 'Mu' : ''}${districtAdminZone ? 'Da' : ''}`;
+  mat.customProgramCacheKey = () => `${prevKey}|groundToneR151${bazaarCentre ? 'Bz' : ''}${busParkCentre ? 'Bp' : ''}${hospitalCentre ? 'Hs' : ''}${templeCentre ? 'Tm' : ''}${campusCentre ? 'Cm' : ''}${lanes ? 'Ml' : ''}${busStationZone ? 'Bs' : ''}${municipalZone ? 'Mu' : ''}${districtAdminZone ? 'Da' : ''}`;
   mat.needsUpdate = true;
 }
 

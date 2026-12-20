@@ -75,7 +75,7 @@ describe('R115 — faces/hands, vegetation, ground dapple, tyres', () => {
     expect(fragmentShader).toContain('ROUND 115 canopy dapple');
     expect(fragmentShader).toContain('dappleAmt');
     expect(uniforms.uGlitterAmt).toBeDefined();
-    expect(mat.customProgramCacheKey()).toContain('groundToneR149');
+    expect(mat.customProgramCacheKey()).toContain('groundToneR151');
   });
 
   it('foliage shader: R115 leaf veins + dew glint, clean GLSL, key bumped', () => {

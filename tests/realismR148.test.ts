@@ -72,7 +72,7 @@ describe('R148 — Suklaphata-1: protected area + tall phanta grass', () => {
     expect(vp).toContain('float meadowMask = 1.0 - smoothstep(0.015, 0.05, distance(baseCol,');
     expect(vp).toContain('phantaAmt = (0.35 + 0.65 * clamp(uWind, 0.0, 1.0)) * (1.0 - 0.55 * uWet)');
     expect(vp).toContain('cropFieldM = greenish * (1.0 - meadowMask)');
-    expect(vp).toContain('groundToneR149');
+    expect(vp).toContain('groundToneR151');
     expect(vp).toContain('shader.uniforms.uWind = visualUniforms.uWind; // ROUND 148');
   });
 

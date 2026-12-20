@@ -119,9 +119,9 @@ describe('R149 — Suklaphata-2: gate/HQ/watchtower POIs, sal sub, phanta mosaic
     expect(vp).toContain('float plotH = vpHash(plotCell + 149.0);');
     expect(vp).toContain('float fireLine = 1.0 - smoothstep(1.2, 3.0, plotEdge);');
     expect(vp).toContain('float salMask = 1.0 - smoothstep(0.015, 0.05, distance(baseCol,');
-    expect(vp).toContain('groundToneR149');
+    expect(vp).toContain('groundToneR151');
     const i = vp.indexOf('ROUND 149 managed phanta mosaic');
-    const block = vp.slice(i, i + 2600).replaceAll('${SAL_GREEN}', '');
+    const block = vp.slice(i, i + 2600).replaceAll('${SAL_GREEN}', '').replaceAll('${GRASSLAND_GREEN}', '').replaceAll('${WETLAND_GREEN}', '').replaceAll('${RIVERINE_GREEN}', '');
     expect(block).not.toContain('${');
     expect(block).not.toContain('new THREE.Mesh'); // zero new tris/calls, no invented herd
   });

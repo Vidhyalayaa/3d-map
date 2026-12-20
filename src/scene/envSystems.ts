@@ -325,3 +325,40 @@ export function phantaPlotStage(hashIn: number): 'cut' | 'burn' | 'regrowth' | '
   if (h < PHANTA_PLOT_STAGES.regrowth) return 'regrowth';
   return 'tall';
 }
+
+/**
+ * ROUND 151 — Shuklaphanta terrain/vegetation character (PROCEDURAL
+ * on real mapped polygons; terrain elevation stays Copernicus
+ * GLO-30 DEM where tiles exist, no DEM claim added). Audit: meadow
+ * phanta had R148 comb + R149 mosaic, sal had R149 floor, but
+ * natural=grassland (R150), wetland reed fringe and riverine
+ * khair/sissoo floor rendered flat, and no seasonal phenology
+ * existed (hot-dry straw/burn, monsoon lush+ flooded, cool-dry
+ * green-gold). Pure helpers; GLSL mirrors in visualPatches.
+ * Season is APPROXIMATION phenology, never a surveyed state.
+ */
+export type TeraiSeason = 'hot-dry' | 'monsoon' | 'cool-dry';
+export function teraiSeasonForMonth(monthIn: number): TeraiSeason {
+  const m = Number.isFinite(monthIn) ? ((Math.floor(monthIn) - 1) % 12 + 12) % 12 + 1 : 1;
+  if (m >= 6 && m <= 9) return 'monsoon';
+  if (m >= 3 && m <= 5) return 'hot-dry';
+  return 'cool-dry';
+}
+/** Phanta straw-ness 0..1: hot-dry cured straw, monsoon lush, cool-dry mid. Wet suppresses. */
+export function phantaStrawAmount(monthIn: number, wetIn = 0): number {
+  const base = { 'hot-dry': 0.85, monsoon: 0.12, 'cool-dry': 0.45 }[teraiSeasonForMonth(monthIn)];
+  return clamp01(base * (1 - 0.6 * clamp01(wetIn)));
+}
+/** Wetland open-water/reed contrast: monsoon flooded, hot-dry shrunken. */
+export function wetlandFloodAmount(monthIn: number, wetIn = 0): number {
+  const base = { 'hot-dry': 0.2, monsoon: 0.9, 'cool-dry': 0.55 }[teraiSeasonForMonth(monthIn)];
+  return clamp01(base * 0.7 + 0.3 * clamp01(wetIn));
+}
+/** Grassland (natural=grassland) tall-grass amount, wind/wet like phanta but denser seed-heads. */
+export function grasslandVegAmount(windIn: number, wetIn: number): number {
+  return clamp01((0.45 + 0.55 * clamp01(windIn)) * (1 - 0.45 * clamp01(wetIn)));
+}
+/** Riverine floor damp shade amount (khair/sissoo alluvial floor stays damper than sal). */
+export function riverineDampAmount(wetIn: number): number {
+  return clamp01(0.35 + 0.65 * clamp01(wetIn));
+}
