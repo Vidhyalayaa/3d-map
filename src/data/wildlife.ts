@@ -1,4 +1,4 @@
-import type { HabitatClass } from './habitat';
+import { HABITAT_LABELS, type HabitatClass } from './habitat';
 
 /**
  * ROUND 152 — Shuklaphanta wildlife database (code/data).
@@ -75,4 +75,20 @@ export function parkInfoText(poiKind: string, name = ''): string | null {
       `Safari with compulsory guide; grassland best at dawn in cool-dry season.`;
   }
   return null;
+}
+
+/**
+ * ROUND 153 interactive habitat label text: mapped habitat class +
+ * evidence label + credibly-recorded species for that habitat +
+ * SIMULATED disclaimer. Sensitive species stay generalised info;
+ * no location/sighting claim. Null for non-habitat cover.
+ */
+export function habitatInfoText(h: HabitatClass): string | null {
+  if (h === 'other') return null;
+  const meta = HABITAT_LABELS[h];
+  const species = speciesForHabitat(h).map((s) => s.common).join(', ');
+  return `${h.replace(/-/g, ' ')} (${meta.label}: ${meta.evidence}).` +
+    (species ? ` Recorded here: ${species}.` : '') +
+    ` Wildlife in this twin is SIMULATED inside mapped habitat — not a sighting or real location;` +
+    ` boundary APPROXIMATION (OSM polygon, not gazette survey).`;
 }

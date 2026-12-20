@@ -35,6 +35,9 @@ export interface AmbientGains {
   nature: number;
 }
 
+import { parkAmbiencePlan, parkNatureLift, parkTownDuck } from './parkEcosystem'; // ROUND 153
+import type { HabitatClass } from '../data/habitat'; // ROUND 153
+
 export interface AmbientEnvironment {
   /** 0 far from water … 1 at the water's edge. */
   waterProximity: number;
@@ -50,6 +53,10 @@ export interface AmbientEnvironment {
   bazaarProximity?: number;
   /** ROUND 146: local clock hour 0..24 (bazaar hours curve). */
   localHour?: number;
+  /** ROUND 153: 0 outside .. 1 inside OSM protected boundary. */
+  park01?: number;
+  /** ROUND 153: mapped habitat at camera (null = none mapped). */
+  parkHabitat?: HabitatClass | null;
 }
 
 const clamp01 = (v: number): number => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
@@ -114,7 +121,7 @@ export function gainsForEnvironment(waterProximity01: number, dayFactor01: numbe
   };
 }
 
-export type WildlifeKind = 'bird' | 'cricket' | 'frog' | 'none';
+export type WildlifeKind = 'bird' | 'cricket' | 'frog' | 'dawn-chorus' | 'insect' | 'none'; // R153 park kinds
 
 /**
  * ROUND 98 wildlife plan (pure): which creatures sound, how loud
@@ -422,7 +429,7 @@ export class AmbientAudio {
     const now = Date.now();
     if (now - this.lastEnvAt < 250) return;
     this.lastEnvAt = now;
-    this.env = { waterProximity: clamp01(env.waterProximity), dayFactor: clamp01(env.dayFactor), altitude: clamp01(env.altitude ?? 0), speed: clamp01(env.speed ?? 0), rain01: clamp01(env.rain01 ?? 0), bazaarProximity: clamp01(env.bazaarProximity ?? 0), localHour: Number.isFinite(env.localHour) ? env.localHour : 12 };
+    this.env = { waterProximity: clamp01(env.waterProximity), dayFactor: clamp01(env.dayFactor), altitude: clamp01(env.altitude ?? 0), speed: clamp01(env.speed ?? 0), rain01: clamp01(env.rain01 ?? 0), bazaarProximity: clamp01(env.bazaarProximity ?? 0), localHour: Number.isFinite(env.localHour) ? env.localHour : 12, park01: clamp01(env.park01 ?? 0), parkHabitat: env.parkHabitat ?? null };
     this.applyEnvironment(false);
   }
 
@@ -440,9 +447,9 @@ export class AmbientAudio {
     // Long time constant: the soundscape cross-fades over seconds.
     this.nodes.gains.wind.gain.setTargetAtTime(g.wind, t, 1.5);
     this.nodes.gains.water.gain.setTargetAtTime(g.water, t, 1.5);
-    this.nodes.gains.town.gain.setTargetAtTime(g.town, t, 1.5);
-    this.nodes.gains.nature.gain.setTargetAtTime(g.nature, t, 1.5);
-    const murmur = murmurGainFor(this.env.bazaarProximity ?? 0, this.env.localHour ?? 12, this.env.rain01 ?? 0, this.env.altitude ?? 0); // R146
+    this.nodes.gains.town.gain.setTargetAtTime(g.town * parkTownDuck(this.env.park01 ?? 0), t, 1.5); // R153
+    this.nodes.gains.nature.gain.setTargetAtTime(g.nature + parkNatureLift(this.env.park01 ?? 0), t, 1.5); // R153
+    const murmur = murmurGainFor(this.env.bazaarProximity ?? 0, this.env.localHour ?? 12, this.env.rain01 ?? 0, this.env.altitude ?? 0) * parkTownDuck(this.env.park01 ?? 0); // R146/R153
     this.nodes.murmurGain.gain.setTargetAtTime(murmur, t, 1.5);
     this.nodes.murmurLfoGain.gain.setTargetAtTime(murmur * 0.35, t, 1.5);
     this.scheduleWildlife(t);
@@ -453,16 +460,23 @@ export class AmbientAudio {
    *  while sound is off. Seeded variation; peak from the plan. */
   private scheduleWildlife(t: number): void {
     if (!this.ctx || !this.nodes || t < this.nextWildAt) return;
-    const plan = wildlifePlan(this.env.dayFactor, this.env.rain01 ?? 0, this.env.altitude ?? 0, this.env.waterProximity); // ROUND 114 frog chorus near water
+    // R153: inside the park, habitat+hour plan replaces town plan.
+    const park = (this.env.park01 ?? 0) > 0.5
+      ? parkAmbiencePlan(this.env.parkHabitat ?? null, this.env.localHour ?? 12, this.env.rain01 ?? 0, this.env.altitude ?? 0, this.env.waterProximity)
+      : null;
+    const plan = park
+      ? { kind: (park.kind === 'day-birds' ? 'bird' : park.kind === 'night-insect' ? 'cricket' : park.kind) as WildlifeKind, peak: park.peak, intervalS: park.intervalS }
+      : wildlifePlan(this.env.dayFactor, this.env.rain01 ?? 0, this.env.altitude ?? 0, this.env.waterProximity); // ROUND 114 frog chorus near water
     const v = chirpVariation(this.wildSeed++);
     this.nextWildAt = t + plan.intervalS * (0.55 + v.durMul * 0.7);
     if (plan.kind === 'none' || plan.peak <= 0.001) return;
     try {
       const ctx = this.ctx;
       const master = this.nodes.master;
-      if (plan.kind === 'bird') {
+      if (plan.kind === 'bird' || plan.kind === 'dawn-chorus') {
         let at = t + 0.05;
-        for (let i = 0; i < v.notes; i++) {
+        const noteCount = plan.kind === 'dawn-chorus' ? v.notes + 3 : v.notes; // R153 denser chorus
+        for (let i = 0; i < noteCount; i++) {
           const osc = ctx.createOscillator(); osc.type = 'sine';
           const f0 = 2700 * v.freqMul * (1 + i * 0.07);
           const dur = 0.09 * v.durMul;
@@ -494,6 +508,20 @@ export class AmbientAudio {
           osc.connect(g); g.connect(master);
           osc.start(at); osc.stop(at + dur + 0.05);
           at += dur + 0.14;
+        }
+      } else if (plan.kind === 'insect') {
+        // R153 grassland insect hum: quiet high pulsed train.
+        let at = t + 0.05;
+        for (let i = 0; i < 9; i++) {
+          const osc = ctx.createOscillator(); osc.type = 'sine';
+          osc.frequency.value = 6200 * v.freqMul;
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(0, at);
+          g.gain.linearRampToValueAtTime(plan.peak, at + 0.01);
+          g.gain.exponentialRampToValueAtTime(0.0001, at + 0.07);
+          osc.connect(g); g.connect(master);
+          osc.start(at); osc.stop(at + 0.1);
+          at += 0.11;
         }
       } else {
         // Cricket: short high pulses in a train.

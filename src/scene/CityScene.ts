@@ -27,6 +27,9 @@ import { AmbientHelicopter } from './helicopter';
 import { ParkBirds, parkBirdCentre } from './birds';
 import { ParkDogs } from './dogs'; // ROUND 145 stray dogs
 import { DeerHerd, habitatAnchor } from './shuklaphantaWildlife'; // ROUND 152 SIMULATED deer/wetland birds
+import { parkMistAmount } from './parkEcosystem'; // ROUND 153 park ecosystem
+import { habitatAtPoint, habitatOfArea, insideProtected, type HabitatClass } from '../data/habitat'; // R153
+import { habitatInfoText, parkInfoText } from '../data/wildlife'; // R153 interactive labels
 import { loadCharacters } from './humanModel';
 import { loadRideTukTuk } from './rideVehicles';
 import { spawnCameo, type Cameo } from './cameoCharacter';
@@ -306,6 +309,12 @@ export class CityScene {
   /** ROUND 152: SIMULATED swamp-deer herd, only on mapped phanta inside OSM protected boundary. */
   private deer: DeerHerd | null = null;
   private wetlandBirds: ParkBirds | null = null;
+  /** ROUND 153: camera park context (throttled 500 ms): inside OSM
+   *  protected boundary + mapped habitat there; drives park
+   *  ambience/town-duck/mist. Town data: park01 stays 0. */
+  private park01 = 0;
+  private parkHabitat: HabitatClass | null = null;
+  private lastParkCtxAt = 0;
   private fwuGate: FwuGateController | null = null;
   private fwuEngGate: FwuGateController | null = null;
   /** Movable FWU gate API: vehicle/truck hit swings leaves on hinges. */
@@ -545,7 +554,7 @@ export class CityScene {
     if (!this.proj) return;
     this.removePlaceLabels(owner);
     const seen = new Set<string>();
-    const add = (name: string, lon: number, lat: number, kind: 'poi'|'road', elevation = kind === 'road' ? 1.5 : 6, building?: Building) => {
+    const add = (name: string, lon: number, lat: number, kind: 'poi'|'road', elevation = kind === 'road' ? 1.5 : 6, building?: Building, title?: string) => {
       const clean = name.trim();
       if (clean.length < 2 || lon < data.bbox.west || lon > data.bbox.east || lat < data.bbox.south || lat > data.bbox.north) return;
       // Dedupe by name AND coarse position (~100 m cell): two different places
@@ -557,7 +566,7 @@ export class CityScene {
       const [x,z] = this.proj!.project([lon,lat]);
       const el = document.createElement('div');
       el.className = kind === 'road' ? 'poi-label road-label' : 'poi-label';
-      el.textContent = clean; this.labelLayer.appendChild(el);
+      el.textContent = clean; if (title) el.title = title; this.labelLayer.appendChild(el); // R153 info tooltip
       this.labels.push({el,pos:new THREE.Vector3(x,elevation,z),owner,kind,name:clean,building});
     };
     let landmarks = 0;
@@ -583,6 +592,36 @@ export class CityScene {
       if (seen.size > before) landmarks++;
     }
     for (const p of data.pois.slice(0,250)) add(p.name,p.pos[0],p.pos[1],'poi');
+    // ROUND 153 interactive park/habitat labels (mapped data only):
+    // protected-area label + largest mapped habitat polygons inside
+    // it, tooltip = VERIFIED/APPROXIMATION/SIMULATED info text.
+    // Town data has no protectedAreas -> zero labels, bench intact.
+    if (data.protectedAreas?.length) {
+      for (const pa of data.protectedAreas.slice(0, 4)) {
+        const ring = pa.polygon[0]; if (!ring?.length) continue;
+        const lon = ring.reduce((a, q) => a + q[0], 0) / ring.length;
+        const lat = ring.reduce((a, q) => a + q[1], 0) / ring.length;
+        add(pa.name || 'Protected area', lon, lat, 'poi', 24, undefined,
+          parkInfoText('national_park', pa.name || '') ?? undefined);
+      }
+      const habAreas = data.areas
+        .map((a) => ({ a, h: habitatOfArea(a) }))
+        .filter(({ a, h }) => h !== 'other' && a.polygon[0]?.length >= 3)
+        .sort((x, y) => y.a.polygon[0].length - x.a.polygon[0].length)
+        .slice(0, 40);
+      let habLabels = 0;
+      for (const { a, h } of habAreas) {
+        if (habLabels >= 12) break;
+        const ring = a.polygon[0];
+        const lon = ring.reduce((q, r) => q + r[0], 0) / ring.length;
+        const lat = ring.reduce((q, r) => q + r[1], 0) / ring.length;
+        if (!insideProtected([lon, lat], data.protectedAreas)) continue;
+        const before = seen.size;
+        add(`${h.replace(/-/g, ' ')} · VERIFIED`, lon, lat, 'poi', 14, undefined,
+          habitatInfoText(h) ?? undefined);
+        if (seen.size > before) habLabels++;
+      }
+    }
     let streets = 0;
     for (const road of data.roads) {
       if (!road.name || streets >= 30) continue;
@@ -2618,7 +2657,10 @@ export class CityScene {
     this.skyDomeMat.uniforms.uRainbow.value = r114Rainbow;
     realUniforms.uRainbow.value = r114Rainbow;
     this.skyDomeMat.uniforms.uHeat.value = heatHazeAmount(this.sunDir.y, visualUniforms.uWet.value, this.cloud, this.night);
-    visualUniforms.uMist.value = mistAmount(this.sunDir.y, visualUniforms.uWet.value, this.weather.fog, this.night);
+    visualUniforms.uMist.value = Math.max(
+      mistAmount(this.sunDir.y, visualUniforms.uWet.value, this.weather.fog, this.night),
+      this.park01 * parkMistAmount(this.parkHabitat, (this.lastTimeDate?.getMonth() ?? 0) + 1,
+        this.sunDir.y, visualUniforms.uWet.value, this.weather.fog, this.night)); // R153 park wetland/monsoon mist
     visualUniforms.uFirefly.value = fireflyAmount(this.night, visualUniforms.uWet.value, this.weather.rain);
     // ROUND 140: faint Milky Way on both skies — clear deep
     // night only, washed out by an up bright moon / overcast.
@@ -2639,6 +2681,15 @@ export class CityScene {
     // nearest precomputed waterway segment: full at the bank, fading
     // to none at 300 m (a gentle town-scale reach, documented choice).
     // Day factor from the existing night state.
+    // R153 park context (500 ms, only when protected data loaded).
+    if (now - this.lastParkCtxAt > 500) {
+      this.lastParkCtxAt = now;
+      if (this.proj && this.data?.protectedAreas?.length) {
+        const pos = this.proj.unproject(this.camera.position.x, this.camera.position.z);
+        this.park01 = insideProtected(pos, this.data.protectedAreas) ? 1 : 0;
+        this.parkHabitat = this.park01 ? habitatAtPoint(pos, this.data.areas) : null;
+      } else { this.park01 = 0; this.parkHabitat = null; }
+    }
     if (this.ambientAudio?.running && now - this.lastAudioEnvAt > 500) {
       this.lastAudioEnvAt = now;
       const dist = this.nearestWaterDistance(this.camera.position.x, this.camera.position.z);
@@ -2660,7 +2711,7 @@ export class CityScene {
         const d = Math.hypot(p.x - this.camera.position.x, p.z - this.camera.position.z);
         if (d < bazaarDist) bazaarDist = d;
       }
-      this.ambientAudio.setEnvironment({ waterProximity, dayFactor: 1 - this.night, altitude, speed, rain01: this.weather.rain, bazaarProximity: bazaarProximityFor(bazaarDist), localHour: this.localHour }); // R98/R146
+      this.ambientAudio.setEnvironment({ waterProximity, dayFactor: 1 - this.night, altitude, speed, rain01: this.weather.rain, bazaarProximity: bazaarProximityFor(bazaarDist), localHour: this.localHour, park01: this.park01, parkHabitat: this.parkHabitat }); // R98/R146/R153
     }
     if (this.worldAudio?.running && now - this.lastWorldAudioAt > 120) {
       this.lastWorldAudioAt = now;

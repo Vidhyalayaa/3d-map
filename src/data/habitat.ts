@@ -106,3 +106,32 @@ export const SHUKLAPHANTA_FACTS = {
   boundaries: 'Mahakali River west+south, Syali River east, Mahendra Highway/Siwalik north',
   label: 'VERIFIED', boundaryGeometryLabel: 'APPROXIMATION (OSM community polygon, not gazette survey)',
 } as const;
+
+/**
+ * ROUND 153: habitat class at a point from mapped areas only
+ * (smallest containing habitat polygon wins, holes excluded);
+ * null where OSM maps no habitat — never guessed. Callers gate on
+ * insideProtected for park claims.
+ */
+export function habitatAtPoint(pos: LngLat, areas: AreaFeature[] | undefined): HabitatClass | null {
+  if (!areas?.length || !Number.isFinite(pos[0]) || !Number.isFinite(pos[1])) return null;
+  let best: HabitatClass | null = null, bestArea = Infinity;
+  for (const a of areas) {
+    const h = habitatOfArea(a);
+    if (h === 'other') continue;
+    const outer = a.polygon[0];
+    if (!outer || outer.length < 3) continue;
+    // Cheap bbox reject before the ring test.
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const p of outer) {
+      if (p[0] < minX) minX = p[0]; if (p[0] > maxX) maxX = p[0];
+      if (p[1] < minY) minY = p[1]; if (p[1] > maxY) maxY = p[1];
+    }
+    if (pos[0] < minX || pos[0] > maxX || pos[1] < minY || pos[1] > maxY) continue;
+    if (!pointInRing(pos[0], pos[1], outer)) continue;
+    if (a.polygon.slice(1).some((hole) => hole.length >= 3 && pointInRing(pos[0], pos[1], hole))) continue;
+    const area = polygonAreaKm2(outer);
+    if (area < bestArea) { bestArea = area; best = h; }
+  }
+  return best;
+}
