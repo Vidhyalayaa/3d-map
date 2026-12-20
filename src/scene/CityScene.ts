@@ -1231,6 +1231,11 @@ export class CityScene {
     return new THREE.Vector3(x, 0, z);
   }
 
+  /** Inverse of worldCoordinate: city-local x/z back to lon/lat. */
+  worldLngLat(x: number, z: number): [number, number] {
+    return this.proj ? this.proj.unproject(x, z) : [0, 0];
+  }
+
   get playerLocation(): { lon: number; lat: number } | null {
     if (!this.proj) return null;
     const p = this.exploration.position ?? this.controls.target;
@@ -1502,7 +1507,7 @@ export class CityScene {
    * Visible district boundary (Free Fire-style zone edge): a glowing line on
    * the ground plus a soft translucent wall, following the district polygon.
    */
-  addWorldBoundary(feature: { geometry: { type: string; coordinates: unknown } }): void {
+  addWorldBoundary(feature: { geometry: { type: string; coordinates: unknown } }, elevationAt?: (x: number, z: number) => number | null): void {
     if (!this.proj) return;
     this.removeWorldBoundary();
     const proj = this.proj;
@@ -1511,23 +1516,30 @@ export class CityScene {
       : feature.geometry.coordinates) as number[][][][];
     const group = new THREE.Group();
     group.name = 'world-boundary';
-    const H = 30;
+    const H = 60;
+    // Sit on the real terrain when a sampler is given, so hills cannot bury it.
+    const baseY = (x: number, z: number) => {
+      const e = elevationAt?.(x, z);
+      return e == null ? 1.2 : e + 2;
+    };
     for (const rings of polygons) {
       const outer = rings[0];
       if (!outer || outer.length < 3) continue;
       const pts = outer.map(([lon, lat]) => proj.project([lon, lat] as [number, number]));
-      const lineGeo = new THREE.BufferGeometry().setFromPoints(pts.map(([x, z]) => new THREE.Vector3(x, 1.2, z)));
-      group.add(new THREE.LineLoop(lineGeo, new THREE.LineBasicMaterial({ color: '#ff3b4d', transparent: true, opacity: 0.9 })));
+      const ys = pts.map(([x, z]) => baseY(x, z));
+      const lineGeo = new THREE.BufferGeometry().setFromPoints(pts.map(([x, z], i) => new THREE.Vector3(x, ys[i], z)));
+      group.add(new THREE.LineLoop(lineGeo, new THREE.LineBasicMaterial({ color: '#ff3b4d', transparent: true, opacity: 1 })));
       const pos: number[] = [];
       for (let i = 0; i < pts.length; i++) {
         const [x0, z0] = pts[i];
         const [x1, z1] = pts[(i + 1) % pts.length];
-        pos.push(x0, 0, z0, x1, 0, z1, x1, H, z1, x0, 0, z0, x1, H, z1, x0, H, z0);
+        const y0 = ys[i], y1 = ys[(i + 1) % pts.length];
+        pos.push(x0, y0, z0, x1, y1, z1, x1, y1 + H, z1, x0, y0, z0, x1, y1 + H, z1, x0, y0 + H, z0);
       }
       const wallGeo = new THREE.BufferGeometry();
       wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       group.add(new THREE.Mesh(wallGeo, new THREE.MeshBasicMaterial({
-        color: '#ff3b4d', transparent: true, opacity: 0.07, side: THREE.DoubleSide, depthWrite: false,
+        color: '#ff3b4d', transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false,
       })));
       // Translucent interior so the zone reads as a volume, not just an edge.
       const shape = new THREE.Shape(pts.map(([x, z]) => new THREE.Vector2(x, -z)));
@@ -1546,6 +1558,17 @@ export class CityScene {
       fill.position.y = 0.4;
       fill.renderOrder = 1;
       group.add(fill);
+      // The zone in the air (Free Fire-style bubble): a soft dome over the whole
+      // district so the boundary reads overhead too, not only at ground level.
+      const minX = Math.min(...pts.map((p) => p[0])), maxX = Math.max(...pts.map((p) => p[0]));
+      const minZ = Math.min(...pts.map((p) => p[1])), maxZ = Math.max(...pts.map((p) => p[1]));
+      const dome = new THREE.Mesh(
+        new THREE.SphereGeometry(1, 48, 24, 0, Math.PI * 2, 0, Math.PI / 2),
+        new THREE.MeshBasicMaterial({ color: '#ff3b4d', transparent: true, opacity: 0.1, side: THREE.BackSide, depthWrite: false, fog: false }),
+      );
+      dome.scale.set((maxX - minX) / 2, Math.max(800, (maxX - minX) * 0.15), (maxZ - minZ) / 2);
+      dome.position.set((minX + maxX) / 2, 0, (minZ + maxZ) / 2);
+      group.add(dome);
     }
     this.scene.add(group);
     this.boundary = group;

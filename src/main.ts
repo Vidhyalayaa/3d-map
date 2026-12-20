@@ -7,6 +7,7 @@ import { cacheClearUnpinned, cacheUsage } from './data/cache';
 import { type CityId, deletePackage, downloadPackage, listPackages, loadWards, packageSize, registerServiceWorker, searchWards, type Ward, wardAreaKm2 } from './data/offline';
 import { loadCity } from './data/loader';
 import { loadTerrainGrid } from './data/terrain';
+import { terrainOffset } from './scene/terrainBackdrop';
 import type { BBox, Building, CityData, FootprintSource, HeightSource, ProgressStep } from './data/types';
 import { bboxAreaKm2, bboxAround, pointInRing, LocalProjection } from './geo/projection';
 import type { CityScene } from './scene/CityScene';
@@ -3368,7 +3369,19 @@ async function boot() {
     // only means the horizon stays flat.
     const terrain=await loadTerrainGrid(TERRAIN_BASE,'kanchanpur').catch(()=>null);
     if(terrain)scene.addTerrainBackdrop(terrain,[WORLD_SPAWN.lon,WORLD_SPAWN.lat],(lon,lat)=>districtContains(district,lon,lat));
-    scene.addWorldBoundary(district);
+    // The zone edge follows the real terrain, so it stays visible over the hills.
+    const terrainProj=terrain?new LocalProjection(terrain.meta.bbox):null;
+    const spawnPoint=scene.worldCoordinate(WORLD_SPAWN.lon,WORLD_SPAWN.lat);
+    const spawnElev=terrain&&terrainProj?terrain.elevationAt(...terrainProj.project([WORLD_SPAWN.lon,WORLD_SPAWN.lat]))??0:0;
+    const boundaryElevation=terrain&&terrainProj
+      ?(x:number,z:number)=>{
+        const [lon,lat]=scene.worldLngLat(x,z);
+        const [tx,tz]=terrainProj.project([lon,lat]);
+        const e=terrain.elevationAt(tx,tz);
+        return e==null?null:terrainOffset(e,Math.hypot(x-spawnPoint.x,z-spawnPoint.z),spawnElev,500,1600);
+      }
+      :undefined;
+    scene.addWorldBoundary(district,boundaryElevation);
     const seed=scene.data;
     worldAreas.set('tile/0/0',START_BBOX);
     const inside=(x:number,z:number)=>{const [lon,lat]=worldProjection.unproject(x,z);return districtContains(district,lon,lat);};
