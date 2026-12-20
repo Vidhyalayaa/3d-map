@@ -580,6 +580,164 @@ export class EnvParticlePool {
 }
 
 // ------------------------------------------------------------------
+// ROUND 138: dust devils in dry wind (MASTER REALISM PROMPT 5
+// STREETS & GROUND). Audit: vehicle/foot dust, mud/puddle spray,
+// tyre smoke, gust leaves and rain ripples already existed; the
+// dry-season street whirlwind itself was absent. One rare, short-
+// lived funnel rides the SAME pooled dust Points (zero new tris/
+// calls): it only forms in dry daylight with light-moderate wind,
+// feeds strongest on loose dirt/soil/sand/gravel (a dusty film on
+// paved streets feeds weakly), wanders downwind with a meander,
+// and dies in rain, wet ground, storm wind or night. Generic
+// weather dressing only — no place/object invented, nobody harmed.
+// ------------------------------------------------------------------
+
+export interface DustDevilEnv {
+  night: number; wet: number; rain: number;
+  wind01: number; gust: number; storm: number;
+}
+
+const smooth138 = (a: number, b: number, v: number) => {
+  const t = clamp01((finite(v) - a) / (b - a));
+  return t * t * (3 - 2 * t);
+};
+
+/** How favourable the weather is for a dust devil, 0..1: dry
+ *  daylight, no rain, light-to-moderate wind (calm air gives no
+ *  shear, storm wind tears the column apart), gust-assisted. */
+export function dustDevilStrength(env: DustDevilEnv): number {
+  const day = 1 - smooth138(0.25, 0.75, env.night);
+  const dry = 1 - smooth138(0.18, 0.45, env.wet);
+  const noRain = 1 - smooth138(0.02, 0.12, env.rain);
+  const windBand = smooth138(0.06, 0.28, env.wind01)
+    * (1 - smooth138(0.72, 0.95, env.wind01));
+  const gustBoost = 0.75 + 0.35 * clamp01(finite(env.gust, 1) - 0.6);
+  const calm = 1 - smooth138(0.15, 0.5, env.storm);
+  return clamp01(day * dry * noRain * windBand * gustBoost * calm);
+}
+
+/** Loose-dust feed by ground kind: bare Terai dirt/soil/sand feeds
+ *  fully, gravel less, a dust film on paving weakly, wet/mud/water
+ *  never. */
+export function dustDevilFeed(ground: GroundKind): number {
+  switch (ground) {
+    case 'dirt': case 'soil': return 1;
+    case 'sand': return 0.9;
+    case 'gravel': return 0.65;
+    case 'asphalt': return 0.45;
+    case 'paving': return 0.35;
+    case 'concrete': return 0.3;
+    case 'grass': return 0.25;
+    default: return 0; // mud / water
+  }
+}
+
+export type DustDevilEmit = (
+  x: number, y: number, z: number,
+  vx: number, vy: number, vz: number, strength: number,
+) => void;
+
+/** One wandering dust devil at a time. Deterministic seeded
+ *  placement/lifetime (no shared RNG stream); emission is handed
+ *  to the caller so it lands in the existing EnvParticlePool. */
+export class DustDevil {
+  active = false;
+  x = 0; z = 0;
+  /** Current funnel strength 0..1 (envelope x weather x feed). */
+  strength = 0;
+  radius = 0; height = 0;
+  private age = 0; private life = 0;
+  private cooldown = 14; // first possible devil ~14 s into dry daylight
+  private emitAcc = 0;
+  private seed = 0;
+  private spawnIndex = 0;
+  private phase = 0;
+
+  reset(): void {
+    this.active = false; this.strength = 0;
+    this.age = 0; this.cooldown = 14; this.emitAcc = 0;
+  }
+
+  private rand(shift: number): number {
+    let h = (Math.imul(this.seed + 1, 0x9e3779b1)
+      ^ Math.imul(shift + 1, 0x85ebca6b)) >>> 0;
+    h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0;
+    return (((h ^ (h >>> 16)) >>> 0) % 1000) / 1000;
+  }
+
+  update(dt: number, env: DustDevilEnv,
+    player: { x: number; z: number } | null,
+    groundAt: (x: number, z: number) => { kind: GroundKind; height: number },
+    emit: DustDevilEmit, wind: { x: number; z: number }): void {
+    const step = Math.min(0.5, Math.max(0, finite(dt)));
+    if (step <= 0 || !player) { this.strength = 0; return; }
+    const favour = dustDevilStrength(env);
+    if (!this.active) {
+      this.strength = 0;
+      if (favour < 0.25) return; // cooldown only runs in devil weather
+      this.cooldown -= step * favour;
+      if (this.cooldown > 0) return;
+      // Try seeded spots on a ring around the player; the funnel
+      // must stand on ground that can feed it.
+      for (let k = 0; k < 8; k++) {
+        const a = this.rand(k) * Math.PI * 2 + k * 0.785;
+        const d = 20 + this.rand(20 + k) * 24;
+        const cx = player.x + Math.cos(a) * d;
+        const cz = player.z + Math.sin(a) * d;
+        if (dustDevilFeed(groundAt(cx, cz).kind) < 0.25) continue;
+        this.active = true;
+        this.x = cx; this.z = cz;
+        this.age = 0;
+        this.life = 16 + this.rand(40) * 12;
+        this.phase = this.rand(41) * Math.PI * 2;
+        break;
+      }
+      if (!this.active) { this.cooldown = 6; this.seed++; }
+      return;
+    }
+    this.age += step;
+    const t = this.age / this.life;
+    const dist = Math.hypot(this.x - player.x, this.z - player.z);
+    if (t >= 1 || favour < 0.08 || dist > 95) {
+      this.active = false; this.strength = 0;
+      this.seed++;
+      this.cooldown = 45 + this.rand(50) * 55; // rare: ~1 a minute at most
+      return;
+    }
+    // Grow, hold, decay; wander downwind with a slow meander.
+    const envelope = Math.sin(Math.PI * Math.min(1, t)) ** 0.7;
+    const ground = groundAt(this.x, this.z);
+    const feed = dustDevilFeed(ground.kind);
+    this.strength = clamp01(favour * envelope * (0.35 + 0.65 * feed));
+    this.radius = (0.8 + 1.5 * envelope) * (0.7 + 0.5 * feed);
+    this.height = (6 + 5.5 * envelope) * (0.7 + 0.5 * feed);
+    const meander = this.phase + this.age * 0.35;
+    this.x += (finite(wind.x) * 0.32 + Math.cos(meander) * 0.55) * step;
+    this.z += (finite(wind.z) * 0.32 + Math.sin(meander) * 0.55) * step;
+    if (this.strength < 0.04) return;
+    this.emitAcc += 58 * this.strength * step;
+    while (this.emitAcc >= 1) {
+      this.emitAcc -= 1;
+      const i = this.spawnIndex++;
+      const frac = ((i * 37) % 100) / 100;
+      const hFrac = frac ** 1.6; // base-heavy column
+      const a = i * 2.39996 + this.age * 2.2;
+      const rAt = this.radius * (0.5 + 0.8 * hFrac); // funnel widens upward
+      const spin = (3.2 + 4.2 * this.strength) * (1 - hFrac * 0.35);
+      emit(
+        this.x + Math.cos(a) * rAt,
+        ground.height + 0.15 + hFrac * this.height,
+        this.z + Math.sin(a) * rAt,
+        -Math.sin(a) * spin - Math.cos(a) * 0.4,
+        1.5 + 2.8 * this.strength * (1 - hFrac * 0.5),
+        Math.cos(a) * spin - Math.sin(a) * 0.4,
+        0.55 + 0.7 * this.strength,
+      );
+    }
+  }
+}
+
+// ------------------------------------------------------------------
 // Destructible props
 // ------------------------------------------------------------------
 

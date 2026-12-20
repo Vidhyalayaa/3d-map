@@ -4125,3 +4125,18 @@ shop interiors already existed. Pure-logic + fragment shader
 Also fixes R136 vertex varying vVehSteer (fragment-only
 declaration broke vehicle program compile at 5cb3973).
 QC: hidden_files/REALISM-R137-ROLLER-SHUTTERS-QC.md.
+
+Round 138 (2026-12-20): dust devils in dry wind — MASTER
+REALISM PROMPT 5 STREETS & GROUND; dustDevilStrength/
+dustDevilFeed/DustDevil in envInteractions.ts, wired in
+Explore.updateEnv into the existing pooled dust Points.
+Audit: pothole/puddle mirrors, micro-stones, vendor carts,
+hand pumps, vehicle/foot dust, mud/puddle spray, tyre smoke
+and gust leaves already existed; stray dogs and dust devils
+were truly absent — dust devil chosen (zero new tris/calls).
+One rare funnel (16–28 s, ~1/min at most) forms only in dry
+daylight light-moderate wind, feeds strongest on loose
+dirt/soil/sand/gravel (weakly on dusty paving, never mud/
+water), wanders downwind, dies in rain/wet/storm/night.
+Pure-logic + pooled particles, zero new tris/calls.
+QC: hidden_files/REALISM-R138-DUST-DEVILS-QC.md.

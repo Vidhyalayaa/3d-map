@@ -74,7 +74,7 @@ import {
   type LadderVolume, type MantlePlan, type WaterMode,
 } from './swimClimb';
 import {
-  DestructibleState, EnvFx, EnvParticlePool, FootprintPool, FootstepTracker,
+  DestructibleState, DustDevil, EnvFx, EnvParticlePool, FootprintPool, FootstepTracker,
   MudCoat, RipplePool, TireMarkPool, classifyGround, dustRate, footDustRate,
   leafFallRate, mudSprayRate, puddleSprayRate, slipIntensity, washDustStrength,
   type DestructibleKind, type GroundKind,
@@ -422,6 +422,7 @@ export class Explore {
   private envTires = new TireMarkPool();
   private envRipples = new RipplePool();
   private envParticles = new EnvParticlePool();
+  private dustDevil = new DustDevil(); // ROUND 138 dry-wind street whirlwind
   private envMud = new MudCoat();
   private playerSteps = new FootstepTracker();
   private npcSteps = new Map<number, FootstepTracker>();
@@ -3708,6 +3709,16 @@ export class Explore {
           this.weatherWind.x * 0.5, -0.2, this.weatherWind.z * 0.5, 0.9);
       }
     }
+    // ROUND 138: rare dust devil in dry daylight wind, emitted
+    // into the same pooled dust Points (zero new tris/calls).
+    this.dustDevil.update(dt, {
+      night: this.nightFactor, wet: this.weatherWet,
+      rain: this.weatherRain, wind01: this.weatherWind01,
+      gust: this.weatherGust, storm: this.weatherStorm,
+    }, pos, (x, z) => this.groundKindAt(x, z),
+    (x, y, z, vx, vy, vz, strength) =>
+      this.envParticles.spawn('dust', x, y, z, vx, vy, vz, strength),
+    this.weatherWind);
     this.envPrints.update(dt, this.weatherRain);
     this.envTires.update(dt, this.weatherRain);
     this.envRipples.update(dt);
@@ -3723,6 +3734,7 @@ export class Explore {
   private resetEnv() {
     this.envPrints.clear(); this.envTires.clear();
     this.envRipples.clear(); this.envParticles.clear();
+    this.dustDevil.reset(); // ROUND 138
     this.envMud.clear(); this.mudTintApplied = -1;
     this.npcSteps.clear();
     for (const prop of this.props) {
@@ -3743,6 +3755,8 @@ export class Explore {
       mud: Math.round(this.envMud.amount * 100) / 100,
       props: this.props.map((p) => `${p.kind}:${p.env.state}`),
       rain: this.weatherRain, wind: this.weatherWind01,
+      dustDevil: this.dustDevil.active,
+      dustDevilStrength: Math.round(this.dustDevil.strength * 100) / 100,
     };
   }
 
