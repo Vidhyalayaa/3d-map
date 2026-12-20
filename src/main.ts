@@ -3216,15 +3216,13 @@ function openStartLobby(scene: CityScene) {
   };
 
   const lobby = openLobby({
+    // Keep the choice short: three ways to move, four faces.
     modes: [
       { id: 'walk', label: 'Walk' },
       { id: 'bike', label: 'Motorbike' },
-      { id: 'tuktuk', label: 'Tuk-tuk' },
-      { id: 'race', label: 'Race car' },
       { id: 'helicopter', label: 'Helicopter' },
-      { id: 'jet', label: 'Jet' },
     ],
-    characters: NEPALI_CAST.map((a) => ({ id: a.id, label: a.label })),
+    characters: lobbyCast(),
     defaultMode: 'walk',
     defaultCharacter: gameState.character.archetype,
     searchPlaces: lobbySearchPlaces,
@@ -3246,6 +3244,13 @@ function openStartLobby(scene: CityScene) {
     }
   });
   window.addEventListener('pagehide', () => session.leave(), { once: true });
+}
+
+function lobbyCast() {
+  const shortlist = NEPALI_CAST.slice(0, 4);
+  const current = NEPALI_CAST.find((a) => a.id === gameState.character.archetype);
+  if (current && !shortlist.some((a) => a.id === current.id)) shortlist[shortlist.length - 1] = current;
+  return shortlist.map((a) => ({ id: a.id, label: a.label }));
 }
 
 async function lobbySearchPlaces(query: string): Promise<LobbyPlace[]> {
