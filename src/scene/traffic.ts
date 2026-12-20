@@ -229,6 +229,9 @@ interface Walker {
   crossFrom: number;
   crossTo: number;
   crossings: number;
+  /** ROUND 142: current crossing pace (m/s, eased toward
+   * crossingPaceFor); drives the hurry glance at packing. */
+  crossPace?: number;
   /** Animation Round 3: idle-pause timer (s) and metres walked since the
    *  last pause; pause count feeds the deterministic pause hashes. */
   pauseT: number;
@@ -1650,6 +1653,37 @@ export function bicycleBellStep(coolIn: number, kind: VehicleKind, speedIn: numb
   if (cool > 0) return { cool, ring: false };
   const seed = Number.isFinite(seed01) ? Math.min(1, Math.max(0, seed01)) : 0.5;
   return { cool: 7 + 8 * seed, ring: true };
+}
+
+/** ROUND 142: crossing hurry (MASTER REALISM PROMPT 9 TRAFFIC &
+ * BEHAVIOUR). Audit: bus/tempu stop dwell with boarding, kerb-wait
+ * look-both-ways head scan, junction yielding, left-side mixed
+ * traffic/overtaking/filtering, kerb-parking cycle and schedule
+ * rush hours already existed — but a walker already out in the
+ * carriageway crossed at a fixed 1.25 m/s however close traffic
+ * bore down, never quickening or glancing at it. Real Mahendranagar
+ * pedestrians hurry the last metres and watch the approaching lane.
+ * Pace: exactly the old 1.25 m/s with nothing bearing down within
+ * 24 m, rising smoothly to a per-person brisk cap (1.72-2.05 m/s,
+ * never a run, nobody panics) as the nearest approaching vehicle
+ * closes to 6 m. Glance: head turn toward that traffic, 0 at base
+ * pace up to 0.55 rad at full hurry. Pure + hostile-safe. */
+export const CROSSING_BASE_PACE = 1.25;
+export const CROSSING_HURRY_FAR_M = 24;
+export const CROSSING_HURRY_NEAR_M = 6;
+export function crossingPaceFor(nearestIn: number, seedIn: number): number {
+  const nearest = Number.isFinite(nearestIn) ? Math.max(0, nearestIn) : Infinity;
+  if (nearest >= CROSSING_HURRY_FAR_M) return CROSSING_BASE_PACE;
+  const seed = Number.isFinite(seedIn) ? Math.min(1, Math.max(0, seedIn)) : 0.5;
+  const cap = 1.72 + 0.33 * seed;
+  const t = Math.min(1, (CROSSING_HURRY_FAR_M - nearest)
+    / (CROSSING_HURRY_FAR_M - CROSSING_HURRY_NEAR_M));
+  return CROSSING_BASE_PACE + (cap - CROSSING_BASE_PACE) * (t * t * (3 - 2 * t));
+}
+export function crossingGlanceFor(paceIn: number): number {
+  const pace = Number.isFinite(paceIn) ? paceIn : CROSSING_BASE_PACE;
+  if (pace <= 1.4) return 0;
+  return Math.min(0.55, ((pace - 1.4) / 0.65) * 0.55);
 }
 
 /** ROUND 134: NPC diesel exhaust. Audit: the player's vehicle
@@ -6758,14 +6792,20 @@ export class Traffic {
         }
       } else if (w.cross === 2) {
         // Crossing: walk laterally to the opposite footpath.
+        // ROUND 142: hurry (eased, never a snap) when traffic bears
+        // down on the junction; exactly the old pace when clear.
+        const paceTarget = crossingPaceFor(
+          this.nearestApproachingDist(w.path, w.dir), w.threshold);
+        w.crossPace = approachSpeed(w.crossPace ?? CROSSING_BASE_PACE,
+          paceTarget, 1.1, 0.7, dt);
         const remain = w.crossTo - (w.lateral + w.latOff);
-        const move = Math.sign(remain) * Math.min(Math.abs(remain), 1.25 * dt);
+        const move = Math.sign(remain) * Math.min(Math.abs(remain), w.crossPace * dt);
         w.latOff += move;
         // Peak Detailing Round: stride length follows body height, so
         // tall walkers take longer steps instead of skating at the
         // same cadence (phase is visual-only; positions untouched).
         w.phase += walkPhaseFor(Math.abs(move) / w.hScale);
-        target = 1.25;
+        target = w.crossPace;
         if (Math.abs(remain) <= 0.02) this.finishCrossing(w);
       } else {
         // Brief idle pauses (generic standing — no invented activities).
@@ -6927,6 +6967,16 @@ export class Traffic {
       // steps instead of skating at full swing. Animation Round 3: at the
       // kerb the head scans both ways instead.
       let headTarget = w.cross === 1 ? (w.crossT > 0.35 ? 0.55 : -0.55) : headYawFor(w.yaw, targetYaw);
+      if (w.cross === 2) {
+        // ROUND 142: while hurrying, glance toward the approaching
+        // lane (traffic travels w.dir along the path, so it comes
+        // from the opposite bearing); calm crossings look ahead.
+        const glance = crossingGlanceFor(w.crossPace ?? CROSSING_BASE_PACE);
+        if (glance > 0) {
+          const lookYaw = Math.atan2(-this.dir.x * w.dir, -this.dir.z * w.dir);
+          headTarget = Math.sign(angleDelta(w.yaw, lookYaw)) * glance;
+        }
+      }
       // OVERHAUL PHASE 2: notice the player — look toward them when
       // close (focus is the player in ground modes, local coords).
       if (focus && w.cross === 0) {
@@ -7082,6 +7132,22 @@ export class Traffic {
 
   /** Animation Round 3: is a visible vehicle bearing down on the path end
    *  a waiting walker is about to cross at (or just entering it)? */
+  /** ROUND 142: metres to the nearest vehicle bearing down on the
+   * junction end a walker is crossing at (same rule as
+   * trafficApproaching: same-direction traffic approaching the end,
+   * opposite-direction traffic just entering from it); Infinity
+   * when the road is clear. Only crossing walkers pay the scan. */
+  private nearestApproachingDist(path: number, dir: 1 | -1): number {
+    const p = this.paths[path];
+    let best = Infinity;
+    for (const v of this.vehicles) {
+      if (v.path !== path || v.fade < 0.3 || v.speed <= 0.4) continue;
+      const toEnd = dir > 0 ? p.length - v.d : v.d;
+      if (v.dir === dir ? toEnd < best : toEnd < 6 && toEnd < best) best = toEnd;
+    }
+    return best;
+  }
+
   private trafficApproaching(path: number, dir: 1 | -1, dist: number): boolean {
     const p = this.paths[path];
     for (const v of this.vehicles) {
