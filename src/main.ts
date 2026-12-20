@@ -1689,6 +1689,9 @@ document.querySelectorAll<HTMLButtonElement>('[data-tap]').forEach(button => {
 });
 
 let lobbyEntry: { x: number; z: number; mode: string } | null = null;
+/** Close play perimeter around the drop point (the visible Free Fire-style zone). */
+const PLAY_ZONE_RADIUS = 1200;
+let zoneGroundAt: ((x: number, z: number) => number | null) | undefined;
 let borderResetAt = 0;
 
 /**
@@ -1699,10 +1702,13 @@ let borderResetAt = 0;
 function borderGuard() {
   if (!lobbyEntry || !city || !worldDistrict || performance.now() < borderResetAt) return;
   const p = city.playerLocation;
-  if (!p || districtContains(worldDistrict, p.lon, p.lat)) return;
+  const here = city.exploration.position;
+  const outsideDistrict = !!p && !districtContains(worldDistrict, p.lon, p.lat);
+  const outsideZone = !!here && Math.hypot(here.x - lobbyEntry.x, here.z - lobbyEntry.z) > PLAY_ZONE_RADIUS;
+  if (!outsideDistrict && !outsideZone) return;
   borderResetAt = performance.now() + 3500;
   const entry = lobbyEntry;
-  showToast('You crossed the edge of Kanchanpur - crashed and returned to your drop point.');
+  showToast('You crossed the zone edge - crashed and returned to your drop point.');
   document.body.classList.add('border-crash');
   window.setTimeout(() => {
     document.body.classList.remove('border-crash');
@@ -3326,6 +3332,7 @@ async function enterFromLobby(choice: LobbyChoice, scene: CityScene): Promise<bo
   syncPause();
   const at = scene.exploration.position;
   lobbyEntry = at ? { x: at.x, z: at.z, mode: choice.mode } : null;
+  if (at) scene.addPlayZone(at.x, at.z, PLAY_ZONE_RADIUS, zoneGroundAt);
   return true;
 }
 
@@ -3371,6 +3378,7 @@ async function boot() {
       }
       :undefined;
     scene.addWorldBoundary(district,boundaryElevation);
+    zoneGroundAt=boundaryElevation;
     const seed=scene.data;
     worldAreas.set('tile/0/0',START_BBOX);
     const inside=(x:number,z:number)=>{const [lon,lat]=worldProjection.unproject(x,z);return districtContains(district,lon,lat);};
