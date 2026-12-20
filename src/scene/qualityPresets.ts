@@ -87,3 +87,43 @@ export function adaptDecision(
   }
   return { state, action: 'hold' };
 }
+
+/**
+ * ROUND 143 — shader-compile prewarm gate (pure). Materials first
+ * seen mid-frame (entering real mode, first frame after build)
+ * used to compile their programs on that frame: a visible hitch
+ * exactly when the user acts. CityScene now asks compileAsync on
+ * idle time instead; this gate stops mode flapping or repeated
+ * build calls from re-asking for the same material set — a key
+ * (material-set identity, e.g. 'mode:real') re-runs only after a
+ * 10 s cooldown, by which time streamed chunks may have added
+ * genuinely new materials. A different key always runs at once.
+ * Without KHR_parallel_shader_compile compileAsync still compiles
+ * synchronously on the main thread, so prewarm is skipped entirely
+ * there (first-frame compile beats a giant idle block on weak
+ * GPUs — measured: SwiftShader bench stalls minutes). Hostile
+ * key/clock holds (never throws, never spams compiles).
+ */
+export interface PrewarmState {
+  lastKey: string;
+  /** performance.now() of the last accepted prewarm. */
+  lastAt: number;
+}
+
+export const PREWARM_INITIAL: PrewarmState = { lastKey: '', lastAt: -Infinity };
+export const PREWARM_COOLDOWN_MS = 10_000;
+
+export function prewarmDecision(
+  stateIn: PrewarmState, keyIn: string, nowIn: number, parallelCompile = true,
+): { state: PrewarmState; run: boolean } {
+  const state: PrewarmState = {
+    lastKey: typeof stateIn?.lastKey === 'string' ? stateIn.lastKey : '',
+    lastAt: Number.isFinite(stateIn?.lastAt) ? stateIn.lastAt : -Infinity,
+  };
+  const key = typeof keyIn === 'string' ? keyIn.trim() : '';
+  if (!key || !Number.isFinite(nowIn) || parallelCompile !== true) return { state, run: false };
+  if (key === state.lastKey && nowIn - state.lastAt < PREWARM_COOLDOWN_MS) {
+    return { state, run: false };
+  }
+  return { state: { lastKey: key, lastAt: nowIn }, run: true };
+}

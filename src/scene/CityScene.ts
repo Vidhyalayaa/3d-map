@@ -37,7 +37,7 @@ import type { AmbientAudio } from './ambientAudio';
 import type { WorldAudio } from './worldAudio';
 import { spatialPan } from './worldAudio'; // R98 pass-by pan
 import { WeatherSystem, cloudDrift, lampFlickerFactor, type WeatherState } from './weather';
-import { presetFor, adaptDecision, ADAPT_INITIAL, type AdaptState, type QualityPreset } from './qualityPresets'; // ROUND 114 hysteresis
+import { presetFor, adaptDecision, ADAPT_INITIAL, prewarmDecision, PREWARM_INITIAL, type AdaptState, type PrewarmState, type QualityPreset } from './qualityPresets'; // ROUND 114 hysteresis, R143 prewarm
 import { exposureFor, adaptExposure, sunGlareFor, shadowRadiusFor, gradeFor, grainFor, GRADE_FRAGMENT, bloomFor, shadowBiasFor, fogRangeFor, sunDiscAmount, starAmount, backingCapFor } from './lightingGrade';
 import { skyGradient, cloudLobes, cloudTint, RAIN_VERTEX, RAIN_FRAGMENT, MOON_DISC_GLSL } from './natureRealism';
 import { rainbowAmount, heatHazeAmount, mistAmount, fireflyAmount, milkyWayAmount, RAINBOW_GLSL, HEAT_HAZE_GLSL, MILKY_WAY_GLSL } from './envSystems'; // ROUND 114/140
@@ -581,6 +581,7 @@ export class CityScene {
   private quality: QualityMode = 'high';
   private fpsWindow = { start: performance.now(), frames: 0 };
   private adaptState: AdaptState = { ...ADAPT_INITIAL }; // ROUND 114 hysteresis
+  private prewarmState: PrewarmState = { ...PREWARM_INITIAL }; // ROUND 143 shader prewarm
   /** Skip rendering (used by the benchmark to measure pure build cost). */
   paused = false;
   /** Round 80: a menu screen is open — the world stays visible
@@ -1179,6 +1180,7 @@ export class CityScene {
     if (this.colorMode === 'real') this.applyRealism(true);
 
     onProgress('build', 1, 'Xong');
+    this.prewarmShaders(); // ROUND 143: compile programs on idle, not first frame
     this.scheduleSceneProps(built.group, data);
     return {
       buildings: built.buildings,
@@ -1666,6 +1668,41 @@ export class CityScene {
     this.renderer.shadowMap.needsUpdate = true;
     // Street glow emissive lives on the material, so re-apply it to the swapped materials.
     this.applyStreetGlow();
+    this.prewarmShaders(); // ROUND 143: swapped materials compile on idle, not on the toggle frame
+  }
+
+  /**
+   * ROUND 143 — shader-compile prewarm. First sight of a material
+   * set (first frame after build, entering/leaving real mode) used
+   * to compile its GLSL programs inside that frame: a hitch right
+   * when the user acts. compileAsync (KHR_parallel_shader_compile
+   * where available) moves that work off the frame; scheduling it
+   * on idle time keeps even the traversal out of the toggle frame,
+   * and prewarmDecision dedupes mode flapping. Fire-and-forget:
+   * a failed prewarm only means the old first-frame compile.
+   * Zero new tris/calls; rendering output unchanged.
+   */
+  private prewarmShaders() {
+    const decision = prewarmDecision(
+      this.prewarmState,
+      `mode:${this.colorMode === 'real' ? 'real' : 'stylised'}`,
+      performance.now(),
+      // No parallel compile = compileAsync blocks the main thread;
+      // prewarmDecision then holds (weak-GPU safety, R143 bench).
+      this.renderer.extensions.has('KHR_parallel_shader_compile'),
+    );
+    this.prewarmState = decision.state;
+    if (!decision.run) return;
+    const compile = () => {
+      try {
+        void this.renderer.compileAsync(this.scene, this.camera).catch(() => {});
+      } catch { /* prewarm is best-effort only */ }
+    };
+    const idleWindow = window as Window & {
+      requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
+    };
+    if (idleWindow.requestIdleCallback) idleWindow.requestIdleCallback(compile, { timeout: 2000 });
+    else window.setTimeout(compile, 0);
   }
 
   /** Warm sodium glow on streets after dark (dimmer in the realistic view, which has less ambient light). */

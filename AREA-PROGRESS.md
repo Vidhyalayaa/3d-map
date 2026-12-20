@@ -247,3 +247,51 @@ dirt/soil/sand/gravel (weakly on dusty paving, never mud/
 water), wanders downwind, dies in rain/wet/storm/night.
 Pure-logic + pooled particles, zero new tris/calls.
 QC: hidden_files/REALISM-R138-DUST-DEVILS-QC.md.
+
+Round 139 (2026-12-20): monsoon turbidity — MASTER REALISM
+PROMPT 6 WATER & RIVER; waterTurbidityFor + WATER_TURBIDITY_GLSL
+in envSystems.ts, applied in both water shaders. Rain-swollen
+flowing water runs muddy tan-brown driven by shared soaked-ground
+state (lags the shower, settles as ground dries); still ponds
+murk slightly, dry exactly the old clear look. Pure-logic +
+fragment shader, zero new tris/calls.
+QC: hidden_files/REALISM-R139-TURBIDITY-QC.md.
+
+Round 140 (2026-12-20): faint Milky Way — MASTER REALISM
+PROMPT 7 SKY LIGHT AND WEATHER; milkyWayAmount + MILKY_WAY_GLSL
+in envSystems.ts, applied in both skies. Clear deep moonless
+nights show a faint cloudy galactic band with dark dust lane;
+washed out by an up bright moon, erased by overcast/twilight,
+exactly absent by day. Pure-logic + fragment shader, zero new
+tris/calls. QC: hidden_files/REALISM-R140-MILKY-WAY-QC.md.
+
+Round 141 (2026-12-20): bicycle bell — MASTER REALISM PROMPT 8
+SOUND; bicycleBellStep in traffic.ts, pooled one-shot in
+worldAudio.ts. A cyclist closing on a slower leader or yielding
+to the player rings a quiet ding-ding thumb bell while rolling,
+never at a standstill; motorised kinds keep horns; seeded
+cooldowns, distance/pan, inaudible beyond 45 m. Pure-logic +
+pooled one-shot, zero new tris/calls.
+QC: hidden_files/REALISM-R141-BICYCLE-BELL-QC.md.
+
+Round 142 (2026-12-20): crossing hurry — MASTER REALISM
+PROMPT 9 TRAFFIC AND BEHAVIOUR; crossingPaceFor/crossingGlanceFor
+in traffic.ts. A walker already in the carriageway quickens from
+exactly 1.25 m/s (nothing within 24 m) to a per-person brisk
+1.72–2.05 m/s cap as approaching traffic closes to 6 m, eased
+never snapped, head glancing toward the approaching lane; calm
+crossings unchanged. Pure-logic, zero new tris/calls.
+QC: hidden_files/REALISM-R142-CROSSING-HURRY-QC.md.
+
+Round 143 (2026-12-20): shader-compile prewarm — MASTER REALISM
+PROMPT 10 PERFORMANCE & SMOOTHNESS; prewarmDecision in
+qualityPresets.ts, wired in CityScene at build end and on
+real/stylised material swap. Audit: adaptive resolution with
+quantised steps + hysteresis, detail/crown LOD hysteresis,
+anisotropy presets, reduced-motion, stable-dt frame pacing
+already existed; no shader prewarm existed, so first sight of a
+material set compiled its GLSL inside that frame. compileAsync
+now runs on idle time, deduped per material set with a 10 s
+cooldown, best-effort only. Pure-logic + idle compile, zero new
+tris/calls, rendering output unchanged.
+QC: hidden_files/REALISM-R143-SHADER-PREWARM-QC.md.
