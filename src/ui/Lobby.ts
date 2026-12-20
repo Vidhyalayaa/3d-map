@@ -42,6 +42,8 @@ export interface LobbyOptions {
   searchPlaces: (query: string) => Promise<LobbyPlace[]>;
   /** Pick a random hidden place to explore (optional). */
   onRandom?: () => Promise<LobbyPlace | null>;
+  /** Shown as soon as the search is focused: recent and popular places. */
+  suggestDefault?: () => LobbyPlace[];
   onEnter: (choice: LobbyChoice) => void | Promise<void>;
   room?: LobbyRoom;
 }
@@ -158,10 +160,21 @@ export function openLobby(opts: LobbyOptions): { close: () => void; update: (pat
     ul.hidden = list.length === 0;
   };
 
+  const showSearching = () => {
+    const ul = el.querySelector<HTMLUListElement>('#lobby-results');
+    if (!ul) return;
+    const li = document.createElement('li');
+    li.className = 'lobby-searching';
+    li.textContent = 'Searching…';
+    ul.replaceChildren(li);
+    ul.hidden = false;
+  };
+
   const search = (q: string) => {
     const seq = ++searchSeq;
     window.clearTimeout(searchTimer);
     if (q.trim().length < 2) { showResults([]); return; }
+    showSearching();
     searchTimer = window.setTimeout(async () => {
       const results = await opts.searchPlaces(q).catch(() => []);
       if (seq === searchSeq) showResults(results);
@@ -179,6 +192,9 @@ export function openLobby(opts: LobbyOptions): { close: () => void; update: (pat
     el.querySelector('#lobby-ready')?.addEventListener('click', () => opts.room?.onReady(!self()?.ready));
     const input = el.querySelector<HTMLInputElement>('#lobby-location');
     input?.addEventListener('input', () => { query = input.value; location = null; search(input.value); });
+    input?.addEventListener('focus', () => {
+      if (!input.value.trim() && opts.suggestDefault) showResults(opts.suggestDefault());
+    });
     input?.addEventListener('keydown', (e) => {
       const ul = el.querySelector<HTMLUListElement>('#lobby-results')!;
       if (e.key === 'Escape') { ul.hidden = true; return; }

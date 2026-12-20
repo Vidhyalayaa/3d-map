@@ -1343,3 +1343,4 @@ body.border-crash::after {
 .lobby-results { max-height: 320px; }
 .lobby-results button { padding: 11px 12px; }
 .lobby-results strong { font-size: 14px; }
+.lobby-searching { padding: 11px 12px; color: var(--muted); font-size: 13px; }
