@@ -44,6 +44,7 @@ import type { AmbientAudio } from './ambientAudio';
 import type { WorldAudio } from './worldAudio';
 import { spatialPan } from './worldAudio'; // R98 pass-by pan
 import { WeatherSystem, cloudDrift, lampFlickerFactor, type WeatherState } from './weather';
+import { GroundMist, mistDensityFor } from './atmosphere';
 import { presetFor, type QualityPreset } from './qualityPresets';
 import { exposureFor, gradeFor, GRADE_FRAGMENT, bloomFor, shadowBiasFor, fogRangeFor, sunDiscAmount, starAmount, backingCapFor } from './lightingGrade';
 import { skyGradient, cloudLobes, cloudTint, RAIN_VERTEX, RAIN_FRAGMENT, MOON_DISC_GLSL } from './natureRealism';
@@ -412,6 +413,10 @@ export class CityScene {
   private cloudShadow: THREE.InstancedMesh | null = null;
   private cloudPuffs: { x: number; y: number; z: number; scale: number; rot: number }[] = [];
   private dust: THREE.Points | null = null;
+  /** REALISM item 8: morning river/Chure-hill mist, built lazily. */
+  private groundMist: GroundMist | null = null;
+  /** item 8: this frame's mist density (0..1); drives fog pull-in + billboards. */
+  private mistAmount = 0;
   private lastWorldAudioAt = 0;
   private stepAcc = 0;
   private npcStepAcc = 0;
@@ -2684,6 +2689,15 @@ export class CityScene {
         const fr = fogRangeFor(extent, nearMode, flying, this.camera.position.y, this.weather.fogScale(), this.night);
         this.scene.fog.near = fr.near;
         this.scene.fog.far = fr.far;
+        // REALISM item 8: morning/evening mist thickens the aerial haze by
+        // pulling the fog far-plane in. This is the cheap, always-visible half
+        // of the atmosphere (per-fragment fog in every material shader, no
+        // overdraw); the ground-mist billboards add local volume on top.
+        this.mistAmount = MOBILE || flying ? 0 : mistDensityFor(this.sunDir.y, this.night, this.weather.fog);
+        if (this.mistAmount > 0.02) {
+          const pull = Math.min(0.72, this.mistAmount * 0.8);
+          this.scene.fog.far = THREE.MathUtils.lerp(this.scene.fog.far, this.scene.fog.near + 160, pull);
+        }
       }
       // PERF PLAN P1: small-feature + fog culling. Props under ~1.5 px and
       // fully fogged cells are skipped in every mode (map mode used to draw
@@ -2829,6 +2843,24 @@ export class CityScene {
       }
       p.needsUpdate = true;
     } else if (this.dust) this.dust.visible = false;
+    // REALISM item 8: volumetric ground mist — morning river fog / Chure-hill
+    // mist that reacts to the sun and time (thick at dawn/dusk, burns off by
+    // midday, lifted by weather fog). Desktop only; the pooled layer is built
+    // on first real demand so clear mid-days pay nothing for the GPU object.
+    if (!MOBILE) {
+      const mistDensity = this.mistAmount;
+      if (mistDensity > 0.02) {
+        if (!this.groundMist) {
+          this.groundMist = new GroundMist();
+          this.scene.add(this.groundMist.mesh);
+        }
+        const focus = this.exploration.position ?? this.controls.target;
+        const drift = cloudDrift(this.weather.wind * this.weather.gust, this.weather.windDirection);
+        this.groundMist.update(dt, mistDensity, focus, this.camera, this.light.sunColor, this.sunDir.y, this.night, drift);
+      } else if (this.groundMist) {
+        this.groundMist.mesh.visible = false;
+      }
+    }
     if (this.paused) return;
     // item 3: capture live reflections of the real surroundings just before the
     // frame renders, so the clearcoat/glass/water mirror the current view.
@@ -3030,6 +3062,7 @@ export class CityScene {
     if (this.keyHandler) window.removeEventListener('keydown', this.keyHandler);
     this.controls.dispose();
     this.reflections?.dispose();
+    this.groundMist?.dispose();
     this.clear();
     this.renderer.dispose();
     this.renderer.domElement.remove();

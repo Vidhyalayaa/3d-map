@@ -206,6 +206,8 @@ This document lists eleven visual realism upgrades requested for the Kanchanpur 
 
 **Acceptance:** Smoke column from a burning vehicle occludes and is occluded correctly by geometry, darkens on the shadow side, and looks volumetric from all camera angles; frame cost bounded at half-res.
 
+**Status:** Atmosphere part implemented 2026-12-25 (`src/scene/atmosphere.ts`). The broader item-8 *atmosphere* clause — morning river fog / Chure-hill mist, distance haze, reacting to the sun and time of day — is done: `mistDensityFor` (pure, unit-tested) peaks at dawn/dusk when the sun rakes the horizon, burns off by midday, keeps a calm valley mist at night, and is lifted by weather fog; it drives two layers — (a) the scene fog far-plane is pulled in (per-fragment fog in every material, **zero overdraw**, the always-visible distance haze), and (b) a pooled `GroundMist` layer of 22 soft Y-billboarded, ground-hugging sheets that drift with the wind, warm toward the sun colour at dawn and surround the player (focus-centred, wrap-around, built lazily, desktop only). Overdraw was the risk: an early 64-sheet version cost ~11 ms/frame; a near-camera fade + fewer/smaller sheets brought the measured cost to **~0.3–0.8 ms/frame** (interleaved A/B, high/walk). Verified: 0 probe errors, dawn sunY −0.016 → mist on, noon sunY 0.61 → mist fully burned off (crisp before/after screenshots), typecheck + build green, `atmosphere.test.ts` 6/6. Cooking smoke / road dust already exist as sprites (`damageFx`, gust-dust). **Not done:** the ray-marched *volumetric smoke* for crash fire / tyre smoke / exhaust described above — that is a separate, heavier pass (half-res 3D-noise volume + depth-aware compositing) and remains a follow-up.
+
 ---
 
 ## 9. Heat haze distortion
