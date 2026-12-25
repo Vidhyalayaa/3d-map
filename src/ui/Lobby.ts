@@ -9,14 +9,24 @@ import { APP_ROOT } from '../config';
 
 const EMBLEM = new URL('assets/icons/mahakali-emblem/mahakali-emblem.webp', APP_ROOT).href;
 
-/** Approved Mahakali mode icons, added one by one as Deep approves them. */
-const MODE_ICONS: Record<string, string> = {
-  walk: new URL('assets/icons/mode-walk/mode-walk.webp', APP_ROOT).href,
-  race: new URL('assets/icons/mode-car/mode-car.webp', APP_ROOT).href,
-  tuktuk: new URL('assets/icons/mode-tuktuk/mode-tuktuk.webp', APP_ROOT).href,
-  bike: new URL('assets/icons/mode-bike/mode-bike.webp', APP_ROOT).href,
-  helicopter: new URL('assets/icons/mode-helicopter/mode-helicopter.webp', APP_ROOT).href,
+/**
+ * Travel mode icons, generated directly in code as inline SVG.
+ * Paths from Tabler Icons (MIT), stroke 1.5 so they stay light at
+ * large lobby size. Colour comes from CSS currentColor, so no
+ * image files are loaded for modes.
+ */
+const MODE_ICON_PATHS: Record<string, string> = {
+  walk: '<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"><path d="M11 5a2 2 0 1 0 4 0a2 2 0 1 0-4 0M7 21l3-4m6 4l-2-4l-3-3l1-6"/><path d="m6 12l2-3l4-1l3 3l3 1"/></g>',
+  race: '<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"><path d="M5 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0m10 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0"/><path d="M5 17H3v-6l2-5h9l4 5h1a2 2 0 0 1 2 2v4h-2m-4 0H9m-6-6h15m-6 0V6"/></g>',
+  tuktuk: '<path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M16 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0M5 16v1a2 2 0 0 0 4 0v-5H6a3 3 0 0 0-3 3v1h10a6 6 0 0 1 5-4V7a2 2 0 0 0-2-2h-1M6 9h3"/>',
+  bike: '<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"><path d="M2 16a3 3 0 1 0 6 0a3 3 0 1 0-6 0m14 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0m-8.5-2h5l4-4H6m1.5 4l4-4"/><path d="M13 6h2l1.5 3l2 4"/></g>',
+  helicopter: '<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"><path d="m3 10l1 2h6m2-3a2 2 0 0 0-2 2v3c0 1.1.9 2 2 2h7a2 2 0 0 0 2-2c0-3.31-3.13-5-7-5zm1 0V6M5 6h15"/><path d="M15 9.1V13h5.5M15 19v-3m4 3h-8"/></g>',
+  jet: '<path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M16 10h4a2 2 0 0 1 0 4h-4l-4 7H9l2-7H7l-2 2H2l2-4l-2-4h3l2 2h4L9 3h3z"/>',
 };
+
+const modeIcon = (id: string): string => MODE_ICON_PATHS[id]
+  ? `<svg class="lobby-chip-icon" viewBox="0 0 24 24" width="34" height="34" aria-hidden="true">${MODE_ICON_PATHS[id]}</svg>`
+  : '';
 
 export interface LobbyPlace { name: string; lon: number; lat: number }
 
@@ -39,6 +49,8 @@ export interface LobbyOptions {
   characters: { id: string; label: string }[];
   defaultMode?: string;
   defaultCharacter?: string;
+  /** Pre-filled drop point (e.g. where you went last time). */
+  defaultLocation?: LobbyPlace | null;
   searchPlaces: (query: string) => Promise<LobbyPlace[]>;
   /** Pick a random hidden place to explore (optional). */
   onRandom?: () => Promise<LobbyPlace | null>;
@@ -51,8 +63,8 @@ export interface LobbyOptions {
 export function openLobby(opts: LobbyOptions): { close: () => void; update: (patch: Partial<LobbyOptions>) => void } {
   let mode = opts.defaultMode ?? opts.modes[0]?.id ?? 'walk';
   let characterId = opts.defaultCharacter ?? opts.characters[0]?.id ?? '';
-  let location: LobbyPlace | null = null;
-  let query = '';
+  let location: LobbyPlace | null = opts.defaultLocation ?? null;
+  let query = location?.name ?? '';
   let searchSeq = 0;
   let searchTimer = 0;
   let busy = false;
@@ -95,7 +107,7 @@ export function openLobby(opts: LobbyOptions): { close: () => void; update: (pat
             <div class="lobby-hero-sub">Your character in Mahendranagar</div>
             <h3 class="lobby-heading">Mode</h3>
             <div class="lobby-row">
-              ${opts.modes.map((m) => `<button type="button" class="ghost lobby-chip${MODE_ICONS[m.id] ? ' has-icon' : ''}${m.id === mode ? ' on' : ''}" data-mode="${m.id}">${MODE_ICONS[m.id] ? `<img class="lobby-chip-icon" src="${MODE_ICONS[m.id]}" alt="" width="28" height="28" />` : ''}${esc(m.label)}</button>`).join('')}
+              ${opts.modes.map((m) => `<button type="button" class="ghost lobby-chip${MODE_ICON_PATHS[m.id] ? ' has-icon' : ''}${m.id === mode ? ' on' : ''}" data-mode="${m.id}">${modeIcon(m.id)}${esc(m.label)}</button>`).join('')}
             </div>
             <h3 class="lobby-heading">Character</h3>
             <div class="lobby-row lobby-cast">

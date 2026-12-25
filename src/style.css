@@ -1324,17 +1324,19 @@ body.border-crash::after {
   display: inline-flex;
   align-items: center;
   gap: 9px;
-  padding: 5px 18px 5px 7px;
+  padding: 9px 17px 9px 13px;
   border-radius: 18px;
   font-size: 15px;
   font-weight: 600;
 }
+/* Travel mode icons are inline SVG in code (Tabler, stroke 1.5). */
 .lobby-chip-icon {
-  width: 46px;
-  height: 46px;
-  object-fit: contain;
-  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, .4));
+  width: 34px;
+  height: 34px;
+  flex: none;
+  color: #5eead4;
 }
+.lobby-chip.on .lobby-chip-icon { color: #f5a623; }
 
 /* Lobby search: bigger field, roomier suggestion list. */
 .lobby-search-row { display: flex; gap: 8px; }
