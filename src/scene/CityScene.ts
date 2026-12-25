@@ -45,6 +45,7 @@ import type { WorldAudio } from './worldAudio';
 import { spatialPan } from './worldAudio'; // R98 pass-by pan
 import { WeatherSystem, cloudDrift, lampFlickerFactor, type WeatherState } from './weather';
 import { GroundMist, mistDensityFor } from './atmosphere';
+import { makeGodRaysPass, sunScreenPosition, godRayIntensityFor } from './godRays';
 import { presetFor, type QualityPreset } from './qualityPresets';
 import { exposureFor, gradeFor, GRADE_FRAGMENT, bloomFor, shadowBiasFor, fogRangeFor, sunDiscAmount, starAmount, backingCapFor } from './lightingGrade';
 import { skyGradient, cloudLobes, cloudTint, RAIN_VERTEX, RAIN_FRAGMENT, MOON_DISC_GLSL } from './natureRealism';
@@ -318,6 +319,8 @@ export class CityScene {
   private bloom: UnrealBloomPass;
   /** ROUND 92 final grade pass (desaturation/contrast/lift/vignette). */
   private gradePass: ShaderPass;
+  /** REALISM item 10: god-ray (sun shaft) pass; disabled unless the sun is up. */
+  private godRays: ShaderPass;
   /** Ambient occlusion, only in the realistic view (#19). */
   private gtao: GTAOPass;
   private realism: Realism;
@@ -837,6 +840,11 @@ export class CityScene {
     this.composer.addPass(this.gtao);
     this.bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), 0.2, 0.5, 0.92);
     this.composer.addPass(this.bloom);
+    // REALISM item 10: god rays — screen-space sun shafts on the bloomed HDR
+    // scene, before OutputPass so they tone-map instead of clipping. Disabled
+    // (zero cost) unless the sun is up, in front, on screen and not night/rain.
+    this.godRays = makeGodRaysPass();
+    this.composer.addPass(this.godRays);
     this.composer.addPass(new OutputPass());
     // ROUND 92 final grade (after OutputPass, sRGB): natural
     // desaturation + mild contrast + shadow lift + relaxed night
@@ -2349,6 +2357,29 @@ export class CityScene {
    * mobile, low quality). The manager is created on first use so the GPU targets
    * cost nothing until reflections actually run.
    */
+  /**
+   * item 10: point the god-ray pass at the sun and set its strength, or disable
+   * it (zero GPU cost) when the sun is down, behind the camera, off screen, or
+   * washed out by night/rain. Desktop high/ultra only.
+   */
+  private updateGodRays(): void {
+    if (MOBILE || (this.quality !== 'high' && this.quality !== 'ultra')) {
+      this.godRays.enabled = false;
+      return;
+    }
+    const intensity = godRayIntensityFor(this.sunDir.y, this.night, this.weather.rain);
+    const sun = sunScreenPosition(this.camera, this.sunDir);
+    if (intensity <= 0.001 || !sun.onScreen) {
+      this.godRays.enabled = false;
+      return;
+    }
+    this.godRays.enabled = true;
+    const u = this.godRays.uniforms;
+    u.uSun.value.set(sun.x, sun.y);
+    u.uIntensity.value = intensity;
+    (u.uTint.value as THREE.Color).copy(this.light.sunColor);
+  }
+
   private updateReflections(): void {
     if (this.reflectionsWanted()) {
       if (!this.reflections) {
@@ -2865,6 +2896,8 @@ export class CityScene {
     // item 3: capture live reflections of the real surroundings just before the
     // frame renders, so the clearcoat/glass/water mirror the current view.
     this.updateReflections();
+    // item 10: aim the god-ray shafts at the sun's screen position (or disable).
+    this.updateGodRays();
     if (this.performanceMonitorEnabled) {
       const info = this.renderer.info;
       const autoReset = info.autoReset;
