@@ -4,6 +4,8 @@ import { bboxSizeMeters, LocalProjection } from '../geo/projection';
 import type { MapControls } from 'three/examples/jsm/controls/MapControls.js';
 import type { RoadPath } from './roads';
 import { createPlayerVehicle } from './playerVehicles';
+import { disposeSubtree } from './disposal';
+import { softParticleTexture } from './particleTexture';
 import { moveWalking } from './walkCollision';
 import { movementNavigation } from './navigation';
 import {
@@ -171,15 +173,7 @@ export class Explore {
   private disposeObject(root: THREE.Object3D | null) {
     if (!root) return;
     this.objects.remove(root);
-    root.userData.dispose?.();
-    const geometries = new Set<THREE.BufferGeometry>(), materials = new Set<THREE.Material>();
-    root.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (mesh.geometry) geometries.add(mesh.geometry);
-      if (mesh.material) (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach((m) => materials.add(m));
-    });
-    geometries.forEach((g) => g.dispose());
-    materials.forEach((m) => m.dispose());
+    disposeSubtree(root);
   }
 
   /** Audio hooks (Phase 8 §14): set by CityScene/main when sound on. */
@@ -1000,7 +994,7 @@ export class Explore {
     {
       const geo=new THREE.BufferGeometry();
       geo.setAttribute('position',new THREE.BufferAttribute(this.splashPool.positions,3));
-      const mat=new THREE.PointsMaterial({color:'#cfe8f5',size:.09,transparent:true,opacity:.85,depthWrite:false});
+      const mat=new THREE.PointsMaterial({color:'#cfe8f5',size:.09,transparent:true,opacity:.85,depthWrite:false,map:softParticleTexture()});
       this.splashPoints=new THREE.Points(geo,mat);
       this.splashPoints.name='swim-splash';
       this.splashPoints.frustumCulled=false;
@@ -1122,7 +1116,7 @@ export class Explore {
       if (!groundPaths.length && data.roads.length) {
         const built = buildRoads(clipCityToBBox(data).roads, [], proj);
         groundPaths = built.paths;
-        built.group.traverse(o => { const m=o as THREE.Mesh; m.geometry?.dispose(); if(m.material) (Array.isArray(m.material)?m.material:[m.material]).forEach(v=>v.dispose()); });
+        disposeSubtree(built.group);
       }
       const preferred = preferredWalkLocation ?? (this.worldInside ? { x: entry.x, z: entry.z } : { x: 0, z: 0 });
       const within = this.worldInside
@@ -1548,7 +1542,7 @@ export class Explore {
       const count=320,positions=new Float32Array(count*3),vel=new Float32Array(count*3);
       const geo=new THREE.BufferGeometry();
       geo.setAttribute('position',new THREE.BufferAttribute(positions,3));
-      const points=new THREE.Points(geo,new THREE.PointsMaterial({color:'#c9b896',size:.55,transparent:true,opacity:.4,depthWrite:false}));
+      const points=new THREE.Points(geo,new THREE.PointsMaterial({color:'#c9b896',size:.55,transparent:true,opacity:.4,depthWrite:false,map:softParticleTexture()}));
       points.name='rotor-wash-dust';points.frustumCulled=false;
       this.objects.add(points);
       this.rotorWash={points,vel};
@@ -4997,9 +4991,9 @@ export class Explore {
     this.keys.clear();this.cyclic={forward:0,lateral:0};this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);this.walkTurnRate=0;this.mode='map';this.driveHud=null;
     this.walkerBody?.dispose();
     this.walkerBody=null;
-    const geometries=new Set<THREE.BufferGeometry>(),materials=new Set<THREE.Material>();
-    this.objects.traverse(o=>{const m=o as THREE.Mesh;if(m.geometry)geometries.add(m.geometry);if(m.material){if(Array.isArray(m.material))m.material.forEach(x=>materials.add(x));else materials.add(m.material);}});
-    this.cockpit?.userData.dispose?.();geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());this.objects.clear();
+    this.cockpit?.userData.dispose?.();
+    disposeSubtree(this.objects);
+    this.objects.clear();
     this.errandPin.hide();this.search=null;this.lootPromptText='';
     if(this.carriedMesh)this.carriedMesh.visible=false;
     if(this.worldItemMesh)this.worldItemMesh.visible=false;
@@ -5025,7 +5019,7 @@ export class Explore {
     this.scene.remove(this.envFx.group);this.envFx.dispose();
     this.fx.dispose();
     // Stage 8: pin + prop instanced meshes own GPU resources too.
-    this.errandPin.group.traverse((o)=>{const m=o as THREE.Mesh;if(m.geometry)m.geometry.dispose();if(m.material)(Array.isArray(m.material)?m.material:[m.material]).forEach((x)=>x.dispose());});
+    disposeSubtree(this.errandPin.group);
     for(const mesh of Object.values(this.propMeshes)){if(mesh){mesh.geometry.dispose();(Array.isArray(mesh.material)?mesh.material:[mesh.material]).forEach((x)=>x.dispose());mesh.dispose();}}
     this.propMeshes={};this.props=[];this.dropped=[];
   }

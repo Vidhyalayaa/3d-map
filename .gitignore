@@ -6,6 +6,7 @@ dist-preview
 public/heights/z14/
 *.bundle
 archive/
+assets-source/
 *.zip
 .vercel
 .playwright-mcp/

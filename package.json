@@ -14,6 +14,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --pool=threads --maxWorkers=1 --no-isolate --testTimeout=30000",
     "bench": "node bench/run.cjs",
+    "assets": "node tools/fetch-assets.mjs && node tools/build-hero-car.mjs && node tools/optimize-assets.mjs",
+    "assets:check": "node tools/optimize-assets.mjs --check",
     "heights": "node tools/gob-heights.mjs",
     "heights:tiles": "node tools/height-tiles.mjs",
     "wards": "node tools/wards.mjs"
@@ -30,12 +32,18 @@
     "three": "^0.186.1"
   },
   "devDependencies": {
+    "@gltf-transform/cli": "^4.5.1",
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
     "@types/node": "^26.6.5",
     "@types/three": "^0.186.0",
     "fake-indexeddb": "^6.2.6",
     "geotiff": "^3.0.5",
+    "meshoptimizer": "^1.1.1",
     "playwright": "^1.65.1",
     "polygon-clipping": "^0.15.7",
+    "sharp": "^0.35.3",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.3.5",

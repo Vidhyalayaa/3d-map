@@ -1883,6 +1883,14 @@ export class Realism {
     this.sky.visible = u.uFade.value > 0.001 || u.uStars.value > 0.001 || u.uMoonAmt.value > 0.001;
   }
 
+  /**
+   * The static sky IBL this manager assigns to `scene.environment`. Exposed so
+   * the dynamic-reflection manager (item 3) can put it back when it turns off.
+   */
+  get environmentTexture(): THREE.Texture | null {
+    return this.envRT?.texture ?? null;
+  }
+
   dispose() {
     this.reset();
     this.envRT?.dispose();

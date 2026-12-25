@@ -35,6 +35,8 @@ This document lists eleven visual realism upgrades requested for the Kanchanpur 
 
 **Current state:** Vehicles are procedural boxes with shader detail (`src/scene/traffic.ts` `applyVehicleDetail`, `src/scene/rideVehicles.ts` uses `GLTFLoader` + `MeshoptDecoder` for tuk-tuk etc.), materials in `src/scene/vehicleRealism.ts`. Some GLB characters exist under `public/models/`. No photoscanned environment assets.
 
+**Status:** Implemented 2026-12-25 (hero car GLB, 3 CC0 photoscanned park props, offline heavy-asset pipeline) — see [`docs/releases/v0.1.1.md`](../releases/v0.1.1.md).
+
 **Three.js approach:**
 - Assets: `.glb` with Meshopt or Draco geometry and KTX2/Basis textures. Use `GLTFLoader` + `MeshoptDecoder` (already the project convention in `humanModel.ts`, `rideVehicles.ts`), `DRACOLoader` and `KTX2Loader` only when an asset needs them. Always call `ensureVertexNormals()` from `src/scene/gltfSafety.ts` after load.
 - New hero car: a single detailed GLB (`public/models/cars/*.glb`) with a clearcoat `MeshPhysicalMaterial` on the body, separate named wheel nodes (needed for item 11), glass, chrome, rubber, lights. Reuse `PAINT_PARAMS` / `AIRFRAME_PARAMS` / `GLASS_PARAMS` / `CHROME_PARAMS` / `RUBBER_PARAMS` from `vehicleRealism.ts` and the existing contact shadow helper `addContactShadow`.
@@ -77,7 +79,9 @@ This document lists eleven visual realism upgrades requested for the Kanchanpur 
 
 **Goal:** Reflections update live as the car and camera move: sky, buildings, trees and sun appear on the paint, glass, wet road and water and change with position and time of day.
 
-**Current state:** To be implemented. `src/scene/realistic.ts` builds a PMREM environment map from the procedural `Sky` (`PMREMGenerator`, `scene.environment` updated when the light changes). That is a uniform IBL, not a dynamic reflection of the actual scene. Glass currently mirrors a sky gradient.
+**Current state:** `src/scene/realistic.ts` builds a PMREM environment map from the procedural `Sky` (`PMREMGenerator`, `scene.environment` updated when the light changes). That is a uniform IBL, not a dynamic reflection of the actual scene. Glass currently mirrors a sky gradient.
+
+**Status:** Implemented 2026-12-25 (`src/scene/dynamicReflections.ts`). A pooled `CubeCamera` + reused `PMREMGenerator` target captures the live surroundings from the player's eye and feeds `scene.environment`, so clearcoat, glass, chrome, wet asphalt and water (all `envMapIntensity`-driven) mirror the real scene and the mirror changes as the camera moves. Gated to the realistic view in near modes on desktop at high/ultra; throttled (recapture on `moveThreshold` / `everyFrames`, reused targets, stable texture identity), `restoreTo` puts the static sky IBL back in map/stylised modes. Verified: 0 bench errors, leak pass, no frame-time regression, probe confirms activate/restore. Chose the `scene.environment` swap over per-material `envMap` + planar `Reflector`/SSR — one integration point, no per-material churn across streaming, fully reversible; a true planar river/puddle `Reflector` remains a possible later upgrade.
 
 **Three.js approach:**
 - Dynamic environment for vehicles/props: `THREE.CubeCamera` + `THREE.WebGLCubeRenderTarget` (256², `HalfFloatType`, `generateMipmaps: true`) placed at the car, re-rendered when the car/camera moves more than a threshold or every N frames. Hide the car itself with layers while rendering so it doesn't reflect into itself. Assign `material.envMap = cubeRenderTarget.texture`; keep `scene.environment` for global IBL. Feed the cube capture through `PMREMGenerator.fromCubemap()` if prefiltered roughness is needed.
@@ -95,7 +99,9 @@ This document lists eleven visual realism upgrades requested for the Kanchanpur 
 
 **Goal:** Flat surfaces look deep and 3D: rough road, bricks, stone plinths, corrugated sheets and ground soil show real depth at grazing angles, with self-occlusion, without adding geometry.
 
-**Current state:** To be implemented. Buildings/roads are flat low-poly meshes with procedural material detail (`src/scene/realistic.ts`, `src/scene/texturePipeline.ts`, `src/scene/buildings.ts`).
+**Current state:** Buildings/roads are flat low-poly meshes with procedural material detail (`src/scene/realistic.ts`, `src/scene/texturePipeline.ts`, `src/scene/buildings.ts`).
+
+**Status:** Implemented 2026-12-25 (`src/scene/parallax.ts`, injected into `texturePipeline.ts`). The triplanar textures already pack a height field in the alpha channel; the shader now marches the view ray through it (`pomOffset89`, 16 steps + refine) on the dominant triplanar plane so asphalt, brick, stone, roof tiles and riverbed stones show real depth and self-occlusion at grazing angles, plus a short light-march contact self-shadow (`pomShadow89`). Uses `textureGrad` with base-UV derivatives (correct mips in the loop). Contained: gated by the shared `uPomStrength89` (0 = early-out, bump-only as before), faded out by ~45 m, on desktop at high/ultra only (`qualityPresets.pom`, off on mobile), sun direction fed live. Verified: shader compiles and runs (0 bench errors), leak pass, no frame-time regression (16.98 ms steady). Depth amount/sign are a `pomDepth` tune for visual review in the live app.
 
 **Three.js approach:**
 - Input: a grayscale height map per material kind, generated as a tileable `DataTexture` (or baked into a channel of the existing procedural texture).
@@ -138,7 +144,9 @@ This document lists eleven visual realism upgrades requested for the Kanchanpur 
 
 **Goal:** Sharp shadows near the player and longer, still readable shadows in the distance, without one blurry 280 m shadow map covering everything.
 
-**Current state:** To be implemented. `src/scene/CityScene.ts` uses a single directional `this.sun` with a 4096² shadow map and `shadowBiasFor(280, 4096)` (~280 m range), `renderer.shadowMap.type = THREE.PCFShadowMap`, `shadowMap.autoUpdate = false` with manual `needsUpdate` calls.
+**Current state:** `src/scene/CityScene.ts` uses a single directional `this.sun` with a 4096² shadow map, `renderer.shadowMap.type = THREE.PCFShadowMap`, `shadowMap.autoUpdate = false` with manual `needsUpdate` calls.
+
+**Status:** Partially implemented 2026-12-25 — the safe, self-contained part. The single adaptive cascade now (a) tightens the near-mode box from 280 m → 200 m for ~1.4× finer street-level texels, and (b) adds **texel snapping** (`snapShadowCentre`, unit-tested) so the box can follow the player **continuously** without edge-crawl, replacing the old 70 m jump-recentre. This delivers two of CSM's three goals — crisper near contact shadows and no shimmer while walking/flying — with zero shader changes and no regression risk (verified: 0 bench errors, leak pass, 16.97 ms steady; elevated screenshot shows crisp stable ground shadows). **Not yet done:** true multi-cascade (crisp near *and* far-city shadows simultaneously). That needs `three/examples/jsm/csm/CSM.js`, which injects a shader chunk into every shadow-receiving material and so must compose with the engine's many custom `onBeforeCompile` chains across streamed tiles — invasive, visually-unverifiable in CI, and low marginal payoff while cast shadows are intentionally soft/low-contrast. Recommend doing it on its own branch with live visual review; a higher-value shadow win first is raising shadow contrast + enabling tree-crown casting.
 
 **Three.js approach:**
 - Use Three's own `CSM` from `three/examples/jsm/csm/CSM.js` (WebGLRenderer-compatible in r186; `CSMHelper` for debugging). It creates one `DirectionalLight` per cascade and injects `CSMShader` into materials.

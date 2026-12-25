@@ -114,9 +114,11 @@ long task over 50 ms.
       tiles (`main.ts` `refresh()`, `explore.ts` `refreshWorld`/`setExtraColliders`).
 - [ ] **Move ground-AO and water-damp fields into the build worker** (`groundAO.ts`). Return
       `Uint8Array`s as transferables.
-- [ ] **Shared material cache for deserialized tiles.** Key by the serialized material description, with
-      reference counting so `disposeChunkObjects` only disposes when the last tile using it is evicted.
-      Same for realism replacements (`replacementFor`): one real material per source material, not per mesh.
+- [~] **Shared material cache for deserialized tiles.** *Per-tile* dedup landed 2026-12-25
+      (`serialize.ts` `materialKey` + `DeserializeShared.matCache`): identical descriptors within one
+      tile share one material (−19 % unique materials at 10 tiles). Still open: the *cross-tile*
+      refcounted cache so `disposeChunkObjects` disposes only when the last tile using it is evicted,
+      and the same for realism replacements (`replacementFor`): one real material per source material.
 - [ ] **Staged shader compile.** Warm a new tile's *new* program variants a few per frame (bound to
       `composer.renderTarget1`, using `KHR_parallel_shader_compile` where present) before the tile becomes
       visible. Never compile a whole tile in one task. Watch `renderer.info.programs.length`.
@@ -188,12 +190,35 @@ Add a row per merged change (same machine and method, or say what differs).
 | 2026-12-19 | **P1** | map | 12 | **190** | **1.16 M** | 202 | 337 MB | 16.7 ms | 278 ms |
 | 2026-12-19 | **P1** | walk | 12 | 172 | 0.24 M | 320 | 385 MB | 15.5 ms | 301 ms |
 | 2026-12-19 | **P1** | walk→topView | 12 | **326** | **2.64 M** | 361 | 362 MB | 30.1 ms | — |
+| 2026-12-25 | pre item-1 baseline (`npm run bench`, demo) | map (demo) | 1 | 39 | 0.245 M | — | 104 MB | — | 166 ms |
+| 2026-12-25 | item 1: hero car + photo scans (`npm run bench`, demo) | map (demo) | 1 | 39 | 0.248 M | — | 111 MB | — | 103 ms |
+| 2026-12-25 | P2 pre baseline (`bench/world.cjs`, live, M4 Metal) | walk | 10 | 219 | 0.36 M | 351 | 365 MB | 15.4 ms | 539 ms |
+| 2026-12-25 | **P2: per-tile material cache** (`serialize.ts`) | walk | 10 | 219 | 0.36 M | 346 | 341 MB | **12.0 ms** | 317 ms |
 
 P1 reading: draw calls −11 % to −36 % and triangles −21 % to −39 % (deterministic). CPU per frame
 is unchanged within run-to-run noise (±5 ms on this machine), because it's dominated by
 `Traffic.update`, which P1 doesn't touch. That's why P2 starts with traffic. A sampled probe at 9+
 tiles in the overview measured 33 % fewer `uniformMatrix4fv` uploads per frame (1,057 → 712) and no
 idle shadow-map refreshes. Attach long tasks stayed ≤ 301 ms (baseline ≤ 326 ms).
+
+2026-12-25 reading (item 1: hero car + photoscanned park props): deterministic draw calls (39) and
+triangles (0.245 M → 0.248 M) are within the `drawCalls ≤ 40` / `triangles ≤ 300,000` budgets; the
+five extra `InstancedMesh` draws for scans only appear once the async GLBs load and were not
+counted in the offline demo sample. `mainThreadMaxMs` was 166 ms before and 103 ms after (noise in
+this SwiftShader environment; both above the 60 ms budget on baseline too). Full details in
+[`docs/releases/v0.1.1.md`](../releases/v0.1.1.md).
+
+2026-12-25 reading (P2 per-tile material cache): a deserialize now dedupes meshes with an identical
+material description onto one material instance (`serialize.ts`, `materialKey`). Unique materials at
+10 tiles dropped **1,481 → 1,204 (−19 %)**; steady CPU/frame high@10 15.4 → 12.0 ms and low@10
+15.5 → 7.4 ms. Program count barely moved (351 → 346) because programs were already shared via
+flag-only cache keys — the win is fewer per-frame material state switches/uniform uploads, not fewer
+compiles. Attach long-task max improved 539 → 317 ms but is still far over the 50 ms P2 target: the
+remaining attach cost is the synchronous ground-AO/water-damp fields (cause #9) and the world-wide
+`refresh()`/`refreshWorld` rebuild (cause #7), not material creation. The cache is **per-tile**, not
+the cross-tile refcounted cache the checklist envisions — chosen so eviction stays correct without
+refcounting. The `bench/world.cjs` leak guard (evict-to-seed → `renderer.info.memory` must return to
+baseline) passed before and after, so the shared materials dispose correctly.
 
 ## 6. Guardrails for all future work
 

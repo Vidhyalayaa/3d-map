@@ -2,6 +2,8 @@ import { labelPolicy, labelAllowed } from './labelVisibility';
 import { MOTION, smootherstep, stableDt } from './motion';
 import { ParkCollisionRegistry } from './parkCollisionRegistry';
 import { collectPropColliders } from './propColliders';
+import { disposeSubtree } from './disposal';
+import { softParticleTexture } from './particleTexture';
 import * as THREE from 'three';
 import { LocationPin } from './locationPin';
 import { MapControls } from 'three/examples/jsm/controls/MapControls.js';
@@ -27,12 +29,15 @@ import { AmbientHelicopter } from './helicopter';
 import { ParkBirds, parkBirdCentre } from './birds';
 import { loadCharacters } from './humanModel';
 import { loadRideTukTuk } from './rideVehicles';
+import { loadHeroCar } from './heroCar';
+import { addParkPhotoScans } from './parkPhotoScans';
 import { loadPradipCharacter } from './pradipCharacter';
 import { spawnCameo, type Cameo } from './cameoCharacter';
 import { bakeMono, type ColorMode, colorModeUniforms, monoSky, patchObject, visualUniforms } from './colorMode';
 import type { RailPath, RoadPath } from './roads';
 import { Realism, realUniforms } from './realistic';
-import { deserializeObjectsSliced } from './serialize';
+import { DynamicReflections } from './dynamicReflections';
+import { deserializeObjectsSliced, type ObjectDesc } from './serialize';
 import { createLampPools, litShare } from './nightLights';
 import { buildGroundAOField, groundAOTexture, type GroundAOUniforms, buildWaterDampField, waterDampTexture, type WaterDampUniforms, GROUND_AO_SUN, sunShadeOffset } from './groundAO';
 import type { AmbientAudio } from './ambientAudio';
@@ -42,7 +47,7 @@ import { WeatherSystem, cloudDrift, lampFlickerFactor, type WeatherState } from 
 import { presetFor, type QualityPreset } from './qualityPresets';
 import { exposureFor, gradeFor, GRADE_FRAGMENT, bloomFor, shadowBiasFor, fogRangeFor, sunDiscAmount, starAmount, backingCapFor } from './lightingGrade';
 import { skyGradient, cloudLobes, cloudTint, RAIN_VERTEX, RAIN_FRAGMENT, MOON_DISC_GLSL } from './natureRealism';
-import { setTextureQuality } from './texturePipeline';
+import { setTextureQuality, pomUniforms } from './texturePipeline';
 import { lighting, sunState, type SunState } from './sun';
 import { Traffic } from './traffic';
 import { classifyLifePlace, type LifePlace } from './cityLife';
@@ -124,7 +129,37 @@ const nextFrame = () => new Promise<void>((r) => {
  * building shadows gain real edges instead of texel mush. Pure.
  */
 export function shadowExtentFor(ext: number, nearMode: boolean): number {
-  return nearMode ? Math.min(ext * 0.65, 280) : ext * 0.65;
+  // Realism Completion + REALISM ROADMAP item 6: near modes use a tighter box
+  // (was 280 m) so the same 4096² map resolves the street-level foreground far
+  // more finely — crisper contact shadows where the player walks. Texel
+  // snapping (snapShadowCentre) lets this box recentre continuously without
+  // the edge-crawl/shimmer a moving shadow frustum would otherwise show.
+  return nearMode ? Math.min(ext * 0.65, 200) : ext * 0.65;
+}
+
+/**
+ * REALISM ROADMAP item 6 — texel snapping. A shadow frustum that follows the
+ * camera crawls at its edges unless its centre is quantised to whole shadow-map
+ * texels in the light's own plane. Given the focus `centre`, the light basis
+ * (`right`, `up`, both unit and perpendicular to the light direction), the box
+ * half-extent and the map size, this rounds the centre to the nearest texel and
+ * returns the snapped point. Pure and unit-tested; `out` is written and
+ * returned. When right/up are degenerate it returns `centre` unchanged.
+ */
+export function snapShadowCentre(
+  centre: THREE.Vector3, right: THREE.Vector3, up: THREE.Vector3,
+  extent: number, mapSize: number, out: THREE.Vector3,
+): THREE.Vector3 {
+  const texel = (2 * extent) / mapSize;
+  if (!(texel > 0) || right.lengthSq() < 1e-9 || up.lengthSq() < 1e-9) {
+    return out.copy(centre);
+  }
+  // Project the centre onto the light plane, round each axis to a texel, rebuild.
+  const u = centre.dot(right);
+  const v = centre.dot(up);
+  const du = Math.round(u / texel) * texel - u;
+  const dv = Math.round(v / texel) * texel - v;
+  return out.copy(centre).addScaledVector(right, du).addScaledVector(up, dv);
 }
 
 /**
@@ -198,6 +233,19 @@ interface WorldSceneChunk {
   buildingIds: string[];
   buildingById: Map<string, Building>;
   pickMeshes: THREE.Object3D[];
+  /**
+   * Progressive hydration (memory): the tile's heavy detail props, kept as
+   * cheap CPU serialized descriptors (no GPU upload, no Three objects) until the
+   * player comes near. null for the worker-less fallback build, where detail is
+   * built eagerly and never dehydrated. See {@link CityScene.updateDetailHydration}.
+   */
+  detailDescs: ObjectDesc[] | null;
+  /** Live detail subtree, populated while hydrated; empty while a skeleton. */
+  detailGroup: THREE.Group;
+  /** True while the detail is live (uploaded + in the scene). */
+  detailHydrated: boolean;
+  /** Guards against overlapping async (de)hydration on one chunk. */
+  detailBusy?: boolean;
 }
 
 interface ScenePlaceLabel {
@@ -235,6 +283,8 @@ export class CityScene {
   private worldGeneration = 0;
   private worldPickOwners = new WeakMap<THREE.Object3D, WorldSceneChunk>();
   private lastWorldFocus = new THREE.Vector3();
+  /** item 6: scratch vectors for the texel-snapped shadow recentre (no per-frame alloc). */
+  private shadowTmp = { centre: new THREE.Vector3(), L: new THREE.Vector3(), right: new THREE.Vector3(), up: new THREE.Vector3(), snapped: new THREE.Vector3(), up0: new THREE.Vector3(0, 1, 0) };
   /** Realism Completion: applied shadow-camera half-extent + detail-tier hysteresis state. */
   private shadowExtentState = 0;
   private detailNearState = false;
@@ -270,6 +320,8 @@ export class CityScene {
   /** Ambient occlusion, only in the realistic view (#19). */
   private gtao: GTAOPass;
   private realism: Realism;
+  /** REALISM ROADMAP item 3: live cube-map reflections (lazy; near real-mode only). */
+  private reflections: DynamicReflections | null = null;
   /** Gradient sky dome for the stylised modes (the realistic view has its own scattering sky). */
   private skyDome: THREE.Mesh;
   private skyDomeMat: THREE.ShaderMaterial;
@@ -934,6 +986,7 @@ export class CityScene {
     const characters = loadCharacters().catch(() => undefined);
     const pradipCharacter = loadPradipCharacter().catch(() => undefined);
     void loadRideTukTuk().catch(() => undefined);
+    void loadHeroCar().catch(() => undefined);
 
     // Geometry is generated off the main thread when module workers are available (#8).
     let built: { group: THREE.Group; paths: RoadPath[]; railPaths: RailPath[]; buildings: number; trees: number; buildingIds: string[] };
@@ -961,6 +1014,9 @@ export class CityScene {
       this.mainThreadSlices.inlineBuild = performance.now() - t;
     }
     applyFwuTextures(built.group); // canvas maps/signs stripped by worker serialisation
+    // Photoscanned park props load asynchronously on the main thread (the
+    // worker's mesh-only transfer format cannot carry them).
+    addParkPhotoScans(built.group, data, proj);
     this.city.add(built.group);
     // Pradip hero cameo inside the FWU gate (only when the campus is in view).
     this.cameo = spawnCameo(built.group, proj, data.bbox);
@@ -1279,16 +1335,25 @@ export class CityScene {
     const current = () => this.worldGeneration === generation && this.worldJobs.get(id) === job;
     try {
       let built: { group: THREE.Group; paths: RoadPath[]; buildingIds: string[] };
+      // Progressive hydration: deserialize only the skeleton (base buildings,
+      // roads, tree trunks — everything that is NOT a `detail-` prop) at attach,
+      // and keep the detail props as cheap CPU descriptors. They are uploaded to
+      // the GPU only when the player comes near (updateDetailHydration), so a
+      // far tile never costs GPU memory for clutter the player cannot reach.
+      let detailDescs: ObjectDesc[] | null = null;
       if (cityWorker.available) {
         try {
           const result = await cityWorker.build(data);
-          const deser = await deserializeObjectsSliced(result.objects, nextFrame);
+          const skeleton = result.objects.filter((o) => !o.name.startsWith('detail-'));
+          detailDescs = result.objects.filter((o) => o.name.startsWith('detail-'));
+          const deser = await deserializeObjectsSliced(skeleton, nextFrame);
           applyFwuTextures(deser.group); // canvas maps/signs stripped by worker serialisation
           built = { ...result, group: deser.group };
         } catch {
           if (!current()) return;
           await nextFrame();
           built = buildCity(data);
+          detailDescs = null; // fallback build is eager; no lazy detail
         }
       } else {
         await nextFrame();
@@ -1300,6 +1365,7 @@ export class CityScene {
       const parkProj = new LocalProjection(data.bbox);
       const parkGroup = buildCentralPark(data, parkProj);
       if (parkGroup) group.add(parkGroup);
+      addParkPhotoScans(group, data, parkProj);
 
       if (!current()) return;
       const bbox: BBox = data.bbox;
@@ -1313,6 +1379,12 @@ export class CityScene {
       group.scale.x = scaleX;
       group.scale.z = scaleZ;
       group.name = `world-${id}`;
+      // Progressive hydration: detail props live under this subgroup (named
+      // without the `detail-` prefix so traversals/SpatialGraphics don't pick up
+      // the container itself). Empty until the tile hydrates.
+      const detailGroup = new THREE.Group();
+      detailGroup.name = 'hydrated-props';
+      group.add(detailGroup);
       const bulbs = group.getObjectByName('lampBulbs');
       if (bulbs) bulbs.visible = this.night > .35;
       this.registerSceneProps(group);
@@ -1343,6 +1415,7 @@ export class CityScene {
         uniforms: [...uniforms], details, buildingIds: built.buildingIds,
         buildingById: new Map(data.buildings.map(b => [b.id, b])),
         pickMeshes: graphics.meshes.filter(o => o.name === 'buildings' || o.name.startsWith('buildings-')),
+        detailDescs, detailGroup, detailHydrated: detailDescs === null,
       };
       for (const path of chunk.paths) {
         path.dist = [0];
@@ -1397,6 +1470,7 @@ export class CityScene {
     chunk.graphics.dispose();
     this.city.remove(chunk.group);
     this.parkCollisions.remove(chunk.group);
+    this.parkCollisions.remove(chunk.detailGroup); // progressive-hydration detail owner
     for (let i = this.parkGateWatch.length - 1; i >= 0; i--) {
       const entry = this.parkGateWatch[i];
       if (!this.inScene(entry.group)) {
@@ -1545,14 +1619,7 @@ export class CityScene {
   }
 
   private disposeChunkObjects(root: THREE.Object3D) {
-    const geometries = new Set<THREE.BufferGeometry>(), materials = new Set<THREE.Material>();
-    root.traverse(o => {
-      const mesh = o as THREE.Mesh;
-      if ((o as THREE.InstancedMesh).isInstancedMesh) (o as THREE.InstancedMesh).dispose();
-      if (mesh.geometry) geometries.add(mesh.geometry);
-      if (mesh.material) (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach(m => materials.add(m));
-    });
-    geometries.forEach(g => g.dispose()); materials.forEach(m => m.dispose());
+    disposeSubtree(root);
     root.clear();
   }
 
@@ -1637,6 +1704,8 @@ export class CityScene {
     this.hemiBase = L.hemiIntensity;
     this.hemi.intensity = this.colorMode === 'real' ? L.hemiIntensity * 0.15 : L.hemiIntensity;
     this.sunDir.copy(s.direction);
+    // item 4: feed the parallax self-shadow the current sun/moon direction.
+    pomUniforms.uPomSunDir89.value.copy(this.sunDir);
     this.night = s.night;
     this.hemi.color.copy(L.hemiSky);
     this.hemi.groundColor.copy(L.hemiGround);
@@ -1950,6 +2019,7 @@ export class CityScene {
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     this.dust = new THREE.Points(g, new THREE.PointsMaterial({
       color: '#c9b896', size: 0.5, transparent: true, opacity: 0, depthWrite: false,
+      map: softParticleTexture(),
     }));
     this.dust.name = 'gust-dust';
     this.dust.frustumCulled = false;
@@ -2022,7 +2092,9 @@ export class CityScene {
     // (pixelCap 2 × renderScale up to 1.5, backing store capped 2.5×)
     // is the 4K-output path on a 1080p-class display; textures
     // themselves are 512–768² (honest, see R89 QC).
-    setTextureQuality(Math.min(preset.anisotropy, this.renderer.capabilities.getMaxAnisotropy()), preset.texDetail);
+    // item 4: parallax occlusion only on desktop at high/ultra (preset.pom);
+    // mobile keeps the bump-only pipeline to protect the fill-rate budget.
+    setTextureQuality(Math.min(preset.anisotropy, this.renderer.capabilities.getMaxAnisotropy()), preset.texDetail, MOBILE ? 0 : preset.pom);
     this.trafficScale = preset.trafficScale;
     this.traffic?.setDensityScale(this.trafficScale);
     if (!preset.ao) this.gtao.enabled = false;
@@ -2255,6 +2327,113 @@ export class CityScene {
     let o: THREE.Object3D | null = obj;
     while (o.parent) o = o.parent;
     return o === this.scene;
+  }
+
+  /** item 3: live reflections only pay off close up, in the realistic view,
+   * on a desktop GPU at high/ultra — elsewhere the static sky IBL is kept. */
+  private reflectionsWanted(): boolean {
+    return this.colorMode === 'real'
+      && this.exploration.mode !== 'map'
+      && !MOBILE
+      && (this.quality === 'high' || this.quality === 'ultra');
+  }
+
+  /**
+   * item 3: refresh the live environment reflection, or hand the scene back its
+   * static sky IBL when reflections are not wanted (map mode, stylised view,
+   * mobile, low quality). The manager is created on first use so the GPU targets
+   * cost nothing until reflections actually run.
+   */
+  private updateReflections(): void {
+    if (this.reflectionsWanted()) {
+      if (!this.reflections) {
+        this.reflections = new DynamicReflections(this.renderer, {
+          faceSize: this.quality === 'ultra' ? 256 : 192,
+          everyFrames: this.quality === 'ultra' ? 14 : 22,
+        });
+      }
+      this.reflections.update(this.scene, this.exploration.position ?? this.controls.target);
+    } else if (this.reflections?.active) {
+      this.reflections.restoreTo(this.scene, this.colorMode === 'real' ? this.realism.environmentTexture : null);
+    }
+  }
+
+  /**
+   * Progressive hydration radii (hysteresis). A streamed tile's heavy detail is
+   * built while the player is within HYDRATE_IN of the tile centre and freed
+   * past HYDRATE_OUT. The band is wider than the 800 m tile's ~566 m
+   * half-diagonal, so the tile you stand on never dehydrates, while a neighbour
+   * streams its props in ~200 m before you reach the shared border and drops
+   * them again once you leave — "skeleton when you are not there".
+   */
+  private static readonly HYDRATE_IN = 620;
+  private static readonly HYDRATE_OUT = 720;
+  private lastDetailHydrate = 0;
+
+  /** Hydrate near tiles' detail and free far tiles' detail (throttled). */
+  private updateDetailHydration(now: number): void {
+    if (now - this.lastDetailHydrate < 300) return;
+    this.lastDetailHydrate = now;
+    // Map/aerial view hides all detail by distance anyway, so keep every tile a
+    // skeleton there and reclaim the memory.
+    const mapMode = this.exploration.mode === 'map';
+    const p = this.exploration.position ?? this.controls.target;
+    for (const chunk of this.worldChunks.values()) {
+      if (chunk.detailDescs === null || chunk.detailBusy) continue; // eager fallback / in-flight
+      if (mapMode) { if (chunk.detailHydrated) this.dehydrateChunkDetail(chunk); continue; }
+      const dist = Math.hypot(p.x - chunk.group.position.x, p.z - chunk.group.position.z);
+      if (!chunk.detailHydrated && dist < CityScene.HYDRATE_IN) void this.hydrateChunkDetail(chunk);
+      else if (chunk.detailHydrated && dist > CityScene.HYDRATE_OUT) this.dehydrateChunkDetail(chunk);
+    }
+  }
+
+  /** Free a tile's detail from CPU+GPU, keeping only its serialized descriptors. */
+  private dehydrateChunkDetail(chunk: WorldSceneChunk): void {
+    if (!chunk.detailHydrated) return;
+    // Release realism's per-subtree material tracking before disposal (same
+    // order removeWorldChunk uses for the whole tile).
+    if (this.colorMode === 'real') this.realism.release(chunk.detailGroup);
+    for (const o of [...chunk.detailGroup.children]) {
+      chunk.detailGroup.remove(o);
+      disposeSubtree(o);
+    }
+    this.parkCollisions.remove(chunk.detailGroup);
+    this.syncParkColliders();
+    chunk.details = [];
+    chunk.detailHydrated = false;
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  /** Rebuild a tile's detail from its retained descriptors and re-run the same
+   * post-build processing the skeleton got at attach. Time-sliced; safe if the
+   * tile is evicted or moves out of range mid-flight. */
+  private async hydrateChunkDetail(chunk: WorldSceneChunk): Promise<void> {
+    if (chunk.detailHydrated || chunk.detailBusy || !chunk.detailDescs) return;
+    chunk.detailBusy = true;
+    try {
+      const { group: built } = await deserializeObjectsSliced(chunk.detailDescs, nextFrame, STREAMING_SLICE_MS);
+      if (this.worldChunks.get(chunk.id) !== chunk || !chunk.detailDescs) { disposeSubtree(built); return; }
+      const added = [...built.children];
+      for (const o of added) chunk.detailGroup.add(o);
+      // Same chain as a fresh tile: FWU canvas maps, mono/colour patch, realistic
+      // materials (real mode), street-glow tint, then freeze the static matrices.
+      applyFwuTextures(chunk.detailGroup);
+      patchObject(chunk.detailGroup);
+      if (this.colorMode === 'real') this.realism.apply(chunk.detailGroup);
+      this.applyStreetGlow(chunk.detailGroup);
+      freezeStaticTransforms(chunk.detailGroup);
+      const bulbs = chunk.detailGroup.getObjectByName('lampBulbs');
+      if (bulbs) bulbs.visible = this.night > 0.35;
+      // Keep prop collision in step with the hydrated detail.
+      chunk.detailGroup.updateWorldMatrix(true, true);
+      this.parkCollisions.register(chunk.detailGroup, collectPropColliders(chunk.detailGroup), []);
+      this.syncParkColliders();
+      chunk.details = added.filter((o) => o.name.startsWith('detail-'));
+      chunk.detailHydrated = true;
+      this.renderer.shadowMap.needsUpdate = true;
+    } finally {
+      chunk.detailBusy = false;
+    }
   }
 
   private loop = () => {
@@ -2538,6 +2717,8 @@ export class CityScene {
       this.renderer.shadowMap.needsUpdate = true;
     }
     this.recenterWorldLighting();
+    // Progressive hydration: build near tiles' detail, free far tiles' detail.
+    this.updateDetailHydration(now);
     // OVERHAUL PHASE 8 (§20): pooled camera-local rain — count and
     // opacity follow rain intensity × preset scatter; wind slants it.
     if (this.weather.rain > 0.02) {
@@ -2649,6 +2830,9 @@ export class CityScene {
       p.needsUpdate = true;
     } else if (this.dust) this.dust.visible = false;
     if (this.paused) return;
+    // item 3: capture live reflections of the real surroundings just before the
+    // frame renders, so the clearcoat/glass/water mirror the current view.
+    this.updateReflections();
     if (this.performanceMonitorEnabled) {
       const info = this.renderer.info;
       const autoReset = info.autoReset;
@@ -2693,14 +2877,35 @@ export class CityScene {
     const nearMode = this.exploration.mode !== 'map';
     const extent = shadowExtentFor(ext, nearMode);
     const p = this.exploration.position ?? this.controls.target;
-    const centre = (this.worldChunks.size || nearMode) ? new THREE.Vector3(p.x, 0, p.z) : new THREE.Vector3(0, 0, 0);
-    const moved = this.lastWorldFocus.distanceToSquared(centre) >= 70 * 70
-      || Math.hypot(this.sun.target.position.x - centre.x, this.sun.target.position.z - centre.z) >= 70;
+    const t = this.shadowTmp;
+    const centre = t.centre.set(
+      (this.worldChunks.size || nearMode) ? p.x : 0, 0,
+      (this.worldChunks.size || nearMode) ? p.z : 0,
+    );
+    // item 6: quantise the box centre to whole shadow texels in the light plane,
+    // so a continuously-following near cascade does not crawl. The light basis
+    // matches three's DirectionalLightShadow lookAt (world-up) convention.
+    t.L.copy(this.sun.target.position).sub(this.sun.position);
+    if (t.L.lengthSq() > 1e-9) {
+      t.L.normalize();
+      t.right.crossVectors(t.up0, t.L);
+      if (t.right.lengthSq() < 1e-6) t.right.set(1, 0, 0); else t.right.normalize();
+      t.up.crossVectors(t.L, t.right).normalize();
+      snapShadowCentre(centre, t.right, t.up, extent, this.sun.shadow.mapSize.x, t.snapped);
+      centre.copy(t.snapped);
+    }
+    // Recentre whenever the snapped centre crosses a texel (continuous, but the
+    // shadow map only re-renders on an actual texel-step change — bounded cost).
+    const texel = (2 * extent) / this.sun.shadow.mapSize.x;
+    const moved = this.sun.target.position.distanceToSquared(centre) > (texel * texel * 0.25);
     const resized = Math.abs(extent - this.shadowExtentState) > 1;
     if (!moved && !resized) return;
     if (moved) {
-      const delta = centre.clone().sub(this.sun.target.position);
-      this.sun.position.add(delta); this.sun.target.position.copy(centre);
+      const dx = centre.x - this.sun.target.position.x;
+      const dy = centre.y - this.sun.target.position.y;
+      const dz = centre.z - this.sun.target.position.z;
+      this.sun.position.x += dx; this.sun.position.y += dy; this.sun.position.z += dz;
+      this.sun.target.position.copy(centre);
       this.lastWorldFocus.copy(centre);
     }
     if (resized) {
@@ -2824,6 +3029,7 @@ export class CityScene {
     cancelAnimationFrame(this.raf);
     if (this.keyHandler) window.removeEventListener('keydown', this.keyHandler);
     this.controls.dispose();
+    this.reflections?.dispose();
     this.clear();
     this.renderer.dispose();
     this.renderer.domElement.remove();
