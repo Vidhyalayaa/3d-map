@@ -47,6 +47,7 @@ import { WeatherSystem, cloudDrift, lampFlickerFactor, type WeatherState } from 
 import { GroundMist, mistDensityFor } from './atmosphere';
 import { makeGodRaysPass, sunScreenPosition, godRayIntensityFor } from './godRays';
 import { makeHeatHazePass, heatHazeIntensityFor } from './heatHaze';
+import { makeMotionBlurPass, motionBlurParams } from './motionBlur';
 import { presetFor, type QualityPreset } from './qualityPresets';
 import { exposureFor, gradeFor, GRADE_FRAGMENT, bloomFor, shadowBiasFor, fogRangeFor, sunDiscAmount, starAmount, backingCapFor } from './lightingGrade';
 import { skyGradient, cloudLobes, cloudTint, RAIN_VERTEX, RAIN_FRAGMENT, MOON_DISC_GLSL } from './natureRealism';
@@ -85,6 +86,8 @@ export interface BuildStats {
 
 /** Phones and small tablets get lighter defaults (#23). */
 export const MOBILE = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+/** item 11: honour the OS "reduce motion" setting — motion blur stays off. */
+export const REDUCED_MOTION = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /**
  * Render-quality setting (Quality Round 2). Controls the pixel-ratio policy:
@@ -324,6 +327,15 @@ export class CityScene {
   private godRays: ShaderPass;
   /** REALISM item 9: heat-haze pass; disabled unless it is a clear hot midday. */
   private heatHaze: ShaderPass;
+  /** REALISM item 11: camera-velocity motion-blur pass; off when near-still. */
+  private motionBlur: ShaderPass;
+  private prevCamDir = new THREE.Vector3(0, 0, -1);
+  private prevCamPos = new THREE.Vector3();
+  private camRight = new THREE.Vector3();
+  private camUp = new THREE.Vector3();
+  private camDirTmp = new THREE.Vector3();
+  /** First motion-blur frame only records camera state (no spurious startup blur). */
+  private motionPrimed = false;
   /** Ambient occlusion, only in the realistic view (#19). */
   private gtao: GTAOPass;
   private realism: Realism;
@@ -852,6 +864,11 @@ export class CityScene {
     // (pixel-identical) unless it is a clear, hot midday on desktop high/ultra.
     this.heatHaze = makeHeatHazePass();
     this.composer.addPass(this.heatHaze);
+    // REALISM item 11: camera-velocity motion blur, last in HDR before OutputPass
+    // so it blurs the whole lit frame. Disabled when the camera is near-still,
+    // under prefers-reduced-motion, or below high/ultra desktop.
+    this.motionBlur = makeMotionBlurPass();
+    this.composer.addPass(this.motionBlur);
     this.composer.addPass(new OutputPass());
     // ROUND 92 final grade (after OutputPass, sRGB): natural
     // desaturation + mild contrast + shadow lift + relaxed night
@@ -2406,6 +2423,54 @@ export class CityScene {
     this.heatHaze.uniforms.uIntensity.value = intensity;
   }
 
+  /**
+   * item 11: camera-velocity motion blur. Reconstructs this frame's screen-space
+   * look-rotation (yaw/pitch) and forward travel from the camera's world basis,
+   * blurs the frame along that motion and zoom-blurs when flying forward, and
+   * disables the pass (zero cost) when the camera is near-still. Honours
+   * prefers-reduced-motion; desktop high/ultra only.
+   */
+  private updateMotionBlur(): void {
+    if (MOBILE || REDUCED_MOTION || (this.quality !== 'high' && this.quality !== 'ultra')) {
+      this.motionBlur.enabled = false;
+      // Keep prev state current so re-enabling later does not spike a huge delta.
+      this.camera.getWorldDirection(this.prevCamDir);
+      this.prevCamPos.copy(this.camera.position);
+      return;
+    }
+    const cur = this.camera.getWorldDirection(this.camDirTmp); // normalized
+    if (!this.motionPrimed) {
+      // First frame: just record state so a cold prev doesn't flash a blur.
+      this.motionPrimed = true;
+      this.motionBlur.enabled = false;
+      this.prevCamDir.copy(cur);
+      this.prevCamPos.copy(this.camera.position);
+      return;
+    }
+    this.camRight.setFromMatrixColumn(this.camera.matrixWorld, 0);
+    this.camUp.setFromMatrixColumn(this.camera.matrixWorld, 1);
+    // Per-frame look-rotation delta projected onto the camera right/up axes.
+    const dx = cur.x - this.prevCamDir.x;
+    const dy = cur.y - this.prevCamDir.y;
+    const dz = cur.z - this.prevCamDir.z;
+    const screenDx = dx * this.camRight.x + dy * this.camRight.y + dz * this.camRight.z;
+    const screenDy = dx * this.camUp.x + dy * this.camUp.y + dz * this.camUp.z;
+    // Per-frame forward travel (metres) along the view direction.
+    const px = this.camera.position.x - this.prevCamPos.x;
+    const py = this.camera.position.y - this.prevCamPos.y;
+    const pz = this.camera.position.z - this.prevCamPos.z;
+    const forward = px * cur.x + py * cur.y + pz * cur.z;
+    const p = motionBlurParams(screenDx, screenDy, forward, { reducedMotion: REDUCED_MOTION });
+    this.motionBlur.enabled = p.amount > 0;
+    if (p.amount > 0) {
+      (this.motionBlur.uniforms.uBlur.value as THREE.Vector2).set(p.x, p.y);
+      this.motionBlur.uniforms.uZoom.value = p.zoom;
+      this.motionBlur.uniforms.uAmount.value = p.amount;
+    }
+    this.prevCamDir.copy(cur);
+    this.prevCamPos.copy(this.camera.position);
+  }
+
   private updateReflections(): void {
     if (this.reflectionsWanted()) {
       if (!this.reflections) {
@@ -2926,6 +2991,8 @@ export class CityScene {
     this.updateGodRays();
     // item 9: drive the midday heat-haze shimmer (or disable it).
     this.updateHeatHaze(now);
+    // item 11: camera-velocity motion blur (or disable it when near-still).
+    this.updateMotionBlur();
     if (this.performanceMonitorEnabled) {
       const info = this.renderer.info;
       const autoReset = info.autoReset;
