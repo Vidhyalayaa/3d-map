@@ -230,6 +230,8 @@ This document lists eleven visual realism upgrades requested for the Kanchanpur 
 
 **Acceptance:** Behind a running engine and above hot asphalt the image wavers subtly and rises; toggling it off is pixel-identical to before; no distortion at night/rain.
 
+**Status:** Implemented 2026-12-25 (`src/scene/heatHaze.ts`), screen-space refraction `ShaderPass` after Bloom/god-rays, before `OutputPass`. It offsets the sampled UV by an upward-scrolling crossed-sine shimmer, **confined by a band mask to the ground/horizon zone** (lower frame) and zero in the open sky, clamped to ~2 px so it always reads as heat and never as a broken image. `heatHazeIntensityFor` (pure, unit-tested, `heatHaze.test.ts` 4/4) needs a high sun — zero below ~0.35 elevation, full near the zenith — and is killed by night and rain. Disabled (**pixel-identical**, shader early-outs *and* the pass is skipped) outside clear hot midday or below high/ultra desktop. A depth-free band mask is used on purpose (the MSAA composer target makes a readable depth texture awkward; the band + shipped subtlety give the "local only" look). Verified: midday sunY 0.61 → on (intensity 0.65), night sunY −0.92 → off, 0 probe errors, FPS cost **below the noise floor** (~0 ms), and an 8×-amplitude proof screenshot shows trunks/poles/kerbs wobbling in the ground band while the sky stays perfectly sharp. **Not done:** per-engine exhaust/plume heat (needs per-vehicle screen positions) — a later extension; this delivers the asphalt/rooftop shimmer.
+
 ---
 
 ## 10. God rays

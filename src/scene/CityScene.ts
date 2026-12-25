@@ -46,6 +46,7 @@ import { spatialPan } from './worldAudio'; // R98 pass-by pan
 import { WeatherSystem, cloudDrift, lampFlickerFactor, type WeatherState } from './weather';
 import { GroundMist, mistDensityFor } from './atmosphere';
 import { makeGodRaysPass, sunScreenPosition, godRayIntensityFor } from './godRays';
+import { makeHeatHazePass, heatHazeIntensityFor } from './heatHaze';
 import { presetFor, type QualityPreset } from './qualityPresets';
 import { exposureFor, gradeFor, GRADE_FRAGMENT, bloomFor, shadowBiasFor, fogRangeFor, sunDiscAmount, starAmount, backingCapFor } from './lightingGrade';
 import { skyGradient, cloudLobes, cloudTint, RAIN_VERTEX, RAIN_FRAGMENT, MOON_DISC_GLSL } from './natureRealism';
@@ -321,6 +322,8 @@ export class CityScene {
   private gradePass: ShaderPass;
   /** REALISM item 10: god-ray (sun shaft) pass; disabled unless the sun is up. */
   private godRays: ShaderPass;
+  /** REALISM item 9: heat-haze pass; disabled unless it is a clear hot midday. */
+  private heatHaze: ShaderPass;
   /** Ambient occlusion, only in the realistic view (#19). */
   private gtao: GTAOPass;
   private realism: Realism;
@@ -845,6 +848,10 @@ export class CityScene {
     // (zero cost) unless the sun is up, in front, on screen and not night/rain.
     this.godRays = makeGodRaysPass();
     this.composer.addPass(this.godRays);
+    // REALISM item 9: heat-haze shimmer, also in HDR before OutputPass. Disabled
+    // (pixel-identical) unless it is a clear, hot midday on desktop high/ultra.
+    this.heatHaze = makeHeatHazePass();
+    this.composer.addPass(this.heatHaze);
     this.composer.addPass(new OutputPass());
     // ROUND 92 final grade (after OutputPass, sRGB): natural
     // desaturation + mild contrast + shadow lift + relaxed night
@@ -2380,6 +2387,25 @@ export class CityScene {
     (u.uTint.value as THREE.Color).copy(this.light.sunColor);
   }
 
+  /**
+   * item 9: drive the heat-haze shimmer, or disable it (pixel-identical) when it
+   * is not a clear, hot midday. Desktop high/ultra only.
+   */
+  private updateHeatHaze(now: number): void {
+    if (MOBILE || (this.quality !== 'high' && this.quality !== 'ultra')) {
+      this.heatHaze.enabled = false;
+      return;
+    }
+    const intensity = heatHazeIntensityFor(this.sunDir.y, this.night, this.weather.rain);
+    if (intensity <= 0.001) {
+      this.heatHaze.enabled = false;
+      return;
+    }
+    this.heatHaze.enabled = true;
+    this.heatHaze.uniforms.uTime.value = now * 0.001;
+    this.heatHaze.uniforms.uIntensity.value = intensity;
+  }
+
   private updateReflections(): void {
     if (this.reflectionsWanted()) {
       if (!this.reflections) {
@@ -2898,6 +2924,8 @@ export class CityScene {
     this.updateReflections();
     // item 10: aim the god-ray shafts at the sun's screen position (or disable).
     this.updateGodRays();
+    // item 9: drive the midday heat-haze shimmer (or disable it).
+    this.updateHeatHaze(now);
     if (this.performanceMonitorEnabled) {
       const info = this.renderer.info;
       const autoReset = info.autoReset;
