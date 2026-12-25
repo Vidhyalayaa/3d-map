@@ -178,7 +178,14 @@ describe('R96 helicopter/aircraft close-up', () => {
       if (o.name === 'exhaust'
         && ((o as THREE.Mesh).material as THREE.MeshBasicMaterial).blending === THREE.AdditiveBlending) additive++;
     });
-    expect(additive).toBe(2);
+    // Single-engine fighter: one additive nozzle glow, plus an additive
+    // afterburner plume (core, sheath, shock diamonds).
+    expect(additive).toBe(1);
+    const ab = jet.getObjectByName('afterburner')!;
+    expect(ab).toBeTruthy();
+    ab.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) expect(((o as THREE.Mesh).material as THREE.MeshBasicMaterial).blending).toBe(THREE.AdditiveBlending);
+    });
   });
 });
 
