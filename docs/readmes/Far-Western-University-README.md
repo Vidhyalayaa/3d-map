@@ -6,7 +6,7 @@ Mahendranagar, Kanchanpur, in the 3d-map project. Read this whole file
 before touching the model. Companion notes (older, chronological, some
 superseded — this README wins where they conflict):
 `../realism-2026-12-10/FWU-REFERENCE.md`, `FWU-DATA-LAYERS.md`,
-`REFERENCE-NOTES.md`. Screenshot checklist: `screenshots/SCREENSHOTS.md`.
+`REFERENCE-NOTES.md`. Screenshot checklist: `../Far-Western-University/screenshots/SCREENSHOTS.md`.
 
 ## 0. Hard rules (user, Deep — do not break)
 
@@ -410,7 +410,7 @@ with the user's login; no force push, no main merge without the user.
 - Guard house: plinth, eaves fascia, ridge cap, framed door to drive + handle + step, 4 framed/mullioned windows with sills, downpipe, guard sign board.
 - Shadows/weathering: contact-shadow skirts under pillars/beam, rain streaks + base grime on both faces.
 - Optimisation: mergeStatic buckets by material spec (not instance), cast flag OR-merged, detail buckets folded into main bucket when same spec already draws. Meshes 273 -> 220 (<260 bound, not raised), triangles/detail kept.
-- Recopy to Mac: `src/scene/fwu.ts`, `docs/Far-Western-University/README.md`. No Mac visual proof yet — screenshot gate both faces vs Nov/Dec 2026 photos.
+- Recopy to Mac: `src/scene/fwu.ts`, `docs/readmes/Far-Western-University-README.md`. No Mac visual proof yet — screenshot gate both faces vs Nov/Dec 2026 photos.
 
 ## Update 10 Dec 2026 22:57 — human walking smoothness
 - Verified on Mac by size match: search-to-gate (famousPlaces.ts 5,649 B,

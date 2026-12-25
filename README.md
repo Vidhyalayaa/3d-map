@@ -8,6 +8,8 @@ Mahendranagar 3D Map turns open geodata into a navigable 3D town. The centre of 
 
 A second mode, the area builder, generates a 3D diorama of any map area you select: draw a rectangle on the 2D map and the app builds that neighbourhood in 3D.
 
+Documentation index: [docs/readmes/README.md](docs/readmes/README.md). Far Western University handover: [docs/readmes/Far-Western-University-README.md](docs/readmes/Far-Western-University-README.md).
+
 ## Features
 
 - **Streamed Kanchanpur world** — the app opens directly into the world (`#world=kanchanpur`): the bazaar snapshot loads first, surrounding district tiles stream in as you travel, and exploration starts on foot.
@@ -70,7 +72,7 @@ Requires Node 22.18+ and a browser with WebGL2.
 ## Performance plan (read before performance work)
 
 The streamed world used to get heavier with every tile loaded. The long-term fix is tracked in
-**[docs/PERFORMANCE-PLAN.md](docs/PERFORMANCE-PLAN.md)**: measured baseline, root causes,
+**[docs/plans/PERFORMANCE-PLAN.md](docs/plans/PERFORMANCE-PLAN.md)**: measured baseline, root causes,
 phased work (P1 done, P2 next) and the guardrails every change must keep. Contributors and
 coding agents:
 
