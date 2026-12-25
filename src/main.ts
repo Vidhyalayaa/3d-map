@@ -3262,7 +3262,8 @@ function openStartLobby(scene: CityScene) {
       { id: 'helicopter', label: 'Helicopter' },
     ],
     characters: lobbyCast(),
-    defaultMode: 'walk',
+    defaultMode: lastLobbyMode(),
+    defaultLocation: recentLobbyPlaces()[0] ?? null,
     defaultCharacter: gameState.character.archetype,
     searchPlaces: lobbySearchPlaces,
     onRandom: async () => randomHiddenPlace(),
@@ -3288,6 +3289,11 @@ function openStartLobby(scene: CityScene) {
 }
 
 const RECENT_PLACES_KEY = 'kanchanpur.recentPlaces';
+const LAST_MODE_KEY = 'kanchanpur.lastMode';
+
+function lastLobbyMode(): string {
+  try { return localStorage.getItem(LAST_MODE_KEY) ?? 'walk'; } catch { return 'walk'; }
+}
 
 function recentLobbyPlaces(): LobbyPlace[] {
   try {
@@ -3369,6 +3375,7 @@ function randomHiddenPlace(): LobbyPlace | null {
 
 async function enterFromLobby(choice: LobbyChoice, scene: CityScene): Promise<boolean> {
   userChoseMode = true;
+  try { localStorage.setItem(LAST_MODE_KEY, choice.mode); } catch { /* private mode */ }
   document.body.classList.remove('in-lobby');
   gameState.character.archetype = choice.characterId as NepaliArchetypeId;
   applyCharacterToWorld();

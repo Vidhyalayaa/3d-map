@@ -1,0 +1,274 @@
+# Realism graphics roadmap (Three.js) — to be implemented
+
+> **Status:** To be implemented (planning document, no code written yet).
+> **Date:** 2026-12-25
+> **Branch:** `feature/aircraft-fighter-2026-12-19`
+> **Renderer:** `THREE.WebGLRenderer` (WebGL2), Three.js r186 (`three@^0.186.1`), Vite + TypeScript.
+> **Entry point:** OSM build (`openstreetmap/index.html` → `src/main.ts` → `src/scene/CityScene.ts`).
+
+This document lists eleven visual realism upgrades requested for the Kanchanpur 3D world and how each one will be built in Three.js. Every item is ordered so the cheap/high-impact ones land first. None of these are implemented yet unless the "Current state" line says partial.
+
+## Rules that apply to every item
+
+- Follow [`PERFORMANCE-PLAN.md`](PERFORMANCE-PLAN.md) before touching the render loop: measure (`npm run bench` + `bench/world.cjs`), update the measurement table, and keep the guardrails in §6.
+- Add each effect behind the existing quality presets (`src/scene/qualityPresets.ts`) with a low-end fallback. No effect may break the first frame or cause a frame-time spike when toggled.
+- Shader injections go through `onBeforeCompile` with a matching `customProgramCacheKey()` so materials don't share the wrong compiled program.
+- Everything must still work offline: generated `DataTexture` / `Data3DTexture` / shaders, not remote asset downloads.
+- Before pushing: `npm run typecheck && npm test && npm run build`; for performance work also `npm run bench`.
+- New asset files need their source and licence recorded (same convention as `docs/humans/ASSET-LICENCE.md`).
+
+## Implementation order
+
+| Phase | Items | Why |
+|---|---|---|
+| 1 — Car look | 1, 2, 3 | Most visible close-up upgrade; builds the hero car asset. |
+| 2 — Surface materials | 4, 5 | Upgrade ground/brick/foliage without new passes. |
+| 3 — Lighting & shadows | 6, 10 | Biggest global lighting jump; needs CSM first for light shafts. |
+| 4 — Simulation & volumetrics | 7, 8, 9 | Water, smoke, heat haze; each is a self-contained module. |
+| 5 — Post-processing | 11 | Needs a velocity buffer; touches the whole render pipeline, so last. |
+
+---
+
+## 1. Photoscanned assets and a detailed new car
+
+**Goal:** Replace the box-built hero vehicles with a real, detailed car model, and bring in photoscanned props (rocks, trees, statues, furniture, signs) so nearby objects read as real instead of procedural primitives.
+
+**Current state:** Vehicles are procedural boxes with shader detail (`src/scene/traffic.ts` `applyVehicleDetail`, `src/scene/rideVehicles.ts` uses `GLTFLoader` + `MeshoptDecoder` for tuk-tuk etc.), materials in `src/scene/vehicleRealism.ts`. Some GLB characters exist under `public/models/`. No photoscanned environment assets.
+
+**Three.js approach:**
+- Assets: `.glb` with Meshopt or Draco geometry and KTX2/Basis textures. Use `GLTFLoader` + `MeshoptDecoder` (already the project convention in `humanModel.ts`, `rideVehicles.ts`), `DRACOLoader` and `KTX2Loader` only when an asset needs them. Always call `ensureVertexNormals()` from `src/scene/gltfSafety.ts` after load.
+- New hero car: a single detailed GLB (`public/models/cars/*.glb`) with a clearcoat `MeshPhysicalMaterial` on the body, separate named wheel nodes (needed for item 11), glass, chrome, rubber, lights. Reuse `PAINT_PARAMS` / `AIRFRAME_PARAMS` / `GLASS_PARAMS` / `CHROME_PARAMS` / `RUBBER_PARAMS` from `vehicleRealism.ts` and the existing contact shadow helper `addContactShadow`.
+- Photoscans: small polycount, 2K max textures, triangulated and decimated; place with `InstancedMesh` where the same scan repeats (rocks, bushes, poles). Keep a low-poly fallback mesh for far LOD and while loading.
+- Loading: asynchronous `GLTFLoader` load with the procedural mesh shown until the GLB resolves, so first frame is never blocked. Cache decoded geometry.
+- Budget: hero car ≤ 150k triangles, 4K/2K textures; each scan ≤ 20k triangles; instanced scans share one material.
+
+**Files:** new `src/scene/heroCar.ts` (or extend `rideVehicles.ts`), `public/models/cars/`, `public/models/scans/`, `src/scene/vehicleRealism.ts`.
+
+**Acceptance:**
+- Player car loads and drives with all existing physics, collision and HUD gates unchanged.
+- Missing/failed GLB falls back to the current procedural vehicle with no console error.
+- `npm run bench` shows no regression in draw calls or frame time beyond the documented budget.
+
+---
+
+## 2. Clearcoat flake shader
+
+**Goal:** Car paint looks like real metallic paint: a glossy clear layer on top, with tiny metallic flakes sparkling under it at close range.
+
+**Current state:** Partial. `PAINT_PARAMS` in `src/scene/vehicleRealism.ts` already sets `clearcoat: 1`, `clearcoatRoughness: 0.06`, and `traffic.ts` has a cheap hash-based flake sparkle inside the procedural vehicle shader. There is no dedicated flake normal/roughness layer on physical materials.
+
+**Three.js approach:**
+- Base: `MeshPhysicalMaterial` with `clearcoat = 1`, `clearcoatRoughness ≈ 0.04–0.08`, metallic base coat `metalness ≈ 0.6–0.9` (the metallic particles sit in the base coat; the clear coat is dielectric).
+- Flakes: generate a tileable flake texture once as a `DataTexture` (or procedural GLSL): fine random normal perturbation + sparse bright flakes. Use `onBeforeCompile` on `MeshPhysicalMaterial` to:
+  - perturb the base-layer normal (`normal` in the fragment shader) with the flake normal using the tangent frame from Three's `getTangentFrame(-vViewPosition, normal, uv)` (defined in `normalmap_pars_fragment.glsl.js`),
+  - modulate `roughnessFactor` slightly per flake,
+  - boost specular sparkle only where the flake faces the half-vector, weighted by `clearcoat`.
+- Alternatively feed the flake texture through `normalMap` + `clearcoatNormalMap` (`clearcoatNormalScale`), which gets most of the look with zero shader code; use the shader path if the flakes need view-dependent sparkle.
+- Fade flakes with `fwidth(uv)` so they do not alias into noise at distance.
+- Apply the same helper to the new hero car and the player vehicle materials; traffic instancing keeps the cheaper existing hash sparkle.
+
+**Files:** new `src/scene/carPaint.ts` (material factory + flake GLSL), `src/scene/vehicleRealism.ts`, `src/scene/rideVehicles.ts`.
+
+**Acceptance:** Close-up orbit of the car shows distinct specks under a sharp clear reflection; at 50 m the paint is smooth with no shimmer. No NaN/black-frame regressions (see `gltfSafety.ts` note about HalfFloat bloom).
+
+---
+
+## 3. Dynamic reflections
+
+**Goal:** Reflections update live as the car and camera move: sky, buildings, trees and sun appear on the paint, glass, wet road and water and change with position and time of day.
+
+**Current state:** To be implemented. `src/scene/realistic.ts` builds a PMREM environment map from the procedural `Sky` (`PMREMGenerator`, `scene.environment` updated when the light changes). That is a uniform IBL, not a dynamic reflection of the actual scene. Glass currently mirrors a sky gradient.
+
+**Three.js approach:**
+- Dynamic environment for vehicles/props: `THREE.CubeCamera` + `THREE.WebGLCubeRenderTarget` (256², `HalfFloatType`, `generateMipmaps: true`) placed at the car, re-rendered when the car/camera moves more than a threshold or every N frames. Hide the car itself with layers while rendering so it doesn't reflect into itself. Assign `material.envMap = cubeRenderTarget.texture`; keep `scene.environment` for global IBL. Feed the cube capture through `PMREMGenerator.fromCubemap()` if prefiltered roughness is needed.
+- Planar reflection for water and wet asphalt: `three/examples/jsm/objects/Reflector.js` (or `ReflectorForSSRPass.js`) on a low-res target (e.g. 512×512), clipped to the water/road plane, blended into the existing water/wet-road shaders in `realistic.ts` / `groundAO.ts` with Fresnel weighting.
+- Optional SSR for hero surfaces: `three/examples/jsm/postprocessing/SSRPass.js` (`selects` + `groundReflector`), off by default because it is expensive.
+- Update throttling: update the cube camera only when the vehicle moved/changed, or every 6th frame; reuse one cube map for all nearby vehicles; disable on the lowest quality preset.
+
+**Files:** new `src/scene/dynamicReflections.ts`, `src/scene/CityScene.ts` (render loop hook), `src/scene/realistic.ts`.
+
+**Acceptance:** Moving the car past a building changes what appears in its clearcoat reflection within a fraction of a second, without a frame-time spike; turning reflections off restores the previous look exactly.
+
+---
+
+## 4. Parallax occlusion mapping
+
+**Goal:** Flat surfaces look deep and 3D: rough road, bricks, stone plinths, corrugated sheets and ground soil show real depth at grazing angles, with self-occlusion, without adding geometry.
+
+**Current state:** To be implemented. Buildings/roads are flat low-poly meshes with procedural material detail (`src/scene/realistic.ts`, `src/scene/texturePipeline.ts`, `src/scene/buildings.ts`).
+
+**Three.js approach:**
+- Input: a grayscale height map per material kind, generated as a tileable `DataTexture` (or baked into a channel of the existing procedural texture).
+- Fragment shader injected with `onBeforeCompile` on `MeshStandardMaterial`:
+  1. Compute the tangent frame: `mat3 TBN = getTangentFrame(-vViewPosition, normal, vUv);` and the view direction in tangent space.
+  2. Ray-march the height map from the current UV along the tangent-space view direction in N steps (start 12–16 steps, scale with distance), then refine with 4–6 binary-search steps (standard parallax occlusion mapping).
+  3. Use the refined UV for color/normal/roughness samples and offset the normal accordingly. Optional self-shadowing: one extra march toward the light.
+  4. Use texture mip bias (`texture2D(tex, uv, bias)`) and fade to plain UV when the surface is distant or at steep angles to kill shimmer.
+- Scope: only close-range, high-detail materials (brick walls, road texture, stone). Far LOD keeps normal maps only. Expose `pomScale` / `pomMinLayers` / `pomMaxLayers` uniforms per material and scale down with quality preset.
+- `customProgramCacheKey()` must include the POM flag so patched and unpatched materials compile separately.
+
+**Files:** new `src/scene/parallax.ts` (shader helper + material patch), `src/scene/realistic.ts`, `src/scene/texturePipeline.ts`.
+
+**Acceptance:** At 1–5 m, brick joints and road cracks shift with view angle and occlude correctly; no swimming at 30 m+; shader compile time and frame time within the performance plan budget.
+
+---
+
+## 5. Leaf translucency
+
+**Goal:** Sunlight passes through leaves so trees look soft and natural instead of solid dark cards; back-lit canopies glow.
+
+**Current state:** To be implemented. Trees are generated in `src/scene/envRealism.ts` / `src/scene/landscape.ts` (instanced/low-poly crowns) and realistic mode swaps foliage to `surfaceMaterial(m, 'foliage', …)` in `src/scene/realistic.ts`.
+
+**Three.js approach:**
+- Leaf cards: two-sided alpha-tested (`alphaTest`, `side: THREE.DoubleSide`) so the same geometry can be lit from behind. Prefer `alphaTest` over `transparent` to keep depth writes and avoid sorting issues.
+- Translucency in the material: approximate subsurface scattering by wrapping the diffuse term and adding a back-lit transmission term:
+  - `wrap = (dot(N, L) + w) / (1 + w)` with a small wrap `w ≈ 0.3–0.5`;
+  - `transmission = pow(max(dot(-N, L), 0.0), p) * thickness * leafColor` multiplied by the view-dependent factor, added in the lighting section via `onBeforeCompile` on `MeshStandardMaterial` (inject after `#include <lights_fragment_begin>` or modify `reflectedLight.directDiffuse`), using the sun direction/color uniforms already available (`uSunDir`, `uGlitterDir`, or the scene's directional light).
+  - Optionally modulate by a generated leaf thickness/vein texture and add a slight yellow-green tint for transmission.
+- `MeshPhysicalMaterial.transmission` + `thickness` + `attenuationColor` is the built-in route, but Three.js renders a separate transmission pass for every transmissive object, so do not use it on hundreds of instanced trees — reserve it for a few hero leaves.
+- Combine with the existing crown sway (`patchCrownSway` in `src/scene/visualPatches.ts`).
+
+**Files:** `src/scene/realistic.ts`, `src/scene/envRealism.ts`, new `src/scene/foliageTranslucency.ts`.
+
+**Acceptance:** Trees seen against the sun brighten through the canopy and darken when the sun is behind the camera; no white/black halo at alpha edges; no extra draw pass per tree.
+
+---
+
+## 6. Cascaded shadow maps
+
+**Goal:** Sharp shadows near the player and longer, still readable shadows in the distance, without one blurry 280 m shadow map covering everything.
+
+**Current state:** To be implemented. `src/scene/CityScene.ts` uses a single directional `this.sun` with a 4096² shadow map and `shadowBiasFor(280, 4096)` (~280 m range), `renderer.shadowMap.type = THREE.PCFShadowMap`, `shadowMap.autoUpdate = false` with manual `needsUpdate` calls.
+
+**Three.js approach:**
+- Use Three's own `CSM` from `three/examples/jsm/csm/CSM.js` (WebGLRenderer-compatible in r186; `CSMHelper` for debugging). It creates one `DirectionalLight` per cascade and injects `CSMShader` into materials.
+  - Suggested config: 3 cascades, `mode: 'practical'`, `maxFar ≈ 600–1500 m` (tie to fog far `this.scene.fog`), `shadowMapSize: 2048` per cascade (keep total texels reasonable), `lightMargin: 100`.
+  - Keep `PCFShadowMap` and tune `shadow.bias` / `shadow.normalBias` per cascade using the existing `shadowBiasFor` helper scaled to each cascade's texel size, to avoid peter-panning and shimmer.
+  - `csm.update()` must run on camera movement and on sun/light changes; with on-demand shadow updates (`autoUpdate = false`), call `needsUpdate = true` for cascade lights in the same places `this.sun` currently does.
+  - Integrate with the existing `this.sun` usage (sun position, time of day, exposure, `uSunDir` shader uniform) so the cascades follow the same light direction. CSM replaces the single shadow-casting light; keep a non-shadow-casting light for the look if needed.
+  - Optional extra: texel snapping of cascade frusta to eliminate shadow edge crawl.
+- Low quality preset falls back to the current single shadow map.
+
+**Files:** `src/scene/CityScene.ts`, new `src/scene/cascadedShadows.ts`, `src/scene/qualityPresets.ts`.
+
+**Acceptance:** Contact shadows at 1–20 m are crisper than today, shadows still exist beyond 280 m, no visible cascade seam at the split boundaries, and shadow update cost stays within the budget. Bench before/after and fill the table.
+
+---
+
+## 7. Ripple simulation
+
+**Goal:** Water surfaces (ponds in `src/scene/fieldsPonds.ts`, riverfront `src/scene/mahakaliRiverfront.ts`, pool in Central Park) move with natural ripples and react to the player, vehicles and rain.
+
+**Current state:** To be implemented. Water is a flat surface with shader-based glitter/damping (`src/scene/realistic.ts`, `WATER_DAMP_DECLS` in `src/scene/groundAO.ts`).
+
+**Three.js approach:** two options, recommended order:
+1. **GPU ping-pong height field (recommended):** two `THREE.WebGLRenderTarget` targets (`HalfFloatType`, `FloatType` if `EXT_color_buffer_float`, 128×128) and an orthographic camera with a full-screen quad. Each frame run a wave-equation step in a `ShaderMaterial`:
+   `height = (h_left + h_right + h_up + h_down) * 0.5 - h_prev`, then damp by `0.98` → 0.995. Swap targets every frame.
+   - Input drops: player/vehicle wheels write a moving radius into the height texture (a small second pass or uniforms `uDropPos`, `uDropStrength`, plus rain drops seeded per frame).
+   - Output: a normal/height `DataTexture`-like view sampled by the water `MeshStandardMaterial` (`normalMap` or custom shader) to perturb normals and displace vertices slightly, plus Fresnel reflection from item 3.
+2. **CPU heightfield fallback:** 64×64 `Float32Array` wave simulation on the main thread at fixed 30 Hz, uploaded as a `DataTexture`. Simpler to unit-test in Vitest and usable on low-end devices; used when float render targets are unavailable.
+
+- Reference: `three/examples/jsm/objects/Water.js` (normal-map ripples) — use it only as a reference; the interactive part needs the simulation above.
+- Simulate only water bodies within a radius of the player (one shared simulation texture is enough).
+- Write a pure unit test for the stepping function (energy decays, a drop spreads outward and damps to zero).
+
+**Files:** new `src/scene/waterRipples.ts`, `src/scene/realistic.ts`, `src/scene/groundAO.ts`.
+
+**Acceptance:** Dropping a ripple (walking in the edge, vehicle splash, rain) spreads outward, reflects off nothing/fades smoothly, and returns to calm; costs ≤ 1 ms/frame at 128².
+
+---
+
+## 8. Volumetric smoke
+
+**Goal:** Smoke from crash fire, tyre smoke and exhaust has real volume, self-shadowing and depth instead of a flat transparent sprite.
+
+**Current state:** To be implemented. Crash fire/smoke timeline exists in `src/scene/crashBlast.ts`; smoke/dust amounts are computed in `src/scene/rideFeel.ts`; rendering is flat transparent geometry/particles.
+
+**Three.js approach:**
+- Ray-marched volume in a fragment shader on a bounding box (`BackSide`, `depthWrite: false`, `transparent: true`):
+  - Density field: 3D fbm noise from a generated `Data3DTexture` (64³, `RedFormat`, `LinearFilter`, `RepeatWrapping`) scrolled by wind and time, shaped by an emitter mask (sphere/column), plus density from particle emitters.
+  - For each pixel, intersect the view ray with the box in the vertex/fragment shader (`vOrigin`, `vDirection` in local space), march 16–24 steps, accumulate transmittance `T *= exp(-sigma * density * stepSize)`.
+  - Lighting: single-scattering toward the sun `L = sunColor * phase(dot(viewDir, sunDir)) * (1 - T)`, with an extinction-based shadow estimate (short shadow march or sample the sun shadow map).
+  - Depth-aware soft intersection: render scene depth to a `WebGLRenderTarget` with `depthTexture` (`THREE.DepthTexture`), reconstruct linear depth, and stop marching at the scene depth so smoke doesn't show through buildings.
+- Render the volume pass at half resolution into a render target and composite into the existing `EffectComposer` (`src/scene/CityScene.ts` already uses `EffectComposer` + `RenderPass` + `GTAOPass` + `UnrealBloomPass` + `OutputPass` + grade `ShaderPass`). Only allocate/render while smoke is active.
+- For tyre smoke/exhaust puffs, reuse the same material with smaller bounds and analytic density.
+- Fallback on low quality: current billboard sprites.
+
+**Files:** new `src/scene/volumetricSmoke.ts`, `src/scene/crashBlast.ts`, `src/scene/explore.ts`, `src/scene/CityScene.ts`.
+
+**Acceptance:** Smoke column from a burning vehicle occludes and is occluded correctly by geometry, darkens on the shadow side, and looks volumetric from all camera angles; frame cost bounded at half-res.
+
+---
+
+## 9. Heat haze distortion
+
+**Goal:** Hot air bends the view, like heat rising off hot asphalt and the exhaust/engine of a vehicle.
+
+**Current state:** To be implemented. No distortion pass exists; `EffectComposer` has only Render/GTAO/Bloom/Output/grade passes.
+
+**Three.js approach:**
+- Screen-space refraction in a `ShaderPass` inserted after `RenderPass` (before `OutputPass`):
+  - Read the scene color `tDiffuse` and scene depth `tDepth`. Reconstruct world position from depth using `cameraInverseProjection` + `cameraMatrixWorld` (uniforms updated each frame).
+  - Heat mask: sum of Gaussian falloffs around heat sources — the road surface when `airTemp` / sun is high (from `src/scene/sun.ts` / weather), and a plume behind a running engine (`uHeatPos`, `uHeatRadius`, `uHeatStrength`).
+  - Distortion: offset UV by `noise(worldPos.xz + time, worldPos.y - time*speed)` × mask × strength, with a slight upward stretch and two-sample chromatic split (sample R and B at ±offset). Animated noise gives rising shimmer.
+  - Clamp offset to 1–3 px so it reads as heat, never as a broken image; fade with distance from the camera.
+- Render the heat pass at half resolution or only when `heatMask > 0` so it costs nothing at night/rain/cold.
+- Optionally add a tiny amount of vertical blur to sell the shimmer.
+- Add a boolean in quality presets; off on low.
+
+**Files:** new `src/scene/heatHaze.ts`, `src/scene/CityScene.ts`, `src/scene/qualityPresets.ts`.
+
+**Acceptance:** Behind a running engine and above hot asphalt the image wavers subtly and rises; toggling it off is pixel-identical to before; no distortion at night/rain.
+
+---
+
+## 10. God rays
+
+**Goal:** Sun light beams through trees, clouds and buildings.
+
+**Current state:** To be implemented. The sky shader draws a sun disc and aureole (`src/scene/CityScene.ts` `skyDomeMat`); no light-shaft pass.
+
+**Three.js approach:** pick one, prefer (b) if CSM (item 6) is in:
+- **(a) Screen-space radial scattering** (classic GPU Gems 3): render a sun occlusion buffer (sky + scene depth, or use the depth texture to test occlusion), project the sun to screen space, then a `ShaderPass` marches N samples (e.g. 24–48) from each pixel toward the sun's screen position, accumulating `decay`-weighted brightness. Cheap, cinematic, works with Bloom. Add a depth-based sky mask so geometry occludes beams correctly.
+- **(b) Ray-marched volumetric shafts** using the sun shadow map: in a render target (half res), march 16–32 jittered steps from the camera to the scene depth, sample the directional light shadow map (`light.shadow.map.texture` + `shadow.matrix`) for visibility and accumulate `exp(-sigma * dist)`; apply Henyey–Greenstein phase, temporal accumulation or blue-noise jitter to hide banding. This produces real beams through canopy and columns.
+- Gate by sun altitude/weather (`sun.ts`, `weather.ts`) and a quality toggle. Composite before `OutputPass`.
+- Note: Three.js r186 has no built-in `GodRaysPass`; write a small `Pass` subclass or a `ShaderPass` with custom uniforms.
+
+**Files:** new `src/scene/godRays.ts`, `src/scene/CityScene.ts`, `src/scene/qualityPresets.ts`.
+
+**Acceptance:** Sunrise/afternoon view through Central Park trees shows subtle shafts from the sun's screen position that disappear when the sun is occluded; night/rain disables it; no visible banding at motion.
+
+---
+
+## 11. Per-object motion blur
+
+**Goal:** Only moving objects blur (wheels spinning, cars passing, aircraft), while the world stays sharp.
+
+**Current state:** To be implemented. `EffectComposer` is configured in `src/scene/CityScene.ts` with a 4× MSAA target for `RenderPass`; no velocity buffer or motion blur pass exists. (`three/examples/jsm/postprocessing/AfterimagePass.js` is a whole-screen accumulation pass and is not what we want.)
+
+**Three.js approach:**
+- **Velocity buffer** (`WebGLRenderTarget`, `HalfFloatType`, RG channels, half resolution):
+  1. Track each moving object's previous `matrixWorld` and previous camera `viewProjection` matrix once per frame (`prevModelMatrix`, `prevViewProjection`).
+  2. Render a velocity pass over the scene with `scene.overrideMaterial = velocityMaterial` (or a `MeshDepthMaterial` replacement) whose vertex/fragment shader outputs screen-space velocity: `clipPrev = prevViewProjection * prevModelMatrix * position`, `clipCurr = projectionMatrix * modelViewMatrix * position`, `velocity = (clipCurr.xy / clipCurr.w - clipPrev.xy / clipPrev.w) * 0.5`.
+  3. Per-object matrices: hook `mesh.onBeforeRender` (called before each draw) to set `uPrevModelMatrix` on the shared velocity material; for `InstancedMesh` pass a per-instance previous-matrix attribute or fall back to object-level velocity. Static objects output zero (no blur).
+  4. Reset previous matrices on teleport, camera cut, or mode change to avoid a full-screen streak.
+- **Per-object blur pass** (`ShaderPass` after `RenderPass`, before Bloom): for each pixel sample `tVelocity`; if `length(velocity) < threshold`, keep the sharp color. Otherwise blur along the velocity vector (8–16 taps, e.g. centered or one-sided forward) with depth weighting so a fast object does not smear over a static background (compare reconstructed depth at samples, reject samples far behind the moving pixel).
+  - Clamp maximum blur length (e.g. 24 px) and scale by a quality uniform.
+  - Optional: reconstruct object velocity for the wheels by treating wheel meshes as separate objects with their own previous matrices (rolling rotation produces rotational velocity that is small at the hub; wheel spin reads mostly from blur of spokes in the texture — a rotational velocity term can be added for wheels).
+- MSAA note: because the main `RenderPass` renders into a 4× MSAA target, the velocity pass is a separate render target/pass; the composer stays unchanged except for inserting the blur `ShaderPass`. Disable motion blur (and skip the velocity pass) when the quality preset or `prefers-reduced-motion` says so.
+- Alternative cheaper approach for vehicles: render object-specific blur by shifting/duplicating geometry along its velocity (motion-stretch) — not chosen because it doesn't scale to pedestrians and aircraft.
+
+**Files:** new `src/scene/motionBlur.ts`, `src/scene/CityScene.ts`, `src/scene/explore.ts` (object transform tracking), `src/scene/qualityPresets.ts`.
+
+**Acceptance:** A fast-moving car is blurred along its screen-space direction while parked cars and buildings remain sharp; no streaks when the camera is static; no streak after teleport; off switch restores the exact current image. Unit-test the velocity math and the tap rejection with a small synthetic scene.
+
+---
+
+## Verification checklist (for each item when implemented)
+
+1. `npm run typecheck`
+2. `npm test` (add focused Vitest coverage for the pure parts: shader uniform math, simulation steps, velocity computation, presets)
+3. `npm run build`
+4. `npm run bench` before and after; update the measurement table in `PERFORMANCE-PLAN.md`
+5. Browser check on `http://localhost:5173/openstreetmap/` (or the configured dev port) with a screenshot and console check
+6. Record the result in a new `docs/releases/vX.Y.Z.md` checkpoint when a round is finished

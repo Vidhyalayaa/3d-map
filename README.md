@@ -8,6 +8,8 @@ Mahendranagar 3D Map turns open geodata into a navigable 3D town. The centre of 
 
 A second mode, the area builder, generates a 3D diorama of any map area you select: draw a rectangle on the 2D map and the app builds that neighbourhood in 3D.
 
+Documentation index: [docs/readmes/README.md](docs/readmes/README.md). Far Western University handover: [docs/readmes/Far-Western-University-README.md](docs/readmes/Far-Western-University-README.md).
+
 ## Start here (agents and contributors)
 
 This README is the **single master guide**. Every other document lives in [`docs/`](docs/) and is listed in the [documentation index](#documentation-index) below. Read in this order:
@@ -16,7 +18,7 @@ This README is the **single master guide**. Every other document lives in [`docs
 2. **The latest release checkpoint**, [`docs/releases/v0.0.12.md`](docs/releases/v0.0.12.md): what changed most recently, what was verified, and the handoff notes.
 3. **The roadmap issue**: [issue #1](https://github.com/danny-exnodes/3d-map/issues/1) on GitHub, for current status.
 4. **The topic doc for your task**:
-   - performance → [`docs/PERFORMANCE-PLAN.md`](docs/PERFORMANCE-PLAN.md) (mandatory before any performance work);
+   - performance → [`docs/plans/PERFORMANCE-PLAN.md`](docs/plans/PERFORMANCE-PLAN.md) (mandatory before any performance work);
    - a map area → its geographic reference and QC report in [`docs/areas/`](docs/areas/);
    - scene detail → [`docs/DETAIL-PLAN.md`](docs/DETAIL-PLAN.md).
 
@@ -25,7 +27,7 @@ This README is the **single master guide**. Every other document lives in [`docs
 - **Workflow:** each piece of work is a GitHub issue. Code only once the PO and the TechLead have both agreed (label `status: ready`).
 - **Branches:** `main` is the default and deploys to GitHub Pages on merge. Work on `feature/*` or `fix/*`, open a PR, and merge only on green CI.
 - **Before every push:** `npm run typecheck && npm test && npm run build`. For performance changes, also run `npm run bench` (budgets in `bench/budget.json`; CI fails at 20 % over) and the world benchmark (`bench/world.cjs`). Record the numbers in the performance plan.
-- **Keep the performance guardrails** ([plan §6](docs/PERFORMANCE-PLAN.md)). See also the [performance plan section](#performance-plan-read-before-performance-work) below.
+- **Keep the performance guardrails** ([plan §6](docs/plans/PERFORMANCE-PLAN.md)). See also the [performance plan section](#performance-plan-read-before-performance-work) below.
 - **Only real places:** area work uses imagery and OSM-grounded items only, and is recorded in that area's reference and QC report.
 - **End of a work batch:** write or extend a release checkpoint `docs/releases/vX.Y.Z.md`, using the same structure as the previous one.
 - **New documents go in `docs/`** (area material in `docs/areas/`) and get a line in the index below. Don't add Markdown files at the repository root. `CLAUDE.md` stays at the root only because Claude Code loads it from there; it points back here.
@@ -107,7 +109,7 @@ Requires Node 22.18+ and a browser with WebGL2.
 ## Performance plan (read before performance work)
 
 The streamed world used to get heavier with every tile loaded. The long-term fix is tracked in
-**[docs/PERFORMANCE-PLAN.md](docs/PERFORMANCE-PLAN.md)**: measured baseline, root causes,
+**[docs/plans/PERFORMANCE-PLAN.md](docs/plans/PERFORMANCE-PLAN.md)**: measured baseline, root causes,
 phased work (P1 done, P2 next) and the guardrails every change must keep. Contributors and
 coding agents:
 
@@ -134,7 +136,7 @@ All documentation lives in [`docs/`](docs/). This README is the only Markdown fi
 | Document | About |
 | --- | --- |
 | [docs/releases/](docs/releases/) | Release checkpoints v0.0.1 – v0.0.12; the newest is the handoff |
-| [docs/PERFORMANCE-PLAN.md](docs/PERFORMANCE-PLAN.md) | Streamed-world performance plan: phases, guardrails, measurement log |
+| [docs/plans/PERFORMANCE-PLAN.md](docs/plans/PERFORMANCE-PLAN.md) | Streamed-world performance plan: phases, guardrails, measurement log |
 | [docs/DETAIL-PLAN.md](docs/DETAIL-PLAN.md) | Detail pass: round-by-round realism plan and log |
 | [docs/SPRINT-ASSIGNMENTS.md](docs/SPRINT-ASSIGNMENTS.md) | Bhimdatta sprint assignments |
 | [docs/PHASE-1-HANDOFF.md](docs/PHASE-1-HANDOFF.md) | Phase 1 handoff: Bhimdatta preview |
