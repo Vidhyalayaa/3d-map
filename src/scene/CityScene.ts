@@ -46,7 +46,7 @@ import { spatialPan } from './worldAudio'; // R98 pass-by pan
 import { WeatherSystem, cloudDrift, lampFlickerFactor, type WeatherState } from './weather';
 import { GroundMist, mistDensityFor } from './atmosphere';
 import { makeGodRaysPass, sunScreenPosition, godRayIntensityFor } from './godRays';
-import { makeHeatHazePass, heatHazeIntensityFor } from './heatHaze';
+import { makeHeatHazePass, heatHazeIntensityFor, heatHazeHorizonUv } from './heatHaze';
 import { makeMotionBlurPass, motionBlurParams } from './motionBlur';
 import { presetFor, type QualityPreset } from './qualityPresets';
 import { exposureFor, gradeFor, GRADE_FRAGMENT, bloomFor, shadowBiasFor, fogRangeFor, sunDiscAmount, starAmount, backingCapFor } from './lightingGrade';
@@ -2419,8 +2419,15 @@ export class CityScene {
       return;
     }
     this.heatHaze.enabled = true;
+    // The hot boundary layer sits on the ground plane: place the shimmer band
+    // at the horizon line for the current camera pitch and FOV.
+    const dir = this.camera.getWorldDirection(this.camDirTmp);
+    const pitch = Math.asin(THREE.MathUtils.clamp(dir.y, -1, 1));
+    const fov = THREE.MathUtils.degToRad((this.camera as THREE.PerspectiveCamera).fov);
     this.heatHaze.uniforms.uTime.value = now * 0.001;
     this.heatHaze.uniforms.uIntensity.value = intensity;
+    this.heatHaze.uniforms.uHorizon.value = heatHazeHorizonUv(pitch, fov);
+    this.heatHaze.uniforms.uAspect.value = (this.camera as THREE.PerspectiveCamera).aspect;
   }
 
   /**
@@ -2428,9 +2435,10 @@ export class CityScene {
    * look-rotation (yaw/pitch) and forward travel from the camera's world basis,
    * blurs the frame along that motion and zoom-blurs when flying forward, and
    * disables the pass (zero cost) when the camera is near-still. Honours
-   * prefers-reduced-motion; desktop high/ultra only.
+   * prefers-reduced-motion; desktop high/ultra only. Deltas are normalised by
+   * dt inside motionBlurParams, so the strength does not depend on frame rate.
    */
-  private updateMotionBlur(): void {
+  private updateMotionBlur(dt: number): void {
     if (MOBILE || REDUCED_MOTION || (this.quality !== 'high' && this.quality !== 'ultra')) {
       this.motionBlur.enabled = false;
       // Keep prev state current so re-enabling later does not spike a huge delta.
@@ -2460,7 +2468,14 @@ export class CityScene {
     const py = this.camera.position.y - this.prevCamPos.y;
     const pz = this.camera.position.z - this.prevCamPos.z;
     const forward = px * cur.x + py * cur.y + pz * cur.z;
-    const p = motionBlurParams(screenDx, screenDy, forward, { reducedMotion: REDUCED_MOTION });
+    // Teleport / camera cut / mode switch: skip the frame instead of streaking.
+    if (dt <= 1e-4 || Math.hypot(dx, dy, dz) > 0.8 || Math.hypot(px, py, pz) > 250) {
+      this.motionBlur.enabled = false;
+      this.prevCamDir.copy(cur);
+      this.prevCamPos.copy(this.camera.position);
+      return;
+    }
+    const p = motionBlurParams(screenDx, screenDy, forward, { reducedMotion: REDUCED_MOTION, dt });
     this.motionBlur.enabled = p.amount > 0;
     if (p.amount > 0) {
       (this.motionBlur.uniforms.uBlur.value as THREE.Vector2).set(p.x, p.y);
@@ -2992,7 +3007,7 @@ export class CityScene {
     // item 9: drive the midday heat-haze shimmer (or disable it).
     this.updateHeatHaze(now);
     // item 11: camera-velocity motion blur (or disable it when near-still).
-    this.updateMotionBlur();
+    this.updateMotionBlur(dt);
     if (this.performanceMonitorEnabled) {
       const info = this.renderer.info;
       const autoReset = info.autoReset;

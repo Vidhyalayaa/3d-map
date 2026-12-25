@@ -1,5 +1,28 @@
 import { describe, expect, it } from 'vitest';
-import { heatHazeIntensityFor } from '../src/scene/heatHaze';
+import { heatHazeHorizonUv, heatHazeIntensityFor } from '../src/scene/heatHaze';
+
+describe('heatHazeHorizonUv (item 9 boundary layer)', () => {
+  it('puts the horizon at mid-screen when the camera looks level', () => {
+    expect(heatHazeHorizonUv(0, Math.PI / 3)).toBeCloseTo(0.5, 6);
+  });
+
+  it('moves the horizon up when looking down and down when looking up', () => {
+    const fov = (65 * Math.PI) / 180;
+    expect(heatHazeHorizonUv(-0.06, fov)).toBeGreaterThan(0.5);
+    expect(heatHazeHorizonUv(0.2, fov)).toBeLessThan(0.5);
+  });
+
+  it('stays finite and bounded for extreme pitches and tiny fovs', () => {
+    for (const pitch of [-Math.PI / 2, -1, 0, 1, Math.PI / 2]) {
+      for (const fov of [0.001, 0.5, Math.PI * 0.9]) {
+        const v = heatHazeHorizonUv(pitch, fov);
+        expect(Number.isFinite(v)).toBe(true);
+        expect(v).toBeGreaterThanOrEqual(-0.25);
+        expect(v).toBeLessThanOrEqual(1.25);
+      }
+    }
+  });
+});
 
 describe('heatHazeIntensityFor (item 9)', () => {
   it('is zero with a low sun (no midday heat)', () => {
