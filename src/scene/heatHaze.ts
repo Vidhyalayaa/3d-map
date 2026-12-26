@@ -20,11 +20,18 @@
  *   as a broken image. Gated to clear, hot midday (`heatHazeIntensityFor`), off
  *   below high quality / on mobile, and the pass is skipped when intensity is 0
  *   so toggling it off is pixel-identical.
+ * - **Engine exhaust plume (item 9 follow-up):** the active vehicle's exhaust
+ *   point (`Explore.exhaustHeat`) is projected to screen UV and adds a compact,
+ *   hotter, upward-elongated eddy on top of the boundary layer, scaled by
+ *   engine load (`exhaustPlumeStrength`) and by distance (`plumeRadiusUv`).
+ *   That gives the "plume behind a running engine" part of the brief without
+ *   any per-vehicle render pass.
  *
  * A depth-free mask is used on purpose: the composer's MSAA target makes a
- * readable depth texture awkward, and the horizon-band mask localises the
- * effect to the hot boundary layer well enough for a subtle shimmer.
+ * readable depth texture awkward, and the horizon-band + plume masks localise
+ * the effect well enough for a subtle shimmer.
  */
+import * as THREE from 'three';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
 /**
@@ -49,6 +56,64 @@ export function heatHazeHorizonUv(pitchRad: number, fovRad: number): number {
   return 0.5 + 0.5 * clamp(ndc, -1.5, 1.5);
 }
 
+/**
+ * Screen-space UV radius of a heat source of world radius `radiusM` at
+ * `distanceM` from the camera (vertical FOV `fovRad`). Pure/testable.
+ */
+export function plumeRadiusUv(radiusM: number, distanceM: number, fovRad: number): number {
+  const d = Math.max(0.5, Number.isFinite(distanceM) ? distanceM : 0.5);
+  const r = Math.max(0, Number.isFinite(radiusM) ? radiusM : 0);
+  const tanHalf = Math.max(1e-3, Math.tan(Math.max(1e-3, fovRad) * 0.5));
+  // A world radius `r` spans r / (d * tanHalf) in NDC half-height → /2 in UV.
+  return clamp(r / (2 * d * tanHalf), 0.012, 0.35);
+}
+
+/**
+ * Exhaust-plume heat load 0..1 from vehicle speed and acceleration. Pure.
+ * Idling still has heat (the base term); driving speed and hard acceleration
+ * push it up; callers multiply by 0 when the engine is off.
+ */
+export function exhaustPlumeStrength(speed: number, accel: number, maxSpeed = 25, maxAccel = 14): number {
+  const s = Number.isFinite(speed) ? Math.abs(speed) : 0;
+  const a = Number.isFinite(accel) ? Math.abs(accel) : 0;
+  return clamp01(0.15 + s / Math.max(1, maxSpeed) + a / Math.max(1, maxAccel));
+}
+
+export interface HeatSourceScreen {
+  /** Screen UV of the source (0..1). */
+  x: number;
+  y: number;
+  /** Screen UV radius of the plume. */
+  radius: number;
+  /** True when the source is in front of the camera and near the viewport. */
+  visible: boolean;
+}
+
+const _src = new THREE.Vector3();
+
+/**
+ * Project a world-space heat source to screen UV with a distance-scaled
+ * radius. Pure given camera matrices (call `camera.updateMatrixWorld()` first
+ * if the camera moved this frame). Off-screen / behind-camera sources report
+ * `visible: false` so the plume can be skipped.
+ */
+export function projectHeatSource(
+  camera: THREE.PerspectiveCamera,
+  world: { x: number; y: number; z: number },
+  radiusM: number,
+): HeatSourceScreen {
+  _src.set(world.x, world.y, world.z);
+  const dist = _src.distanceTo(camera.position);
+  _src.applyMatrix4(camera.matrixWorldInverse);
+  if (_src.z > -0.5) return { x: 0.5, y: 0.5, radius: 0, visible: false };
+  _src.applyMatrix4(camera.projectionMatrix);
+  const x = _src.x * 0.5 + 0.5;
+  const y = _src.y * 0.5 + 0.5;
+  const visible = _src.z < 1 && x > -0.35 && x < 1.35 && y > -0.35 && y < 1.35;
+  const fovRad = THREE.MathUtils.degToRad(camera.fov);
+  return { x, y, radius: plumeRadiusUv(radiusM, dist, fovRad), visible };
+}
+
 function clamp(x: number, lo: number, hi: number): number {
   return x < lo ? lo : x > hi ? hi : x;
 }
@@ -60,10 +125,13 @@ function clamp01(x: number): number {
 const HEAT_FRAGMENT = /* glsl */ `
   uniform sampler2D tDiffuse;
   uniform float uTime;
-  uniform float uIntensity; // 0 = off (pixel-identical)
-  uniform float uAmp;       // max UV offset (≈ 1 px)
-  uniform float uHorizon;  // screen UV y of the horizon (0 bottom, 1 top)
-  uniform float uAspect;   // viewport width / height
+  uniform float uIntensity;     // 0 = off (pixel-identical)
+  uniform float uAmp;           // max UV offset (≈ 1 px)
+  uniform float uHorizon;      // screen UV y of the horizon (0 bottom, 1 top)
+  uniform float uAspect;       // viewport width / height
+  uniform vec2 uPlume;         // screen UV of the engine exhaust plume
+  uniform float uPlumeRadius;  // plume radius in UV height
+  uniform float uPlumeStrength; // 0 = no plume
   varying vec2 vUv;
 
   float hhHash(vec2 p) {
@@ -105,14 +173,27 @@ const HEAT_FRAGMENT = /* glsl */ `
     float d = vUv.y - uHorizon;
     float band = d > 0.0 ? exp(-d * 14.0) : exp(d * 5.0);
     band *= 1.0 - smoothstep(0.26, 0.62, abs(d));
-    if (band <= 0.002) { gl_FragColor = texture2D(tDiffuse, vUv); return; }
+    // Engine exhaust plume: a compact, upward-elongated hot eddy over the
+    // exhaust point that rides on top of the boundary layer.
+    float plume = 0.0;
+    if (uPlumeStrength > 0.001) {
+      vec2 pd = vec2((vUv.x - uPlume.x) * uAspect, (vUv.y - uPlume.y) * 0.7);
+      float r = length(pd) / max(uPlumeRadius, 0.001);
+      plume = exp(-r * r * 2.2) * uPlumeStrength;
+    }
+    float mask = max(band, plume);
+    if (mask <= 0.002) { gl_FragColor = texture2D(tDiffuse, vUv); return; }
     // Refraction along the temperature gradient: light bends toward the cooler
     // (denser) air, so the UV offset is opposite ∇T.
     vec2 p = vec2(vUv.x * uAspect, vUv.y) * 18.0;
     vec2 grad = hhTemp(p, uTime).yz;
+    if (plume > 0.001) {
+      // Hotter, faster eddy in the exhaust plume.
+      grad += hhTemp(vec2(vUv.x * uAspect, vUv.y) * 34.0 + 11.0, uTime * 1.8).yz * plume * 0.9;
+    }
     float mag = length(grad);
     if (mag > 1.0) grad /= mag; // clamp: never offset more than uAmp
-    vec2 off = -grad * vec2(1.0 / max(uAspect, 0.001), 1.0) * uAmp * band * uIntensity;
+    vec2 off = -grad * vec2(1.0 / max(uAspect, 0.001), 1.0) * uAmp * mask * uIntensity;
     gl_FragColor = texture2D(tDiffuse, vUv + off);
   }
 `;
@@ -127,6 +208,9 @@ export function makeHeatHazePass(): ShaderPass {
       uAmp: { value: 0.0014 }, // ≈ 1.1 px at 800 px tall
       uHorizon: { value: 0.5 },
       uAspect: { value: 1.6 },
+      uPlume: { value: new THREE.Vector2(0.5, 0.35) },
+      uPlumeRadius: { value: 0.06 },
+      uPlumeStrength: { value: 0 },
     },
     vertexShader:
       'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',

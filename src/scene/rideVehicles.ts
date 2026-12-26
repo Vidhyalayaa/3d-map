@@ -4,6 +4,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { APP_ROOT } from '../config';
 import { applyVehicleFinish } from './vehicleFinish';
+import { patchCarPaintFlakes } from './carPaint';
 import { ensureVertexNormals } from './gltfSafety';
 import { PAINT_PARAMS, GLASS_PARAMS, CHROME_PARAMS, RUBBER_PARAMS, addContactShadow } from './vehicleRealism';
 
@@ -53,6 +54,7 @@ export function createRideVehicle(kind:RideVehicleKind):THREE.Group {
   const finSeed=kind==='tuktuk'?97:103;
   applyVehicleFinish(green,'paint',finSeed);applyVehicleFinish(yellow,'paint',finSeed+1);
   applyVehicleFinish(red,'paint',finSeed+2);applyVehicleFinish(rubber,'rubber',finSeed+3);
+  patchCarPaintFlakes(green,finSeed);patchCarPaintFlakes(yellow,finSeed+1);patchCarPaintFlakes(red,finSeed+2); // REALISM item 2
   applyVehicleFinish(chrome,'metal',finSeed+4);applyVehicleFinish(glass,'glass',finSeed+5);
   applyVehicleFinish(seat,'fabric',finSeed+6);applyVehicleFinish(frame,'plastic',finSeed+7);
   function mesh(g:THREE.BufferGeometry,m:THREE.Material,x=0,y=0,z=0,parent:THREE.Object3D=root){const o=new THREE.Mesh(g,m);o.position.set(x,y,z);o.castShadow=true;o.receiveShadow=true;parent.add(o);return o;}
@@ -128,7 +130,7 @@ export function createRideVehicle(kind:RideVehicleKind):THREE.Group {
         // R104: GLB clone got no finish/env response — clone material,
         // satin paint response + seeded finish so it matches the world.
         const src=(o as THREE.Mesh).material as THREE.MeshStandardMaterial;
-        if(src&&'roughness' in src){const m=src.clone();m.roughness=.38;m.metalness=.12;m.envMapIntensity=1.25;applyVehicleFinish(m,'paint',97);(o as THREE.Mesh).material=m;}}});
+        if(src&&'roughness' in src){const m=src.clone();m.roughness=.38;m.metalness=.12;m.envMapIntensity=1.25;applyVehicleFinish(m,'paint',97);patchCarPaintFlakes(m as THREE.MeshPhysicalMaterial,97);(o as THREE.Mesh).material=m;}}});
       root.add(body);
       addContactShadow(root,1.45,2.65,.46);
       return root;

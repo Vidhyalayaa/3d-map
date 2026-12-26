@@ -4,6 +4,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { APP_ROOT } from '../config';
 import { ensureVertexNormals } from './gltfSafety';
 import { applyVehicleFinish } from './vehicleFinish';
+import { patchCarPaintFlakes } from './carPaint';
 import { PAINT_PARAMS, GLASS_PARAMS, CHROME_PARAMS, RUBBER_PARAMS, addContactShadow } from './vehicleRealism';
 import { DRIVE_PROFILES } from './vehicleDrive';
 
@@ -63,6 +64,7 @@ export function createHeroCarMaterials(paint?: string): HeroCarMaterials {
   const plate = new THREE.MeshStandardMaterial({ name: 'plate', color: '#e8e8e2', roughness: .6 });
 
   applyVehicleFinish(paintMat, 'paint', 11);
+  patchCarPaintFlakes(paintMat, 11); // REALISM item 2: clearcoat flake layer
   applyVehicleFinish(glass, 'glass', 12);
   applyVehicleFinish(rubber, 'rubber', 13);
   applyVehicleFinish(chrome, 'metal', 14);

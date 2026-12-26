@@ -5,6 +5,7 @@ import { createRideVehicle } from './rideVehicles';
 import { createHeroCar } from './heroCar';
 import { bodyStations, bumper, loftBody, roofPanel } from './traffic';
 import { applyVehicleFinish } from './vehicleFinish';
+import { patchCarPaintFlakes } from './carPaint';
 import { PAINT_PARAMS, GLASS_PARAMS, CHROME_PARAMS, RUBBER_PARAMS, addContactShadow, bodyMotionFromSuspension, tyreSquash, easeToward, idleShake, wiperAngle } from './vehicleRealism';
 
 /**
@@ -98,6 +99,7 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
   // R103 close-up finish (flake/dust/mud/wet) seeded per kind.
   const finSeed = { car: 11, moto: 23, tempu: 37, bus: 41, truck: 53, suv: 67, pickup: 71, emergency: 83 }[kind];
   applyVehicleFinish(paintMat, 'paint', finSeed);
+  patchCarPaintFlakes(paintMat, finSeed); // REALISM item 2: clearcoat flake layer
   applyVehicleFinish(glass, 'glass', finSeed + 1);
   applyVehicleFinish(rubber, 'rubber', finSeed + 2);
   applyVehicleFinish(trim, 'metal', finSeed + 3);

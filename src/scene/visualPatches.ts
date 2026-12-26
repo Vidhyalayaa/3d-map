@@ -9,6 +9,7 @@ import { CITY_HALL_RADIUS, MULTIPURPOSE_RADIUS, type MunicipalZone } from './mun
 import type { DistrictAdminZone } from './districtAdmin';
 import { TEMPLE_RADIUS } from './temple';
 import { visualUniforms } from './colorMode';
+import { patchFoliageTranslucency } from './foliageTranslucency';
 import { createGroundAOUniforms, GROUND_AO_DECLS, groundAOSampleGLSL, createWaterDampUniforms, WATER_DAMP_DECLS, waterDampSampleGLSL } from './groundAO';
 import type { XZ } from './geometry';
 
@@ -949,10 +950,9 @@ export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, st
   const f = (n: number) => n.toFixed(3);
   mat.onBeforeCompile = (shader, renderer) => {
     prev(shader, renderer);
-    // REALISM ROUND 9: sun/moon backlight through the canopy reuses the
-    // shared glitter direction/amount (sun while up, moon after dark).
-    shader.uniforms.uGlitterDir = visualUniforms.uGlitterDir;
-    shader.uniforms.uGlitterAmt = visualUniforms.uGlitterAmt;
+    // REALISM ROUND 9 / item 5: sun/moon backlight through the canopy now
+    // comes from the physically-inspired leaf transmission patch
+    // (foliageTranslucency.ts), which uses the real directional light.
     shader.uniforms.uWet = visualUniforms.uWet; // ROUND 95 wet foliage
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vFolWorld;\nvarying vec3 vFolLocal;\nvarying vec2 vFolInst;\nvarying float vFolUp;\nvarying vec3 vFolView;\nvarying vec3 vFolNView;')
@@ -974,7 +974,7 @@ export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, st
         }`,
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vFolWorld;\nvarying vec3 vFolLocal;\nvarying vec2 vFolInst;\nvarying float vFolUp;\nvarying vec3 vFolView;\nvarying vec3 vFolNView;\nuniform vec3 uGlitterDir;\nuniform float uGlitterAmt;\nuniform float uWet;\n${FOL_NOISE}`)
+      .replace('#include <common>', `#include <common>\nvarying vec3 vFolWorld;\nvarying vec3 vFolLocal;\nvarying vec2 vFolInst;\nvarying float vFolUp;\nvarying vec3 vFolView;\nvarying vec3 vFolNView;\nuniform float uWet;\n${FOL_NOISE}`)
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -1011,12 +1011,6 @@ export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, st
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.22, 1.02, 0.55), folDry * 0.55 * ${f(strength)});
           float folUpW = smoothstep(-0.7, 0.9, vFolUp);
           diffuseColor.rgb *= mix(vec3(0.87, 0.93, 1.02), vec3(1.09, 1.05, 0.90), folUpW);
-          // REALISM ROUND 9: backlight — looking toward the sun/moon
-          // through a crown, leaves transmit light and glow warm
-          // (the up-facing term above has no view dependence).
-          float folBack = pow(max(dot(vFolView, uGlitterDir), 0.0), 3.0) * uGlitterAmt;
-          diffuseColor.rgb *= 1.0 + folBack * 0.38;
-          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.12, 1.10, 0.82), folBack * 0.5);
           // ROUND 87: individual dry/yellow leaves speckled through
           // the crown + deeper cool underside, so close crowns read
           // as leaf mass, not one green surface.
@@ -1051,6 +1045,9 @@ export function patchFoliageTone(mat: THREE.Material, base = 2.2, span = 3.5, st
   };
   mat.customProgramCacheKey = () => `${prevKey}|foliage${base}/${span}/${strength}/${grad}/${edge}|folback95`;
   mat.needsUpdate = true;
+  // REALISM item 5: physically-inspired back-lit leaf transmission (after the
+  // tone patch so it chains last and adds to directDiffuse in the lighting step).
+  patchFoliageTranslucency(mat);
 }
 
 const BARK_NOISE = /* glsl */ `

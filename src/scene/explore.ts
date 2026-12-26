@@ -67,6 +67,7 @@ import {
   type ContainerKind, type ContainerOwnership, type VenueKind,
 } from './lootEconomy';
 import { LocationPin } from './locationPin';
+import { exhaustPlumeStrength } from './heatHaze';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   WaterIndex, SwimState, SplashPool, LadderClimb, findMantle, mantlePose,
@@ -515,6 +516,51 @@ export class Explore {
 
   get position(): THREE.Vector3 | null {
     return this.mode==='map'?null:this.ride?.position??this.car?.position??this.helicopter?.position??this.aircraft?.position??(this.mode==='walk'?this.walkEye:null)??this.camera.position;
+  }
+
+  /**
+   * REALISM item 9 follow-up: world-space point where the active vehicle's
+   * engine exhaust exits, its plume radius (m) and a 0..1 heat load (null when
+   * on foot, in map mode, or with the engine off). Used by the heat-haze pass
+   * for the local exhaust plume.
+   */
+  get exhaustHeat(): { x: number; y: number; z: number; radius: number; strength: number } | null {
+    if ((this.mode === 'drive' || this.mode === 'race') && this.car) {
+      if (this.mode === 'drive' && !this.entry?.engineOn) return null;
+      const fx = -Math.sin(this.car.yaw), fz = -Math.cos(this.car.yaw);
+      return {
+        x: this.car.position.x - fx * 2.15, y: this.car.position.y + 0.05, z: this.car.position.z - fz * 2.15,
+        radius: 1.6, strength: exhaustPlumeStrength(this.car.speed, this.car.accel),
+      };
+    }
+    if (this.ride) {
+      const fx = -Math.sin(this.ride.yaw), fz = -Math.cos(this.ride.yaw);
+      const tuktuk = this.mode === 'tuktuk';
+      const back = tuktuk ? 1.8 : 1.15;
+      return {
+        x: this.ride.position.x - fx * back, y: this.ride.position.y + 0.12, z: this.ride.position.z - fz * back,
+        radius: tuktuk ? 1.3 : 0.8, strength: exhaustPlumeStrength(this.ride.speed, this.ride.accel, tuktuk ? 14 : 28, 12),
+      };
+    }
+    if (this.mode === 'helicopter' && this.helicopter) {
+      const h = this.helicopter;
+      if (!h.engineOn) return null;
+      const fx = -Math.sin(h.yaw), fz = -Math.cos(h.yaw);
+      return {
+        x: h.position.x - fx * 2.4, y: h.position.y + 1.3, z: h.position.z - fz * 2.4,
+        radius: 2.2, strength: Math.min(1, 0.25 + h.rotorSpeed * 0.35 + Math.abs(h.speed) / 90),
+      };
+    }
+    if (this.mode === 'jet' && this.aircraft) {
+      const a = this.aircraft;
+      if (!a.engineOn) return null;
+      const fx = -Math.sin(a.yaw), fz = -Math.cos(a.yaw);
+      return {
+        x: a.position.x - fx * 6.0, y: a.position.y + 0.25, z: a.position.z - fz * 6.0,
+        radius: 3.0, strength: Math.min(1, 0.2 + a.throttle * 0.5 + a.afterburner01 * 0.3),
+      };
+    }
+    return null;
   }
 
   get navigation(): {heading:number;course:number|null}|null {

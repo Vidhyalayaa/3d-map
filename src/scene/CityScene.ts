@@ -46,7 +46,7 @@ import { spatialPan } from './worldAudio'; // R98 pass-by pan
 import { WeatherSystem, cloudDrift, lampFlickerFactor, type WeatherState } from './weather';
 import { GroundMist, mistDensityFor } from './atmosphere';
 import { makeGodRaysPass, sunScreenPosition, godRayIntensityFor } from './godRays';
-import { makeHeatHazePass, heatHazeIntensityFor, heatHazeHorizonUv } from './heatHaze';
+import { makeHeatHazePass, heatHazeIntensityFor, heatHazeHorizonUv, projectHeatSource } from './heatHaze';
 import { makeMotionBlurPass, motionBlurParams } from './motionBlur';
 import { presetFor, type QualityPreset } from './qualityPresets';
 import { exposureFor, gradeFor, GRADE_FRAGMENT, bloomFor, shadowBiasFor, fogRangeFor, sunDiscAmount, starAmount, backingCapFor } from './lightingGrade';
@@ -2428,6 +2428,19 @@ export class CityScene {
     this.heatHaze.uniforms.uIntensity.value = intensity;
     this.heatHaze.uniforms.uHorizon.value = heatHazeHorizonUv(pitch, fov);
     this.heatHaze.uniforms.uAspect.value = (this.camera as THREE.PerspectiveCamera).aspect;
+    // item 9 follow-up: local exhaust plume above the active vehicle's engine.
+    let plumeStrength = 0;
+    const exhaust = this.exploration.exhaustHeat;
+    if (exhaust && exhaust.strength > 0.01) {
+      this.camera.updateMatrixWorld();
+      const screen = projectHeatSource(this.camera as THREE.PerspectiveCamera, exhaust, exhaust.radius);
+      if (screen.visible) {
+        plumeStrength = exhaust.strength;
+        (this.heatHaze.uniforms.uPlume.value as THREE.Vector2).set(screen.x, screen.y);
+        this.heatHaze.uniforms.uPlumeRadius.value = screen.radius;
+      }
+    }
+    this.heatHaze.uniforms.uPlumeStrength.value = plumeStrength;
   }
 
   /**
