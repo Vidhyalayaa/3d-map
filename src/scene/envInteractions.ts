@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { softParticleTexture } from './particleTexture';
 
 /**
  * Round 83 — environment interactions: footprints, tire marks,
@@ -114,7 +115,9 @@ export class FootstepTracker {
       return {
         stamp: true, depth, wetPrint: false,
         alpha: 0.25 + 0.55 * depth,
-        ttl: kind === 'mud' ? 420 : kind === 'sand' ? 300 : 240,
+        // Clear within a short walk instead of lingering for minutes: dry
+        // prints fade in ~1 min, sand ~1.3 min, mud ~2 min (was 240/300/420 s).
+        ttl: kind === 'mud' ? 120 : kind === 'sand' ? 80 : 60,
       };
     }
     // Hard ground: only a wet sole leaves a brief print, fading
@@ -133,10 +136,11 @@ export interface Footprint {
   age: number; ttl: number; alive: boolean;
 }
 
-export const FOOTPRINT_CAP = 600;
+export const FOOTPRINT_CAP = 220;
 
-/** Ring pool: the oldest print is overwritten first (LRU). Rain
- *  washes prints away faster; dry prints persist for minutes. */
+/** Ring pool: the oldest print is overwritten first (LRU), so after a long
+ *  walk only the most recent ~110 steps of trail remain. Rain washes prints
+ *  away faster; dry prints fade out within about a minute. */
 export class FootprintPool {
   readonly prints: Footprint[] = [];
   private cursor = 0;
@@ -991,6 +995,7 @@ export class EnvFx {
     this.points = new THREE.Points(geo, new THREE.PointsMaterial({
       size: 0.34, vertexColors: true, transparent: true, opacity: 0.72,
       depthWrite: false, sizeAttenuation: true,
+      map: softParticleTexture(),
     }));
     this.points.name = 'env-particles';
     this.points.frustumCulled = false;

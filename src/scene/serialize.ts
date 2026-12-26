@@ -40,6 +40,27 @@ const PARAM_KEYS = [
   'roughness', 'metalness', 'toneMapped', 'transparent', 'opacity', 'side',
 ] as const;
 
+/**
+ * State threaded through one deserialize (one streamed tile). `buildings` lets
+ * exact + prototype buildings share one uniforms object. `matCache` (PERF PLAN
+ * P2, cause #8) collapses meshes with an identical material description onto one
+ * material instance *within this tile*, so a tile no longer mints hundreds of
+ * distinct materials/programs — the tile-attach shader-compile hitch the world
+ * bench measured (200–1499 ms long tasks). The cache is per-tile on purpose:
+ * sharing across tiles would let one tile's eviction dispose a material another
+ * still uses (disposeSubtree disposes each material once per subtree).
+ */
+type DeserializeShared = { buildings?: BuildingUniforms; matCache?: Map<string, THREE.Material> };
+
+/** Canonical key for a material description. Only materials that are identical
+ *  in every field — kind, colour and all baked params/userData (which carry the
+ *  tile-level spatial constants) — collapse together, so appearance is unchanged. */
+function tileMaterialKey(d: MaterialDesc): string {
+  const params = Object.keys(d.params).sort().map((k) => `${k}=${String(d.params[k])}`).join(',');
+  const ud = Object.keys(d.userData).sort().map((k) => `${k}=${d.userData[k]}`).join(',');
+  return `${d.kind}|${d.color.join('/')}|${params}|${ud}`;
+}
+
 function describeMaterial(m: THREE.Material): MaterialDesc {
   const kind: MaterialDesc['kind'] = m.userData.isBuildingMaterial
     ? 'buildings'
@@ -130,7 +151,7 @@ function materialKey(d: MaterialDesc): string | null {
 /** Per-deserialize-call acquisition: one reference per tile per material. */
 type Acquired = Set<THREE.Material>;
 
-function sharedMaterial(d: MaterialDesc, shared: { buildings?: BuildingUniforms }, acquired: Acquired | null): THREE.Material {
+function sharedMaterial(d: MaterialDesc, shared: DeserializeShared, acquired: Acquired | null): THREE.Material {
   const key = acquired ? materialKey(d) : null;
   if (key === null || unshareable.has(key)) return createMaterial(d, shared);
   let entry = sharedMaterials.get(key);
@@ -172,7 +193,12 @@ export function sharedTileMaterialStats(): { entries: number; refs: number } {
   return { entries: sharedMaterials.size, refs };
 }
 
-function createMaterial(d: MaterialDesc, shared: { buildings?: BuildingUniforms }): THREE.Material {
+function createMaterial(d: MaterialDesc, shared: DeserializeShared): THREE.Material {
+  const tileKey = shared.matCache ? tileMaterialKey(d) : '';
+  if (shared.matCache) {
+    const hit = shared.matCache.get(tileKey);
+    if (hit) return hit;
+  }
   const m =
     d.kind === 'buildings'
       ? createBuildingMaterial(shared.buildings, !!d.params.flatShading)
@@ -253,6 +279,7 @@ function createMaterial(d: MaterialDesc, shared: { buildings?: BuildingUniforms 
   if (d.userData.texKind) patchTextureByCode(m, d.userData.texKind, d.userData.texExtra ?? 0);
   // Exact and prototype buildings share one set of uniforms (night, selection…).
   if (d.kind === 'buildings') shared.buildings = m.userData.uniforms;
+  if (shared.matCache) shared.matCache.set(tileKey, m);
   return m;
 }
 
@@ -295,7 +322,7 @@ function fastInstancedBoundingSphere(inst: THREE.InstancedMesh): void {
   inst.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, cy, cz), r);
 }
 
-function deserializeOne(d: ObjectDesc, shared: { buildings?: BuildingUniforms }, acquired: Acquired | null = null): THREE.Mesh {
+function deserializeOne(d: ObjectDesc, shared: DeserializeShared, acquired: Acquired | null = null): THREE.Mesh {
   const g = new THREE.BufferGeometry();
   for (const [name, a] of Object.entries(d.attributes)) g.setAttribute(name, a.instanced ? new THREE.InstancedBufferAttribute(a.array, a.itemSize) : new THREE.BufferAttribute(a.array, a.itemSize));
   if (d.index) g.setIndex(new THREE.BufferAttribute(d.index, 1));
@@ -325,7 +352,7 @@ function deserializeOne(d: ObjectDesc, shared: { buildings?: BuildingUniforms },
 
 export function deserializeObjects(objects: ObjectDesc[]): THREE.Group {
   const group = new THREE.Group();
-  const shared: { buildings?: BuildingUniforms } = {};
+  const shared: DeserializeShared = { matCache: new Map() };
   for (const d of objects) group.add(deserializeOne(d, shared));
   return group;
 }
@@ -347,7 +374,7 @@ export async function deserializeObjectsSliced(
   shareMaterials = false,
 ): Promise<{ group: THREE.Group; maxSliceMs: number }> {
   const group = new THREE.Group();
-  const shared: { buildings?: BuildingUniforms } = {};
+  const shared: DeserializeShared = { matCache: new Map() };
   const acquired: Acquired | null = shareMaterials ? new Set() : null;
   // Stage 8: a NaN budget never yields (one long main-thread slice).
   if (!Number.isFinite(budgetMs)) budgetMs = 12;

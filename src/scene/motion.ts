@@ -68,9 +68,11 @@ export const WALK = {
   /** Velocity approach rates /s: soft start, slightly firmer stop. */
   accelRate: 6,
   stopRate: 8,
-  /** Arrow-key turn cap, rad/s, reached through damping not instantly. */
-  turnRate: 1.05,
-  turnDamp: 7,
+  /** Arrow-key turn cap, rad/s, reached through damping not instantly.
+   *  ~2.4 rad/s ≈ 138°/s so a 180° turn-around takes ~1.3 s instead of ~3 s;
+   *  firmer damping (10) makes it respond at once instead of easing in slowly. */
+  turnRate: 2.4,
+  turnDamp: 10,
   pitchRate: 0.65,
   /** Head bob amplitude, m (was 0.025 popping on/off). */
   bobAmplitude: 0.016,

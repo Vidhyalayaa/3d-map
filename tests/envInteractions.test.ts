@@ -45,7 +45,7 @@ describe('round 83 — footprints', () => {
     const mud = t.stampFor('mud', 0.9);
     expect(mud.stamp).toBe(true);
     expect(mud.depth).toBeGreaterThan(0.8);
-    expect(mud.ttl).toBeGreaterThan(300);
+    expect(mud.ttl).toBeGreaterThan(100); // mud lingers longest (120 s; prints now clear within a short walk)
   });
   it('wet feet leave fading wet prints on hard ground after water', () => {
     const t = new FootstepTracker();
@@ -64,15 +64,18 @@ describe('round 83 — footprints', () => {
     pool.update(0.01, 0);
     expect(pool.alive).toBe(10);
     expect(pool.stamped).toBe(25);
-    expect(FOOTPRINT_CAP).toBe(600);
+    expect(FOOTPRINT_CAP).toBe(220);
     const dry = new FootprintPool(4);
     const wet = new FootprintPool(4);
     dry.stamp(0, 0, 0, 0, 1, stamp); wet.stamp(0, 0, 0, 0, 1, stamp);
-    dry.update(100, 0); wet.update(100, 1);
+    // Steps stay within the (now shorter) dry TTL so the print is still alive
+    // when its fade is measured; rain still ages it faster.
+    dry.update(10, 0); wet.update(10, 1);
     expect(wet.prints[0].age).toBeGreaterThan(dry.prints[0].age * 3);
     const p = dry.prints[0];
+    dry.update(35, 0); // age 45: into the fade zone (t>0.66), still alive
     const early = dry.alphaOf(p);
-    dry.update(200, 0);
+    dry.update(10, 0); // age 55: more faded, still before the 60 s TTL
     expect(dry.alphaOf(p)).toBeLessThan(early);
   });
   it('lateral offset puts left and right prints either side', () => {

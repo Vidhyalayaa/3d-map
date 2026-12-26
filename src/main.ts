@@ -3482,8 +3482,21 @@ async function boot() {
         $('i-stats').textContent=`Kanchanpur · ${fmt(data.buildings.length)} buildings in the resident local sections · more streets load as you travel`;
       }
     };
+    // refreshWorld rebuilds every collider/enterable over the whole merged
+    // world, so running it per attach made a ring-fill burst a stack of long
+    // tasks (the loading lag). Coalesce: one rebuild ~160 ms after the burst
+    // settles. Gating (worldAreas/destinationLoaded) is set synchronously in
+    // attach, so playability is unaffected.
+    let refreshTimer:ReturnType<typeof setTimeout>|null=null;
+    const scheduleRefresh=()=>{
+      if(refreshTimer!==null)clearTimeout(refreshTimer);
+      refreshTimer=setTimeout(()=>{refreshTimer=null;refresh();},160);
+    };
     worldStreamer=new WorldStreamer({
-      origin:WORLD_SPAWN,tileSizeM:WORLD_TILE_METRES,radius:1,maxResident:Math.min(10,residentTileLimit({deviceMemoryGb:(navigator as Navigator&{deviceMemory?:number}).deviceMemory,coarsePointer:matchMedia('(pointer: coarse)').matches,shortSidePx:Math.min(innerWidth,innerHeight)})),
+      // arrivalRadius:0 — a search/teleport/spawn loads only the drop tile
+      // (~800 m) and becomes playable fast; the radius-1 ring then streams in
+      // behind the player instead of all 9 tiles being pulled up front.
+      origin:WORLD_SPAWN,tileSizeM:WORLD_TILE_METRES,radius:1,arrivalRadius:0,maxResident:Math.min(10,residentTileLimit({deviceMemoryGb:(navigator as Navigator&{deviceMemory?:number}).deviceMemory,coarsePointer:matchMedia('(pointer: coarse)').matches,shortSidePx:Math.min(innerWidth,innerHeight)})),
       contains:(lon,lat)=>districtContains(district,lon,lat),
       load:async(bbox,signal)=>{
         const centre=[(bbox.west+bbox.east)/2,(bbox.south+bbox.north)/2];
@@ -3494,9 +3507,9 @@ async function boot() {
       },
       attach:async(id,data)=>{
         if(data!==seed)await scene.addWorldChunk(id,data);
-        worldAreas.set(id,data.bbox);refresh();
+        worldAreas.set(id,data.bbox);scheduleRefresh();
       },
-      detach:id=>{if(id==='tile/0/0')return;worldAreas.delete(id);scene.removeWorldChunk(id);refresh();},
+      detach:id=>{if(id==='tile/0/0')return;worldAreas.delete(id);scene.removeWorldChunk(id);scheduleRefresh();},
       onStatus:status=>{
         if(travelFocus)arenaStage(.15,'Loading destination streets');
         $('world-status').dataset.loaded=String(status.loaded);

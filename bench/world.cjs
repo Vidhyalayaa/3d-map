@@ -113,6 +113,8 @@ const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
   await sleep(4000);
   log('status', JSON.stringify(await status()), 'held requests', held.length);
   results.snapshots.push(await snap('1 tile (seed)', await status()));
+  // Chunks present at the seed; the leak check below evicts everything else back to these.
+  const seedIds = await page.evaluate(() => [...window.__city.worldChunks.keys()]);
 
   async function loadOne(timeoutMs = 90000) {
     const before = (await status()).loaded;
@@ -179,8 +181,36 @@ const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
   await sleep(3000);
   results.snapshots.push(await snap(`topView high @ ${(await status()).loaded} tiles`, await status()));
 
+  // ---- leak regression (fix/unified-disposal): evict every streamed tile back to the
+  //      seed and confirm GPU resources return to the 1-tile baseline. renderer.info.memory
+  //      is three.js's live geometry/texture count — the authoritative signal that
+  //      removeWorldChunk/disposeSubtree actually freed what it removed. The gate is closed
+  //      first so the streamer cannot re-add tiles mid-measurement. ----
+  closeGate();
+  const base = results.snapshots[0]; // '1 tile (seed)'
+  const evicted = await page.evaluate((seedIds) => {
+    const c = window.__city;
+    let n = 0;
+    for (const id of [...c.worldChunks.keys()]) if (!seedIds.includes(id)) { c.removeWorldChunk(id); n++; }
+    return n;
+  }, seedIds);
+  log('evicted tiles', evicted);
+  const after = await snap('after evict to seed', { evicted });
+  const within = (a, b, tol) => a <= Math.ceil(b * (1 + tol)) + 2; // +2 absorbs fixed scene churn
+  const leak = {
+    evicted,
+    baseline: { geometries: base.memGeometries, textures: base.memTextures, heapMB: base.heapMB, chunks: base.resident },
+    after: { geometries: after.memGeometries, textures: after.memTextures, heapMB: after.heapMB, chunks: after.resident },
+    geometriesOk: within(after.memGeometries, base.memGeometries, 0.15),
+    texturesOk: within(after.memTextures, base.memTextures, 0.15),
+  };
+  leak.pass = leak.geometriesOk && leak.texturesOk;
+  results.leakCheck = leak;
+  log('leakCheck', JSON.stringify(leak));
+  if (!leak.pass) results.errors.push(`LEAK: GPU resources did not return to baseline after evicting ${evicted} tiles (geometries ${base.memGeometries}->${after.memGeometries}, textures ${base.memTextures}->${after.memTextures})`);
+
   results.netLog = netLog;
   fs.writeFileSync(OUT, JSON.stringify(results, null, 2));
-  log('done; errors:', errors.length, JSON.stringify(netLog));
+  log('done; errors:', errors.length, 'leak:', results.leakCheck?.pass, JSON.stringify(netLog));
   await browser.close();
 })().catch((e) => { console.error('FATAL', e); process.exit(1); });

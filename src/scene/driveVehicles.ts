@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CAR_FAMILY, DRIVE_PROFILES, type DriveKind } from './vehicleDrive';
 import { POWERTRAINS, blinkAt, headlightIntensity, type IndicatorState } from './vehicleSystems';
 import { createRideVehicle } from './rideVehicles';
+import { createHeroCar } from './heroCar';
 import { bodyStations, bumper, loftBody, roofPanel } from './traffic';
 import { applyVehicleFinish } from './vehicleFinish';
 import { PAINT_PARAMS, GLASS_PARAMS, CHROME_PARAMS, RUBBER_PARAMS, addContactShadow, bodyMotionFromSuspension, tyreSquash, easeToward, idleShake, wiperAngle } from './vehicleRealism';
@@ -61,6 +62,15 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
     ride.userData.kind = kind;
     addHeadlight(ride, kind);
     return ride;
+  }
+  // Detailed hero car when its optimised GLB is decoded; otherwise the
+  // procedural car below. The fallback is silent and keeps every feature.
+  if (kind === 'car') {
+    const hero = createHeroCar(paint);
+    if (hero) {
+      addHeadlight(hero, kind);
+      return hero;
+    }
   }
   const P = DRIVE_PROFILES[kind];
   const root = new THREE.Group();
@@ -564,7 +574,10 @@ export function updateDriveVehicle(root: THREE.Group, st: DriveVehicleState, dt:
   if (!refs) {
     refs = { wheels: [], steers: [] };
     root.traverse((o) => {
-      if (o.name.startsWith('wheel-') && o.type === 'Group') refs!.wheels.push(o);
+      // Match by name, not `type === 'Group'`: GLTFLoader creates Object3D for
+      // the hero car's wheel nodes. The exact pattern also keeps the steer
+      // groups (wheel-fixed-*) from double-rotating the rear wheels.
+      if (/^wheel-(left|right)-(front|rear)$/.test(o.name)) refs!.wheels.push(o);
       if (o.name.startsWith('steer-') || o.name === 'steering') refs!.steers.push(o);
     });
     root.userData.r104refs = refs;

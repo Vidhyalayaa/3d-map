@@ -32,10 +32,11 @@ describe('shared tile material cache (PERF PLAN P2)', () => {
     expect(releaseTileMaterial(b0)).toBe(true);
   });
 
-  it('without sharing (base build) every mesh keeps its own material', async () => {
+  it('without cross-tile sharing, identical materials still dedup within the tile', async () => {
+    // Merged 2026-12-26: Pradip's per-tile matCache + our cross-tile cache.
     const a = await deserializeObjectsSliced(tile(['#aa0000', '#aa0000']), noYield);
     const [m0, m1] = mats(a.group);
-    expect(m0).not.toBe(m1);
+    expect(m0).toBe(m1);
     expect(releaseTileMaterial(m0)).toBe(true);
     expect(sharedTileMaterialStats().entries).toBe(0);
   });

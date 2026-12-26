@@ -136,6 +136,7 @@ long task over 50 ms.
       identical); the inline fallback still derives them locally. (2) ~25 ms generating the cached
       vehicle/walker base meshes cold. `warmTrafficGeometry()` builds them in ≤ 8 ms idle slices while the
       worker runs. Demo bench: traffic slice 72 → 22 ms.
+- [x] Per-tile dedup also landed 2026-12-25 (`serialize.ts` `tileMaterialKey` + `DeserializeShared.matCache`, −19 % unique materials at 10 tiles), merged with the cross-tile refcounted cache above.
 - [ ] **Staged shader compile.** Warm a new tile's *new* program variants a few per frame (bound to
       `composer.renderTarget1`, using `KHR_parallel_shader_compile` where present) before the tile becomes
       visible. Never compile a whole tile in one task. Watch `renderer.info.programs.length`.
@@ -208,34 +209,51 @@ Add a row per merged change (same machine and method, or say what differs).
 | 2026-12-19 | **P1** | map | 12 | **190** | **1.16 M** | 202 | 337 MB | 16.7 ms | 278 ms |
 | 2026-12-19 | **P1** | walk | 12 | 172 | 0.24 M | 320 | 385 MB | 15.5 ms | 301 ms |
 | 2026-12-19 | **P1** | walk→topView | 12 | **326** | **2.64 M** | 361 | 362 MB | 30.1 ms | — |
-| 2026-12-19 | **P2 traffic scans** | walk | 12 | 172 | 0.24 M | 320 | 345 MB | 19.9 ms¹ | — |
-| 2026-12-20 | P2 material cache: off (A/B) | walk | 12 | 172 | 0.24 M | 320 | 370 MB | 13.6 ms | 268 ms |
-| 2026-12-20 | **P2 material cache** | walk | 12 | 172 | 0.24 M | 320 | 366 MB | 14.2 ms² | 253 ms |
-| 2026-12-20 | P2 city build, before (CI bench, demo) | demo | — | 41 | 0.26 M | — | — | — | 72 ms³ |
-| 2026-12-20 | **P2 city build: worker zones + geometry warm-up** | demo | — | 39 | 0.25 M | — | — | — | **22 ms**³ |
-
-¹ CPU/frame is within run-to-run noise on a heavily loaded machine (load average 10–25 during the
-run; the same build measured 14.1–24.1 ms across quality steps that differ only in GPU work). The
-deterministic measure is the sampled profile: `Traffic.update` inclusive time 1,052 ms → 865 ms in
-the same steady-state window (27 % → 22 % of busy time).
-
-² Unique materials in the whole scene 1531 → 896 (−41 %); 575 → 106 inside the 8 town tiles. Programs, frame time
-and heap are unchanged within noise: three.js already shared one program per identical material, so the win is
-fewer material objects and patch closures (memory, GC, per-tile setup), not GPU time.
-
-³ `node bench/run.cjs …?demo&bench` (SwiftShader, as in CI), longest main-thread slice of the build. Same runs:
-`buildMs` 3,150–3,290 → 760–890 ms. Most of that drop is *not* build work: the bench now finishes the first
-frame's GPU work (shader compile, ~2.5–4.5 s under SwiftShader) before it starts timing, and reports it as
-`gpuWarmupMs`. Before, that compile blocked the main thread inside the timed window, and the worker's
-result message sat queued behind it (worker compute itself is ~450 ms; see `buildPhases`). On a real GPU
-the same first-frame compile still costs seconds on the first load: that is the "Staged shader compile"
-item above.
+- [~] **Shared material cache for deserialized tiles.** *Per-tile* dedup landed 2026-12-25
+      (`serialize.ts` `materialKey` + `DeserializeShared.matCache`): identical descriptors within one
+      tile share one material (−19 % unique materials at 10 tiles). Still open: the *cross-tile*
+      refcounted cache so `disposeChunkObjects` disposes only when the last tile using it is evicted,
+      and the same for realism replacements (`replacementFor`): one real material per source material.
+- [x] **Shared material cache for deserialized tiles.** Key by the serialized material description, with
+      reference counting so `disposeChunkObjects` only disposes when the last tile using it is evicted.
+      *Done (`serialize.ts` `sharedMaterial`/`releaseTileMaterial`, streamed tiles only).* Building materials
+      and any material that holds per-tile uniforms (selection, ground-AO, water-damp) are detected on first
+      creation and never shared. Checked in game: after evictions, 190 disposes and no disposed material
+      still in use.
+- [ ] Same for realism replacements (`replacementFor`): one real material per source material, not per mesh.
+- [x] **City build: Traffic slice off the main thread's critical path.** The single longest main-thread task
+      of a city build was the Traffic construction slice (~72 ms on the demo, CI `mainThreadMaxMs` 58–114 ms
+      against 60). Two causes, both fixed: (1) ~50 ms re-deriving the 15 district zones (residential blocks
+      and western frontage alone ~32 ms) that the worker already had the data for. The build worker now
+      returns them (`trafficZones.ts`, from the same unclipped data and projection, so results are
+      identical); the inline fallback still derives them locally. (2) ~25 ms generating the cached
+      vehicle/walker base meshes cold. `warmTrafficGeometry()` builds them in ≤ 8 ms idle slices while the
+      worker runs. Demo bench: traffic slice 72 → 22 ms.
 
 P1 reading: draw calls −11 % to −36 % and triangles −21 % to −39 % (deterministic). CPU per frame
 is unchanged within run-to-run noise (±5 ms on this machine), because it's dominated by
 `Traffic.update`, which P1 doesn't touch. That's why P2 starts with traffic. A sampled probe at 9+
 tiles in the overview measured 33 % fewer `uniformMatrix4fv` uploads per frame (1,057 → 712) and no
 idle shadow-map refreshes. Attach long tasks stayed ≤ 301 ms (baseline ≤ 326 ms).
+
+2026-12-25 reading (item 1: hero car + photoscanned park props): deterministic draw calls (39) and
+triangles (0.245 M → 0.248 M) are within the `drawCalls ≤ 40` / `triangles ≤ 300,000` budgets; the
+five extra `InstancedMesh` draws for scans only appear once the async GLBs load and were not
+counted in the offline demo sample. `mainThreadMaxMs` was 166 ms before and 103 ms after (noise in
+this SwiftShader environment; both above the 60 ms budget on baseline too). Full details in
+[`docs/releases/v0.1.1.md`](../releases/v0.1.1.md).
+
+2026-12-25 reading (P2 per-tile material cache): a deserialize now dedupes meshes with an identical
+material description onto one material instance (`serialize.ts`, `materialKey`). Unique materials at
+10 tiles dropped **1,481 → 1,204 (−19 %)**; steady CPU/frame high@10 15.4 → 12.0 ms and low@10
+15.5 → 7.4 ms. Program count barely moved (351 → 346) because programs were already shared via
+flag-only cache keys — the win is fewer per-frame material state switches/uniform uploads, not fewer
+compiles. Attach long-task max improved 539 → 317 ms but is still far over the 50 ms P2 target: the
+remaining attach cost is the synchronous ground-AO/water-damp fields (cause #9) and the world-wide
+`refresh()`/`refreshWorld` rebuild (cause #7), not material creation. The cache is **per-tile**, not
+the cross-tile refcounted cache the checklist envisions — chosen so eviction stays correct without
+refcounting. The `bench/world.cjs` leak guard (evict-to-seed → `renderer.info.memory` must return to
+baseline) passed before and after, so the shared materials dispose correctly.
 
 ## 6. Guardrails for all future work
 
