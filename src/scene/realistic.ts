@@ -5,6 +5,7 @@ import { BAZAAR_RADIUS } from './bazaar';
 import { applyLimbMotion, applyTint, applyVehicleDetail, BICYCLE_LIMBS, WALKER_LIMBS } from './traffic';
 import type { VehicleKind } from './trafficModel';
 import { lin3, patchCrownSway, patchRootFlare } from './visualPatches';
+import { patchFoliageTranslucency } from './foliageTranslucency';
 import { ENV_PATCH, patchEnvDetail } from './envRealism';
 import { MOON_DISC_GLSL } from './natureRealism';
 import { patchTextureDetail, type TexKindName } from './texturePipeline';
@@ -549,13 +550,6 @@ const SURFACES = {
     diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.22, 1.02, 0.55), dry * 0.55);
     float upW = smoothstep(-0.7, 0.9, vWNormal.y);
     diffuseColor.rgb *= mix(vec3(0.88, 0.94, 1.0), vec3(1.08, 1.04, 0.90), upW);
-    // REALISM ROUND 9: backlight — looking toward the sun/moon through
-    // a crown, leaves transmit light and glow warm (mirrors the
-    // stylised foliage patch; uGlitterDir/Amt are the shared sun/moon
-    // uniforms already assigned to surface materials).
-    float rBack = pow(max(dot(normalize(vWPos - cameraPosition), uGlitterDir), 0.0), 3.0) * uGlitterAmt;
-    diffuseColor.rgb *= 1.0 + rBack * 0.38;
-    diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.12, 1.10, 0.82), rBack * 0.5);
     // ROUND 87: dry-leaf speckle + deep underside (mirrors stylised).
     float folSpeck = step(0.94, rHash(floor(vWPos.xz * 7.0) + floor(vWPos.y * 7.0))) * rAA(vWPos.x * 7.0);
     diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.35, 1.15, 0.55), folSpeck * 0.55);
@@ -723,6 +717,8 @@ export function surfaceMaterial(orig: THREE.Material, surface: Surface, o: Surfa
   };
   if (texKind[surface]) patchTextureDetail(mat, texKind[surface]);
   }
+  // REALISM item 5: back-lit leaf transmission in the lighting stage.
+  if (surface === 'foliage') patchFoliageTranslucency(mat);
   // ROUND 95: real-mode trunks root with the same buttress flare
   // as the stylised bark patch (vertex shader, zero new tris).
   if (surface === 'bark') patchRootFlare(mat);
@@ -1676,6 +1672,35 @@ export class Realism {
     this.active = false;
   }
 
+  /**
+   * PERF PLAN P1: drop realism state for one subtree that is about to be
+   * disposed (an evicted world tile). Only that subtree's swapped materials
+   * are freed and its originals put back for the caller to dispose; every
+   * other mesh keeps its real material and compiled program. Replaces the
+   * old restore()+apply() round trip, which rebuilt every material in the
+   * city (and recompiled shaders) on each tile eviction.
+   */
+  release(root: THREE.Object3D) {
+    const inRoot = (o: THREE.Object3D) => {
+      for (let p: THREE.Object3D | null = o; p; p = p.parent) if (p === root) return true;
+      return false;
+    };
+    const lodInRoot = !!this.crownLod && inRoot(this.crownLod.near);
+    if (lodInRoot) this.teardownCrownLod(true);
+    const keep: Saved[] = [];
+    for (const s of this.saved) {
+      if (!inRoot(s.mesh)) { keep.push(s); continue; }
+      const now = s.mesh.material;
+      (Array.isArray(now) ? now : [now]).forEach((m) => m.dispose());
+      s.mesh.material = s.material;
+      if (s.geometry) s.mesh.geometry = s.geometry;
+      delete s.mesh.userData.real;
+    }
+    this.saved = keep;
+    // The crown LOD served the evicted tile: hand it to the next crowns mesh.
+    if (lodInRoot && this.active) this.setupCrownLod();
+  }
+
   /** Forget saved state of meshes that were disposed with the city (new build). */
   reset() {
     this.teardownCrownLod(false);
@@ -1852,6 +1877,14 @@ export class Realism {
     (u.uMoonSunDir.value as THREE.Vector3).copy(sunDir);
     u.uMoonAmt.value = moonDir ? night * THREE.MathUtils.smoothstep(moonDir.y, -0.02, 0.08) * (1 - cloud * 0.85) : 0;
     this.sky.visible = u.uFade.value > 0.001 || u.uStars.value > 0.001 || u.uMoonAmt.value > 0.001;
+  }
+
+  /**
+   * The static sky IBL this manager assigns to `scene.environment`. Exposed so
+   * the dynamic-reflection manager (item 3) can put it back when it turns off.
+   */
+  get environmentTexture(): THREE.Texture | null {
+    return this.envRT?.texture ?? null;
   }
 
   dispose() {

@@ -15,7 +15,7 @@ const OVERVIEW: LabelPolicy = Object.freeze({ poiRadius: 900, roadRadius: 500, m
  */
 export function labelPolicy(mode: string): LabelPolicy {
   if (mode === 'walk') return WALK;
-  if (mode === 'tuktuk' || mode === 'bike' || mode === 'race') return RIDE;
+  if (mode === 'tuktuk' || mode === 'bike' || mode === 'race' || mode === 'drive') return RIDE;
   if (mode === 'helicopter' || mode === 'fly' || mode === 'jet') return FLIGHT;
   return OVERVIEW;
 }

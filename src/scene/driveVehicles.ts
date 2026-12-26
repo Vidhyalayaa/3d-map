@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { CAR_FAMILY, DRIVE_PROFILES, type DriveKind } from './vehicleDrive';
 import { POWERTRAINS, blinkAt, headlightIntensity, type IndicatorState } from './vehicleSystems';
 import { createRideVehicle } from './rideVehicles';
+import { createHeroCar } from './heroCar';
 import { bodyStations, bumper, loftBody, roofPanel } from './traffic';
 import { applyVehicleFinish } from './vehicleFinish';
+import { patchCarPaintFlakes } from './carPaint';
 import { PAINT_PARAMS, GLASS_PARAMS, CHROME_PARAMS, RUBBER_PARAMS, addContactShadow, bodyMotionFromSuspension, tyreSquash, easeToward, idleShake, wiperAngle } from './vehicleRealism';
 
 /**
@@ -62,6 +64,15 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
     addHeadlight(ride, kind);
     return ride;
   }
+  // Detailed hero car when its optimised GLB is decoded; otherwise the
+  // procedural car below. The fallback is silent and keeps every feature.
+  if (kind === 'car') {
+    const hero = createHeroCar(paint);
+    if (hero) {
+      addHeadlight(hero, kind);
+      return hero;
+    }
+  }
   const P = DRIVE_PROFILES[kind];
   const root = new THREE.Group();
   root.name = `drive-${kind}`;
@@ -88,6 +99,7 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
   // R103 close-up finish (flake/dust/mud/wet) seeded per kind.
   const finSeed = { car: 11, moto: 23, tempu: 37, bus: 41, truck: 53, suv: 67, pickup: 71, emergency: 83 }[kind];
   applyVehicleFinish(paintMat, 'paint', finSeed);
+  patchCarPaintFlakes(paintMat, finSeed); // REALISM item 2: clearcoat flake layer
   applyVehicleFinish(glass, 'glass', finSeed + 1);
   applyVehicleFinish(rubber, 'rubber', finSeed + 2);
   applyVehicleFinish(trim, 'metal', finSeed + 3);
@@ -363,8 +375,17 @@ export function createDriveVehicle(kind: DriveKind, paint?: string): THREE.Group
 
   // --- Interior (§7): dash, wheel, cluster, seats, console ---
   const dashZ = cabFront + 0.42;
-  const dashY = beltY + 0.08;
+  // CAR FIX: the dash top sat at beltY + 0.2, level with the driver's
+  // eye (car: 1.19 m vs eye 1.18 m), so the cockpit view was all dash
+  // and roof header with no road. Real dashboards top out near the
+  // window sill: drop it so the windscreen shows the street.
+  const dashY = beltY - 0.06;
   box(W - 0.3, 0.22, 0.42, cabin, 0, dashY, dashZ, body, 'dashboard');
+  // CAR FIX: interior trim over the body shell's top face. The lower
+  // body is a solid loft up to the sill, so from the driver's seat the
+  // whole cabin floor/sill read as bare exterior paint. A dark trim
+  // panel just above the sill, inside the glass, makes it an interior.
+  box(W - 0.26, 0.012, Math.max(0.4, cabBack - dashZ - 0.1), cabin, 0, beltY + 0.008, (dashZ + 0.1 + cabBack) / 2, body, 'cabin-trim');
   box(W - 0.34, 0.05, 0.46, dark, 0, dashY + 0.13, dashZ, body, 'dash-top');
   for (let i = -1; i <= 1; i++) box(0.24, 0.07, 0.03, dark, i * W * 0.28, dashY + 0.04, dashZ + 0.22, body, 'vent');
   box(0.34, 0.2, 0.03, dark, -W * 0.18, dashY + 0.02, dashZ + 0.22, body, 'centre-screen');
@@ -550,7 +571,10 @@ export function updateDriveVehicle(root: THREE.Group, st: DriveVehicleState, dt:
   if (!refs) {
     refs = { wheels: [], steers: [] };
     root.traverse((o) => {
-      if (o.name.startsWith('wheel-') && o.type === 'Group') refs!.wheels.push(o);
+      // Match by name, not `type === 'Group'`: GLTFLoader creates Object3D for
+      // the hero car's wheel nodes. The exact pattern also keeps the steer
+      // groups (wheel-fixed-*) from double-rotating the rear wheels.
+      if (/^wheel-(left|right)-(front|rear)$/.test(o.name)) refs!.wheels.push(o);
       if (o.name.startsWith('steer-') || o.name === 'steering') refs!.steers.push(o);
     });
     root.userData.r104refs = refs;

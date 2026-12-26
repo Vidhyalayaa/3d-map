@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { ensureVertexNormals } from './gltfSafety';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { APP_ROOT } from '../config';
@@ -40,6 +41,7 @@ export function loadPradipCharacter(): Promise<void> {
       const loader = new GLTFLoader();
       loader.setMeshoptDecoder(MeshoptDecoder);
       const gltf = await loader.loadAsync(new URL(MODEL_URL, APP_ROOT).href);
+      ensureVertexNormals(gltf.scene);
       const box = new THREE.Box3().setFromObject(gltf.scene);
       const clips = new Map<string, THREE.AnimationClip>();
       for (const clip of gltf.animations) clips.set(clip.name, clip);

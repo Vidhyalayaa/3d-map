@@ -1,0 +1,86 @@
+{
+  "schema": 1,
+  "generator": "tools/optimize-assets.mjs",
+  "assets": [
+    {
+      "id": "hero-car",
+      "kind": "car",
+      "input": "assets-source/cars/hero-car-source.glb",
+      "output": "public/models/cars/hero-car.glb",
+      "sourceBytes": 22862432,
+      "sourceTriangles": 317068,
+      "bytes": 442736,
+      "triangles": 98314,
+      "vertices": 55965,
+      "meshes": 35,
+      "materials": 15,
+      "textures": 0,
+      "budget": {
+        "maxTriangles": 150000,
+        "maxBytes": 2000000,
+        "textureSize": null
+      },
+      "ok": true
+    },
+    {
+      "id": "moon_rock_01",
+      "kind": "scan",
+      "input": "assets-source/scans/moon_rock_01/moon_rock_01.gltf",
+      "output": "public/models/scans/moon_rock_01.glb",
+      "sourceBytes": 14528835,
+      "sourceTriangles": 18668,
+      "bytes": 383172,
+      "triangles": 18400,
+      "vertices": 10370,
+      "meshes": 1,
+      "materials": 1,
+      "textures": 3,
+      "budget": {
+        "maxTriangles": 20000,
+        "maxBytes": 450000,
+        "textureSize": 1024
+      },
+      "ok": true
+    },
+    {
+      "id": "brass_pot_01",
+      "kind": "scan",
+      "input": "assets-source/scans/brass_pot_01/brass_pot_01.gltf",
+      "output": "public/models/scans/brass_pot_01.glb",
+      "sourceBytes": 18567876,
+      "sourceTriangles": 3760,
+      "bytes": 91956,
+      "triangles": 3760,
+      "vertices": 2250,
+      "meshes": 1,
+      "materials": 1,
+      "textures": 3,
+      "budget": {
+        "maxTriangles": 20000,
+        "maxBytes": 200000,
+        "textureSize": 512
+      },
+      "ok": true
+    },
+    {
+      "id": "modular_street_seating",
+      "kind": "scan",
+      "input": "assets-source/scans/modular_street_seating/modular_street_seating.gltf",
+      "output": "public/models/scans/modular_street_seating.glb",
+      "sourceBytes": 26425643,
+      "sourceTriangles": 25156,
+      "bytes": 501252,
+      "triangles": 18397,
+      "vertices": 21088,
+      "meshes": 4,
+      "materials": 4,
+      "textures": 12,
+      "budget": {
+        "maxTriangles": 20000,
+        "maxBytes": 600000,
+        "textureSize": 512
+      },
+      "ok": true
+    }
+  ]
+}
