@@ -2,6 +2,7 @@ import { hashString, rng } from '../data/rand';
 import type { CityData } from '../data/types';
 import type { LocalProjection } from '../geo/projection';
 import type { XZ } from './geometry';
+import { BuildingBoxIndex } from './bboxIndex';
 import { laneNumber } from './marketLanes';
 import { classifyCorridorRoad } from './universityRoad';
 
@@ -450,6 +451,8 @@ function blockZone(
   lanes: BlockLane[],
   which: 'west' | 'south',
   boundaries: BoundaryLines,
+  allBboxes: { ring: XZ[]; minX: number; maxX: number; minZ: number; maxZ: number }[],
+  boxIndex: BuildingBoxIndex,
 ): BlockZone | null {
   if (!lanes.length) return null;
   const lines = lanes.map((l) => l.line);
@@ -550,21 +553,12 @@ function blockZone(
       && distToLines(x, z, boundaries.west) >= PLOT_BOUNDARY_CLEARANCE
       && distToLines(x, z, boundaries.south) >= PLOT_BOUNDARY_CLEARANCE;
   };
-  const allBboxes = data.buildings.map((b) => {
-    const ring = b.polygon[0]?.map((p) => proj.project(p)) ?? [];
-    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-    for (const [x, z] of ring) {
-      minX = Math.min(minX, x); maxX = Math.max(maxX, x);
-      minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
-    }
-    return { ring, minX, maxX, minZ, maxZ };
-  });
   const WALL_MARGIN = 3.5;
   const qualifying: PlotAnchor[] = [];
   const sorted = data.buildings
-    .map((b, i) => ({ b, bb: allBboxes[i] }))
+    .map((b, i) => ({ b, bb: allBboxes[i], i }))
     .sort((a, c) => (a.b.id < c.b.id ? -1 : 1));
-  for (const { b, bb } of sorted) {
+  for (const { b, bb, i } of sorted) {
     if (b.isPart || !HOUSE_KINDS.has(b.kind) || bb.ring.length < 3 || bb.ring.length > 14) continue;
     if (b.height > 15 || b.minHeight > 0.5) continue; // mirror groundDetails' house gates
     if (rng(hashString(b.id) ^ 0x77c3d9)() <= 0.35) continue; // groundDetails walls this one
@@ -574,16 +568,7 @@ function blockZone(
     if (distToLines(px, pz, lines) > RESIDENTIAL_BLOCK_HALF_WIDTH) continue;
     if (!sideOk(px, pz)) continue;
     // Detached signal: expanded bbox touches no other building.
-    let attached = false;
-    for (const other of allBboxes) {
-      if (other === bb || other.ring.length < 3) continue;
-      if (bb.minX - WALL_MARGIN < other.maxX && bb.maxX + WALL_MARGIN > other.minX
-        && bb.minZ - WALL_MARGIN < other.maxZ && bb.maxZ + WALL_MARGIN > other.minZ) {
-        attached = true;
-        break;
-      }
-    }
-    if (attached) continue;
+    if (boxIndex.overlaps(bb.minX - WALL_MARGIN, bb.maxX + WALL_MARGIN, bb.minZ - WALL_MARGIN, bb.maxZ + WALL_MARGIN, i)) continue;
     qualifying.push({ ring: bb.ring, cx: px, cz: pz, height: b.height, roof: b.roof, seed: hashString(b.id) });
   }
   // Stride-sample to the cap so treated plots spread across the
@@ -685,8 +670,20 @@ function constructionSpot(data: CityData, proj: LocalProjection, west: BlockZone
  * neither block derives.
  */
 export function residentialBlockZone(data: CityData, proj: LocalProjection, anchors: ResidentialBlockAnchors): ResidentialBlockZone | null {
-  const west = blockZone(data, proj, anchors.west, 'west', anchors.boundaries);
-  const south = blockZone(data, proj, anchors.south, 'south', anchors.boundaries);
+  // Footprint bboxes are shared by both blocks; the index answers the
+  // detached-plot test locally instead of scanning every building.
+  const allBboxes = data.buildings.map((b) => {
+    const ring = b.polygon[0]?.map((p) => proj.project(p)) ?? [];
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const [x, z] of ring) {
+      minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+      minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+    }
+    return { ring, minX, maxX, minZ, maxZ };
+  });
+  const boxIndex = new BuildingBoxIndex(allBboxes);
+  const west = blockZone(data, proj, anchors.west, 'west', anchors.boundaries, allBboxes, boxIndex);
+  const south = blockZone(data, proj, anchors.south, 'south', anchors.boundaries, allBboxes, boxIndex);
   if (!west && !south) return null;
   const vacantWest = vacantAreasWest(data, proj, west, anchors.boundaries);
   return {

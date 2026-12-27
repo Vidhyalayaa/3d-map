@@ -841,7 +841,7 @@ export class PeopleManager {
     // filter. The frontage idlers appended at the end
     // populate the shop front, the institution gate and
     // the cricket edge.
-    const wfZone = westernFrontageZone(data, proj, westernFrontageAnchors(data, proj));
+    const wfZone = westernFrontageZone(data, proj, westernFrontageAnchors(data, proj), rbZone);
     const touchesWestern = (route: XZ[]): boolean => {
       if (!wfZone) return false;
       for (let i = 0; i < route.length; i++) {

@@ -55,23 +55,7 @@ import { setTextureQuality, pomUniforms } from './texturePipeline';
 import { lighting, sunState, type SunState } from './sun';
 import { Traffic } from './traffic';
 import { classifyLifePlace, type LifePlace } from './cityLife';
-import { bazaarCentre } from './bazaar';
-import { marketLanesZone } from './marketLanes';
-import { busParkCentre } from './busPark';
-import { busStationZone } from './busStation';
-import { municipalAnchors, municipalZone } from './municipal';
-import { districtAdminAnchors, districtAdminZone } from './districtAdmin';
-import { mahendraParkAnchors, mahendraParksZone } from './mahendraParks';
-import { madannChowkAnchors, madannChowkZone } from './madannChowk';
-import { eyeHospitalAnchors, eyeHospitalZone } from './eyeHospital';
-import { highwayAnchors, highwayZone } from './highwayFrontage';
-import { airportRoadAnchors, airportRoadZone } from './airportRoad';
-import { hospitalRoadAnchors, hospitalRoadZone } from './hospitalRoad';
-import { universityRoadAnchors, universityRoadZone } from './universityRoad';
-import { residentialBlockAnchors, residentialBlockZone } from './residentialBlocks';
-import { westernFrontageAnchors, westernFrontageZone } from './westernFrontage';
-import { madanChowkAnchors, madanChowkZone } from './madanChowk';
-import { mahakaliRiverfrontAnchors, mahakaliRiverfrontZone } from './mahakaliRiverfront';
+import type { TrafficZones } from './trafficZones';
 import { ACTIVE_REGION } from '../config';
 import { Explore } from './explore';
 import { prepareSpatialGraphics, fogCullDistance, freezeStaticTransforms, STREAMING_SLICE_MS, type SpatialGraphics, type CullView } from './spatialGraphics';
@@ -987,6 +971,9 @@ export class CityScene {
       down = null;
     });
     this.resize();
+    // ?bench measures build time with rendering paused (startBench pauses the scene);
+    // skip the constructor's eager first frame too so its GPU work cannot bleed into it.
+    if (typeof location !== 'undefined' && /[?&]bench\b/.test(location.search)) this.paused = true;
     this.loop();
   }
 
@@ -1026,7 +1013,7 @@ export class CityScene {
     void loadHeroCar().catch(() => undefined);
 
     // Geometry is generated off the main thread when module workers are available (#8).
-    let built: { group: THREE.Group; paths: RoadPath[]; railPaths: RailPath[]; buildings: number; trees: number; buildingIds: string[] };
+    let built: { group: THREE.Group; paths: RoadPath[]; railPaths: RailPath[]; buildings: number; trees: number; buildingIds: string[]; zones: TrafficZones };
     const report = (f: number, d: string) => onProgress('build', Math.min(0.9, f), d);
     if (cityWorker.available) {
       try {
@@ -1158,8 +1145,9 @@ export class CityScene {
       const sampler = this.roadGround;
       this.people.groundAt = (x, z) => sampler.sample(x, z).height;
     }
-    const bzCentre = bazaarCentre(data, proj);
-    this.traffic = new Traffic(built.paths, built.railPaths, attractors, MOBILE ? 1100 : 2400, MOBILE ? 300 : 700, ACTIVE_REGION.drivingSide, bzCentre, marketLanesZone(data, proj, bzCentre), busStationZone(data, proj, busParkCentre(data, proj)), municipalZone(data, proj, municipalAnchors(data, proj)), districtAdminZone(data, proj, districtAdminAnchors(data, proj)), mahendraParksZone(data, proj, mahendraParkAnchors(data, proj)), madannChowkZone(data, proj, madannChowkAnchors(data, proj)), eyeHospitalZone(data, proj, eyeHospitalAnchors(data, proj)), highwayZone(data, proj, highwayAnchors(data, proj)), airportRoadZone(data, proj, airportRoadAnchors(data, proj)), hospitalRoadZone(data, proj, hospitalRoadAnchors(data, proj)), universityRoadZone(data, proj, universityRoadAnchors(data, proj)), residentialBlockZone(data, proj, residentialBlockAnchors(data, proj)), westernFrontageZone(data, proj, westernFrontageAnchors(data, proj)), madanChowkZone(data, proj, madanChowkAnchors(data, proj)), mahakaliRiverfrontZone(data, proj, mahakaliRiverfrontAnchors(data, proj)), lifePlaces);
+    const zones = built.zones;
+    const bzCentre = zones.bazaar;
+    this.traffic = new Traffic(built.paths, built.railPaths, attractors, MOBILE ? 1100 : 2400, MOBILE ? 300 : 700, ACTIVE_REGION.drivingSide, bzCentre, zones.marketLanes, zones.busStation, zones.municipal, zones.districtAdmin, zones.mahParks, zones.chowk, zones.eyeHospital, zones.highway, zones.airportRoad, zones.hospitalRoad, zones.universityRoad, zones.residential, zones.western, zones.madan, zones.riverfront, lifePlaces);
     this.mainThreadSlices.traffic = performance.now() - tTraffic;
     this.scene.add(this.traffic.group);
     // Animation Round 3: cast walkers wait instead of stepping into a

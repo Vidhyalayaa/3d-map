@@ -1338,7 +1338,9 @@ const dateInput = $<HTMLInputElement>('t-date');
 const now = new Date();
 dateInput.valueAsDate = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
 // Start at the current clock time of the example area (Hà Nội, UTC+7).
-slider.value = String((now.getUTCHours() * 60 + now.getUTCMinutes() + 7 * 60) % 1440);
+// The benchmark (?bench) pins the clock to noon so traffic density, draw calls
+// and triangle counts do not depend on when CI happens to run.
+slider.value = BENCH ? '720' : String((now.getUTCHours() * 60 + now.getUTCMinutes() + 7 * 60) % 1440);
 let playing = false;
 
 /** The slider shows local clock time at the area (UTC offset estimated from longitude). */

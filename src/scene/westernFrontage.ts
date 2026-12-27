@@ -2,6 +2,7 @@ import { hashString, rng } from '../data/rand';
 import type { CityData } from '../data/types';
 import type { LocalProjection } from '../geo/projection';
 import type { XZ } from './geometry';
+import { BuildingBoxIndex } from './bboxIndex';
 import { airportRoadAnchors } from './airportRoad';
 import {
   classifyBoundaryRoad,
@@ -812,9 +813,9 @@ function inGobralyaTests(
  * exclusion (the Janaki Tol grid never classifies).
  * Returns null when neither sub-zone derives.
  */
-export function westernFrontageZone(data: CityData, proj: LocalProjection, anchors: WesternFrontageAnchors): WesternFrontageZone | null {
+export function westernFrontageZone(data: CityData, proj: LocalProjection, anchors: WesternFrontageAnchors, residentialZone?: ResidentialBlockZone | null): WesternFrontageZone | null {
   if (!anchors.airport.length || !anchors.westBoundary.length) return null;
-  const residential = residentialBlockZone(data, proj, residentialBlockAnchors(data, proj));
+  const residential = residentialZone !== undefined ? residentialZone : residentialBlockZone(data, proj, residentialBlockAnchors(data, proj));
 
   // --- North strip -------------------------------------------------
   let strip: NorthStripZone | null = null;
@@ -876,11 +877,12 @@ export function westernFrontageZone(data: CityData, proj: LocalProjection, ancho
         return { ring, minX, maxX, minZ, maxZ };
       });
       const WALL_MARGIN = 3.5;
+      const boxIndex = new BuildingBoxIndex(allBboxes);
       const qualifying: WfPlot[] = [];
       const sorted = data.buildings
-        .map((b, i) => ({ b, bb: allBboxes[i] }))
+        .map((b, i) => ({ b, bb: allBboxes[i], i }))
         .sort((a, c) => (a.b.id < c.b.id ? -1 : 1));
-      for (const { b, bb } of sorted) {
+      for (const { b, bb, i } of sorted) {
         if (b.isPart || !HOUSE_KINDS.has(b.kind) || bb.ring.length < 3 || bb.ring.length > 14) continue;
         if (b.height > 15 || b.minHeight > 0.5) continue;
         if (rng(hashString(b.id) ^ 0x77c3d9)() <= 0.35) continue; // groundDetails walls this one
@@ -890,16 +892,7 @@ export function westernFrontageZone(data: CityData, proj: LocalProjection, ancho
         if (!inGobralyaTests(px, pz, northLines, anchors.airport, anchors.westBoundary, anchors.ditch, residential)) continue;
         if (distToLines(px, pz, northLines) < PLOT_CLEARANCE) continue;
         if (distToLines(px, pz, anchors.airport) < PLOT_CLEARANCE) continue;
-        let attached = false;
-        for (const other of allBboxes) {
-          if (other === bb || other.ring.length < 3) continue;
-          if (bb.minX - WALL_MARGIN < other.maxX && bb.maxX + WALL_MARGIN > other.minX
-            && bb.minZ - WALL_MARGIN < other.maxZ && bb.maxZ + WALL_MARGIN > other.minZ) {
-            attached = true;
-            break;
-          }
-        }
-        if (attached) continue;
+        if (boxIndex.overlaps(bb.minX - WALL_MARGIN, bb.maxX + WALL_MARGIN, bb.minZ - WALL_MARGIN, bb.maxZ + WALL_MARGIN, i)) continue;
         qualifying.push({ ring: bb.ring, cx: px, cz: pz, height: b.height, roof: b.roof, seed: hashString(b.id) });
       }
       const plots: WfPlot[] = [];
