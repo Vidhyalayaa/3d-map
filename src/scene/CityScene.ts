@@ -31,7 +31,6 @@ import { loadCharacters } from './humanModel';
 import { loadRideTukTuk } from './rideVehicles';
 import { loadHeroCar } from './heroCar';
 import { addParkPhotoScans } from './parkPhotoScans';
-import { loadPradipCharacter } from './pradipCharacter';
 import { spawnCameo, type Cameo } from './cameoCharacter';
 import { bakeMono, type ColorMode, colorModeUniforms, monoSky, patchObject, visualUniforms } from './colorMode';
 import type { RailPath, RoadPath } from './roads';
@@ -49,6 +48,7 @@ import { makeGodRaysPass, sunScreenPosition, godRayIntensityFor } from './godRay
 import { makeHeatHazePass, heatHazeIntensityFor, heatHazeHorizonUv, projectHeatSource } from './heatHaze';
 import { makeMotionBlurPass, motionBlurParams } from './motionBlur';
 import { presetFor, type QualityPreset } from './qualityPresets';
+import { msaaSamplesFor } from './deviceTier';
 import { exposureFor, gradeFor, GRADE_FRAGMENT, bloomFor, shadowBiasFor, fogRangeFor, sunDiscAmount, starAmount, backingCapFor } from './lightingGrade';
 import { skyGradient, cloudLobes, cloudTint, RAIN_VERTEX, RAIN_FRAGMENT, MOON_DISC_GLSL } from './natureRealism';
 import { setTextureQuality, pomUniforms } from './texturePipeline';
@@ -680,6 +680,8 @@ export class CityScene {
   data: CityData | null = null;
   sunInfo: SunState | null = null;
   onFrame?: () => void;
+  /** Called once when the browser drops the WebGL context (usually out of GPU memory). */
+  onContextLost?: (quality: QualityMode) => void;
 
   constructor(private readonly container: HTMLElement, private readonly labelLayer: HTMLElement) {
     // No canvas MSAA: the scene always renders through the EffectComposer's offscreen
@@ -725,7 +727,12 @@ export class CityScene {
       this.flight = null;
     };
     window.addEventListener('keydown', this.keyHandler);
-    this.renderer.domElement.addEventListener('webglcontextlost', (e) => { e.preventDefault(); document.body.dataset.webglLost = '1'; });
+    this.renderer.domElement.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      document.body.dataset.webglLost = '1';
+      // Low-memory devices: main.ts falls back to a lighter preset (see onContextLost).
+      this.onContextLost?.(this.quality);
+    });
     this.exploration = new Explore(this.camera, this.controls, this.scene, this.renderer.domElement);
     this.exploration.onCollisionSound = (strength) => this.worldAudio?.oneShot('collision', 2 + (1 - strength) * 6);
     // Round 101 crash boom: player is at the wreck, near-immediate;
@@ -1008,7 +1015,6 @@ export class CityScene {
     // geometry build below; the await further down only waits
     // for whatever is still in flight by then.
     const characters = loadCharacters().catch(() => undefined);
-    const pradipCharacter = loadPradipCharacter().catch(() => undefined);
     void loadRideTukTuk().catch(() => undefined);
     void loadHeroCar().catch(() => undefined);
 
@@ -1043,7 +1049,8 @@ export class CityScene {
     addParkPhotoScans(built.group, data, proj);
     this.city.add(built.group);
     // Pradip hero cameo inside the FWU gate (only when the campus is in view).
-    this.cameo = spawnCameo(built.group, proj, data.bbox);
+    // Skipped on Low: a 75k-triangle scan with 1K textures is not worth it on weak devices.
+    this.cameo = this.quality === 'low' ? null : spawnCameo(built.group, proj, data.bbox);
     const buildingsMesh = built.group.getObjectByName('buildings') as THREE.Mesh | undefined;
     this.buildingUniforms = (buildingsMesh?.material as THREE.Material | undefined)?.userData.uniforms ?? null;
     this.buildingIds = built.buildingIds;
@@ -1099,12 +1106,6 @@ export class CityScene {
       } catch {
         this.people = null;
       }
-    });
-    void pradipCharacter.then(() => {
-      if (this.data !== data) return;
-      // The default player body is the static Pradip scan; its GLB
-      // may still be landing when a walk starts.
-      this.exploration.refreshWalkerModel();
     });
 
     onProgress('build', 0.98, 'Traffic');
@@ -1178,7 +1179,9 @@ export class CityScene {
 
     this.placePin();
     const ext = Math.max(this.size.width, this.size.depth);
-    const mapSize = MOBILE ? 1024 : ext > 1200 ? 2048 : 4096;
+    // Never exceed the quality preset (low 1024, medium 2048): the build used to
+    // reset 'low' back to a 4096² map, 64 MB of GPU memory on low-memory devices.
+    const mapSize = Math.min(presetFor(this.quality).shadowSize, MOBILE ? 1024 : ext > 1200 ? 2048 : 4096);
     if (this.sun.shadow.mapSize.x !== mapSize) {
       this.sun.shadow.mapSize.set(mapSize, mapSize);
       this.sun.shadow.map?.dispose();
@@ -2124,6 +2127,12 @@ export class CityScene {
     this.traffic?.setDensityScale(this.trafficScale);
     if (!preset.ao) this.gtao.enabled = false;
     else if (this.colorMode === 'real') this.gtao.enabled = true;
+    // Low-memory devices: MSAA on the HalfFloat composer targets (the target and
+    // its clone) is the largest GPU allocation. 4x on high/ultra, 2x medium, off low.
+    const samples = msaaSamplesFor(quality);
+    for (const rt of [this.composer.renderTarget1, this.composer.renderTarget2]) {
+      if (rt.samples !== samples) { rt.samples = samples; rt.dispose(); }
+    }
     this.resize();
   }
 

@@ -198,7 +198,7 @@ describe('R86 — instanced crowd + rider (LOD paths)', () => {
     expect(human).toContain('const closeUp = archetype !== undefined;');
     expect(human).toContain('castVariation(archetype, seed)');
     const explore = src('../src/scene/explore.ts');
-    expect(explore).toContain('arch, 7)');
+    expect(explore).toContain('arch, 7, true)'); // fixed seed 7 + player close-up detail
     const ground = src('../src/scene/groundDetails.ts');
     expect(ground).toContain('detail-hand-pumps');
   });

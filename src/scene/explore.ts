@@ -24,7 +24,6 @@ import { CarPhysics } from './carPhysics';
 import { buildRaceRoute } from './raceRoute';
 import { createWalker, animateWalker } from './walker';
 import { createCharacterBody, charactersReady, type CharacterBody, type ClothingPart, type ClothingTint } from './humanModel';
-import { createPradipBody, pradipReady, pradipFailed } from './pradipCharacter';
 import type { CharacterModel, PlayerCharacter } from './characterModels';
 import { findWalkSpawn, type WalkSpawn } from './walkSpawn';
 import { clampFov, clampPitch, clampZoom, closeScale, dampAngle, lookDelta, pinchFactor, wheelFactor, LOOK_DAMPING, WALK_FOV, ZOOM_DAMPING, ZOOM_MIN } from './lookMath';
@@ -271,7 +270,7 @@ export class Explore {
    * member the player is, and clothing tints. Applied at
    * walk start, on the model-load swap, and live through
    * the setters below. */
-  playerModel: PlayerCharacter = 'pradip';
+  playerModel: PlayerCharacter = 'hoodie';
   playerTint: Required<ClothingTint> = { top: null, trousers: null };
   /** Round 80: chosen Nepali cast archetype (null = model default). */
   playerArchetype: NepaliArchetypeId | null = null;
@@ -3349,27 +3348,21 @@ export class Explore {
    * OVERHAUL PHASE 2: cast models wear the matching Nepali archetype
    * dressing; Pradip's rigged scan is its own body. */
   private buildPlayerBody(): CharacterBody | null {
-    if (this.playerModel === 'pradip') {
-      if (pradipReady()) return createPradipBody(PLAYER_HEIGHT);
-      // A missing/broken Pradip GLB must not leave the player
-      // body-less: fall back to the rigged default cast.
-      return pradipFailed() && charactersReady() ? createCharacterBody('casual', PLAYER_HEIGHT, this.playerTint) : null;
-    }
     if (!charactersReady()) return null;
     const byModel: Partial<Record<CharacterModel, NepaliArchetypeId>> = {
       hoodie: 'hoodieYouth', casual: 'studentBoy', businessman: 'shopkeeper',
-      farmer: 'elderTopi', worker: 'worker', adventurer: 'worker',
-      'woman-casual': 'kurtaWoman', 'woman-dress': 'kurtaWoman', anne: 'kurtaWoman',
+      farmer: 'elderTopi', worker: 'worker',
+      'woman-casual': 'kurtaWoman', 'woman-dress': 'kurtaWoman',
     };
     const arch = ARCHETYPE_BY_ID.get(this.playerArchetype ?? byModel[this.playerModel] ?? 'hoodieYouth');
     // R86: fixed seed — the player's own variation is stable.
-    return createCharacterBody(this.playerModel, PLAYER_HEIGHT, this.playerTint, arch, 7);
+    // The player's own body gets the extra close-up detail pass.
+    return createCharacterBody(this.playerModel, PLAYER_HEIGHT, this.playerTint, arch, 7, true);
   }
 
   refreshWalkerModel() {
     if (this.mode !== 'walk' || this.walkerBody || !this.walker) return;
-    const ready = this.playerModel === 'pradip' ? pradipReady() || (pradipFailed() && charactersReady()) : charactersReady();
-    if (!ready) return;
+    if (!charactersReady()) return;
     this.replaceWalkerBody();
   }
 

@@ -14,6 +14,7 @@ import type { CityScene } from './scene/CityScene';
 import { CHARACTER_MODELS, type CharacterModel, type PlayerCharacter } from './scene/characterModels';
 import type { ColorMode } from './scene/colorMode';
 import type { QualityMode } from './scene/CityScene';
+import { probeDevice, recommendQuality } from './scene/deviceTier';
 import { cardinalDirection } from './scene/navigation';
 import { touchActionButtons } from './scene/touchActions';
 import { compassLabel } from './scene/compass';
@@ -28,7 +29,7 @@ import type { SpaceView } from './ui/SpaceView';
 import { WorldStreamer } from './world/WorldStreamer';
 import { computeStats } from './data/enrich';
 import { icon, type IconName } from './ui/icons';
-import { openLobby, type LobbyChoice, type LobbyPlace, type LobbyRoom } from './ui/Lobby';
+import { openLobby, type LobbyChoice, type LobbyHandle, type LobbyPlace, type LobbyRoom } from './ui/Lobby';
 import { RoomSession } from './net/session';
 import { broadcastTransport } from './net/transport';
 import { AmbientAudio, clampVolume } from './scene/ambientAudio';
@@ -38,7 +39,7 @@ import { SAVE_SLOTS, browserSaveStorage, deleteSave, readSave, slotSummary, writ
 import { searchWorldPlaces } from './world/placeSearch';
 import { FAMOUS_PLACES, famousMatches, famousPlaceRow, famousPlacesHeader, installFamousSearchStyles, type FamousPlace } from './ui/famousPlaces';
 import { WORLD_NAME, WORLD_SPAWN, WORLD_TILE_METRES, WORLD_BBOX, START_BBOX, districtContains, filterDistrictData, parseWorldLocationHash, worldLocationHash, type DistrictFeature, type WorldLocation } from './world/kanchanpur';
-import { NEPALI_CAST, type NepaliArchetypeId } from './scene/nepaliCast';
+import { NEPALI_CAST, PLAYABLE_ARCHETYPES, playableArchetype, type NepaliArchetypeId } from './scene/nepaliCast';
 import { classifyLifePlace } from './scene/cityLife';
 import {
   ARCHETYPE_MODEL, INPUT_ACTIONS, MISSION_DEFS, SKILLS,
@@ -105,12 +106,12 @@ let longTaskObserverAvailable = false;
 // starts; the panel's controls call the live setters.
 const PLAYER_PREFS_KEY = 'player-customisation-v2';
 interface PlayerPrefs { model: PlayerCharacter; top: string | null; trousers: string | null; }
-const DEFAULT_PLAYER_PREFS: PlayerPrefs = { model: 'pradip', top: null, trousers: null };
+const DEFAULT_PLAYER_PREFS: PlayerPrefs = { model: 'hoodie', top: null, trousers: null };
 function loadPlayerPrefs(): PlayerPrefs {
   try {
     const raw = JSON.parse(localStorage.getItem(PLAYER_PREFS_KEY) ?? 'null') as Partial<PlayerPrefs> | null;
     const saved = raw?.model;
-    if (raw && (saved === 'pradip' || CHARACTER_MODELS.includes(saved as CharacterModel))) return { model: saved as PlayerCharacter, top: typeof raw.top === 'string' ? raw.top : null, trousers: typeof raw.trousers === 'string' ? raw.trousers : null };
+    if (raw && CHARACTER_MODELS.includes(saved as CharacterModel)) return { model: saved as PlayerCharacter, top: typeof raw.top === 'string' ? raw.top : null, trousers: typeof raw.trousers === 'string' ? raw.trousers : null };
   } catch { /* fall through to defaults */ }
   return { ...DEFAULT_PLAYER_PREFS };
 }
@@ -118,8 +119,12 @@ let playerPrefs = loadPlayerPrefs();
 function savePlayerPrefs() { try { localStorage.setItem(PLAYER_PREFS_KEY, JSON.stringify(playerPrefs)); } catch { /* storage unavailable */ } }
 function applyPlayerPrefs() {
   if (!city) return;
-  city.exploration.playerModel = playerPrefs.model;
-  city.exploration.playerTint = { top: playerPrefs.top, trousers: playerPrefs.trousers };
+  // The character is chosen in the lobby only (no in-game switching), and
+  // only the two playable characters exist; older saves map onto them.
+  const c = gameState.character;
+  c.archetype = playableArchetype(c.archetype);
+  city.exploration.playerTint = { top: c.top, trousers: c.trousers };
+  city.exploration.setPlayerArchetype(c.archetype, ARCHETYPE_MODEL[c.archetype]);
 }
 let busy = false;
 let worldStreamer: WorldStreamer | null = null;
@@ -483,7 +488,19 @@ function releaseBootLoader(handoff = false) {
   setTimeout(() => boot.remove(), 400);
 }
 
+/** Lobby-first boot: the lobby that is open while the world loads behind it. */
+let bootLobby: LobbyHandle | null = null;
+/** Any lobby is open: the hidden 3D scene skips rendering (GPU time and memory). */
+let lobbyOpen = false;
+/** First-run mission toast waits until the player is in the world. */
+let pendingTutorial = false;
+function setLobbyOpen(open: boolean) {
+  lobbyOpen = open;
+  if (city && !BENCH) city.paused = open;
+}
+
 function showArenaLoad(name: string) {
+  if (bootLobby) { releaseBootLoader(); bootLobby.setLoading({ f: Math.max(0.02, arenaShown / 100), label: name }); return; }
   // Taking over from the boot screen: skip the entrance animation so the
   // hand-off is one continuous loader, not a second one starting over.
   // Same for a later stage replacing an earlier arena loader (world → start area).
@@ -523,6 +540,11 @@ function showArenaLoad(name: string) {
 }
 
 function arenaStage(f: number, label?: string) {
+  if (bootLobby) {
+    arenaShown = Math.max(arenaShown, Math.min(99, Math.round(f * 100)));
+    bootLobby.setLoading({ f: arenaShown / 100, label: label ?? 'Loading the world' });
+    return;
+  }
   if (!arenaEl) return;
   const target = Math.max(2, Math.min(100, Math.round(f * 100)));
   // Glide towards the target and never run backwards, so the bar feels
@@ -709,11 +731,13 @@ async function build(source: 'osm' | 'demo' | 'snapshot', snapshot?: SnapshotEnt
     if (!city) {
       const { CityScene } = await import('./scene/CityScene');
       city = new CityScene($('canvas'), $('labels'));
+      if (lobbyOpen && !BENCH) city.paused = true;
       // QA hook (Quality Round 2): lets headless checks drive the camera and
       // read render state, like __bench does for the benchmark.
       (window as unknown as { __city: unknown }).__city = city;
       city.ambientAudio = ambientAudio;
       city.worldAudio = worldAudio;
+      city.onContextLost = handleContextLost;
       city.controls.mouseButtons.LEFT = dragRotate ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN;
       city.setPerformanceMonitorEnabled(performanceHudEnabled);
       applyPlayerPrefs();
@@ -1588,7 +1612,6 @@ document.querySelectorAll<HTMLButtonElement>('[data-explore]').forEach(button =>
     if (!city?.data) return;
     // Picking a mode is a clear intent to play: close any open menu first,
     // otherwise the menu keeps the game paused and the keys seem dead.
-    userChoseMode = true;
     worldHashTracking = true;
     if (menuState.screen !== 'none') closeMenu();
     const mode = button.dataset.explore as 'walk' | 'helicopter' | 'jet' | 'race' | 'tuktuk' | 'bike';
@@ -1639,40 +1662,6 @@ $('explore-exit').addEventListener('click', () => city?.exploration.exit());
 // The dialog is native and modal, so the cursor is always
 // available while it is open, Escape closes it, and the
 // explore Escape handler stays out of its way.
-const settingsDialog = $('settings-dialog') as HTMLDialogElement;
-function syncSettingsPanel() {
-  document.querySelectorAll<HTMLButtonElement>('#settings-characters [data-character]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.character === playerPrefs.model)));
-  if (playerPrefs.top) ($('settings-top') as HTMLInputElement).value = playerPrefs.top;
-  if (playerPrefs.trousers) ($('settings-trousers') as HTMLInputElement).value = playerPrefs.trousers;
-}
-$('btn-settings').addEventListener('click', () => { syncSettingsPanel(); if (!settingsDialog.open) settingsDialog.showModal(); });
-$('btn-settings-close').addEventListener('click', () => settingsDialog.close());
-document.querySelectorAll<HTMLButtonElement>('#settings-characters [data-character]').forEach(b => b.addEventListener('click', () => {
-  playerPrefs.model = b.dataset.character as PlayerCharacter;
-  savePlayerPrefs(); syncSettingsPanel();
-  city?.exploration.setPlayerCharacter(playerPrefs.model);
-}));
-const bindTint = (inputId: string, defaultId: string, part: 'top' | 'trousers') => {
-  $(inputId).addEventListener('input', (e) => {
-    playerPrefs[part] = (e.target as HTMLInputElement).value;
-    savePlayerPrefs();
-    city?.exploration.setPlayerTint(part, playerPrefs[part]);
-  });
-  $(defaultId).addEventListener('click', () => {
-    playerPrefs[part] = null;
-    savePlayerPrefs();
-    city?.exploration.setPlayerTint(part, null);
-  });
-};
-bindTint('settings-top', 'settings-top-default', 'top');
-bindTint('settings-trousers', 'settings-trousers-default', 'trousers');
-$('settings-reset').addEventListener('click', () => {
-  playerPrefs = { ...DEFAULT_PLAYER_PREFS };
-  savePlayerPrefs(); syncSettingsPanel(); applyPlayerPrefs();
-  city?.exploration.setPlayerCharacter(playerPrefs.model);
-  city?.exploration.setPlayerTint('top', null);
-  city?.exploration.setPlayerTint('trousers', null);
-});
 $('explore-restart').addEventListener('click', () => {
   if(city?.exploration.mode==='helicopter'){void startAirportHelicopter();return;}
   if(city?.exploration.mode==='jet'){void startAirportAircraft();return;}
@@ -2017,11 +2006,16 @@ function loadGameSettings(): GameSettings {
     const v = JSON.parse(localStorage.getItem(SOUND_KEY) ?? 'null') as { volume?: unknown } | null;
     if (v && typeof v.volume === 'number') legacyVolume = v.volume;
   } catch { /* ignore */ }
-  return migrateLegacySettings({
-    quality: (() => { try { return localStorage.getItem(QUALITY_KEY); } catch { return null; } })(),
+  const legacyQuality = (() => { try { return localStorage.getItem(QUALITY_KEY); } catch { return null; } })();
+  const migrated = migrateLegacySettings({
+    quality: legacyQuality,
     colorMode: (() => { try { return localStorage.getItem(COLOR_KEY); } catch { return null; } })(),
     soundVolume: legacyVolume,
   });
+  // First visit (nothing saved yet): start on a preset this device can hold
+  // instead of 'high' everywhere, so low-memory phones and laptops still load.
+  if (!legacyQuality && !/[?&]quality=/.test(location.search)) migrated.quality = recommendQuality(probeDevice());
+  return migrated;
 }
 let gameSettings: GameSettings = loadGameSettings();
 function saveGameSettings() {
@@ -2036,10 +2030,10 @@ function loadGameState(): GameSaveState {
   // Migrate the pre-R80 character prefs (model + tints) once.
   const byModel: Partial<Record<CharacterModel, NepaliArchetypeId>> = {
     hoodie: 'hoodieYouth', casual: 'studentBoy', businessman: 'shopkeeper',
-    farmer: 'elderTopi', worker: 'worker', adventurer: 'worker',
-    'woman-casual': 'kurtaWoman', 'woman-dress': 'kurtaWoman', anne: 'kurtaWoman',
+    farmer: 'elderTopi', worker: 'worker',
+    'woman-casual': 'kurtaWoman', 'woman-dress': 'kurtaWoman',
   };
-  g.character.archetype = (playerPrefs.model === 'pradip' ? undefined : byModel[playerPrefs.model]) ?? 'hoodieYouth';
+  g.character.archetype = byModel[playerPrefs.model] ?? 'hoodieYouth';
   g.character.top = playerPrefs.top;
   g.character.trousers = playerPrefs.trousers;
   return g;
@@ -2050,8 +2044,6 @@ function saveGameState() {
 }
 let menuState: MenuState = { screen: 'none', returnTo: 'none', slotMode: 'load' };
 let hasStarted = false;
-/** Set when a play mode is picked before the welcome menu opens. */
-let userChoseMode = false;
 let characterForNewGame = false;
 let newGameSlot: number | null = null;
 let confirmSlot: number | null = null;
@@ -2121,6 +2113,24 @@ function renderDriveHud(mode: string) {
 }
 
 let toastHideTimer = 0;
+
+/** Low-memory devices: the GPU ran out of memory and dropped the WebGL context.
+ *  Reload once on the 'low' preset; if that also fails, say so instead of looping. */
+const CONTEXT_FALLBACK_KEY = 'tinymap:contextFallback';
+function handleContextLost(lostAt: QualityMode) {
+  let alreadyRetried = false;
+  try { alreadyRetried = sessionStorage.getItem(CONTEXT_FALLBACK_KEY) === '1'; } catch { /* ignore */ }
+  if (lostAt !== 'low' && !alreadyRetried) {
+    try { sessionStorage.setItem(CONTEXT_FALLBACK_KEY, '1'); } catch { /* ignore */ }
+    gameSettings.quality = 'low';
+    saveGameSettings();
+    try { localStorage.setItem(QUALITY_KEY, 'low'); } catch { /* ignore */ }
+    showToast('This device ran out of graphics memory. Reloading in Low quality…', 3);
+    window.setTimeout(() => location.reload(), 1500);
+    return;
+  }
+  showToast('Graphics memory is full. Close other tabs or apps, then reload the page.', 12);
+}
 
 function showToast(text: string, seconds = 5) {
   if (BENCH) return;
@@ -2365,7 +2375,6 @@ function renderMenu() {
       ${menuBtn('continue', hasStarted ? 'Continue' : slot ? `Continue (${esc(slotSummary(saveStorage, slot))})` : 'Start exploring')}
       ${menuBtn('new-game', 'New Game')}
       ${menuBtn('load', 'Load Game')}
-      ${menuBtn('character', 'Character & Wardrobe')}
       ${menuBtn('settings', 'Settings')}
       ${menuBtn('help', 'How to Play')}
       ${menuBtn('credits', 'Credits & About')}`;
@@ -2379,7 +2388,6 @@ function renderMenu() {
       ${menuBtn('load', 'Load Game')}
       ${menuBtn('map', `Map (${keyLabel(gameSettings.bindings.map)})`)}
       ${menuBtn('missions', `Missions (${keyLabel(gameSettings.bindings.missions)})`)}
-      ${menuBtn('character', 'Character & Wardrobe')}
       ${menuBtn('settings', 'Settings')}
       ${menuBtn('help', 'How to Play')}
       ${menuBtn('quit-main', 'Quit to Main Menu')}`;
@@ -2435,27 +2443,6 @@ function renderMenu() {
       <p class="menu-sub" id="remap-note"></p>
       ${menuBtn('reset-bindings', 'Reset controls to defaults')}
       ${menuBtn('back', 'Back')}`;
-  } else if (screen === 'character') {
-    title = characterForNewGame ? 'Create your character' : 'Character & Wardrobe';
-    const c = gameState.character;
-    const arch = NEPALI_CAST.find((a) => a.id === c.archetype)!;
-    body = `
-      <p class="menu-sub">Choose who you are in Mahendranagar. Change anytime here at the wardrobe. No identity documents are invented — your name is your own.</p>
-      <label class="setting-row"><span>Name</span><input id="char-name" type="text" maxlength="24" value="${esc(c.name)}" placeholder="${esc(arch.label)}"></label>
-      <div class="char-grid">${NEPALI_CAST.map((a) =>
-        `<button class="ghost char-btn ${a.id === c.archetype ? 'on' : ''}" data-archetype="${a.id}" aria-pressed="${a.id === c.archetype}">${esc(a.label)}</button>`).join('')}
-      </div>
-      <h3>Clothing colours</h3>
-      <div class="swatch-row"><span>Top</span>${arch.tops.map((t) =>
-        `<button class="swatch ${c.top === t ? 'on' : ''}" data-top="${t}" style="background:${t}" aria-label="Top colour ${t}"></button>`).join('')}
-        <input type="color" id="char-top" value="${c.top ?? arch.tops[0]}">
-        <button class="ghost" data-top="">Default</button></div>
-      <div class="swatch-row"><span>Trousers</span>${arch.bottoms.map((t) =>
-        `<button class="swatch ${c.trousers === t ? 'on' : ''}" data-trousers="${t}" style="background:${t}" aria-label="Trousers colour ${t}"></button>`).join('')}
-        <input type="color" id="char-trousers" value="${c.trousers ?? arch.bottoms[0]}">
-        <button class="ghost" data-trousers="">Default</button></div>
-      <p class="menu-sub">Switch to third person with the camera key (${keyLabel(gameSettings.bindings.camera)}) to see your character.</p>
-      ${menuBtn('back', characterForNewGame ? 'Start exploring' : 'Back')}`;
   } else if (screen === 'missions') {
     title = 'Missions';
     const xp = gameState.progression.xp;
@@ -2598,28 +2585,13 @@ function startNewGame(slot: number) {
   saveGameState();
   characterForNewGame = true;
   newGameSlot = slot;
-  menuState = { screen: 'character', returnTo: 'main', slotMode: menuState.slotMode };
-  renderMenu();
   advanceTutorial();
+  // The look is picked in the lobby (closeMenu saves the slot first).
+  returnToLobby();
 }
 
 menuOverlay.addEventListener('click', (e) => {
   const target = e.target as HTMLElement;
-  const archetypeBtn = target.closest<HTMLButtonElement>('[data-archetype]');
-  if (archetypeBtn) {
-    gameState.character.archetype = archetypeBtn.dataset.archetype as NepaliArchetypeId;
-    applyCharacterToWorld(); saveGameState(); renderMenu(); return;
-  }
-  const topBtn = target.closest<HTMLButtonElement>('[data-top]');
-  if (topBtn) {
-    gameState.character.top = topBtn.dataset.top || null;
-    applyCharacterToWorld(); saveGameState(); renderMenu(); return;
-  }
-  const trousersBtn = target.closest<HTMLButtonElement>('[data-trousers]');
-  if (trousersBtn) {
-    gameState.character.trousers = trousersBtn.dataset.trousers || null;
-    applyCharacterToWorld(); saveGameState(); renderMenu(); return;
-  }
   const remapBtn = target.closest<HTMLButtonElement>('[data-remap]');
   if (remapBtn) {
     remapCapture = remapBtn.dataset.remap as InputAction;
@@ -2714,17 +2686,6 @@ menuOverlay.addEventListener('click', (e) => {
 
 menuOverlay.addEventListener('input', (e) => {
   const target = e.target as HTMLInputElement | HTMLSelectElement;
-  if (target.id === 'char-name') {
-    gameState.character.name = target.value.trim().slice(0, 24);
-    saveGameState();
-    return;
-  }
-  if (target.id === 'char-top' || target.id === 'char-trousers') {
-    const part = target.id === 'char-top' ? 'top' : 'trousers';
-    gameState.character[part] = (target as HTMLInputElement).value;
-    applyCharacterToWorld(); saveGameState();
-    return;
-  }
   const key = target.dataset.setting as keyof GameSettings | undefined;
   if (!key) return;
   const raw = target instanceof HTMLInputElement && target.type === 'checkbox'
@@ -3193,7 +3154,7 @@ function returnToLobby() {
  * Entry lobby: mode, character and place before the world opens. Choosing a
  * place streams only the streets around it (the WorldStreamer's perimeter).
  */
-function openStartLobby(scene: CityScene) {
+function openStartLobby(sceneReady: CityScene | Promise<CityScene>): LobbyHandle {
   // Room code: friends open the invite link (?room=CODE) and join the same squad.
   const params = new URLSearchParams(location.search);
   const invited = (params.get('room') ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
@@ -3205,6 +3166,7 @@ function openStartLobby(scene: CityScene) {
   });
   let entered = false;
   document.body.classList.add('in-lobby');
+  setLobbyOpen(true);
 
   const room = (): LobbyRoom => {
     const state = session.state;
@@ -3234,15 +3196,18 @@ function openStartLobby(scene: CityScene) {
     characters: lobbyCast(),
     defaultMode: lastLobbyMode(),
     defaultLocation: recentLobbyPlaces()[0] ?? null,
-    defaultCharacter: gameState.character.archetype,
+    defaultCharacter: playableArchetype(gameState.character.archetype),
+    defaultTop: gameState.character.top,
+    defaultTrousers: gameState.character.trousers,
     searchPlaces: lobbySearchPlaces,
     onRandom: async () => randomHiddenPlace(),
     suggestDefault: defaultLobbyPlaces,
     room: room(),
     onEnter: async (choice) => {
       entered = true;
+      const scene = await sceneReady;
       const ok = await enterFromLobby(choice, scene);
-      if (ok) lobby.close();
+      if (ok) { lobby.close(); setLobbyOpen(false); } else entered = false;
     },
   });
 
@@ -3251,11 +3216,24 @@ function openStartLobby(scene: CityScene) {
     // Friends follow the host into the world when the round starts.
     if (!session.isHost && state && state.phase !== 'lobby' && !entered) {
       entered = true;
-      lobby.close();
-      void enterFromLobby({ mode: 'walk', characterId: gameState.character.archetype, location: null }, scene);
+      void Promise.resolve(sceneReady).then(async (scene) => {
+        lobby.close();
+        setLobbyOpen(false);
+        const c = gameState.character;
+        await enterFromLobby({ mode: 'walk', characterId: c.archetype, location: null, top: c.top, trousers: c.trousers }, scene);
+      });
     }
   });
   window.addEventListener('pagehide', () => session.leave(), { once: true });
+  // Live 3D wardrobe preview (the real in-game model). Skipped on the Low
+  // tier, where a second WebGL canvas is not worth the memory.
+  const quality = new URLSearchParams(window.location.search).get('quality') ?? gameSettings.quality;
+  if (!BENCH && quality !== 'low') {
+    void import('./ui/LobbyPreview')
+      .then(({ createLobbyPreview }) => lobby.attachPreview(createLobbyPreview()))
+      .catch(() => { /* keep the drawn figure */ });
+  }
+  return lobby;
 }
 
 const RECENT_PLACES_KEY = 'kanchanpur.recentPlaces';
@@ -3288,10 +3266,8 @@ function defaultLobbyPlaces(): LobbyPlace[] {
 }
 
 function lobbyCast() {
-  const shortlist = NEPALI_CAST.slice(0, 4);
-  const current = NEPALI_CAST.find((a) => a.id === gameState.character.archetype);
-  if (current && !shortlist.some((a) => a.id === current.id)) shortlist[shortlist.length - 1] = current;
-  return shortlist.map((a) => ({ id: a.id, label: a.label }));
+  return PLAYABLE_ARCHETYPES.map((id) => NEPALI_CAST.find((a) => a.id === id)!)
+    .map((a) => ({ id: a.id, label: a.label, tops: a.tops, bottoms: a.bottoms }));
 }
 
 async function lobbySearchPlaces(query: string): Promise<LobbyPlace[]> {
@@ -3344,10 +3320,11 @@ function randomHiddenPlace(): LobbyPlace | null {
 }
 
 async function enterFromLobby(choice: LobbyChoice, scene: CityScene): Promise<boolean> {
-  userChoseMode = true;
   try { localStorage.setItem(LAST_MODE_KEY, choice.mode); } catch { /* private mode */ }
   document.body.classList.remove('in-lobby');
-  gameState.character.archetype = choice.characterId as NepaliArchetypeId;
+  gameState.character.archetype = playableArchetype(choice.characterId);
+  gameState.character.top = choice.top;
+  gameState.character.trousers = choice.trousers;
   applyCharacterToWorld();
   saveGameState();
   let target: { x: number; z: number } | undefined;
@@ -3386,6 +3363,7 @@ async function enterFromLobby(choice: LobbyChoice, scene: CityScene): Promise<bo
   worldHashTracking = true;
   hasStarted = true;
   syncPause();
+  if (pendingTutorial) { pendingTutorial = false; advanceTutorial(); }
   const at = scene.exploration.position;
   lobbyEntry = at ? { x: at.x, z: at.z, mode: choice.mode } : null;
   if (at) scene.addPlayZone(at.x, at.z, PLAY_ZONE_RADIUS, zoneGroundAt);
@@ -3402,7 +3380,20 @@ async function boot() {
   document.body.classList.add('game-world');
   // Nothing of the map or city shows until the lobby hands over.
   if (!BENCH) document.body.classList.add('in-lobby');
-  showCity();showArenaLoad('Kanchanpur · entering the world');
+  showCity();
+  // Lobby first: the player picks mode/character/drop point while the world
+  // loads behind it; the PLAY button shows the progress.
+  let resolveWorld: (scene: CityScene) => void = () => {};
+  let rejectWorld: (error: unknown) => void = () => {};
+  const worldReady = new Promise<CityScene>((resolve, reject) => { resolveWorld = resolve; rejectWorld = reject; });
+  worldReady.catch(() => { /* handled below; PLAY never resolves on failure */ });
+  if (!BENCH) {
+    arenaShown = 2;
+    bootLobby = openStartLobby(worldReady);
+    bootLobby.setLoading({ f: 0.02, label: 'Starting the engine' });
+    releaseBootLoader();
+  }
+  showArenaLoad('Kanchanpur · entering the world');
   try {
     const response=await fetch(new URL('world/kanchanpur.geojson',APP_ROOT));
     if(!response.ok)throw new Error('District boundary could not load');
@@ -3518,14 +3509,18 @@ async function boot() {
     hideArenaLoad();
     if (!BENCH) {
       hasStarted = false;
-      if (!gameState.missions.some((m) => m.state === 'active')) advanceTutorial();
-      // A mode picked while the world was still loading wins over the
-      // lobby, which would otherwise sit on top of it.
-      if (!userChoseMode) openStartLobby(scene);
+      pendingTutorial = !gameState.missions.some((m) => m.state === 'active');
+      bootLobby?.setLoading(null);
+      bootLobby = null;
     }
+    resolveWorld(scene);
     window.addEventListener('pagehide',()=>worldStreamer?.dispose(),{once:true});
   } catch(error) {
     hideArenaLoad();
+    rejectWorld(error);
+    document.getElementById('lobby')?.remove();
+    bootLobby = null;
+    setLobbyOpen(false);
     document.body.classList.remove('in-lobby'); // never leave the world hidden on failure
     $('world-status').textContent='Could not enter Kanchanpur. Check the connection and retry.';
     const retry=document.createElement('button');retry.textContent='Retry world';retry.className='primary';retry.onclick=()=>location.reload();$('world-status').append(retry);

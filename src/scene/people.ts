@@ -191,15 +191,15 @@ export function pushAside(
 const PARK_CAST: CastSpec[] = [
   { model: 'hoodie', height: 1.70 }, { model: 'farmer', height: 1.78 },
   { model: 'casual', height: 1.75 }, { model: 'worker', height: 1.82 },
-  { model: 'businessman', height: 1.84 }, { model: 'adventurer', height: 1.64 },
+  { model: 'businessman', height: 1.84 }, { model: 'casual', height: 1.64 },
   { model: 'woman-casual', height: 1.65, speed: 1.15 }, { model: 'farmer', height: 1.72, speed: .75 },
 ];
 const STREET_CAST: CastSpec[] = [
   { model: 'worker', height: 1.90 }, { model: 'woman-dress', height: 1.68 },
-  { model: 'businessman', height: 1.86 }, { model: 'adventurer', height: 1.71 },
+  { model: 'businessman', height: 1.86 }, { model: 'worker', height: 1.71 },
 ];
 const IDLE_CAST: CastSpec[] = [
-  { model: 'farmer', height: 1.74 }, { model: 'anne', height: 1.66 }, { model: 'casual', height: 1.80 },
+  { model: 'farmer', height: 1.74 }, { model: 'woman-casual', height: 1.66 }, { model: 'casual', height: 1.80 },
 ];
 // MAH-003: passengers standing at the bus station — under the northern
 // shelter, at the ticket counter, and by the waiting benches. Appended
@@ -326,7 +326,7 @@ const SEATED_CAST: CastSpec[] = [
   { model: 'farmer', height: 1.72 }, { model: 'woman-casual', height: 1.64 }, { model: 'casual', height: 1.79 },
 ];
 const STATION_SEATED_CAST: CastSpec[] = [
-  { model: 'worker', height: 1.77 }, { model: 'anne', height: 1.67 },
+  { model: 'worker', height: 1.77 }, { model: 'woman-dress', height: 1.67 },
 ];
 const GROUP_CAST: CastSpec[] = [
   { model: 'businessman', height: 1.80 }, { model: 'woman-dress', height: 1.69 },
