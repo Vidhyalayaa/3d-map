@@ -62,6 +62,8 @@ export interface LobbyCharacter {
 export interface LobbyPreviewSlot {
   element: HTMLElement;
   set: (characterId: string, top: string | null, trousers: string | null) => void;
+  /** Travel mode: the preview seats the character on that vehicle. */
+  setMode?: (mode: string) => void;
   dispose: () => void;
 }
 
@@ -280,6 +282,7 @@ export function openLobby(opts: LobbyOptions): LobbyHandle {
     if (preview) {
       el.querySelector('.lobby-figure-wrap')?.prepend(preview.element);
       preview.set(characterId, top, trousers);
+      preview.setMode?.(mode);
     }
     wire();
   };

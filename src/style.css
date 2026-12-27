@@ -1329,14 +1329,27 @@ body.in-lobby .topbar { visibility: hidden; }
 .lobby-picker::after { content: ''; position: absolute; inset: 6px; border-radius: 4px; background: var(--c); box-shadow: 0 0 0 1px rgba(0, 0, 0, .4); }
 .lobby-picker input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
 /* Real character preview over the podium; the drawn figure stays until it is ready. */
-.lobby-figure-wrap { width: min(420px, 100%); }
-.lobby-3d { position: absolute; left: 50%; bottom: 6px; z-index: 2; width: min(420px, 100%); height: clamp(220px, 46vh, 420px); transform: translateX(-50%); opacity: 0; transition: opacity .4s ease; }
+.lobby-figure-wrap { width: min(520px, 100%); }
+.lobby-3d { position: absolute; left: 50%; bottom: 6px; z-index: 2; width: min(520px, 100%); height: clamp(240px, 54vh, 520px); transform: translateX(-50%); opacity: 0; transition: opacity .4s ease; }
 .lobby-3d canvas { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
 .lobby-3d canvas:active { cursor: grabbing; }
 .lobby-3d[data-ready] { opacity: 1; }
-.lobby-figure-wrap:has(.lobby-3d[data-ready]) .lobby-figure { opacity: 0; }
-.lobby-figure-wrap:has(.lobby-3d[data-ready]) { min-height: clamp(220px, 46vh, 420px); justify-content: flex-end; }
+.lobby-figure-wrap:has(.lobby-3d[data-ready]) .lobby-figure,
+.lobby-figure-wrap:has(.lobby-3d[data-ready]) .lobby-podium { opacity: 0; }
+.lobby-figure-wrap:has(.lobby-3d[data-ready]) { min-height: clamp(240px, 54vh, 520px); justify-content: flex-end; }
+/* Idle / Walk / Run: plays the gait in place so cloth and hair physics show. */
+.lobby-motion { position: absolute; top: 6px; right: 6px; display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(7, 8, 13, .62); border: 1px solid rgba(245, 185, 66, .28); backdrop-filter: blur(6px); }
+.lobby-motion button { min-width: 48px; padding: 5px 10px; border: 0; border-radius: 999px; background: transparent; color: rgba(244, 241, 234, .72); font: 600 11px/1 inherit; letter-spacing: .08em; text-transform: uppercase; cursor: pointer; transition: background .15s ease, color .15s ease; }
+.lobby-motion button:hover { color: #fff; }
+.lobby-motion button[aria-pressed="true"] { background: linear-gradient(135deg, var(--lb-gold, #f5b942), #e08a1e); color: #1a1206; }
+.lobby-motion button:focus-visible { outline: 2px solid var(--lb-gold, #f5b942); outline-offset: 1px; }
 @media (max-width: 680px) {
-  .lobby-3d { height: clamp(200px, 32vh, 280px); }
-  .lobby-figure-wrap:has(.lobby-3d[data-ready]) { min-height: clamp(200px, 32vh, 280px); }
+  .lobby-3d { height: clamp(220px, 36vh, 320px); }
+  .lobby-figure-wrap:has(.lobby-3d[data-ready]) { min-height: clamp(220px, 36vh, 320px); }
+  /* Phone: a vertical pill at the right edge, clear of the head. */
+  .lobby-motion { top: 50%; right: 4px; flex-direction: column; border-radius: 14px; transform: translateY(-50%); }
+  .lobby-motion button { min-width: 44px; padding: 8px 8px; border-radius: 10px; font-size: 10px; }
 }
+/* Vehicle preview (bike / helicopter): the character sits in the riding pose; no gait picker. */
+.lobby-3d[data-vehicle="bike"] .lobby-motion,
+.lobby-3d[data-vehicle="helicopter"] .lobby-motion { display: none; }

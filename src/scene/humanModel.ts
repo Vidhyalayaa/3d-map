@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { applyHandPose, buildHandRigs, type HandRig } from './handPose';
+import { rotateBoneWorld, solveTwoBone, type RidePose } from './ridePose';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { ensureVertexNormals } from './gltfSafety';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
@@ -166,7 +168,7 @@ export function eyeCentres(geo: THREE.BufferGeometry, up = new THREE.Vector3(0, 
     up: up.clone(),
   };
 }
-export function patchEyeIris(mat: THREE.MeshStandardMaterial, eyes: EyeLayout, iris = '#4a2c17', skin: { value: THREE.Color } = { value: new THREE.Color('#b07a52') }): void {
+export function patchEyeIris(mat: THREE.MeshStandardMaterial, eyes: EyeLayout, iris = '#4a2c17', skin: { value: THREE.Color } = { value: new THREE.Color('#b07a52') }, life: { blink: { value: number }; look: { value: THREE.Vector2 } } = { blink: { value: 0 }, look: { value: new THREE.Vector2() } }): void {
   if (mat.userData.eyeIris) return;
   mat.userData.eyeIris = true;
   const prev = mat.onBeforeCompile.bind(mat);
@@ -180,24 +182,26 @@ export function patchEyeIris(mat: THREE.MeshStandardMaterial, eyes: EyeLayout, i
     shader.uniforms.uIris = { value: new THREE.Color(iris) };
     shader.uniforms.uEyeUp = { value: eyes.up };
     shader.uniforms.uEyeSkin = skin;
+    shader.uniforms.uBlink = life.blink;
+    shader.uniforms.uLook = life.look;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vEyeObj;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvEyeObj = position;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vEyeObj;\nuniform vec3 uEyeL; uniform vec3 uEyeR; uniform vec2 uEyeHalf; uniform vec3 uIris; uniform vec3 uEyeUp; uniform vec3 uEyeSkin;\nfloat eyeLid = 0.0;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vEyeObj;\nuniform vec3 uEyeL; uniform vec3 uEyeR; uniform vec2 uEyeHalf; uniform vec3 uIris; uniform vec3 uEyeUp; uniform vec3 uEyeSkin; uniform float uBlink; uniform vec2 uLook;\nfloat eyeLid = 0.0;')
       .replace('#include <color_fragment>', `#include <color_fragment>
         {
           vec3 c = vEyeObj.x < (uEyeL.x + uEyeR.x) * 0.5 ? uEyeL : uEyeR;
           vec2 d = vec2(vEyeObj.x - c.x, dot(vEyeObj - c, uEyeUp)) / max(uEyeHalf, vec2(1e-5));
           // Iris looks a touch to the side of centre, partly under the lids.
-          vec2 di = d - vec2(0.0, -0.04);
+          vec2 di = d - vec2(0.0, -0.04) - uLook; // saccades / gaze
           float rr = length(di);
           float aa = fwidth(rr) * 1.2 + 0.01;
           // Almond opening: the lids (in skin tone) cut the square/round rig
           // eye into an eye shape, slightly lifted at the outer corner.
           float side = c.x < (uEyeL.x + uEyeR.x) * 0.5 ? -1.0 : 1.0;
           float lift = d.x * side * 0.10;
-          float openH = 0.56 * (1.0 - 0.45 * d.x * d.x);
+          float openH = 0.56 * (1.0 - 0.45 * d.x * d.x) * (1.0 - 0.97 * uBlink); // blink closes the lids
           float almond = length(vec2(d.x / 0.88, (d.y - lift) / max(openH, 0.05)));
           float aaA = fwidth(almond) * 1.5 + 0.01;
           vec3 sclera = vec3(0.80, 0.77, 0.72) * (1.0 - smoothstep(0.35, 1.0, almond) * 0.35);
@@ -639,6 +643,11 @@ export interface CharacterBody {
    * height; the Idle clip keeps breathing/sway. ROUND 99: the
    * transition eases over ~0.7 s instead of snapping. */
   setSeated: (on: boolean) => void;
+  /** Lobby preview: the body walks/runs in place, so the cloth and hair
+   *  physics take `speed` as forward motion instead of measuring it. */
+  setTreadmill: (on: boolean) => void;
+  /** Sit on a vehicle: IK to its controls (see ridePose.ts); null stands up. */
+  setRidePose: (pose: RidePose | null) => void;
   dispose: () => void;
 }
 
@@ -737,6 +746,16 @@ export function buildArchetypeAccessories(
     const list = byAnchor.get(anchor) ?? [];
     list.push(geo);
     byAnchor.set(anchor, list);
+  };
+  // PLAYER PHYSICS: hanging parts (hoodie drawstrings) become their own
+  // mesh per anchor so the cloth spring can swing them (see
+  // patchClothPhysics); `group` picks the spring.
+  const swingParts = new Map<string, { anchor: AccessoryAnchor; group: string; parts: THREE.BufferGeometry[] }>();
+  const swing = (anchor: AccessoryAnchor, group: string, geo: THREE.BufferGeometry) => {
+    const key = `${anchor}|${group}`;
+    const e = swingParts.get(key) ?? { anchor, group, parts: [] };
+    e.parts.push(geo);
+    swingParts.set(key, e);
   };
   // REALISM ROUND 86: every archetype gets the close-up treatment
   // round 66 gave hoodieYouth alone — face, hands, hair and
@@ -922,6 +941,9 @@ export function buildArchetypeAccessories(
       add(anchor, aRing(0.051 * k, 0.008 * k, 0.9, 0, -0.008 * k, 0, stitch)); // cuff stitch
     }
     add(anchor, aRing(0.04 * k, 0.006 * k, 0.9, 0, -0.028 * k, 0, skinDark)); // wrist crease
+    // Players pose the rig's own fingers (handPose.ts); rigid stand-in
+    // palms, thumbs and fingers would float off the moving hand.
+    if (hero) continue;
     add(anchor, aEllipsoid(0.028 * k, 0.7, 1.35, 0.95, sx * 0.012 * k, -0.075 * k, -0.028 * k, skin)); // palm mound
     add(anchor, aEllipsoid(0.02 * k, 0.6, 1.1, 0.8, sx * 0.02 * k, -0.09 * k, -0.052 * k, skin)); // thumb mound
     // ROUND 99 palm creases (palm was a smooth mound).
@@ -1038,8 +1060,16 @@ export function buildArchetypeAccessories(
       add('chest', aBox(0.009 * k, 0.32 * k, 0.014 * k, 0, -0.1 * k, -0.14 * k, metal)); // zip teeth
       add('chest', aBox(0.016 * k, 0.038 * k, 0.008 * k, 0, 0.03 * k, -0.148 * k, metal, 0.2)); // pull
       for (const sx of [-1, 1]) {
-        add('chest', aBox(0.012 * k, 0.17 * k, 0.012 * k, sx * 0.042 * k, -0.015 * k, -0.146 * k, stitch, 0, -sx * 0.08)); // drawstring
-        add('chest', aBall(0.011 * k, sx * 0.049 * k, -0.105 * k, -0.146 * k, metal)); // aglet
+        if (hero) {
+          // Round, segmented cords that bend and swing (player physics).
+          const len = 0.17 * k;
+          add('chest', aBall(0.009 * k, sx * 0.04 * k, 0.07 * k, -0.146 * k, darkTop)); // eyelet
+          swing('chest', 'cord', coloured(new THREE.CylinderGeometry(0.0055 * k, 0.0055 * k, len, 8, 10).translate(sx * 0.042 * k, 0.07 * k - len / 2, -0.149 * k), stitch));
+          swing('chest', 'cord', coloured(new THREE.CylinderGeometry(0.0085 * k, 0.0075 * k, 0.026 * k, 8, 1).translate(sx * 0.042 * k, 0.07 * k - len - 0.012 * k, -0.149 * k), metal)); // aglet
+        } else {
+          add('chest', aBox(0.012 * k, 0.17 * k, 0.012 * k, sx * 0.042 * k, -0.015 * k, -0.146 * k, stitch, 0, -sx * 0.08)); // drawstring
+          add('chest', aBall(0.011 * k, sx * 0.049 * k, -0.105 * k, -0.146 * k, metal)); // aglet
+        }
         add('chest', aBox(0.006 * k, 0.15 * k, 0.004 * k, sx * 0.096 * k, -0.34 * k, -0.158 * k, lightTop)); // pocket seam (tone-on-tone)
       }
       shoulderSeams(darkTop);
@@ -1293,6 +1323,19 @@ export function buildArchetypeAccessories(
     mesh.castShadow = anchor === 'chest' || anchor === 'hips';
     out.push({ mesh, anchor, offset: new THREE.Vector3(), followBone: true });
   }
+  for (const { anchor, group, parts } of swingParts.values()) {
+    const geo = mergeGeometries(parts)!;
+    geo.computeBoundingBox();
+    const bb = geo.boundingBox!;
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72, metalness: 0 });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.name = `cast-${a.id}-${anchor}-${group}`;
+    mesh.userData.sway = {
+      group, up: new THREE.Vector3(0, 1, 0), top: bb.max.y, bottom: bb.min.y, power: 1.35, amp: 1,
+      axis: new THREE.Vector3(0, 0, 0),
+    };
+    out.push({ mesh, anchor, offset: new THREE.Vector3(), followBone: true });
+  }
   return out;
 }
 
@@ -1465,18 +1508,26 @@ export function sculptFace(src: THREE.BufferGeometry, up: THREE.Vector3, opts: {
 }
 
 /**
- * PLAYER CLOTH/HAIR PHYSICS. One damped spring per body (see the body's
- * update) turns walking speed, acceleration and turning into an offset
- * that trails the motion; this patch applies it in the vertex shader,
- * weighted by how far a vertex hangs below its attachment line (hem and
- * dupatta ends swing most, the shoulders not at all), plus a light flutter.
- * Applied before skinning, so the swing rides on the bones' own motion.
+ * PLAYER CLOTH/HAIR PHYSICS (v2). Each cloth group (hair, hem, drape,
+ * cord) has its own damped spring driven by its own anchor bone (head,
+ * hips, chest), so the walk/run cycle's bounce and hip sway, starts, stops
+ * and turns all move it (see stepPhysics in createCharacterBody). This
+ * patch applies the result in the vertex shader, before skinning:
+ *  - uPSway: a trailing offset (geometry space);
+ *  - uPTwist: a lag angle about the vertical axis through uPAxis (cloth
+ *    twirls behind the body when it turns);
+ *  - uPFlare: outward flare while spinning;
+ * all weighted by how far a vertex hangs below the attachment line
+ * (uPTop .. uPBot), plus a light flutter.
  */
-export function patchClothPhysics(
-  mat: THREE.MeshStandardMaterial,
-  shared: { sway: { value: THREE.Vector3 }; time: { value: number } },
-  o: { up: THREE.Vector3; top: number; bottom: number; power: number; amp: number },
-): void {
+export interface ClothPhysicsShared {
+  sway: { value: THREE.Vector3 };
+  twist: { value: number };
+  flare: { value: number };
+  time: { value: number };
+}
+export interface ClothPhysicsShape { up: THREE.Vector3; top: number; bottom: number; power: number; amp: number; axis?: THREE.Vector3 }
+export function patchClothPhysics(mat: THREE.MeshStandardMaterial, shared: ClothPhysicsShared, o: ClothPhysicsShape): void {
   if (mat.userData.clothPhysics) return;
   mat.userData.clothPhysics = true;
   const prev = mat.onBeforeCompile.bind(mat);
@@ -1484,27 +1535,38 @@ export function patchClothPhysics(
   mat.onBeforeCompile = (shader, r) => {
     prev(shader, r);
     shader.uniforms.uPSway = shared.sway;
+    shader.uniforms.uPTwist = shared.twist;
+    shader.uniforms.uPFlare = shared.flare;
     shader.uniforms.uPTime = shared.time;
     shader.uniforms.uPUp = { value: o.up };
+    shader.uniforms.uPAxis = { value: o.axis ?? new THREE.Vector3() };
     shader.uniforms.uPTop = { value: o.top };
     shader.uniforms.uPBot = { value: o.bottom };
     shader.uniforms.uPPow = { value: o.power };
     shader.uniforms.uPAmp = { value: o.amp };
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform vec3 uPSway; uniform float uPTime; uniform vec3 uPUp; uniform float uPTop; uniform float uPBot; uniform float uPPow; uniform float uPAmp;')
+      .replace('#include <common>', '#include <common>\nuniform vec3 uPSway; uniform float uPTwist; uniform float uPFlare; uniform float uPTime; uniform vec3 uPUp; uniform vec3 uPAxis; uniform float uPTop; uniform float uPBot; uniform float uPPow; uniform float uPAmp;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         {
           float hh = dot(position, uPUp);
           float span = max(uPTop - uPBot, 1e-6);
           float w = pow(clamp((uPTop - hh) / span, 0.0, 1.0), uPPow) * uPAmp;
+          // Twist + flare about the vertical axis.
+          vec3 rel = transformed - uPAxis;
+          vec3 along = dot(rel, uPUp) * uPUp;
+          vec3 hor = rel - along;
+          float ang = uPTwist * w;
+          hor = (hor * cos(ang) + cross(uPUp, hor) * sin(ang)) * (1.0 + uPFlare * w);
+          transformed = uPAxis + along + hor;
+          // Trailing sway + flutter.
           float s = length(uPSway);
           vec3 side = normalize(cross(uPUp, uPSway + vec3(1e-7)));
           float ph = uPTime * 2.4 + hh / span * 5.0 + position.x / span * 7.0;
-          vec3 flutter = side * sin(ph) * s * 0.18 + uPSway * sin(ph * 1.7) * 0.08;
+          vec3 flutter = side * sin(ph) * s * 0.16 + uPSway * sin(ph * 1.7) * 0.07;
           transformed += (uPSway + flutter) * w;
         }`);
   };
-  mat.customProgramCacheKey = () => `${prevKey()}-phys`;
+  mat.customProgramCacheKey = () => `${prevKey()}-phys2`;
 }
 
 /**
@@ -1567,13 +1629,15 @@ export function buildEyeballs(src: THREE.BufferGeometry, up: THREE.Vector3): { g
  * so cheeks, jaw and nose round off instead of showing flat facets. Open
  * edges (eye sockets, neck) stay put so the separate eye/hair meshes still fit.
  */
-export function loopSmooth(src: THREE.BufferGeometry, up: THREE.Vector3, fromH = -Infinity): THREE.BufferGeometry | null {
+export function loopSmooth(src: THREE.BufferGeometry, up: THREE.Vector3, fromH = -Infinity, phong = true): THREE.BufferGeometry | null {
   const index = src.index;
   if (!index) return null;
   const hIdx = up.x !== 0 ? 0 : up.y !== 0 ? 1 : 2;
   const pos = src.getAttribute('position') as THREE.BufferAttribute;
   const si = src.getAttribute('skinIndex') as THREE.BufferAttribute | undefined;
   const sw = src.getAttribute('skinWeight') as THREE.BufferAttribute | undefined;
+  let nrm = src.getAttribute('normal') as THREE.BufferAttribute | undefined;
+  if (!nrm) { const tmp = src.clone(); tmp.computeVertexNormals(); nrm = tmp.getAttribute('normal') as THREE.BufferAttribute; }
   const nV = pos.count;
   const P = new Float32Array(nV * 3);
   for (let i = 0; i < nV; i++) { P[i * 3] = pos.getX(i); P[i * 3 + 1] = pos.getY(i); P[i * 3 + 2] = pos.getZ(i); }
@@ -1632,7 +1696,22 @@ export function loopSmooth(src: THREE.BufferGeometry, up: THREE.Vector3, fromH =
     let wA = 0.5, wB = 0.5, wC = 0, wD = 0;
     if (opp.length === 2 && inRegion(a) && inRegion(b)) { wA = wB = 3 / 8; wC = wD = 1 / 8; }
     const c = opp[0]!, d = opp[1] ?? opp[0]!;
-    for (let k = 0; k < 3; k++) outP.push(P[a * 3 + k]! * wA + P[b * 3 + k]! * wB + P[c * 3 + k]! * wC + P[d * 3 + k]! * wD);
+    if (wC === 0 && opp.length === 2 && phong) {
+      // Outside the Loop region: Phong tessellation. The new point is the
+      // edge midpoint pulled toward both end vertices' tangent planes, so
+      // silhouettes round off while the original vertices (and therefore
+      // the fit of clothes over the body) stay exactly where they were.
+      const m = [0, 1, 2].map((k) => (P[a * 3 + k]! + P[b * 3 + k]!) / 2);
+      const proj = (vi: number) => {
+        const n = [nrm.getX(vi), nrm.getY(vi), nrm.getZ(vi)];
+        const dd = (m[0]! - P[vi * 3]!) * n[0]! + (m[1]! - P[vi * 3 + 1]!) * n[1]! + (m[2]! - P[vi * 3 + 2]!) * n[2]!;
+        return [m[0]! - dd * n[0]!, m[1]! - dd * n[1]!, m[2]! - dd * n[2]!];
+      };
+      const pa = proj(a), pb = proj(b), al = 0.7;
+      for (let k = 0; k < 3; k++) outP.push(m[k]! * (1 - al) + (pa[k]! + pb[k]!) * 0.5 * al);
+    } else {
+      for (let k = 0; k < 3; k++) outP.push(P[a * 3 + k]! * wA + P[b * 3 + k]! * wB + P[c * 3 + k]! * wC + P[d * 3 + k]! * wD);
+    }
     pushSkin([[a, 0.5], [b, 0.5]]);
     ed.id = next++;
   }
@@ -2081,7 +2160,7 @@ export function buildRigKurta(
   gatherMat.color = colours.bottom;
 
   const out: THREE.SkinnedMesh[] = [];
-  const mk = (b: SkinBuilder, mat: THREE.Material, name: string, sway?: { top: number; bottom: number; power: number; amp: number }) => {
+  const mk = (b: SkinBuilder, mat: THREE.Material, name: string, sway?: { group: PhysGroup; top: number; bottom: number; power: number; amp: number; axis: THREE.Vector3 }) => {
     if (b.idx.length === 0) { mat.dispose(); return; }
     const m = new THREE.SkinnedMesh(b.geometry(), mat);
     m.name = name;
@@ -2092,9 +2171,9 @@ export function buildRigKurta(
     m.castShadow = shirt.castShadow; m.receiveShadow = shirt.receiveShadow;
     out.push(m);
   };
-  mk(tb, cloth(0.86, slitT, gapMax, [40, 15]), 'playerKurtaTunic', { top: hMin, bottom: hemH, power: 1.5, amp: 1 });
+  mk(tb, cloth(0.86, slitT, gapMax, [40, 15]), 'playerKurtaTunic', { group: 'hem', top: hMin, bottom: hemH, power: 1.5, amp: 1, axis: toV(0, cdH, 0) });
   mk(sb, cloth(0.78, 2, 0, [16, 4]), 'playerKurtaSleeves');
-  mk(db, dupattaMat, 'playerDupatta', { top: hMax - span * 0.1, bottom: endH, power: 1.2, amp: 1.25 });
+  mk(db, dupattaMat, 'playerDupatta', { group: 'drape', top: hMax - span * 0.1, bottom: endH, power: 1.2, amp: 1.25, axis: toV(0, cd0, 0) });
   mk(cb, gatherMat, 'playerChuridar');
 
   // Bodice embroidery on the rig's own shirt.
@@ -2109,6 +2188,32 @@ export function buildRigKurta(
   });
   return out;
 }
+
+/** Player hands scaled from the cast rigs' cartoon size toward real proportions. */
+export const HAND_SCALE = 0.84;
+/** Player upper-arm and forearm scale (the cast rigs' arms are short). */
+export const ARM_SCALE: [number, number] = [1.13, 1.1];
+
+/** Player cloth groups, each with its own spring (see stepPhysics). */
+export type PhysGroup = 'hair' | 'hem' | 'drape' | 'cord';
+interface PhysSpring {
+  group: PhysGroup; bone: THREE.Bone | null; ready: boolean;
+  lastBone: THREE.Vector3; lastBV: THREE.Vector3;
+  off: THREE.Vector3; vel: THREE.Vector3;
+  twistU: { value: number }; twistVel: number; flareU: { value: number };
+}
+function newSpring(group: PhysGroup, bone: THREE.Bone | null): PhysSpring {
+  return { group, bone, ready: false, lastBone: new THREE.Vector3(), lastBV: new THREE.Vector3(), off: new THREE.Vector3(), vel: new THREE.Vector3(), twistU: { value: 0 }, twistVel: 0, flareU: { value: 0 } };
+}
+/** Spring tuning per group: k stiffness, damp, drag (per m/s), inertia
+ *  (per m/s²), turn fling, vertical share, max offset (m), twist lag (s),
+ *  flare (per rad/s), breeze (m). Heavier cloth = softer and slower. */
+export const PHYS_CFG: Record<PhysGroup, { k: number; damp: number; drag: number; inertia: number; fling: number; vertical: number; clamp: number; twistLag: number; flare: number; breeze: number }> = {
+  hem: { k: 55, damp: 6, drag: 0.026, inertia: 0.0055, fling: 0.02, vertical: 0.5, clamp: 0.15, twistLag: 0.11, flare: 0.045, breeze: 0.005 },
+  drape: { k: 38, damp: 4.6, drag: 0.03, inertia: 0.0065, fling: 0.024, vertical: 0.6, clamp: 0.17, twistLag: 0.07, flare: 0.02, breeze: 0.007 },
+  hair: { k: 85, damp: 7.5, drag: 0.016, inertia: 0.0042, fling: 0.012, vertical: 0.8, clamp: 0.08, twistLag: 0.05, flare: 0.012, breeze: 0.003 },
+  cord: { k: 120, damp: 6.5, drag: 0.012, inertia: 0.0055, fling: 0.008, vertical: 0.3, clamp: 0.045, twistLag: 0, flare: 0, breeze: 0.002 },
+};
 
 export function createCharacterBody(model: CharacterModel, targetHeight: number, tint: ClothingTint = {}, archetype?: NepaliArchetype, seed = 0, hero = false): CharacterBody {
   const tpl = templates.get(model);
@@ -2163,6 +2268,8 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
   const wristL = boneNamed(/(wrist|palm)\.?l$/i);
   const wristR = boneNamed(/(wrist|palm)\.?r$/i);
   const lowerLegL = boneNamed(/lowerleg\.?l$/i), lowerLegR = boneNamed(/lowerleg\.?r$/i);
+  const upperLegL = boneNamed(/upperleg\.?l$/i), upperLegR = boneNamed(/upperleg\.?r$/i);
+  const abdomenBone = boneNamed(/^(abdomen|spine)$/i);
   const footL = boneNamed(/foot\.?l$/i), footR = boneNamed(/foot\.?r$/i);
   const anchorBones: Record<AccessoryAnchor, THREE.Bone | null> = {
     // CHARACTER FIX: clothing detail is authored from the upper-chest
@@ -2183,6 +2290,8 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
   const life = archetype ? lifeVariation(archetype, seed) : null; // ROUND 93
   let seated = false;
   let seatBlend = 0; // ROUND 99 eased sit/stand transition
+  let treadmill = false; // lobby: animates in place, physics uses `speed`
+  let ride: RidePose | null = null; // seated on a vehicle (IK to its controls)
   let greetClock: number | null = null;
   // Stage 4: bind-pose world quaternions of the followBone
   // anchors, captured before the mixer first poses the body.
@@ -2199,9 +2308,10 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
   let kurtaShirt: THREE.SkinnedMesh | null = null;
   // Player cloth/hair physics: materials to patch after the traverse, and
   // the per-mesh offset uniforms the spring in update() drives.
-  const physMats: { mesh: THREE.Object3D; mat: THREE.MeshStandardMaterial; o: { up: THREE.Vector3; top: number; bottom: number; power: number; amp: number } }[] = [];
-  const physTargets: { mesh: THREE.Object3D; sway: { value: THREE.Vector3 } }[] = [];
+  const physMats: { mesh: THREE.Object3D; mat: THREE.MeshStandardMaterial; group: PhysGroup; o: ClothPhysicsShape }[] = [];
   const physTime = { value: 0 };
+  // Eye life (blink + small gaze shifts) for the player's painted eyes.
+  const eyeLife = { blink: { value: 0 }, look: { value: new THREE.Vector2() } };
   let kurtaPants: THREE.SkinnedMesh | null = null;
   if (hero) inner.updateWorldMatrix(true, true);
   const upAxisOf = (mesh: THREE.Object3D) => {
@@ -2234,13 +2344,19 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
       if (tpl.skinMaterials.has(mat.name)) { patchSkinSoft(cloned); skinEntries.push({ material: cloned, original: cloned.color.clone() }); }
       if (tpl.hairMaterials.has(mat.name)) {
         if (hero) {
+          // Round the low-poly hair locks (Phong tessellation: original
+          // vertices stay put, so the hair never sinks into the scalp).
+          if ((mesh as THREE.SkinnedMesh).isSkinnedMesh && !mesh.geometry.userData.hairSmoothed) {
+            const sm = loopSmooth(mesh.geometry, upAxisOf(mesh), Infinity, true);
+            if (sm) { sm.userData.hairSmoothed = true; mesh.geometry = sm; ownedGeometry.push(sm); }
+          }
           patchHairStrandsScaled(cloned, metresPerUnit(mesh), upAxisOf(mesh));
           // Hair swings from the crown: long bobs a lot, short crops a little.
           const upA = upAxisOf(mesh), hp = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
           const hi2 = upA.x !== 0 ? 0 : upA.y !== 0 ? 1 : 2;
           let top = -Infinity, bot = Infinity;
           for (let i = 0; i < hp.count; i++) { const h = hp.getComponent(i, hi2) * (upA.getComponent(hi2) < 0 ? -1 : 1); top = Math.max(top, h); bot = Math.min(bot, h); }
-          physMats.push({ mesh, mat: cloned, o: { up: upA, top, bottom: bot, power: 1.5, amp: model === 'woman-casual' ? 0.9 : 0.25 } });
+          physMats.push({ mesh, mat: cloned, group: 'hair', o: { up: upA, top, bottom: bot, power: 1.5, amp: model === 'woman-casual' ? 0.9 : 0.35 } });
         } else patchHairStrands(cloned);
         hairEntries.push({ material: cloned, original: cloned.color.clone() });
       } else if (hero && /brow/i.test(mat.name)) patchHairStrandsScaled(cloned, metresPerUnit(mesh), upAxisOf(mesh), true);
@@ -2262,7 +2378,7 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
             if (balls) { mesh.geometry = balls.geometry; ownedGeometry.push(balls.geometry); eyes = balls.layout; }
             else eyes = eyeCentres(mesh.geometry, upAxisOf(mesh)); // Z-up GLB nodes
           }
-          if (eyes) patchEyeIris(cloned, eyes, archetype?.female ? '#5a3a1e' : '#3e2414', eyeSkin); // player: painted iris/pupil/sclera/lids
+          if (eyes) patchEyeIris(cloned, eyes, archetype?.female ? '#5a3a1e' : '#3e2414', eyeSkin, eyeLife); // player: painted iris/pupil/sclera/lids + blink
         }
         else if (tpl.hairMaterials.has(mat.name) || /brow/i.test(mat.name)) cloned.roughness = Math.max(cloned.roughness, 0.7);
       }
@@ -2320,48 +2436,140 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
     for (const m of buildRigKurta(shirtMesh, pantsMesh, upAxisOf(shirtMesh), { top: topCol, bottom: bottomCol, dupatta: '#f1e2b8' })) {
       shirtMesh.parent.add(m);
       faceDetail.push(m); // disposed with the body
-      const sw = m.userData.sway as { up: THREE.Vector3; top: number; bottom: number; power: number; amp: number } | undefined;
-      if (sw) physMats.push({ mesh: m, mat: m.material as THREE.MeshStandardMaterial, o: sw });
+      const sw = m.userData.sway as (ClothPhysicsShape & { group: PhysGroup }) | undefined;
+      if (sw) physMats.push({ mesh: m, mat: m.material as THREE.MeshStandardMaterial, group: sw.group, o: sw });
     }
-  }  for (const pm of physMats) {
-    const sway = { value: new THREE.Vector3() };
-    patchClothPhysics(pm.mat, { sway, time: physTime }, pm.o);
-    physTargets.push({ mesh: pm.mesh, sway });
   }
-  const phys = { off: new THREE.Vector3(), vel: new THREE.Vector3(), lastPos: new THREE.Vector3(), lastV: new THREE.Vector3(), lastYaw: 0, ready: false };
-  const physTmp = { p: new THREE.Vector3(), v: new THREE.Vector3(), a: new THREE.Vector3(), f: new THREE.Vector3(), target: new THREE.Vector3(), m4: new THREE.Matrix4(), m3: new THREE.Matrix3(), q: new THREE.Quaternion() };
-  const stepPhysics = (dt: number) => {
-    if (physTargets.length === 0 || dt <= 0) return;
-    dt = Math.min(dt, 1 / 20);
-    physTime.value += dt;
+  for (const acc of accessories) {
+    const sw = acc.mesh.userData.sway as (ClothPhysicsShape & { group: PhysGroup }) | undefined;
+    if (sw) physMats.push({ mesh: acc.mesh, mat: acc.mesh.material as THREE.MeshStandardMaterial, group: sw.group, o: sw });
+  }
+  // One spring per cloth group, driven by its own anchor bone.
+  const physGroups = new Map<PhysGroup, PhysSpring>();
+  const physTargets: { mesh: THREE.Object3D; spring: PhysSpring; sway: { value: THREE.Vector3 } }[] = [];
+  for (const pm of physMats) {
+    let spring = physGroups.get(pm.group);
+    if (!spring) {
+      const bone = pm.group === 'hair' ? headBone : pm.group === 'hem' ? hipsBone : chestBone;
+      spring = newSpring(pm.group, bone);
+      physGroups.set(pm.group, spring);
+    }
+    const sway = { value: new THREE.Vector3() };
+    patchClothPhysics(pm.mat, { sway, twist: spring.twistU, flare: spring.flareU, time: physTime }, pm.o);
+    physTargets.push({ mesh: pm.mesh, spring, sway });
+  }
+  // Body motion, measured from the root each frame: velocity, acceleration
+  // and turn rate drive the cloth springs and the player's lean.
+  const motion = {
+    lastPos: new THREE.Vector3(), lastV: new THREE.Vector3(), v: new THREE.Vector3(), a: new THREE.Vector3(),
+    lastYaw: 0, yawRate: 0, ready: false, lean: new THREE.Vector2(), leanQ: new THREE.Quaternion(),
+  };
+  const physTmp = { p: new THREE.Vector3(), f: new THREE.Vector3(), q: new THREE.Quaternion(), bp: new THREE.Vector3(), bv: new THREE.Vector3(), target: new THREE.Vector3(), m4: new THREE.Matrix4(), m3: new THREE.Matrix3(), e: new THREE.Euler(), flip: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI) };
+  /** Measure root motion. `treadmill` (m/s) stands in for forward speed
+   *  when the body animates in place (lobby walk/run preview). */
+  const measureMotion = (dt: number, treadmill: number) => {
     root.updateWorldMatrix(true, false);
     const p = root.getWorldPosition(physTmp.p);
-    const fwd = physTmp.f.set(0, 0, 1).applyQuaternion(root.getWorldQuaternion(physTmp.q));
+    const fwd = physTmp.f.set(0, 0, -1).applyQuaternion(root.getWorldQuaternion(physTmp.q));
     const yaw = Math.atan2(fwd.x, fwd.z);
-    if (!phys.ready) { phys.lastPos.copy(p); phys.lastYaw = yaw; phys.ready = true; }
-    const v = physTmp.v.copy(p).sub(phys.lastPos).divideScalar(dt);
-    if (v.lengthSq() > 400) v.setLength(20); // teleports
-    const a = physTmp.a.copy(v).sub(phys.lastV).divideScalar(dt).clampLength(0, 25);
-    let dYaw = yaw - phys.lastYaw;
+    if (!motion.ready) { motion.lastPos.copy(p); motion.lastYaw = yaw; motion.ready = true; }
+    const v = motion.v.copy(p).sub(motion.lastPos).divideScalar(dt);
+    v.y = 0;
+    if (v.lengthSq() > 400) v.set(0, 0, 0); // teleports
+    if (treadmill > 0 && v.length() < treadmill * 0.5) v.addScaledVector(fwd, treadmill);
+    motion.a.copy(v).sub(motion.lastV).divideScalar(dt).clampLength(0, 25);
+    let dYaw = yaw - motion.lastYaw;
     dYaw = Math.atan2(Math.sin(dYaw), Math.cos(dYaw));
-    const yawRate = THREE.MathUtils.clamp(dYaw / dt, -8, 8);
-    phys.lastPos.copy(p); phys.lastV.copy(v); phys.lastYaw = yaw;
-    // Cloth trails the motion: drag from speed, inertia from acceleration,
-    // and a sideways fling when turning; a slight breeze keeps it alive.
-    const right = new THREE.Vector3(fwd.z, 0, -fwd.x);
-    const target = physTmp.target.set(v.x, 0, v.z).multiplyScalar(-0.022)
-      .addScaledVector(a, -0.0045)
-      .addScaledVector(right, yawRate * 0.022)
-      .add(new THREE.Vector3(Math.sin(physTime.value * 1.3) * 0.006, 0, Math.cos(physTime.value * 0.9) * 0.004));
-    target.y = Math.min(target.y, 0.02);
-    target.clampLength(0, 0.14);
-    phys.vel.addScaledVector(target.sub(phys.off), 70 * dt).multiplyScalar(Math.exp(-7 * dt));
-    phys.off.addScaledVector(phys.vel, dt);
+    motion.yawRate = THREE.MathUtils.damp(motion.yawRate, THREE.MathUtils.clamp(dYaw / dt, -8, 8), 12, dt);
+    motion.lastPos.copy(p); motion.lastV.copy(v); motion.lastYaw = yaw;
+  };
+  const stepPhysics = (dt: number) => {
+    if (physTargets.length === 0) return;
+    physTime.value += dt;
+    const fwd = physTmp.f.set(0, 0, -1).applyQuaternion(root.getWorldQuaternion(physTmp.q));
+    const breezeT = physTime.value;
+    for (const s of physGroups.values()) {
+      const cfg = PHYS_CFG[s.group];
+      // The anchor bone's own motion (walk bob, hip sway, turntable)
+      // on top of the root's; the first frame only records it.
+      let bvx = 0, bvy = 0, bvz = 0;
+      if (s.bone) {
+        s.bone.getWorldPosition(physTmp.bp);
+        if (s.ready) {
+          physTmp.bv.copy(physTmp.bp).sub(s.lastBone).divideScalar(dt).sub(motion.v);
+          if (physTmp.bv.lengthSq() < 100) { bvx = physTmp.bv.x; bvy = physTmp.bv.y; bvz = physTmp.bv.z; }
+        }
+        s.lastBone.copy(physTmp.bp);
+      }
+      s.ready = true;
+      const ba = physTmp.target.set(bvx - s.lastBV.x, bvy - s.lastBV.y, bvz - s.lastBV.z).divideScalar(dt).clampLength(0, 40);
+      s.lastBV.set(bvx, bvy, bvz);
+      // Trailing target: drag from speed, inertia from acceleration (root
+      // + bone, vertical damped), a sideways fling in turns, and a breeze.
+      const tx = -motion.v.x * cfg.drag - (motion.a.x + ba.x) * cfg.inertia - fwd.z * motion.yawRate * cfg.fling + Math.sin(breezeT * 1.3 + cfg.drag * 40) * cfg.breeze;
+      const tz = -motion.v.z * cfg.drag - (motion.a.z + ba.z) * cfg.inertia + fwd.x * motion.yawRate * cfg.fling + Math.cos(breezeT * 0.9 + cfg.drag * 40) * cfg.breeze * 0.7;
+      const ty = THREE.MathUtils.clamp(-ba.y * cfg.inertia * cfg.vertical, -0.03, 0.03);
+      const target = physTmp.target.set(tx, ty, tz).clampLength(0, cfg.clamp);
+      s.vel.addScaledVector(target.sub(s.off), cfg.k * dt).multiplyScalar(Math.exp(-cfg.damp * dt));
+      s.off.addScaledVector(s.vel, dt);
+      // Twist lags the body's turn; flare opens with spin and speed.
+      const twistT = THREE.MathUtils.clamp(-motion.yawRate * cfg.twistLag, -0.6, 0.6);
+      s.twistVel = (s.twistVel + (twistT - s.twistU.value) * cfg.k * 0.8 * dt) * Math.exp(-cfg.damp * 0.8 * dt);
+      s.twistU.value += s.twistVel * dt;
+      const flareT = Math.min(0.22, Math.abs(motion.yawRate) * cfg.flare + motion.v.length() * cfg.flare * 0.25);
+      s.flareU.value = THREE.MathUtils.damp(s.flareU.value, flareT, 6, dt);
+    }
     for (const t of physTargets) {
       t.mesh.updateWorldMatrix(true, false);
       physTmp.m3.setFromMatrix4(physTmp.m4.copy(t.mesh.matrixWorld).invert());
-      t.sway.value.copy(phys.off).applyMatrix3(physTmp.m3);
+      t.sway.value.copy(t.spring.off).applyMatrix3(physTmp.m3);
     }
+  };
+  /** Player lean: forward with speed and acceleration, banked into turns,
+   *  pivoting at the feet like a real runner (players only). */
+  const stepLean = (dt: number) => {
+    if (!hero) return;
+    if (ride) { inner.quaternion.copy(physTmp.flip); motion.lean.set(0, 0); return; }
+    const fwd = physTmp.f.set(0, 0, -1).applyQuaternion(root.getWorldQuaternion(physTmp.q));
+    const right = physTmp.bp.set(-fwd.z, 0, fwd.x); // body's right (+Y up, facing fwd)
+    const speed = Math.hypot(motion.v.x, motion.v.z);
+    const along = motion.a.dot(fwd);
+    // Centripetal pull toward the inside of the turn.
+    const lateral = motion.a.dot(right) - speed * motion.yawRate * 0.6;
+    const still = 1 - seatBlend;
+    const pitch = THREE.MathUtils.clamp(speed * 0.011 + along * 0.006, -0.06, 0.1) * still;
+    const bank = THREE.MathUtils.clamp(lateral * 0.007, -0.1, 0.1) * still;
+    motion.lean.x = THREE.MathUtils.damp(motion.lean.x, pitch, 6, dt);
+    motion.lean.y = THREE.MathUtils.damp(motion.lean.y, bank, 6, dt);
+    // Root frame (body faces -Z, right is +X): -X rotation tips the head
+    // forward; rolling about +Z by -bank tips it toward the right.
+    motion.leanQ.setFromEuler(physTmp.e.set(-motion.lean.x, 0, -motion.lean.y));
+    inner.quaternion.copy(motion.leanQ).multiply(physTmp.flip);
+  };
+  // Eye life: blinks every few seconds (sometimes double), small saccades.
+  const eyeClock = { t: 0, nextBlink: 1.5 + Math.random() * 2, blinkT: -1, double: false, nextLook: 1, look: new THREE.Vector2() };
+  const stepEyes = (dt: number) => {
+    if (!hero) return;
+    const t = (eyeClock.t += dt);
+    if (eyeClock.blinkT < 0 && t >= eyeClock.nextBlink) { eyeClock.blinkT = 0; eyeClock.double = Math.random() < 0.18; }
+    if (eyeClock.blinkT >= 0) {
+      eyeClock.blinkT += dt;
+      const dur = 0.16, x = eyeClock.blinkT / dur;
+      eyeLife.blink.value = x < 0.4 ? x / 0.4 : Math.max(0, 1 - (x - 0.4) / 0.6);
+      if (x >= 1) {
+        eyeLife.blink.value = 0;
+        eyeClock.blinkT = -1;
+        eyeClock.nextBlink = t + (eyeClock.double ? 0.18 : 2.2 + Math.random() * 3.6);
+        eyeClock.double = false;
+      }
+    }
+    if (t >= eyeClock.nextLook) {
+      eyeClock.look.set((Math.random() - 0.5) * 0.16, (Math.random() - 0.5) * 0.07);
+      if (Math.random() < 0.4) eyeClock.look.set(0, 0);
+      eyeClock.nextLook = t + 0.7 + Math.random() * 2.2;
+    }
+    eyeLife.look.value.x = THREE.MathUtils.damp(eyeLife.look.value.x, eyeClock.look.x, 30, dt);
+    eyeLife.look.value.y = THREE.MathUtils.damp(eyeLife.look.value.y, eyeClock.look.y, 30, dt);
   };
 
   root.add(inner);
@@ -2420,9 +2628,54 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
   const poseBones = [...new Set([
     headBone, chestBone, hipsBone, upperArmL, upperArmR, lowerArmL, lowerArmR,
     wristL, wristR, lowerLegL, lowerLegR, footL, footR, ...legBones.thighs, ...legBones.shins,
+    abdomenBone, upperLegL, upperLegR, // ride IK rotates these too
   ].filter((b): b is THREE.Bone => !!b))];
   const poseRest = poseBones.map((b) => b.quaternion.clone());
-  const resetPoseBones = () => { for (let i = 0; i < poseBones.length; i++) poseBones[i].quaternion.copy(poseRest[i]); };
+  // Ride IK also moves the cast rigs' foot IK-controller bones.
+  const poseRestPos = poseBones.map((b) => b.position.clone());
+  const resetPoseBones = () => {
+    for (let i = 0; i < poseBones.length; i++) { poseBones[i].quaternion.copy(poseRest[i]); poseBones[i].position.copy(poseRestPos[i]); }
+  };
+  // Player hands: measured at the rest pose, posed every frame (relaxed
+  // cascade at rest and walking, loose fist when running).
+  let hands: HandRig[] = [];
+  if (hero) { inner.updateWorldMatrix(true, true); hands = buildHandRigs(inner); }
+  let fistBlend = 0;
+
+  // Seated on a vehicle: pelvis onto the seat, torso lean, then IK wrists
+  // to the controls and ankles to the pegs/pedals (elbows down and out,
+  // knees forward and out).
+  const rideTmp = { v: new THREE.Vector3(), t: new THREE.Vector3(), q: new THREE.Quaternion(), right: new THREE.Vector3(), up: new THREE.Vector3(), fwd: new THREE.Vector3(), pole: new THREE.Vector3(), flip: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI) };
+  const applyRide = (rp: RidePose) => {
+    const T = rideTmp;
+    inner.quaternion.copy(T.flip);
+    inner.position.set(0, 0, 0);
+    root.updateWorldMatrix(true, true);
+    if (hipsBone) {
+      const hp = root.worldToLocal(hipsBone.getWorldPosition(T.v));
+      inner.position.set(-hp.x, rp.hipLift - hp.y, -hp.z);
+      inner.updateWorldMatrix(false, true);
+    }
+    const rq = root.getWorldQuaternion(T.q);
+    T.right.set(1, 0, 0).applyQuaternion(rq);
+    T.up.set(0, 1, 0).applyQuaternion(rq);
+    T.fwd.set(0, 0, -1).applyQuaternion(rq);
+    const leanQ = new THREE.Quaternion();
+    if (abdomenBone && chestBone && abdomenBone !== chestBone) {
+      rotateBoneWorld(abdomenBone, leanQ.setFromAxisAngle(T.right, -rp.lean * 0.45));
+      rotateBoneWorld(chestBone, leanQ.setFromAxisAngle(T.right, -rp.lean * 0.55));
+    } else if (chestBone) rotateBoneWorld(chestBone, leanQ.setFromAxisAngle(T.right, -rp.lean));
+    if (headBone) rotateBoneWorld(headBone, leanQ.setFromAxisAngle(T.right, rp.lean * 0.7)); // eyes on the road
+    const limb = (a: THREE.Bone | null, b: THREE.Bone | null, c: THREE.Bone | null, target: THREE.Object3D, pole: THREE.Vector3) => {
+      if (a && b && c) solveTwoBone(a, b, c, target.getWorldPosition(T.t), pole);
+    };
+    const kneePole = (side: number) => T.pole.copy(T.fwd).addScaledVector(T.up, 0.25).addScaledVector(T.right, side * 0.35);
+    limb(upperLegL, lowerLegL, footL, rp.footL, kneePole(-1).clone());
+    limb(upperLegR, lowerLegR, footR, rp.footR, kneePole(1).clone());
+    const elbowPole = (side: number) => T.pole.copy(T.up).multiplyScalar(-1).addScaledVector(T.right, side * 0.7).addScaledVector(T.fwd, -0.35);
+    limb(upperArmL, lowerArmL, wristL, rp.handL, elbowPole(-1).clone());
+    limb(upperArmR, lowerArmR, wristR, rp.handR, elbowPole(1).clone());
+  };
 
   const mixer = new THREE.AnimationMixer(inner);
   const action = (name: string) => {
@@ -2473,7 +2726,29 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
       }
       resetPoseBones();
       mixer.update(dt);
-      stepPhysics(dt); // player cloth/hair swing
+      if (hero && dt > 0) {
+        // Player: measure root motion, lean into it, swing cloth and hair,
+        // and keep the eyes alive.
+        const pdt = Math.min(dt, 1 / 20);
+        measureMotion(pdt, treadmill ? speed : 0);
+        stepLean(pdt);
+        stepPhysics(pdt);
+        stepEyes(pdt);
+        if (hands.length) {
+          const runK = run?.getEffectiveWeight() ?? 0, walkK = walk?.getEffectiveWeight() ?? 0;
+          const fistT = ride ? ride.grip : gesture === 'greet' ? 0 : runK * 0.85 + walkK * 0.1;
+          fistBlend = THREE.MathUtils.damp(fistBlend, fistT, 6, pdt);
+          applyHandPose(hands, fistBlend, eyeClock.t);
+        }
+        // The cast rigs are cartoon-proportioned: short arms (~0.42 m to the
+        // wrist at 1.75 m, real ~0.58) and big hands. Lengthen the arm bones
+        // and shrink the hands toward real proportions (scales compound).
+        upperArmL?.scale.setScalar(ARM_SCALE[0]); upperArmR?.scale.setScalar(ARM_SCALE[0]);
+        lowerArmL?.scale.setScalar(ARM_SCALE[1]); lowerArmR?.scale.setScalar(ARM_SCALE[1]);
+        const handLocal = HAND_SCALE / (ARM_SCALE[0] * ARM_SCALE[1]);
+        wristL?.scale.setScalar(handLocal);
+        wristR?.scale.setScalar(handLocal);
+      }
       // Animation Round 2: additive head yaw after the mixer (the mixer
       // rewrites the bone every frame, so this never accumulates).
       if (headBone && headYaw !== 0) headBone.rotateY(headYaw);
@@ -2589,6 +2864,7 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
         upperArmR?.rotateX(-0.06);
         lowerArmR?.rotateX(-0.16);
       }
+      if (ride) applyRide(ride);
       // Re-anchor archetype accessories on their bones. Positions
       // convert world -> root-local so root yaw/scale jitter and the
       // seated hip drop are all honoured; orientation stays in the
@@ -2625,6 +2901,13 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
     },
     setSeated(on: boolean) {
       seated = on; // ROUND 99: update() eases seatBlend to match
+    },
+    setTreadmill(on: boolean) {
+      treadmill = on;
+    },
+    setRidePose(pose: RidePose | null) {
+      ride = pose;
+      if (!pose) { inner.position.set(0, 0, 0); inner.quaternion.copy(rideTmp.flip); }
     },
     dispose() {
       mixer.stopAllAction();
