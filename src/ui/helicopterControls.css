@@ -43,9 +43,11 @@ button.heli-cyclic-pad.is-active { cursor: grabbing; border-color: #b8a7ff; box-
 #city-view[data-player-mode="helicopter"] .explore-heading .ghost span { display: none; }
 #city-view[data-player-mode="helicopter"] .explore-heading .ghost { gap: 0; }
 #city-view[data-player-mode="helicopter"] .explore-touch .ui-icon { width: 16px; height: 16px; }
-/* Keep the physical instrument panel and pilot controls visible in cockpit view. */
-#city-view[data-player-mode="helicopter"][data-helicopter-view="cockpit"] .explore-panel { top: 138px; bottom: auto; }
-@media (max-width:600px) { #city-view[data-player-mode="helicopter"][data-helicopter-view="cockpit"] .explore-panel { top: 124px; } }
+/* Keep the physical instrument panel and pilot controls visible in cockpit view.
+   Right column, below the district locator: top:138px sat under the mission
+   card (#hud-objective, top:134px) and hid the flight status line. */
+#city-view[data-player-mode="helicopter"][data-helicopter-view="cockpit"] .explore-panel { top: 290px; bottom: auto; left: auto; right: 18px; }
+@media (max-width:720px) { #city-view[data-player-mode="helicopter"][data-helicopter-view="cockpit"] .explore-panel { top: 250px; right: 8px; left: auto; } }
 /* Walking uses the same spring-centred circular input, without the arrow pad. */
 #city-view[data-player-mode="walk"] .explore-panel { width: 276px; display: grid; grid-template-columns: 112px 1fr; grid-template-areas: "header header" "joystick help" "actions actions"; gap: 10px; padding: 12px; bottom: 110px; }
 #city-view[data-player-mode="walk"] .explore-heading { grid-area: header; gap: 6px; }

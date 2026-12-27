@@ -304,7 +304,7 @@ describe('aircraft explore integration (Round 77)', () => {
     return { explore, scene, data, runFor, key };
   }
 
-  it('jet mode starts parked beside the strip, both aircraft present, cameras cycle', () => {
+  it('jet mode starts the fighter lined up on the runway, both aircraft present, cameras cycle', () => {
     const { explore, scene, data } = setup();
     try {
       explore.setHelicopterAirport(new Vector3(0, 0, 0), 0, 884, 30);
@@ -316,7 +316,10 @@ describe('aircraft explore integration (Round 77)', () => {
       expect(scene.getObjectByName('player-aircraft-jet')).toBeTruthy();
       expect(scene.getObjectByName('player-aircraft-prop')).toBeTruthy();
       expect(scene.getObjectByName('airstrip-strip')).toBeTruthy();
-      expect(explore.status).toContain('parked beside the strip');
+      expect(explore.status).toContain('lined up on the runway');
+      // Spawned on the centreline, nose down the runway, undamaged.
+      expect(Math.abs(explore.position!.x)).toBeLessThan(1);
+      expect(dbg.damage).toBe(0);
       expect(explore.aircraftView).toBe('cockpit');
       expect(scene.getObjectByName('player-aircraft-jet')!.visible).toBe(false);
       explore.toggleAircraftView();
@@ -336,11 +339,14 @@ describe('aircraft explore integration (Round 77)', () => {
       explore.start('jet', data);
       const start = explore.position!.clone();
       key('KeyG');
+      // Fighter taxi power: a short W tap leaves the throttle near half
+      // (holding W runs it into afterburner — a take-off roll, not a taxi).
       explore.hold('KeyW', true);
-      runFor(6);
+      runFor(0.9);
       explore.hold('KeyW', false);
+      runFor(5.1);
       expect(explore.position!.distanceTo(start)).toBeGreaterThan(15);
-      expect(explore.status).toContain('Small jet');
+      expect(explore.status).toContain('Fighter jet');
       explore.hold('KeyS', true);
       explore.hold('Space', true);
       runFor(8);

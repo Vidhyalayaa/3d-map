@@ -6,6 +6,14 @@ export interface WorldStreamerConfig {
   origin: { lat: number; lon: number };
   tileSizeM?: number;
   radius?: number;
+  /**
+   * Smaller ring loaded until the tile you are standing on is resident, so a
+   * search/teleport/spawn becomes playable after one tile instead of the whole
+   * `radius` neighbourhood. Once that centre tile lands, the ring grows to
+   * `radius` and the surroundings stream in behind you. Defaults to `radius`
+   * (no arrival shrink). 0 = just the drop tile.
+   */
+  arrivalRadius?: number;
   maxResident?: number;
   contains?: (lon: number, lat: number) => boolean;
   load: (bbox: BBox, signal: AbortSignal) => Promise<CityData>;
@@ -21,6 +29,7 @@ const RETRY_MS = 30_000;
 export class WorldStreamer {
   private readonly size: number;
   private readonly radius: number;
+  private readonly arrivalRadius: number;
   private readonly limit: number;
   private readonly lonScale: number;
   private readonly latScale: number;
@@ -38,8 +47,10 @@ export class WorldStreamer {
   constructor(private readonly config: WorldStreamerConfig) {
     this.size = config.tileSizeM ?? 800;
     this.radius = config.radius ?? 1;
+    this.arrivalRadius = config.arrivalRadius ?? this.radius;
     this.limit = config.maxResident ?? 12;
     if (!(this.size > 0) || !Number.isFinite(this.size) || !Number.isInteger(this.radius) || this.radius < 0 || !Number.isInteger(this.limit) || this.limit < 1) throw new Error('Invalid world streaming size, radius, or resident limit');
+    if (!Number.isInteger(this.arrivalRadius) || this.arrivalRadius < 0 || this.arrivalRadius > this.radius) throw new Error('Invalid world streaming arrival radius');
     this.lonScale = metersPerDegLon(config.origin.lat);
     this.latScale = metersPerDegLat(config.origin.lat);
     if (![config.origin.lat, config.origin.lon].every(Number.isFinite) || this.lonScale < 1) throw new Error('Invalid world streaming origin');
@@ -70,9 +81,23 @@ export class WorldStreamer {
       x: Math.round((lon - this.config.origin.lon) * this.lonScale / this.size),
       z: Math.round((this.config.origin.lat - lat) * this.latScale / this.size),
     };
+    this.applyDesired();
+  }
+
+  /**
+   * Recompute the desired neighbourhood for the current centre and drive the
+   * queue. The ring is `arrivalRadius` until the centre tile is resident, then
+   * the full `radius`: a search/teleport/spawn loads one tile and becomes
+   * playable, and the surroundings stream in afterwards (re-run from pump's
+   * finally once a tile lands, so the ring grows without another move).
+   */
+  private applyDesired(): void {
+    if (this.disposed) return;
+    const centreId = this.tile(this.centre.x, this.centre.z).id;
+    const radius = this.resident.has(centreId) ? this.radius : this.arrivalRadius;
     const candidates: Tile[] = [];
-    for (let x = this.centre.x - this.radius; x <= this.centre.x + this.radius; x++)
-      for (let z = this.centre.z - this.radius; z <= this.centre.z + this.radius; z++) {
+    for (let x = this.centre.x - radius; x <= this.centre.x + radius; x++)
+      for (let z = this.centre.z - radius; z <= this.centre.z + radius; z++) {
         const tile = this.tile(x, z);
         if (this.intersects(tile)) candidates.push(tile);
       }
@@ -136,7 +161,9 @@ export class WorldStreamer {
       }
     } finally {
       this.active = null;
-      if (!this.disposed) { this.schedule(); this.emit(); void this.pump(); }
+      // applyDesired (not just schedule) so the ring grows from arrivalRadius to
+      // radius the moment the centre tile becomes resident.
+      if (!this.disposed) this.applyDesired();
       else this.resolveReady();
     }
   }

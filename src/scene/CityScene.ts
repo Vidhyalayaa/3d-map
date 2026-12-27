@@ -2,6 +2,8 @@ import { labelPolicy, labelAllowed } from './labelVisibility';
 import { MOTION, smootherstep, stableDt } from './motion';
 import { ParkCollisionRegistry } from './parkCollisionRegistry';
 import { collectPropColliders } from './propColliders';
+import { disposeSubtree } from './disposal';
+import { softParticleTexture } from './particleTexture';
 import * as THREE from 'three';
 import { LocationPin } from './locationPin';
 import { MapControls } from 'three/examples/jsm/controls/MapControls.js';
@@ -21,26 +23,35 @@ import { applyFwuTextures, FwuGateController, FWU_GATE_REAL } from './fwu';
 import { buildCentralPark, centralParkColliders, centralParkGateBands, updateParkGates } from './park';
 import { PeopleManager } from './people';
 import { RoadGroundSampler } from './groundContact';
+import { buildTerrainBackdrop } from './terrainBackdrop';
+import type { TerrainGrid } from '../data/terrain';
 import { AmbientHelicopter } from './helicopter';
 import { ParkBirds, parkBirdCentre } from './birds';
 import { loadCharacters } from './humanModel';
 import { loadRideTukTuk } from './rideVehicles';
+import { loadHeroCar } from './heroCar';
+import { addParkPhotoScans } from './parkPhotoScans';
 import { loadPradipCharacter } from './pradipCharacter';
 import { spawnCameo, type Cameo } from './cameoCharacter';
 import { bakeMono, type ColorMode, colorModeUniforms, monoSky, patchObject, visualUniforms } from './colorMode';
 import type { RailPath, RoadPath } from './roads';
 import { Realism, realUniforms } from './realistic';
-import { deserializeObjectsSliced } from './serialize';
+import { DynamicReflections } from './dynamicReflections';
+import { deserializeObjectsSliced, type ObjectDesc } from './serialize';
 import { createLampPools, litShare } from './nightLights';
 import { buildGroundAOField, groundAOTexture, type GroundAOUniforms, buildWaterDampField, waterDampTexture, type WaterDampUniforms, GROUND_AO_SUN, sunShadeOffset } from './groundAO';
 import type { AmbientAudio } from './ambientAudio';
 import type { WorldAudio } from './worldAudio';
 import { spatialPan } from './worldAudio'; // R98 pass-by pan
 import { WeatherSystem, cloudDrift, lampFlickerFactor, type WeatherState } from './weather';
+import { GroundMist, mistDensityFor } from './atmosphere';
+import { makeGodRaysPass, sunScreenPosition, godRayIntensityFor } from './godRays';
+import { makeHeatHazePass, heatHazeIntensityFor, heatHazeHorizonUv, projectHeatSource } from './heatHaze';
+import { makeMotionBlurPass, motionBlurParams } from './motionBlur';
 import { presetFor, type QualityPreset } from './qualityPresets';
 import { exposureFor, gradeFor, GRADE_FRAGMENT, bloomFor, shadowBiasFor, fogRangeFor, sunDiscAmount, starAmount, backingCapFor } from './lightingGrade';
 import { skyGradient, cloudLobes, cloudTint, RAIN_VERTEX, RAIN_FRAGMENT, MOON_DISC_GLSL } from './natureRealism';
-import { setTextureQuality } from './texturePipeline';
+import { setTextureQuality, pomUniforms } from './texturePipeline';
 import { lighting, sunState, type SunState } from './sun';
 import { Traffic } from './traffic';
 import { classifyLifePlace, type LifePlace } from './cityLife';
@@ -63,7 +74,7 @@ import { madanChowkAnchors, madanChowkZone } from './madanChowk';
 import { mahakaliRiverfrontAnchors, mahakaliRiverfrontZone } from './mahakaliRiverfront';
 import { ACTIVE_REGION } from '../config';
 import { Explore } from './explore';
-import { prepareSpatialGraphics, type SpatialGraphics } from './spatialGraphics';
+import { prepareSpatialGraphics, fogCullDistance, freezeStaticTransforms, STREAMING_SLICE_MS, type SpatialGraphics, type CullView } from './spatialGraphics';
 
 export interface BuildStats {
   buildings: number;
@@ -75,6 +86,8 @@ export interface BuildStats {
 
 /** Phones and small tablets get lighter defaults (#23). */
 export const MOBILE = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+/** item 11: honour the OS "reduce motion" setting — motion blur stays off. */
+export const REDUCED_MOTION = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /**
  * Render-quality setting (Quality Round 2). Controls the pixel-ratio policy:
@@ -122,7 +135,37 @@ const nextFrame = () => new Promise<void>((r) => {
  * building shadows gain real edges instead of texel mush. Pure.
  */
 export function shadowExtentFor(ext: number, nearMode: boolean): number {
-  return nearMode ? Math.min(ext * 0.65, 280) : ext * 0.65;
+  // Realism Completion + REALISM ROADMAP item 6: near modes use a tighter box
+  // (was 280 m) so the same 4096² map resolves the street-level foreground far
+  // more finely — crisper contact shadows where the player walks. Texel
+  // snapping (snapShadowCentre) lets this box recentre continuously without
+  // the edge-crawl/shimmer a moving shadow frustum would otherwise show.
+  return nearMode ? Math.min(ext * 0.65, 200) : ext * 0.65;
+}
+
+/**
+ * REALISM ROADMAP item 6 — texel snapping. A shadow frustum that follows the
+ * camera crawls at its edges unless its centre is quantised to whole shadow-map
+ * texels in the light's own plane. Given the focus `centre`, the light basis
+ * (`right`, `up`, both unit and perpendicular to the light direction), the box
+ * half-extent and the map size, this rounds the centre to the nearest texel and
+ * returns the snapped point. Pure and unit-tested; `out` is written and
+ * returned. When right/up are degenerate it returns `centre` unchanged.
+ */
+export function snapShadowCentre(
+  centre: THREE.Vector3, right: THREE.Vector3, up: THREE.Vector3,
+  extent: number, mapSize: number, out: THREE.Vector3,
+): THREE.Vector3 {
+  const texel = (2 * extent) / mapSize;
+  if (!(texel > 0) || right.lengthSq() < 1e-9 || up.lengthSq() < 1e-9) {
+    return out.copy(centre);
+  }
+  // Project the centre onto the light plane, round each axis to a texel, rebuild.
+  const u = centre.dot(right);
+  const v = centre.dot(up);
+  const du = Math.round(u / texel) * texel - u;
+  const dv = Math.round(v / texel) * texel - v;
+  return out.copy(centre).addScaledVector(right, du).addScaledVector(up, dv);
 }
 
 /**
@@ -196,6 +239,19 @@ interface WorldSceneChunk {
   buildingIds: string[];
   buildingById: Map<string, Building>;
   pickMeshes: THREE.Object3D[];
+  /**
+   * Progressive hydration (memory): the tile's heavy detail props, kept as
+   * cheap CPU serialized descriptors (no GPU upload, no Three objects) until the
+   * player comes near. null for the worker-less fallback build, where detail is
+   * built eagerly and never dehydrated. See {@link CityScene.updateDetailHydration}.
+   */
+  detailDescs: ObjectDesc[] | null;
+  /** Live detail subtree, populated while hydrated; empty while a skeleton. */
+  detailGroup: THREE.Group;
+  /** True while the detail is live (uploaded + in the scene). */
+  detailHydrated: boolean;
+  /** Guards against overlapping async (de)hydration on one chunk. */
+  detailBusy?: boolean;
 }
 
 interface ScenePlaceLabel {
@@ -205,6 +261,10 @@ interface ScenePlaceLabel {
   kind: 'poi' | 'road' | 'destination';
   name: string;
   building?: Building;
+  /** PERF PLAN P1: last display state written to the DOM (undefined = never written). */
+  shown?: boolean;
+  /** Last transform written to the DOM. */
+  transform?: string;
 }
 
 export class CityScene {
@@ -229,6 +289,8 @@ export class CityScene {
   private worldGeneration = 0;
   private worldPickOwners = new WeakMap<THREE.Object3D, WorldSceneChunk>();
   private lastWorldFocus = new THREE.Vector3();
+  /** item 6: scratch vectors for the texel-snapped shadow recentre (no per-frame alloc). */
+  private shadowTmp = { centre: new THREE.Vector3(), L: new THREE.Vector3(), right: new THREE.Vector3(), up: new THREE.Vector3(), snapped: new THREE.Vector3(), up0: new THREE.Vector3(0, 1, 0) };
   /** Realism Completion: applied shadow-camera half-extent + detail-tier hysteresis state. */
   private shadowExtentState = 0;
   private detailNearState = false;
@@ -261,9 +323,24 @@ export class CityScene {
   private bloom: UnrealBloomPass;
   /** ROUND 92 final grade pass (desaturation/contrast/lift/vignette). */
   private gradePass: ShaderPass;
+  /** REALISM item 10: god-ray (sun shaft) pass; disabled unless the sun is up. */
+  private godRays: ShaderPass;
+  /** REALISM item 9: heat-haze pass; disabled unless it is a clear hot midday. */
+  private heatHaze: ShaderPass;
+  /** REALISM item 11: camera-velocity motion-blur pass; off when near-still. */
+  private motionBlur: ShaderPass;
+  private prevCamDir = new THREE.Vector3(0, 0, -1);
+  private prevCamPos = new THREE.Vector3();
+  private camRight = new THREE.Vector3();
+  private camUp = new THREE.Vector3();
+  private camDirTmp = new THREE.Vector3();
+  /** First motion-blur frame only records camera state (no spurious startup blur). */
+  private motionPrimed = false;
   /** Ambient occlusion, only in the realistic view (#19). */
   private gtao: GTAOPass;
   private realism: Realism;
+  /** REALISM ROADMAP item 3: live cube-map reflections (lazy; near real-mode only). */
+  private reflections: DynamicReflections | null = null;
   /** Gradient sky dome for the stylised modes (the realistic view has its own scattering sky). */
   private skyDome: THREE.Mesh;
   private skyDomeMat: THREE.ShaderMaterial;
@@ -279,6 +356,10 @@ export class CityScene {
   /** Visibility-driven shadow refreshes are coalesced (≤1 per 150 ms) so camera
    * movement through streamed cells doesn't re-render the shadow map every frame. */
   private shadowPending = false;
+  /** PERF PLAN P1: combined spatial shadow-caster signature of the last frame. */
+  private lastShadowSig = 0;
+  /** PERF PLAN P1: reused per-frame cull inputs for SpatialGraphics.update. */
+  private cullView: CullView = { shadowBox: new THREE.Box3() };
   private lastShadowFlush = 0;
   // Realism Round 4: the pre-build light state used the legacy Vietnam
   // coordinates — the first frame's sun was for Ho Chi Minh City, not
@@ -326,6 +407,8 @@ export class CityScene {
   private lampPools: THREE.Group | null = null;
   /** REALISM ROUND 3: contact-AO textures by build key ('base' or chunk id), disposed with their builds. */
   private groundAOTextures = new Map<string, THREE.Texture>();
+  /** Real DEM ground around the city (terrainBackdrop.ts). */
+  private terrainBackdrop: THREE.Mesh | null = null;
   /** REALISM ROUND 7: water-damp textures by build key, disposed alongside the AO ones. */
   private waterDampTextures = new Map<string, THREE.Texture>();
   /**
@@ -348,6 +431,10 @@ export class CityScene {
   private cloudShadow: THREE.InstancedMesh | null = null;
   private cloudPuffs: { x: number; y: number; z: number; scale: number; rot: number }[] = [];
   private dust: THREE.Points | null = null;
+  /** REALISM item 8: morning river/Chure-hill mist, built lazily. */
+  private groundMist: GroundMist | null = null;
+  /** item 8: this frame's mist density (0..1); drives fog pull-in + billboards. */
+  private mistAmount = 0;
   private lastWorldAudioAt = 0;
   private stepAcc = 0;
   private npcStepAcc = 0;
@@ -428,26 +515,41 @@ export class CityScene {
   private flight: { t0: number; dur: number; fromPos: THREE.Vector3; toPos: THREE.Vector3; fromTg: THREE.Vector3; toTg: THREE.Vector3; arc: number } | null = null;
 
   /**
-   * Animated teleportTo: ease in-out along a gentle arc (rise, travel,
-   * descend) over ~1.5-2.5 s, ending in teleportTo's framing. Exits any
+   * Animated teleportTo: ease in-out along an arc (rise above, travel,
+   * descend) over ~1.5-6 s scaled by distance. Exits any
    * exploration mode first, like teleportTo. Any user input — drag,
    * wheel (the controls' 'start' event) or a key press — cancels the
    * flight immediately and leaves the camera where it is.
    */
-  flyTo(lon: number, lat: number): void {
+  flyTo(lon: number, lat: number): number {
     const point = this.worldCoordinate(lon, lat);
     this.exploration.stop();
     const dist = this.controls.target.distanceTo(point);
+    // Distance-scaled aerial flight: a cross-district trip (Mahendranagar
+    // to Dodhara Chandani, ~15 km) rises high above the town and takes
+    // ~6 s, instead of skimming the ground in 2.5 s. Nearby hops keep
+    // the old quick, low arc. Returns the flight duration in ms so the
+    // caller can load the destination during the flight and only start
+    // walking once the camera has actually arrived.
+    const dur = THREE.MathUtils.clamp(1500 + dist * 0.35, 1500, 6000);
+    const framing = THREE.MathUtils.clamp(dist / 4000, 1, 2.2);
     this.flight = {
       t0: performance.now(),
-      dur: Math.min(2500, Math.max(1500, dist / 1.2)),
+      dur,
       fromPos: this.camera.position.clone(),
-      toPos: point.clone().add(new THREE.Vector3(90, 110, 90)),
+      toPos: point.clone().add(new THREE.Vector3(90, 110, 90).multiplyScalar(framing)),
       fromTg: this.controls.target.clone(),
       toTg: point.clone(),
-      arc: THREE.MathUtils.clamp(dist * 0.22, 25, 350),
+      arc: THREE.MathUtils.clamp(dist * 0.3, 25, 2200),
     };
+    return dur;
   }
+
+  /** True while a search/travel flight is still running. */
+  get flying(): boolean { return this.flight !== null; }
+
+  /** Stop a running flight, leaving the camera where it is. */
+  cancelFlight(): void { this.flight = null; }
 
   /** Smoothly focus a picked building at street scale while keeping the current view angle. */
   focusBuilding(building: Building, closeUp = false): void {
@@ -753,6 +855,20 @@ export class CityScene {
     this.composer.addPass(this.gtao);
     this.bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), 0.2, 0.5, 0.92);
     this.composer.addPass(this.bloom);
+    // REALISM item 10: god rays — screen-space sun shafts on the bloomed HDR
+    // scene, before OutputPass so they tone-map instead of clipping. Disabled
+    // (zero cost) unless the sun is up, in front, on screen and not night/rain.
+    this.godRays = makeGodRaysPass();
+    this.composer.addPass(this.godRays);
+    // REALISM item 9: heat-haze shimmer, also in HDR before OutputPass. Disabled
+    // (pixel-identical) unless it is a clear, hot midday on desktop high/ultra.
+    this.heatHaze = makeHeatHazePass();
+    this.composer.addPass(this.heatHaze);
+    // REALISM item 11: camera-velocity motion blur, last in HDR before OutputPass
+    // so it blurs the whole lit frame. Disabled when the camera is near-still,
+    // under prefers-reduced-motion, or below high/ultra desktop.
+    this.motionBlur = makeMotionBlurPass();
+    this.composer.addPass(this.motionBlur);
     this.composer.addPass(new OutputPass());
     // ROUND 92 final grade (after OutputPass, sRGB): natural
     // desaturation + mild contrast + shadow lift + relaxed night
@@ -907,6 +1023,7 @@ export class CityScene {
     const characters = loadCharacters().catch(() => undefined);
     const pradipCharacter = loadPradipCharacter().catch(() => undefined);
     void loadRideTukTuk().catch(() => undefined);
+    void loadHeroCar().catch(() => undefined);
 
     // Geometry is generated off the main thread when module workers are available (#8).
     let built: { group: THREE.Group; paths: RoadPath[]; railPaths: RailPath[]; buildings: number; trees: number; buildingIds: string[] };
@@ -934,6 +1051,9 @@ export class CityScene {
       this.mainThreadSlices.inlineBuild = performance.now() - t;
     }
     applyFwuTextures(built.group); // canvas maps/signs stripped by worker serialisation
+    // Photoscanned park props load asynchronously on the main thread (the
+    // worker's mesh-only transfer format cannot carry them).
+    addParkPhotoScans(built.group, data, proj);
     this.city.add(built.group);
     // Pradip hero cameo inside the FWU gate (only when the campus is in view).
     this.cameo = spawnCameo(built.group, proj, data.bbox);
@@ -1114,6 +1234,11 @@ export class CityScene {
     return new THREE.Vector3(x, 0, z);
   }
 
+  /** Inverse of worldCoordinate: city-local x/z back to lon/lat. */
+  worldLngLat(x: number, z: number): [number, number] {
+    return this.proj ? this.proj.unproject(x, z) : [0, 0];
+  }
+
   get playerLocation(): { lon: number; lat: number } | null {
     if (!this.proj) return null;
     const p = this.exploration.position ?? this.controls.target;
@@ -1247,16 +1372,25 @@ export class CityScene {
     const current = () => this.worldGeneration === generation && this.worldJobs.get(id) === job;
     try {
       let built: { group: THREE.Group; paths: RoadPath[]; buildingIds: string[] };
+      // Progressive hydration: deserialize only the skeleton (base buildings,
+      // roads, tree trunks — everything that is NOT a `detail-` prop) at attach,
+      // and keep the detail props as cheap CPU descriptors. They are uploaded to
+      // the GPU only when the player comes near (updateDetailHydration), so a
+      // far tile never costs GPU memory for clutter the player cannot reach.
+      let detailDescs: ObjectDesc[] | null = null;
       if (cityWorker.available) {
         try {
           const result = await cityWorker.build(data);
-          const deser = await deserializeObjectsSliced(result.objects, nextFrame);
+          const skeleton = result.objects.filter((o) => !o.name.startsWith('detail-'));
+          detailDescs = result.objects.filter((o) => o.name.startsWith('detail-'));
+          const deser = await deserializeObjectsSliced(skeleton, nextFrame);
           applyFwuTextures(deser.group); // canvas maps/signs stripped by worker serialisation
           built = { ...result, group: deser.group };
         } catch {
           if (!current()) return;
           await nextFrame();
           built = buildCity(data);
+          detailDescs = null; // fallback build is eager; no lazy detail
         }
       } else {
         await nextFrame();
@@ -1268,6 +1402,7 @@ export class CityScene {
       const parkProj = new LocalProjection(data.bbox);
       const parkGroup = buildCentralPark(data, parkProj);
       if (parkGroup) group.add(parkGroup);
+      addParkPhotoScans(group, data, parkProj);
 
       if (!current()) return;
       const bbox: BBox = data.bbox;
@@ -1281,11 +1416,20 @@ export class CityScene {
       group.scale.x = scaleX;
       group.scale.z = scaleZ;
       group.name = `world-${id}`;
+      // Progressive hydration: detail props live under this subgroup (named
+      // without the `detail-` prefix so traversals/SpatialGraphics don't pick up
+      // the container itself). Empty until the tile hydrates.
+      const detailGroup = new THREE.Group();
+      detailGroup.name = 'hydrated-props';
+      group.add(detailGroup);
       const bulbs = group.getObjectByName('lampBulbs');
       if (bulbs) bulbs.visible = this.night > .35;
       this.registerSceneProps(group);
-      graphics = await prepareSpatialGraphics(group, nextFrame);
+      graphics = await prepareSpatialGraphics(group, nextFrame, undefined, STREAMING_SLICE_MS);
       if (!current()) return;
+      // PERF PLAN P1: the tile is placed and static from here on; only the
+      // park (swinging gates) keeps per-frame matrix updates.
+      freezeStaticTransforms(group, new Set(parkGroup ? [parkGroup] : []));
       // REALISM ROUND 3: contact AO for this chunk (bounds mapped into
       // the spawn frame with the same origin/scale as the group).
       // REALISM ROUND 7: water-damp field rides along.
@@ -1308,6 +1452,7 @@ export class CityScene {
         uniforms: [...uniforms], details, buildingIds: built.buildingIds,
         buildingById: new Map(data.buildings.map(b => [b.id, b])),
         pickMeshes: graphics.meshes.filter(o => o.name === 'buildings' || o.name.startsWith('buildings-')),
+        detailDescs, detailGroup, detailHydrated: detailDescs === null,
       };
       for (const path of chunk.paths) {
         path.dist = [0];
@@ -1320,14 +1465,21 @@ export class CityScene {
       }
       for (const mesh of chunk.pickMeshes) this.worldPickOwners.set(mesh, chunk);
       patchObject(group);
+      // PERF PLAN P1: finish the tile while it is still detached — pick the
+      // visible cells, swap realistic materials, tint street glow on this tile
+      // only (was a whole-city traverse per attach). No await from here to
+      // city.add, so the colour mode cannot change in between.
+      // (An up-front compileAsync was tried and reverted: it moved the tile's
+      // program links into one task — 952–1194 ms attach hitches measured —
+      // see docs/PERFORMANCE-PLAN.md P2 "staged shader compile".)
+      graphics.update(this.camera, this.exploration.mode !== 'map');
+      if (this.colorMode === 'real') { this.realism.apply(group); applyFwuTextures(group); }
+      this.applyStreetGlow(group);
       this.city.add(group);
       this.registerPark(data, parkGroup, false);
       this.worldChunks.set(id, chunk);
       this.refreshWaterSegments();
       this.addPlaceLabels(data, id);
-      graphics.update(this.camera, this.exploration.mode !== 'map');
-      if (this.colorMode === 'real') { this.realism.apply(group); applyFwuTextures(group); }
-      this.applyStreetGlow();
       this.renderer.shadowMap.needsUpdate = true;
       group = null; graphics = null; // ownership transferred to worldChunks
     } finally {
@@ -1343,9 +1495,11 @@ export class CityScene {
     this.worldJobs.delete(id); // pending jobs become stale and dispose their results
     const chunk = this.worldChunks.get(id);
     if (!chunk) return;
-    // Realism retains original materials; restore before disposing so it cannot retain evicted meshes.
-    const realistic = this.colorMode === 'real';
-    if (realistic) this.realism.restore();
+    // Realism retains original materials; release this tile's entries before
+    // disposing so it cannot retain evicted meshes. PERF PLAN P1: only this
+    // tile — the old restore()+applyRealism(true) rebuilt every material in
+    // the city and recompiled shaders on each eviction.
+    this.realism.release(chunk.group);
     this.groundAOTextures.get(id)?.dispose();
     this.groundAOTextures.delete(id);
     this.waterDampTextures.get(id)?.dispose();
@@ -1353,6 +1507,7 @@ export class CityScene {
     chunk.graphics.dispose();
     this.city.remove(chunk.group);
     this.parkCollisions.remove(chunk.group);
+    this.parkCollisions.remove(chunk.detailGroup); // progressive-hydration detail owner
     for (let i = this.parkGateWatch.length - 1; i >= 0; i--) {
       const entry = this.parkGateWatch[i];
       if (!this.inScene(entry.group)) {
@@ -1364,19 +1519,144 @@ export class CityScene {
     this.worldChunks.delete(id);
     this.refreshWaterSegments();
     this.disposeChunkObjects(chunk.group);
-    if (realistic) this.applyRealism(true);
     this.renderer.shadowMap.needsUpdate = true;
   }
 
-  private disposeChunkObjects(root: THREE.Object3D) {
-    const geometries = new Set<THREE.BufferGeometry>(), materials = new Set<THREE.Material>();
-    root.traverse(o => {
-      const mesh = o as THREE.Mesh;
-      if ((o as THREE.InstancedMesh).isInstancedMesh) (o as THREE.InstancedMesh).dispose();
-      if (mesh.geometry) geometries.add(mesh.geometry);
-      if (mesh.material) (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).forEach(m => materials.add(m));
+  private boundary: THREE.Group | null = null;
+
+  /**
+   * Visible district boundary (Free Fire-style zone edge): a glowing line on
+   * the ground plus a soft translucent wall, following the district polygon.
+   */
+  addWorldBoundary(feature: { geometry: { type: string; coordinates: unknown } }, elevationAt?: (x: number, z: number) => number | null): void {
+    if (!this.proj) return;
+    this.removeWorldBoundary();
+    const proj = this.proj;
+    const polygons = (feature.geometry.type === 'Polygon'
+      ? [feature.geometry.coordinates]
+      : feature.geometry.coordinates) as number[][][][];
+    const group = new THREE.Group();
+    group.name = 'world-boundary';
+    const H = 500;
+    // Sit on the real terrain when a sampler is given, so hills cannot bury it.
+    const baseY = (x: number, z: number) => {
+      const e = elevationAt?.(x, z);
+      return e == null ? 1.2 : e + 2;
+    };
+    for (const rings of polygons) {
+      const outer = rings[0];
+      if (!outer || outer.length < 3) continue;
+      const pts = outer.map(([lon, lat]) => proj.project([lon, lat] as [number, number]));
+      const ys = pts.map(([x, z]) => baseY(x, z));
+      const lineGeo = new THREE.BufferGeometry().setFromPoints(pts.map(([x, z], i) => new THREE.Vector3(x, ys[i], z)));
+      group.add(new THREE.LineLoop(lineGeo, new THREE.LineBasicMaterial({ color: '#ff3b4d', transparent: true, opacity: 1 })));
+      const pos: number[] = [];
+      for (let i = 0; i < pts.length; i++) {
+        const [x0, z0] = pts[i];
+        const [x1, z1] = pts[(i + 1) % pts.length];
+        const y0 = ys[i], y1 = ys[(i + 1) % pts.length];
+        pos.push(x0, y0, z0, x1, y1, z1, x1, y1 + H, z1, x0, y0, z0, x1, y1 + H, z1, x0, y0 + H, z0);
+      }
+      const wallGeo = new THREE.BufferGeometry();
+      wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+
+    }
+    this.scene.add(group);
+    this.boundary = group;
+  }
+
+  private playZone: THREE.Group | null = null;
+
+  /**
+   * The close, visible play perimeter around the drop point (Free Fire-style
+   * zone): a terrain-following glass wall, a lit top edge and a soft dome.
+   * Crossing it is handled by the app's border guard.
+   */
+  addPlayZone(cx: number, cz: number, radius: number, groundAt?: (x: number, z: number) => number | null): void {
+    this.removePlayZone();
+    const group = new THREE.Group();
+    group.name = 'play-zone';
+    const SEG = 128, H = 120;
+    const baseY = (x: number, z: number) => {
+      const g = groundAt?.(x, z);
+      return g == null ? 0 : g;
+    };
+    const pts = Array.from({ length: SEG }, (_, i) => {
+      const a = (i / SEG) * Math.PI * 2;
+      const x = cx + Math.cos(a) * radius, z = cz + Math.sin(a) * radius;
+      return { x, z, y: baseY(x, z) + 1 };
     });
-    geometries.forEach(g => g.dispose()); materials.forEach(m => m.dispose());
+    const pos: number[] = [];
+    for (let i = 0; i < SEG; i++) {
+      const a = pts[i], b = pts[(i + 1) % SEG];
+      pos.push(a.x, a.y, a.z, b.x, b.y, b.z, b.x, b.y + H, b.z, a.x, a.y, a.z, b.x, b.y + H, b.z, a.x, a.y + H, a.z);
+    }
+    const wallGeo = new THREE.BufferGeometry();
+    wallGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    group.add(new THREE.Mesh(wallGeo, new THREE.MeshBasicMaterial({
+      color: '#ff3b4d', transparent: true, opacity: 0.14, side: THREE.DoubleSide, depthWrite: false, fog: false,
+    })));
+    const ring = (offset: number, opacity: number) => {
+      const geo = new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(p.x, p.y + offset, p.z)));
+      group.add(new THREE.LineLoop(geo, new THREE.LineBasicMaterial({ color: '#ff6b7a', transparent: true, opacity, fog: false })));
+    };
+    ring(0, 0.85);
+    ring(H, 0.95);
+    const base = baseY(cx, cz);
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(1, 64, 24, 0, Math.PI * 2, 0, Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: '#ff3b4d', transparent: true, opacity: 0.07, side: THREE.BackSide, depthWrite: false, fog: false }),
+    );
+    dome.scale.set(radius, radius * 0.35, radius);
+    dome.position.set(cx, base, cz);
+    group.add(dome);
+    this.scene.add(group);
+    this.playZone = group;
+  }
+
+  removePlayZone(): void {
+    if (!this.playZone) return;
+    this.scene.remove(this.playZone);
+    this.playZone.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      mesh.geometry?.dispose();
+      (mesh.material as THREE.Material | undefined)?.dispose();
+    });
+    this.playZone = null;
+  }
+
+  removeWorldBoundary(): void {
+    if (!this.boundary) return;
+    this.scene.remove(this.boundary);
+    this.boundary.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      mesh.geometry?.dispose();
+      (mesh.material as THREE.Material | undefined)?.dispose();
+    });
+    this.boundary = null;
+  }
+
+  /**
+   * Real DEM ground around the city (terrainBackdrop.ts). The playable area
+   * stays flat; only the distance shows the district's true relief.
+   */
+  addTerrainBackdrop(grid: TerrainGrid, spawn: [number, number], contains?: (lon: number, lat: number) => boolean): void {
+    if (!this.proj) return;
+    this.removeTerrainBackdrop();
+    this.terrainBackdrop = buildTerrainBackdrop(grid, this.proj, spawn, { contains });
+    this.scene.add(this.terrainBackdrop);
+  }
+
+  removeTerrainBackdrop(): void {
+    if (!this.terrainBackdrop) return;
+    this.scene.remove(this.terrainBackdrop);
+    this.terrainBackdrop.geometry.dispose();
+    (this.terrainBackdrop.material as THREE.Material).dispose();
+    this.terrainBackdrop = null;
+  }
+
+  private disposeChunkObjects(root: THREE.Object3D) {
+    disposeSubtree(root);
     root.clear();
   }
 
@@ -1461,6 +1741,8 @@ export class CityScene {
     this.hemiBase = L.hemiIntensity;
     this.hemi.intensity = this.colorMode === 'real' ? L.hemiIntensity * 0.15 : L.hemiIntensity;
     this.sunDir.copy(s.direction);
+    // item 4: feed the parallax self-shadow the current sun/moon direction.
+    pomUniforms.uPomSunDir89.value.copy(this.sunDir);
     this.night = s.night;
     this.hemi.color.copy(L.hemiSky);
     this.hemi.groundColor.copy(L.hemiGround);
@@ -1578,10 +1860,10 @@ export class CityScene {
   }
 
   /** Warm sodium glow on streets after dark (dimmer in the realistic view, which has less ambient light). */
-  private applyStreetGlow() {
+  private applyStreetGlow(root: THREE.Object3D = this.city) {
     // Lamp pools carry most of the street light now; keep only a faint overall tint.
     const k = this.night * (this.colorMode === 'real' ? 0.1 : 0.35);
-    this.city.traverse((o) => {
+    root.traverse((o) => {
       const m = (o as THREE.Mesh).material as THREE.MeshLambertMaterial | undefined;
       if (!Array.isArray(m) && m?.userData?.streetGlow) m.emissive.setRGB(0.32, 0.17, 0.06).multiplyScalar(k * m.userData.streetGlow);
     });
@@ -1774,6 +2056,7 @@ export class CityScene {
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     this.dust = new THREE.Points(g, new THREE.PointsMaterial({
       color: '#c9b896', size: 0.5, transparent: true, opacity: 0, depthWrite: false,
+      map: softParticleTexture(),
     }));
     this.dust.name = 'gust-dust';
     this.dust.frustumCulled = false;
@@ -1846,7 +2129,9 @@ export class CityScene {
     // (pixelCap 2 × renderScale up to 1.5, backing store capped 2.5×)
     // is the 4K-output path on a 1080p-class display; textures
     // themselves are 512–768² (honest, see R89 QC).
-    setTextureQuality(Math.min(preset.anisotropy, this.renderer.capabilities.getMaxAnisotropy()), preset.texDetail);
+    // item 4: parallax occlusion only on desktop at high/ultra (preset.pom);
+    // mobile keeps the bump-only pipeline to protect the fill-rate budget.
+    setTextureQuality(Math.min(preset.anisotropy, this.renderer.capabilities.getMaxAnisotropy()), preset.texDetail, MOBILE ? 0 : preset.pom);
     this.trafficScale = preset.trafficScale;
     this.traffic?.setDensityScale(this.trafficScale);
     if (!preset.ao) this.gtao.enabled = false;
@@ -2079,6 +2364,231 @@ export class CityScene {
     let o: THREE.Object3D | null = obj;
     while (o.parent) o = o.parent;
     return o === this.scene;
+  }
+
+  /** item 3: live reflections only pay off close up, in the realistic view,
+   * on a desktop GPU at high/ultra — elsewhere the static sky IBL is kept. */
+  private reflectionsWanted(): boolean {
+    return this.colorMode === 'real'
+      && this.exploration.mode !== 'map'
+      && !MOBILE
+      && (this.quality === 'high' || this.quality === 'ultra');
+  }
+
+  /**
+   * item 3: refresh the live environment reflection, or hand the scene back its
+   * static sky IBL when reflections are not wanted (map mode, stylised view,
+   * mobile, low quality). The manager is created on first use so the GPU targets
+   * cost nothing until reflections actually run.
+   */
+  /**
+   * item 10: point the god-ray pass at the sun and set its strength, or disable
+   * it (zero GPU cost) when the sun is down, behind the camera, off screen, or
+   * washed out by night/rain. Desktop high/ultra only.
+   */
+  private updateGodRays(): void {
+    if (MOBILE || (this.quality !== 'high' && this.quality !== 'ultra')) {
+      this.godRays.enabled = false;
+      return;
+    }
+    const intensity = godRayIntensityFor(this.sunDir.y, this.night, this.weather.rain);
+    const sun = sunScreenPosition(this.camera, this.sunDir);
+    if (intensity <= 0.001 || !sun.onScreen) {
+      this.godRays.enabled = false;
+      return;
+    }
+    this.godRays.enabled = true;
+    const u = this.godRays.uniforms;
+    u.uSun.value.set(sun.x, sun.y);
+    u.uIntensity.value = intensity;
+    (u.uTint.value as THREE.Color).copy(this.light.sunColor);
+  }
+
+  /**
+   * item 9: drive the heat-haze shimmer, or disable it (pixel-identical) when it
+   * is not a clear, hot midday. Desktop high/ultra only.
+   */
+  private updateHeatHaze(now: number): void {
+    if (MOBILE || (this.quality !== 'high' && this.quality !== 'ultra')) {
+      this.heatHaze.enabled = false;
+      return;
+    }
+    const intensity = heatHazeIntensityFor(this.sunDir.y, this.night, this.weather.rain);
+    if (intensity <= 0.001) {
+      this.heatHaze.enabled = false;
+      return;
+    }
+    this.heatHaze.enabled = true;
+    // The hot boundary layer sits on the ground plane: place the shimmer band
+    // at the horizon line for the current camera pitch and FOV.
+    const dir = this.camera.getWorldDirection(this.camDirTmp);
+    const pitch = Math.asin(THREE.MathUtils.clamp(dir.y, -1, 1));
+    const fov = THREE.MathUtils.degToRad((this.camera as THREE.PerspectiveCamera).fov);
+    this.heatHaze.uniforms.uTime.value = now * 0.001;
+    this.heatHaze.uniforms.uIntensity.value = intensity;
+    this.heatHaze.uniforms.uHorizon.value = heatHazeHorizonUv(pitch, fov);
+    this.heatHaze.uniforms.uAspect.value = (this.camera as THREE.PerspectiveCamera).aspect;
+    // item 9 follow-up: local exhaust plume above the active vehicle's engine.
+    let plumeStrength = 0;
+    const exhaust = this.exploration.exhaustHeat;
+    if (exhaust && exhaust.strength > 0.01) {
+      this.camera.updateMatrixWorld();
+      const screen = projectHeatSource(this.camera as THREE.PerspectiveCamera, exhaust, exhaust.radius);
+      if (screen.visible) {
+        plumeStrength = exhaust.strength;
+        (this.heatHaze.uniforms.uPlume.value as THREE.Vector2).set(screen.x, screen.y);
+        this.heatHaze.uniforms.uPlumeRadius.value = screen.radius;
+      }
+    }
+    this.heatHaze.uniforms.uPlumeStrength.value = plumeStrength;
+  }
+
+  /**
+   * item 11: camera-velocity motion blur. Reconstructs this frame's screen-space
+   * look-rotation (yaw/pitch) and forward travel from the camera's world basis,
+   * blurs the frame along that motion and zoom-blurs when flying forward, and
+   * disables the pass (zero cost) when the camera is near-still. Honours
+   * prefers-reduced-motion; desktop high/ultra only. Deltas are normalised by
+   * dt inside motionBlurParams, so the strength does not depend on frame rate.
+   */
+  private updateMotionBlur(dt: number): void {
+    if (MOBILE || REDUCED_MOTION || (this.quality !== 'high' && this.quality !== 'ultra')) {
+      this.motionBlur.enabled = false;
+      // Keep prev state current so re-enabling later does not spike a huge delta.
+      this.camera.getWorldDirection(this.prevCamDir);
+      this.prevCamPos.copy(this.camera.position);
+      return;
+    }
+    const cur = this.camera.getWorldDirection(this.camDirTmp); // normalized
+    if (!this.motionPrimed) {
+      // First frame: just record state so a cold prev doesn't flash a blur.
+      this.motionPrimed = true;
+      this.motionBlur.enabled = false;
+      this.prevCamDir.copy(cur);
+      this.prevCamPos.copy(this.camera.position);
+      return;
+    }
+    this.camRight.setFromMatrixColumn(this.camera.matrixWorld, 0);
+    this.camUp.setFromMatrixColumn(this.camera.matrixWorld, 1);
+    // Per-frame look-rotation delta projected onto the camera right/up axes.
+    const dx = cur.x - this.prevCamDir.x;
+    const dy = cur.y - this.prevCamDir.y;
+    const dz = cur.z - this.prevCamDir.z;
+    const screenDx = dx * this.camRight.x + dy * this.camRight.y + dz * this.camRight.z;
+    const screenDy = dx * this.camUp.x + dy * this.camUp.y + dz * this.camUp.z;
+    // Per-frame forward travel (metres) along the view direction.
+    const px = this.camera.position.x - this.prevCamPos.x;
+    const py = this.camera.position.y - this.prevCamPos.y;
+    const pz = this.camera.position.z - this.prevCamPos.z;
+    const forward = px * cur.x + py * cur.y + pz * cur.z;
+    // Teleport / camera cut / mode switch: skip the frame instead of streaking.
+    if (dt <= 1e-4 || Math.hypot(dx, dy, dz) > 0.8 || Math.hypot(px, py, pz) > 250) {
+      this.motionBlur.enabled = false;
+      this.prevCamDir.copy(cur);
+      this.prevCamPos.copy(this.camera.position);
+      return;
+    }
+    const p = motionBlurParams(screenDx, screenDy, forward, { reducedMotion: REDUCED_MOTION, dt });
+    this.motionBlur.enabled = p.amount > 0;
+    if (p.amount > 0) {
+      (this.motionBlur.uniforms.uBlur.value as THREE.Vector2).set(p.x, p.y);
+      this.motionBlur.uniforms.uZoom.value = p.zoom;
+      this.motionBlur.uniforms.uAmount.value = p.amount;
+    }
+    this.prevCamDir.copy(cur);
+    this.prevCamPos.copy(this.camera.position);
+  }
+
+  private updateReflections(): void {
+    if (this.reflectionsWanted()) {
+      if (!this.reflections) {
+        this.reflections = new DynamicReflections(this.renderer, {
+          faceSize: this.quality === 'ultra' ? 256 : 192,
+          everyFrames: this.quality === 'ultra' ? 14 : 22,
+        });
+      }
+      this.reflections.update(this.scene, this.exploration.position ?? this.controls.target);
+    } else if (this.reflections?.active) {
+      this.reflections.restoreTo(this.scene, this.colorMode === 'real' ? this.realism.environmentTexture : null);
+    }
+  }
+
+  /**
+   * Progressive hydration radii (hysteresis). A streamed tile's heavy detail is
+   * built while the player is within HYDRATE_IN of the tile centre and freed
+   * past HYDRATE_OUT. The band is wider than the 800 m tile's ~566 m
+   * half-diagonal, so the tile you stand on never dehydrates, while a neighbour
+   * streams its props in ~200 m before you reach the shared border and drops
+   * them again once you leave — "skeleton when you are not there".
+   */
+  private static readonly HYDRATE_IN = 620;
+  private static readonly HYDRATE_OUT = 720;
+  private lastDetailHydrate = 0;
+
+  /** Hydrate near tiles' detail and free far tiles' detail (throttled). */
+  private updateDetailHydration(now: number): void {
+    if (now - this.lastDetailHydrate < 300) return;
+    this.lastDetailHydrate = now;
+    // Map/aerial view hides all detail by distance anyway, so keep every tile a
+    // skeleton there and reclaim the memory.
+    const mapMode = this.exploration.mode === 'map';
+    const p = this.exploration.position ?? this.controls.target;
+    for (const chunk of this.worldChunks.values()) {
+      if (chunk.detailDescs === null || chunk.detailBusy) continue; // eager fallback / in-flight
+      if (mapMode) { if (chunk.detailHydrated) this.dehydrateChunkDetail(chunk); continue; }
+      const dist = Math.hypot(p.x - chunk.group.position.x, p.z - chunk.group.position.z);
+      if (!chunk.detailHydrated && dist < CityScene.HYDRATE_IN) void this.hydrateChunkDetail(chunk);
+      else if (chunk.detailHydrated && dist > CityScene.HYDRATE_OUT) this.dehydrateChunkDetail(chunk);
+    }
+  }
+
+  /** Free a tile's detail from CPU+GPU, keeping only its serialized descriptors. */
+  private dehydrateChunkDetail(chunk: WorldSceneChunk): void {
+    if (!chunk.detailHydrated) return;
+    // Release realism's per-subtree material tracking before disposal (same
+    // order removeWorldChunk uses for the whole tile).
+    if (this.colorMode === 'real') this.realism.release(chunk.detailGroup);
+    for (const o of [...chunk.detailGroup.children]) {
+      chunk.detailGroup.remove(o);
+      disposeSubtree(o);
+    }
+    this.parkCollisions.remove(chunk.detailGroup);
+    this.syncParkColliders();
+    chunk.details = [];
+    chunk.detailHydrated = false;
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  /** Rebuild a tile's detail from its retained descriptors and re-run the same
+   * post-build processing the skeleton got at attach. Time-sliced; safe if the
+   * tile is evicted or moves out of range mid-flight. */
+  private async hydrateChunkDetail(chunk: WorldSceneChunk): Promise<void> {
+    if (chunk.detailHydrated || chunk.detailBusy || !chunk.detailDescs) return;
+    chunk.detailBusy = true;
+    try {
+      const { group: built } = await deserializeObjectsSliced(chunk.detailDescs, nextFrame, STREAMING_SLICE_MS);
+      if (this.worldChunks.get(chunk.id) !== chunk || !chunk.detailDescs) { disposeSubtree(built); return; }
+      const added = [...built.children];
+      for (const o of added) chunk.detailGroup.add(o);
+      // Same chain as a fresh tile: FWU canvas maps, mono/colour patch, realistic
+      // materials (real mode), street-glow tint, then freeze the static matrices.
+      applyFwuTextures(chunk.detailGroup);
+      patchObject(chunk.detailGroup);
+      if (this.colorMode === 'real') this.realism.apply(chunk.detailGroup);
+      this.applyStreetGlow(chunk.detailGroup);
+      freezeStaticTransforms(chunk.detailGroup);
+      const bulbs = chunk.detailGroup.getObjectByName('lampBulbs');
+      if (bulbs) bulbs.visible = this.night > 0.35;
+      // Keep prop collision in step with the hydrated detail.
+      chunk.detailGroup.updateWorldMatrix(true, true);
+      this.parkCollisions.register(chunk.detailGroup, collectPropColliders(chunk.detailGroup), []);
+      this.syncParkColliders();
+      chunk.details = added.filter((o) => o.name.startsWith('detail-'));
+      chunk.detailHydrated = true;
+      this.renderer.shadowMap.needsUpdate = true;
+    } finally {
+      chunk.detailBusy = false;
+    }
   }
 
   private loop = () => {
@@ -2314,20 +2824,10 @@ export class CityScene {
     };
     if (applyDetails(this.details)) this.shadowPending = true;
     if (this.spatialGraphics) {
-      const previous = this.graphicsStats.visible;
       const nearMode = this.exploration.mode !== 'map';
       const flying=['helicopter','jet','fly'].includes(this.exploration.mode);
       const viewDistance=flying?800:480;
-      this.graphicsStats = this.spatialGraphics.update(this.camera, nearMode,viewDistance);
-      for (const chunk of this.worldChunks.values()) {
-        applyDetails(chunk.details);
-        const stats = chunk.graphics.update(this.camera, nearMode,viewDistance);
-        this.graphicsStats.visible += stats.visible; this.graphicsStats.total += stats.total;
-      }
-      if (import.meta.env.DEV) {
-        this.renderer.domElement.dataset.sceneCells = `${this.graphicsStats.visible}/${this.graphicsStats.total}`;
-        this.renderer.domElement.dataset.gpuGeometries = String(this.renderer.info.memory.geometries);
-      }
+      // Fog first: this frame's fog range feeds the distance cull below.
       if (this.scene.fog instanceof THREE.Fog) {
         const extent = Math.max(this.size.width, this.size.depth);
         // QUALITY ROUND 2: map-mode fog pushed out (was extent×1.6 → ×5) so
@@ -2339,8 +2839,41 @@ export class CityScene {
         const fr = fogRangeFor(extent, nearMode, flying, this.camera.position.y, this.weather.fogScale(), this.night);
         this.scene.fog.near = fr.near;
         this.scene.fog.far = fr.far;
+        // REALISM item 8: morning/evening mist thickens the aerial haze by
+        // pulling the fog far-plane in. This is the cheap, always-visible half
+        // of the atmosphere (per-fragment fog in every material shader, no
+        // overdraw); the ground-mist billboards add local volume on top.
+        this.mistAmount = MOBILE || flying ? 0 : mistDensityFor(this.sunDir.y, this.night, this.weather.fog);
+        if (this.mistAmount > 0.02) {
+          const pull = Math.min(0.72, this.mistAmount * 0.8);
+          this.scene.fog.far = THREE.MathUtils.lerp(this.scene.fog.far, this.scene.fog.near + 160, pull);
+        }
       }
-      if (previous !== this.graphicsStats.visible) this.shadowPending = true;
+      // PERF PLAN P1: small-feature + fog culling. Props under ~1.5 px and
+      // fully fogged cells are skipped in every mode (map mode used to draw
+      // every prop of every resident tile).
+      const view = this.cullView;
+      view.pxPerUnit = this.renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
+      view.fogCullDistance = this.scene.fog instanceof THREE.Fog ? fogCullDistance(this.scene.fog.far, this.camera.fov, this.camera.aspect) : undefined;
+      const ext = this.shadowExtentState, st = this.sun.target.position;
+      view.shadowBox!.min.set(st.x - ext, -Infinity, st.z - ext);
+      view.shadowBox!.max.set(st.x + ext, Infinity, st.z + ext);
+      this.graphicsStats = this.spatialGraphics.update(this.camera, nearMode, viewDistance, view);
+      let shadowSig = this.spatialGraphics.shadowSignature;
+      for (const chunk of this.worldChunks.values()) {
+        applyDetails(chunk.details);
+        const stats = chunk.graphics.update(this.camera, nearMode, viewDistance, view);
+        this.graphicsStats.visible += stats.visible; this.graphicsStats.total += stats.total;
+        shadowSig = (Math.imul(shadowSig, 31) + chunk.graphics.shadowSignature) | 0;
+      }
+      if (import.meta.env.DEV) {
+        this.renderer.domElement.dataset.sceneCells = `${this.graphicsStats.visible}/${this.graphicsStats.total}`;
+        this.renderer.domElement.dataset.gpuGeometries = String(this.renderer.info.memory.geometries);
+      }
+      // Re-render the shadow map only when the casters inside the shadow box
+      // change (was: whenever any cell anywhere toggled, i.e. constantly
+      // while moving through a streamed world).
+      if (shadowSig !== this.lastShadowSig) { this.lastShadowSig = shadowSig; this.shadowPending = true; }
     }
     if (this.shadowPending && now - this.lastShadowFlush > 150) {
       this.shadowPending = false;
@@ -2348,6 +2881,8 @@ export class CityScene {
       this.renderer.shadowMap.needsUpdate = true;
     }
     this.recenterWorldLighting();
+    // Progressive hydration: build near tiles' detail, free far tiles' detail.
+    this.updateDetailHydration(now);
     // OVERHAUL PHASE 8 (§20): pooled camera-local rain — count and
     // opacity follow rain intensity × preset scatter; wind slants it.
     if (this.weather.rain > 0.02) {
@@ -2458,7 +2993,34 @@ export class CityScene {
       }
       p.needsUpdate = true;
     } else if (this.dust) this.dust.visible = false;
+    // REALISM item 8: volumetric ground mist — morning river fog / Chure-hill
+    // mist that reacts to the sun and time (thick at dawn/dusk, burns off by
+    // midday, lifted by weather fog). Desktop only; the pooled layer is built
+    // on first real demand so clear mid-days pay nothing for the GPU object.
+    if (!MOBILE) {
+      const mistDensity = this.mistAmount;
+      if (mistDensity > 0.02) {
+        if (!this.groundMist) {
+          this.groundMist = new GroundMist();
+          this.scene.add(this.groundMist.mesh);
+        }
+        const focus = this.exploration.position ?? this.controls.target;
+        const drift = cloudDrift(this.weather.wind * this.weather.gust, this.weather.windDirection);
+        this.groundMist.update(dt, mistDensity, focus, this.camera, this.light.sunColor, this.sunDir.y, this.night, drift);
+      } else if (this.groundMist) {
+        this.groundMist.mesh.visible = false;
+      }
+    }
     if (this.paused) return;
+    // item 3: capture live reflections of the real surroundings just before the
+    // frame renders, so the clearcoat/glass/water mirror the current view.
+    this.updateReflections();
+    // item 10: aim the god-ray shafts at the sun's screen position (or disable).
+    this.updateGodRays();
+    // item 9: drive the midday heat-haze shimmer (or disable it).
+    this.updateHeatHaze(now);
+    // item 11: camera-velocity motion blur (or disable it when near-still).
+    this.updateMotionBlur(dt);
     if (this.performanceMonitorEnabled) {
       const info = this.renderer.info;
       const autoReset = info.autoReset;
@@ -2503,14 +3065,35 @@ export class CityScene {
     const nearMode = this.exploration.mode !== 'map';
     const extent = shadowExtentFor(ext, nearMode);
     const p = this.exploration.position ?? this.controls.target;
-    const centre = (this.worldChunks.size || nearMode) ? new THREE.Vector3(p.x, 0, p.z) : new THREE.Vector3(0, 0, 0);
-    const moved = this.lastWorldFocus.distanceToSquared(centre) >= 70 * 70
-      || Math.hypot(this.sun.target.position.x - centre.x, this.sun.target.position.z - centre.z) >= 70;
+    const t = this.shadowTmp;
+    const centre = t.centre.set(
+      (this.worldChunks.size || nearMode) ? p.x : 0, 0,
+      (this.worldChunks.size || nearMode) ? p.z : 0,
+    );
+    // item 6: quantise the box centre to whole shadow texels in the light plane,
+    // so a continuously-following near cascade does not crawl. The light basis
+    // matches three's DirectionalLightShadow lookAt (world-up) convention.
+    t.L.copy(this.sun.target.position).sub(this.sun.position);
+    if (t.L.lengthSq() > 1e-9) {
+      t.L.normalize();
+      t.right.crossVectors(t.up0, t.L);
+      if (t.right.lengthSq() < 1e-6) t.right.set(1, 0, 0); else t.right.normalize();
+      t.up.crossVectors(t.L, t.right).normalize();
+      snapShadowCentre(centre, t.right, t.up, extent, this.sun.shadow.mapSize.x, t.snapped);
+      centre.copy(t.snapped);
+    }
+    // Recentre whenever the snapped centre crosses a texel (continuous, but the
+    // shadow map only re-renders on an actual texel-step change — bounded cost).
+    const texel = (2 * extent) / this.sun.shadow.mapSize.x;
+    const moved = this.sun.target.position.distanceToSquared(centre) > (texel * texel * 0.25);
     const resized = Math.abs(extent - this.shadowExtentState) > 1;
     if (!moved && !resized) return;
     if (moved) {
-      const delta = centre.clone().sub(this.sun.target.position);
-      this.sun.position.add(delta); this.sun.target.position.copy(centre);
+      const dx = centre.x - this.sun.target.position.x;
+      const dy = centre.y - this.sun.target.position.y;
+      const dz = centre.z - this.sun.target.position.z;
+      this.sun.position.x += dx; this.sun.position.y += dy; this.sun.position.z += dz;
+      this.sun.target.position.copy(centre);
       this.lastWorldFocus.copy(centre);
     }
     if (resized) {
@@ -2603,22 +3186,29 @@ export class CityScene {
     for (const label of this.labels) candidates.push({label,distance:Math.hypot(label.pos.x-focus.x,label.pos.z-focus.z)});
     candidates.sort((a,b) => (a.label.kind === 'destination' ? -1 : b.label.kind === 'destination' ? 1 : a.label.kind === 'poi' && b.label.kind === 'road' ? -1 : a.label.kind === 'road' && b.label.kind === 'poi' ? 1 : a.distance-b.distance));
     let shown = 0;
-    for (const {label:l,distance} of candidates) {
-      l.el.style.display = 'none';
+    // PERF PLAN P1: decide visibility first, then write only the labels whose
+    // state changed. The old pass wrote display:none to every label (thousands
+    // with many resident tiles) on every moving frame.
+    const place = (l: ScenePlaceLabel, distance: number): string | null => {
       const destination = l.kind === 'destination';
-      if(!labelAllowed(l.kind,distance,this.exploration.mode)||(!destination&&shown>=policy.maxLabels))continue;
+      if(!labelAllowed(l.kind,distance,this.exploration.mode)||(!destination&&shown>=policy.maxLabels))return null;
       v.copy(l.pos).project(this.camera);
-      if(v.z < -1 || v.z > 1 || Math.abs(v.x) > .98 || Math.abs(v.y) > .96) continue;
+      if(v.z < -1 || v.z > 1 || Math.abs(v.x) > .98 || Math.abs(v.y) > .96) return null;
       const x = ((v.x+1)/2)*w, y = ((1-v.y)/2)*h;
-      if(y < 82 || y > h-78) continue;
+      if(y < 82 || y > h-78) return null;
       const key=l.name.toLocaleLowerCase('en');
-      if(!destination && displayedNames.has(key)) continue;
+      if(!destination && displayedNames.has(key)) return null;
       const width=Math.min(260,Math.max(100,l.name.length*6.5+20));
       const box={x:x-width/2,y:y-28,width,height:30};
-      if(!destination && boxes.some(b=>box.x<b.x+b.width+10&&box.x+box.width+10>b.x&&box.y<b.y+b.height+6&&box.y+box.height+6>b.y)) continue;
+      if(!destination && boxes.some(b=>box.x<b.x+b.width+10&&box.x+box.width+10>b.x&&box.y<b.y+b.height+6&&box.y+box.height+6>b.y)) return null;
       boxes.push(box);displayedNames.add(key);shown++;
-      l.el.style.display='';
-      l.el.style.transform=`translate(${x}px, ${y}px) translate(-50%, -100%)`;
+      return `translate(${x}px, ${y}px) translate(-50%, -100%)`;
+    };
+    for (const {label:l,distance} of candidates) {
+      const transform = place(l, distance);
+      const visible = transform !== null;
+      if (l.shown !== visible) { l.el.style.display = visible ? '' : 'none'; l.shown = visible; }
+      if (visible && l.transform !== transform) { l.el.style.transform = transform; l.transform = transform; }
     }
   }
 
@@ -2627,6 +3217,8 @@ export class CityScene {
     cancelAnimationFrame(this.raf);
     if (this.keyHandler) window.removeEventListener('keydown', this.keyHandler);
     this.controls.dispose();
+    this.reflections?.dispose();
+    this.groundMist?.dispose();
     this.clear();
     this.renderer.dispose();
     this.renderer.domElement.remove();

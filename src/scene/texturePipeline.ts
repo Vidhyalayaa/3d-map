@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { APP_ROOT } from '../config';
 import { colorModeUniforms } from './colorMode';
+import { POM_GLSL } from './parallax';
 
 /**
  * ROUND 89 — textures/materials pipeline.
@@ -64,14 +65,30 @@ const KIND_BY_CODE: Record<number, TexKindName> = Object.fromEntries(
 ) as Record<number, TexKindName>;
 
 /** Shared quality knobs (qualityPresets via CityScene.setQuality). */
-export const texQuality = { anisotropy: 8, detail: 1 };
+export const texQuality = { anisotropy: 8, detail: 1, pom: 0, pomDepth: 0.17 };
 const liveTextures = new Set<THREE.Texture>();
 
-export function setTextureQuality(anisotropy: number, detail: number): void {
+/**
+ * REALISM ROADMAP item 4: shared parallax-occlusion uniforms. One object set is
+ * assigned into every triplanar material's shader (like `colorModeUniforms`), so
+ * `setTextureQuality` and the render loop update POM strength / depth / sun
+ * direction live for the whole city at once. `uPomStrength89 = 0` makes the
+ * march an early-out, rendering identically to the bump-only pipeline.
+ */
+export const pomUniforms = {
+  uPomStrength89: { value: 0 },
+  uPomDepth89: { value: 0.17 },
+  uPomSunDir89: { value: new THREE.Vector3(0.3, 1, 0.2).normalize() },
+};
+
+export function setTextureQuality(anisotropy: number, detail: number, pom = texQuality.pom): void {
   texQuality.anisotropy = Number.isFinite(anisotropy)
     ? Math.min(16, Math.max(1, Math.round(anisotropy))) : 8;
   texQuality.detail = Number.isFinite(detail)
     ? Math.min(1.25, Math.max(0, detail)) : 1;
+  texQuality.pom = Number.isFinite(pom) ? Math.min(1, Math.max(0, pom)) : 0;
+  pomUniforms.uPomStrength89.value = texQuality.pom;
+  pomUniforms.uPomDepth89.value = texQuality.pomDepth;
   for (const t of liveTextures) {
     t.anisotropy = texQuality.anisotropy;
     t.needsUpdate = true;
@@ -170,6 +187,10 @@ export function patchTextureDetail(mat: THREE.Material, kind: TexKindName, extra
     // updates anisotropy live. Strength itself is per-kind authored.
     shader.uniforms.uTexStrength89 = { value: spec.strength * texQuality.detail };
     shader.uniforms.uMono89 = colorModeUniforms.uMono;
+    // item 4: shared POM uniforms (strength/depth/sun) — live for the whole city.
+    shader.uniforms.uPomStrength89 = pomUniforms.uPomStrength89;
+    shader.uniforms.uPomDepth89 = pomUniforms.uPomDepth89;
+    shader.uniforms.uPomSunDir89 = pomUniforms.uPomSunDir89;
     if (roofKind) shader.uniforms.uTexRoof89 = { value: textureFor(roofKind) };
     if (wallKind) shader.uniforms.uTexWall89 = { value: textureFor(wallKind) };
     shader.vertexShader = shader.vertexShader
@@ -211,7 +232,7 @@ export function patchTextureDetail(mat: THREE.Material, kind: TexKindName, extra
             tMean = mix(tMean, ${mean3(TEX_SPECS[wallKind].mean)}, tWallM);
           }` : ''}`;
     let frag = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${FRAG_DECL}${extraDecl}`)
+      .replace('#include <common>', `#include <common>\n${FRAG_DECL}${POM_GLSL}${extraDecl}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         {
           vec3 tN = normalize(vTexWNormal89);
@@ -220,6 +241,38 @@ export function patchTextureDetail(mat: THREE.Material, kind: TexKindName, extra
           vec2 tUvX = vec2(vTexWPos89.z, vTexWPos89.y) / uTexTile89;
           vec2 tUvY = vec2(vTexWPos89.x, vTexWPos89.z) / uTexTile89;
           vec2 tUvZ = vec2(vTexWPos89.x, vTexWPos89.y) / uTexTile89;
+          // item 4: parallax-occlusion on the dominant triplanar plane. The
+          // UV derivatives are taken here, in uniform control flow, so the
+          // march below can use textureGrad for correct mips. A zero strength
+          // or far distance leaves the UVs untouched (bump-only, as before).
+          float tPomShade = 1.0;
+          vec2 tDdxX = dFdx(tUvX), tDdyX = dFdy(tUvX);
+          vec2 tDdxY = dFdx(tUvY), tDdyY = dFdy(tUvY);
+          vec2 tDdxZ = dFdx(tUvZ), tDdyZ = dFdy(tUvZ);
+          {
+            float pomFade = clamp(1.0 - length(vViewPosition) / 45.0, 0.0, 1.0) * uPomStrength89;
+            if (pomFade > 0.001) {
+              vec3 Vw = normalize(cameraPosition - vTexWPos89);
+              vec3 Lw = normalize(uPomSunDir89);
+              vec2 depthUV = vec2(uPomDepth89) / uTexTile89;
+              if (tW.y >= tW.x && tW.y >= tW.z) {
+                vec2 pdir = clamp((Vw.xz / max(abs(Vw.y), 0.35)) * depthUV * pomFade, vec2(-0.6), vec2(0.6));
+                tUvY = pomOffset89(tUvY, tDdxY, tDdyY, pdir);
+                vec2 lp = clamp((Lw.xz / max(abs(Lw.y), 0.35)) * depthUV, vec2(-0.6), vec2(0.6));
+                tPomShade = mix(1.0, pomShadow89(tUvY, tDdxY, tDdyY, lp), pomFade);
+              } else if (tW.x >= tW.z) {
+                vec2 pdir = clamp((Vw.zy / max(abs(Vw.x), 0.35)) * depthUV * pomFade, vec2(-0.6), vec2(0.6));
+                tUvX = pomOffset89(tUvX, tDdxX, tDdyX, pdir);
+                vec2 lp = clamp((Lw.zy / max(abs(Lw.x), 0.35)) * depthUV, vec2(-0.6), vec2(0.6));
+                tPomShade = mix(1.0, pomShadow89(tUvX, tDdxX, tDdyX, lp), pomFade);
+              } else {
+                vec2 pdir = clamp((Vw.xy / max(abs(Vw.z), 0.35)) * depthUV * pomFade, vec2(-0.6), vec2(0.6));
+                tUvZ = pomOffset89(tUvZ, tDdxZ, tDdyZ, pdir);
+                vec2 lp = clamp((Lw.xy / max(abs(Lw.z), 0.35)) * depthUV, vec2(-0.6), vec2(0.6));
+                tPomShade = mix(1.0, pomShadow89(tUvZ, tDdxZ, tDdyZ, lp), pomFade);
+              }
+            }
+          }
           vec4 tS = texSample89(tUvX) * tW.x + texSample89(tUvY) * tW.y + texSample89(tUvZ) * tW.z;
           ${extraBlend}
           texH89 = tS.a;
@@ -230,6 +283,9 @@ export function patchTextureDetail(mat: THREE.Material, kind: TexKindName, extra
           float tDist = length(vViewPosition);
           float tFade = clamp(1.0 - tDist / 700.0, 0.35, 1.0);
           diffuseColor.rgb *= mix(vec3(1.0), tMod, uTexStrength89 * tFade);
+          // item 4: parallax self-shadow (contact occlusion between raised
+          // surface features), already faded with distance via tPomShade.
+          diffuseColor.rgb *= tPomShade;
         }`);
     if (frag.includes('#include <roughnessmap_fragment>')) {
       frag = frag.replace('#include <roughnessmap_fragment>',

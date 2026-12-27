@@ -12,10 +12,37 @@
       rel="stylesheet"
     />
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 2 29 9.5v13L16 30 3 22.5v-13z' fill='%23ff7a45'/></svg>" />
+    <!-- UI ROUND (reload): first-paint boot screen. The app's CSS arrives with
+         its JavaScript, so without this the page flashed raw, unstyled
+         buttons on white until the bundle ran. Inline styles paint on the
+         first frame; main.ts hands over to the animated loader (.arena-load,
+         same look) and marks the page app-ready. -->
+    <style id="boot-style">
+      html, body { margin: 0; background: #050505; color: #fff; }
+      body:not(.app-ready) > :not(#boot-loader) { visibility: hidden; }
+      #boot-loader { position: fixed; inset: 0; z-index: 10000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+        background: radial-gradient(ellipse 70% 60% at 50% 40%, rgba(125, 21, 38, .22), transparent 70%), #050505;
+        font-family: Rajdhani, system-ui, -apple-system, 'Segoe UI', sans-serif; transition: opacity .35s ease; }
+      #boot-loader.leaving { opacity: 0; pointer-events: none; }
+      #boot-loader .boot-kicker { font-family: Orbitron, Rajdhani, system-ui, sans-serif; font-size: 11px; letter-spacing: .42em; color: #e05263; }
+      #boot-loader .boot-title { font-family: Orbitron, Rajdhani, system-ui, sans-serif; font-size: clamp(20px, 3vw, 30px); font-weight: 700; text-align: center; padding: 0 16px; }
+      #boot-loader .boot-stage { font-size: 14px; color: #a3a3a3; min-height: 18px; }
+      #boot-loader .boot-track { width: min(420px, 80vw); height: 6px; border-radius: 999px; background: rgba(255, 255, 255, .10); overflow: hidden; }
+      #boot-loader .boot-fill { width: 30%; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #7d1526, #c04a60, #ff8a9c); animation: boot-slide 1.4s ease-in-out infinite; }
+      @keyframes boot-slide { 0% { transform: translateX(-110%); } 100% { transform: translateX(340%); } }
+      @media (prefers-reduced-motion: reduce) { #boot-loader .boot-fill { animation: none; width: 100%; opacity: .5; } }
+    </style>
   </head>
   <body class="game-world">
+    <div id="boot-loader" role="status" aria-live="polite">
+      <div class="boot-kicker">KANCHANPUR WORLD</div>
+      <div class="boot-title">Kanchanpur · entering the world</div>
+      <div class="boot-stage">Starting the engine</div>
+      <div class="boot-track"><div class="boot-fill"></div></div>
+      <noscript><p class="boot-stage">This map needs JavaScript and WebGL2.</p></noscript>
+    </div>
     <header class="topbar">
-      <div class="brand"><span class="logo">K</span> Kanchanpur World <span class="tagline">Explore the district</span></div>
+      <div class="brand"><img class="logo logo-img" src="../assets/icons/mahakali-emblem/mahakali-emblem.webp" alt="" width="38" height="38" /> Kanchanpur World <span class="tagline">Explore the district</span></div>
       <form id="world-search" class="world-search" role="search">
         <input id="place-query" type="search" placeholder="Search Kanchanpur places…" aria-label="Search Kanchanpur places" aria-controls="world-results" autocomplete="off" />
         <button id="place-submit" type="submit" aria-label="Search places" title="Search places"></button>

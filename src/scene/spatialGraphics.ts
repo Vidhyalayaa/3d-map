@@ -3,6 +3,14 @@ import * as THREE from 'three';
 const CELL = 400;
 const EVICT_AFTER_MS = 5000;
 const dynamicLamp = (name: string) => /^(lampBulbs|lampPools)$/.test(name);
+/** PERF PLAN P1: a feature whose projected radius is below this many
+ * pixels at its nearest point is skipped (small-feature culling). */
+export const MIN_FEATURE_PX = 1.5;
+/** Merged decorative building details (balconies, tanks…) have no
+ * per-instance size; treat each as a feature of about this radius (m). */
+const DETAIL_FEATURE_RADIUS = 3;
+/** Ground-cover sources wider than this stay exempt from size culling. */
+const MAX_CULLABLE_FEATURE = 40;
 
 type RenderMesh = THREE.Mesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]>;
 interface Chunk {
@@ -15,6 +23,67 @@ interface Chunk {
   managedVisible: boolean;
   /** True when this mesh is one cell of a sliced source that has a far twin. */
   sliced: boolean;
+  /** World radius of one repeated feature (one instance / one detail), or Infinity when unknown. */
+  feature: number;
+}
+
+/** Per-frame view inputs for distance culling (PERF PLAN P1). All optional:
+ * without them update() behaves exactly as before. */
+export interface CullView {
+  /** Pixels per world unit at distance 1: drawingBufferHeight / (2·tan(fov/2)). */
+  pxPerUnit?: number;
+  /** Distance beyond which fogged meshes are fully fog-coloured everywhere
+   * on screen: fog.far widened for off-axis view depth (see fogCullDistance). */
+  fogCullDistance?: number;
+  /** Shadow camera footprint; caster visibility changes inside it change shadowSignature. */
+  shadowBox?: THREE.Box3;
+}
+
+/** Radius of one repeated feature of a mesh: per-instance radius (scaled)
+ * for instanced meshes, a fixed radius for merged detail meshes, Infinity
+ * (never size-culled) for merged geometry whose parts are unknown. */
+function featureRadius(mesh: RenderMesh, detail: boolean): number {
+  const inst = mesh as THREE.InstancedMesh;
+  if (inst.isInstancedMesh) {
+    const g = mesh.geometry;
+    if (!g.boundingSphere) g.computeBoundingSphere();
+    const r = g.boundingSphere?.radius ?? Infinity;
+    const e = inst.instanceMatrix.array as ArrayLike<number>;
+    let scale = 0;
+    // Max axis scale over instances (column lengths of each 4×4).
+    for (let i = 0; i < inst.count; i++) {
+      const o = i * 16;
+      scale = Math.max(scale,
+        Math.hypot(e[o], e[o + 1], e[o + 2]),
+        Math.hypot(e[o + 4], e[o + 5], e[o + 6]),
+        Math.hypot(e[o + 8], e[o + 9], e[o + 10]));
+    }
+    const world = mesh.matrixWorld.getMaxScaleOnAxis();
+    const radius = r * (scale || 1) * world;
+    return radius > MAX_CULLABLE_FEATURE ? Infinity : radius;
+  }
+  return detail ? DETAIL_FEATURE_RADIUS * mesh.matrixWorld.getMaxScaleOnAxis() : Infinity;
+}
+
+type Fogged = THREE.Material & { fog?: boolean };
+/** Allocation-free (runs per shown mesh per frame). */
+function allFogged(mesh: RenderMesh): boolean {
+  const m = mesh.material;
+  if (!Array.isArray(m)) return (m as Fogged).fog === true;
+  for (let i = 0; i < m.length; i++) if ((m[i] as Fogged).fog !== true) return false;
+  return true;
+}
+
+/** Small-feature + fog cull for one mesh. Pure so it can be unit-tested. */
+export function cullByView(bounds: THREE.Box3, feature: number, fogged: boolean, cameraPos: THREE.Vector3, view?: CullView): boolean {
+  return view ? cullAtDistance(bounds.distanceToPoint(cameraPos), feature, fogged, view) : false;
+}
+
+/** cullByView with the bounds distance already known. */
+function cullAtDistance(d: number, feature: number, fogged: boolean, view: CullView): boolean {
+  if (fogged && view.fogCullDistance !== undefined && Number.isFinite(view.fogCullDistance) && d > view.fogCullDistance) return true;
+  if (view.pxPerUnit && Number.isFinite(feature) && d > 0) return (feature * view.pxPerUnit) / d < MIN_FEATURE_PX;
+  return false;
 }
 
 function cell(x: number, z: number) { return `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`; }
@@ -158,6 +227,17 @@ interface FarTwin {
   mesh: RenderMesh;
   enabled: boolean;
   managedVisible: boolean;
+  bounds: THREE.Box3;
+  feature: number;
+}
+
+/** Linear fog uses view depth, which is shorter than straight-line distance
+ * off-axis. A point at distance d appears at depth ≥ d·cos(half-diagonal
+ * FOV), so fog.far / that cosine is the safe straight-line cull distance. */
+export function fogCullDistance(fogFar: number, fovDeg: number, aspect: number): number {
+  const tv = Math.tan(THREE.MathUtils.degToRad(fovDeg) / 2);
+  const cos = 1 / Math.sqrt(1 + tv * tv * (1 + aspect * aspect));
+  return fogFar / cos;
 }
 
 /** Static world graphics partitioned into independently visible, independently uploaded cells.
@@ -174,6 +254,9 @@ export class SpatialGraphics {
   private chunks: Chunk[];
   private far: FarTwin[] = [];
   private disposed = false;
+  /** PERF PLAN P1: hash of the shadow casters visible inside the shadow box
+   * after the last update(); changes only when the shadow map content would. */
+  shadowSignature = 0;
 
   constructor(meshes: RenderMesh[], enabled: boolean[], farMeshes: RenderMesh[] = [], farEnabled: boolean[] = [], sliced: boolean[] = []) {
     this.meshes = meshes;
@@ -182,31 +265,43 @@ export class SpatialGraphics {
       if (dynamicLamp(mesh.name)) return;
       mesh.updateWorldMatrix(true, false);
       const bounds = new THREE.Box3().setFromObject(mesh);
-      const entry = { mesh, bounds, detail: detailName(mesh.name), enabled: enabled[i], lastVisible: -Infinity, resident: false, managedVisible: false, sliced: sliced[i] ?? false };
+      const detail = detailName(mesh.name);
+      const entry = { mesh, bounds, detail, enabled: enabled[i], lastVisible: -Infinity, resident: false, managedVisible: false, sliced: sliced[i] ?? false, feature: featureRadius(mesh, detail) };
       // update() must run before first render, allowing near-mode startup to upload only nearby cells.
       mesh.visible = false;
       this.chunks.push(entry);
     });
     farMeshes.forEach((mesh, i) => {
+      mesh.updateWorldMatrix(true, false);
+      const bounds = new THREE.Box3().setFromObject(mesh);
       mesh.visible = false;
-      this.far.push({ mesh, enabled: farEnabled[i] ?? true, managedVisible: false });
+      this.far.push({ mesh, enabled: farEnabled[i] ?? true, managedVisible: false, bounds, feature: featureRadius(mesh, detailName(mesh.name)) });
     });
   }
 
-  update(camera: THREE.PerspectiveCamera, nearMode: boolean, viewDistance=220): { visible: number; total: number } {
+  update(camera: THREE.PerspectiveCamera, nearMode: boolean, viewDistance=220, view?: CullView): { visible: number; total: number } {
     if (this.disposed) return { visible: 0, total: 0 };
     const now = performance.now();
     let visible = 0;
+    let sig = 0;
+    const shadowBox = view?.shadowBox;
+    const noteCaster = (mesh: RenderMesh, bounds: THREE.Box3, index: number) => {
+      if (mesh.castShadow && (!shadowBox || shadowBox.intersectsBox(bounds))) sig = (Math.imul(sig, 31) + index + 1) | 0;
+    };
     // Far twins: shown only in far (map) mode, where per-cell culling buys
-    // nothing because the whole area is on screen anyway.
-    for (const f of this.far) {
+    // nothing because the whole area is on screen anyway. PERF PLAN P1:
+    // twins smaller than a pixel or beyond fog-far are skipped, so the
+    // map view no longer pays for every prop in every resident tile.
+    for (let i = 0; i < this.far.length; i++) {
+      const f = this.far[i];
       if (f.mesh.visible !== f.managedVisible) f.enabled = f.mesh.visible;
-      const show = !nearMode && f.enabled;
+      const show = !nearMode && f.enabled && !(view && cullAtDistance(f.bounds.distanceToPoint(camera.position), f.feature, allFogged(f.mesh), view));
       f.mesh.visible = show;
       f.managedVisible = show;
-      if (show) visible++;
+      if (show) { visible++; noteCaster(f.mesh, f.bounds, -1 - i); }
     }
-    for (const c of this.chunks) {
+    for (let i = 0; i < this.chunks.length; i++) {
+      const c = this.chunks[i];
       if (c.mesh.visible !== c.managedVisible) c.enabled = c.mesh.visible;
       // QUALITY ROUND 2: detail radius 80 → 220 m. At 80 m, benches/poles/
       // parked vehicles popped out mid-street in walk mode; 220 m keeps the
@@ -215,12 +310,14 @@ export class SpatialGraphics {
       // Box distance keeps broad ground/water primitives visible when they extend near the player.
       // Sliced cells render only in near mode (their far twin covers far mode);
       // unsliced originals render in both modes, as before.
+      // One distance per cell per frame, shared by the radius test and the view cull.
+      const d = c.enabled && (nearMode || !c.sliced) ? c.bounds.distanceToPoint(camera.position) : Infinity;
       const show = c.enabled && (nearMode
-        ? c.bounds.distanceToPoint(camera.position) < radius + (c.mesh.visible ? 25 : 0)
-        : !c.sliced);
+        ? d < radius + (c.mesh.visible ? 25 : 0)
+        : !c.sliced) && !(view && cullAtDistance(d, c.feature, allFogged(c.mesh), view));
       c.mesh.visible = show;
       c.managedVisible = show;
-      if (show) { visible++; c.lastVisible = now; c.resident = true; }
+      if (show) { visible++; c.lastVisible = now; c.resident = true; noteCaster(c.mesh, c.bounds, i); }
       else if (!dynamicLamp(c.mesh.name) && c.resident && now - c.lastVisible >= EVICT_AFTER_MS) {
         c.mesh.geometry.dispose();
         // Instanced matrix/colour buffers belong to the mesh, not its BufferGeometry.
@@ -228,6 +325,7 @@ export class SpatialGraphics {
         c.resident = false;
       }
     }
+    this.shadowSignature = sig;
     return { visible, total: this.chunks.length + this.far.length };
   }
 
@@ -267,13 +365,18 @@ export class TimeSlicer {
   }
 }
 
-export async function prepareSpatialGraphics(root: THREE.Object3D, onYield: () => Promise<void> = async () => {}, onProgress?: (fraction: number) => void): Promise<SpatialGraphics> {
+/** PERF PLAN P1: slice budget while the game is running (streamed tiles).
+ * 40 ms slices held a frame for 2–3 vsyncs; 8 ms keeps 60 fps pacing. The
+ * initial build behind the loading screen keeps the default 40 ms. */
+export const STREAMING_SLICE_MS = 8;
+
+export async function prepareSpatialGraphics(root: THREE.Object3D, onYield: () => Promise<void> = async () => {}, onProgress?: (fraction: number) => void, budgetMs = 40): Promise<SpatialGraphics> {
   root.updateWorldMatrix(true, true);
   const originals: RenderMesh[] = [];
   root.traverse(o => { if ((o as THREE.Mesh).isMesh) originals.push(o as RenderMesh); });
   const meshes: RenderMesh[] = [], enabled: boolean[] = [], sliced: boolean[] = [];
   const farMeshes: RenderMesh[] = [], farEnabled: boolean[] = [];
-  const slicer = new TimeSlicer(onYield);
+  const slicer = new TimeSlicer(onYield, budgetMs);
   let done = 0;
   for (const source of originals) {
     const parent = source.parent;
@@ -298,4 +401,28 @@ export async function prepareSpatialGraphics(root: THREE.Object3D, onYield: () =
   }
   root.updateWorldMatrix(true, true);
   return new SpatialGraphics(meshes, enabled, farMeshes, farEnabled, sliced);
+}
+
+/**
+ * PERF PLAN P1: bake the local matrices of a placed, static world tile and
+ * stop three.js recomposing them every frame. Measured: updateMatrixWorld was
+ * ~21 % of walk-view main-thread time at 12 tiles (~7.7k objects) because
+ * every object had matrixAutoUpdate=true and recomposed + re-multiplied its
+ * matrix each frame. Frozen objects still inherit their parent's matrixWorld
+ * if it ever changes (three skips only the local compose).
+ *
+ * `live` subtrees (e.g. swinging park gates) keep auto-updating. Anything
+ * that must move an object inside a frozen tile later has to call
+ * `object.updateMatrix()` itself — see docs/PERFORMANCE-PLAN.md.
+ */
+export function freezeStaticTransforms(root: THREE.Object3D, live: ReadonlySet<THREE.Object3D> = new Set()): number {
+  let frozen = 0;
+  const visit = (o: THREE.Object3D) => {
+    if (live.has(o)) return;
+    if (o.matrixAutoUpdate) { o.updateMatrix(); o.matrixAutoUpdate = false; frozen++; }
+    for (const child of o.children) visit(child);
+  };
+  visit(root);
+  root.updateMatrixWorld(true);
+  return frozen;
 }

@@ -409,8 +409,8 @@ describe('R84 full-experience probes', () => {
     const stamp = { stamp: true, alpha: 0.8, depth: 0.5, wetPrint: false, ttl: 600 };
     for (let i = 0; i < 5000; i++) fp.stamp(i, 0, 0, 0, 1, stamp as never);
     fp.update(1, 0);
-    expect(fp.prints.length).toBe(600);
-    expect(fp.alive).toBeLessThanOrEqual(600);
+    expect(fp.prints.length).toBe(220);
+    expect(fp.alive).toBeLessThanOrEqual(220);
     const pot = new DestructibleState('pot');
     pot.hit(6, 1, 0, false);
     expect(pot.down).toBe(true);

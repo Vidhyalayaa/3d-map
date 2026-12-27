@@ -333,7 +333,7 @@ export function applyFwuTextures(root: THREE.Object3D): void {
       const signId = m.userData?.fwuSign as number | undefined;
       if (signId) {
         const spec = FWU_SIGN_TEXTURES[signId - 1];
-        if (spec && !m.map) { const t = signTexture(spec.lines, spec.bg, spec.fg); if (t) { m.map = t; m.color.set('#ffffff'); m.needsUpdate = true; } }
+        if (spec && !m.map) { const t = cachedSignTexture(signId, spec); if (t) { m.map = t; m.color.set('#ffffff'); m.needsUpdate = true; } }
         continue;
       }
       const code = m.userData?.fwuTex as number | undefined;
@@ -352,6 +352,19 @@ const FWU_SIGN_TEXTURES: { lines: readonly string[]; bg: string; fg: string }[] 
   { lines: ['स्वा', 'ग', 'तम्'], bg: '#a9cfe8', fg: '#10294f' },
   { lines: ['SCHOOL OF ENGINEERING'], bg: '#5b3a8e', fg: '#f4f2ec' },
 ];
+/** PERF PLAN P1: one canvas texture per sign id for the page lifetime. The
+ * signs were redrawn into a fresh 1024-px canvas texture on every call —
+ * each FWU tile reload and each realism material swap — and chunk disposal
+ * never freed material maps, so they leaked. Six textures, shared and
+ * never disposed by chunk eviction (disposeChunkObjects leaves maps alone). */
+const SIGN_CACHE = new Map<number, THREE.CanvasTexture>();
+function cachedSignTexture(signId: number, spec: { lines: readonly string[]; bg: string; fg: string }): THREE.CanvasTexture | null {
+  const hit = SIGN_CACHE.get(signId);
+  if (hit) return hit;
+  const t = signTexture(spec.lines, spec.bg, spec.fg);
+  if (t) SIGN_CACHE.set(signId, t);
+  return t;
+}
 function signTexture(lines: readonly string[], bg: string, fg: string, aspect = 0.24): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');

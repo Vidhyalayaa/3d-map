@@ -42,6 +42,26 @@ describe('fixed-world neighborhood streaming', () => {
     expect(detach).toHaveBeenCalled();streamer.dispose();
   });
 
+  it('arrivalRadius loads only the drop tile first, then expands the ring once it lands', async () => {
+    const resolvers: (() => void)[] = [];
+    const load = vi.fn((b: BBox) => new Promise<CityData>((r) => resolvers.push(() => r(data(b)))));
+    const streamer = new WorldStreamer({ origin, radius: 1, arrivalRadius: 0, load, attach: async () => {}, detach: vi.fn() });
+    streamer.update(origin.lon, origin.lat);
+    await flush();
+    // Up front only the drop tile is requested, not the whole radius-1 ring.
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(streamer.counts.pending).toBe(1);
+    // Land the drop tile; the ring then grows to the full radius behind it.
+    resolvers.shift()!();
+    await flush();
+    expect(load.mock.calls.length).toBeGreaterThan(1);
+    expect(streamer.counts.loaded).toBe(1);
+    while (resolvers.length) { resolvers.shift()!(); await flush(); }
+    await streamer.ready();
+    expect(streamer.counts.loaded).toBe(9);
+    streamer.dispose();
+  });
+
   it('skips cells with no accepted centre or corner and limits a deliberately tiny neighborhood', async () => {
     const load=vi.fn(async(b:BBox)=>data(b));
     const streamer=new WorldStreamer({origin,maxResident:1,contains:(lon,lat)=>Math.abs(lon-origin.lon)<.0001&&Math.abs(lat-origin.lat)<.0001,load,attach:async()=>{},detach:()=>{}});

@@ -53,7 +53,36 @@ export interface AircraftSpec {
   groundHeightM: number;
   wingspanM: number;
   lengthM: number;
+  /** FIGHTER: dry (military power) thrust. When set, `maxThrustN` is
+   *  full afterburner and the last `abFrom` of throttle travel lights it. */
+  dryThrustN?: number;
+  /** Throttle fraction where the afterburner detent starts (default 0.8). */
+  abFrom?: number;
+  /** Handling: max roll / pitch rate (rad/s at full authority), hands-off
+   *  roll and pitch stability, attitude limits (rad), rudder yaw rate. */
+  handling?: {
+    rollRate: number; pitchRate: number;
+    rollStability: number; pitchStability: number;
+    maxBank: number; maxPitchUp: number; maxPitchDown: number;
+    yawRate: number;
+  };
+  /** Induced-drag factor k in Cd = Cd0 + k·Cl² (default 0.055). Low
+   *  aspect-ratio fighter wings bleed far more energy at high alpha. */
+  inducedK?: number;
+  /** Transonic drag rise: extra Cd per Mach above `waveFromMach`. */
+  waveDrag?: number;
+  waveFromMach?: number;
+  /** Thrust lapse with airspeed: factor = clamp(1 - v/lapseV, lapseMin, 1). */
+  thrustLapseV?: number;
+  thrustLapseMin?: number;
 }
+
+/** Light trainer handling (the pre-fighter defaults, unchanged). */
+const DEFAULT_HANDLING = {
+  rollRate: 1.2, pitchRate: 0.45, rollStability: 1.1, pitchStability: 1.4,
+  maxBank: 1.2, maxPitchUp: 0.85, maxPitchDown: 0.9, yawRate: 0.24,
+} as const;
+const SPEED_OF_SOUND = 340;
 
 export const AIRCRAFT_SPECS: Record<AircraftClass, AircraftSpec> = {
   // Light piston trainer class (generic, no make/model claim).
@@ -63,12 +92,25 @@ export const AIRCRAFT_SPECS: Record<AircraftClass, AircraftSpec> = {
     clMax: 1.6, cd0: 0.04, groundHeightM: 1.15,
     wingspanM: 11, lengthM: 8.2,
   },
-  // Small twin-jet class (generic, neutral livery).
+  // FIGHTER JET: US single-engine multirole fighter class (generic
+  // airframe, no make/model claim). Combat weight ~12 t, 27.9 m² wing,
+  // ~76 kN dry / ~129 kN with afterburner (T/W > 1), fly-by-wire roll
+  // ~180°/s that holds the bank hands-off, rotation ~265 km/h, and a
+  // transonic drag rise that tops it out near Mach 0.9 at low level
+  // (keeps the streamed district world ahead of the jet).
   jet: {
-    label: 'Small jet', massKg: 4200, wingAreaM2: 28,
-    maxThrustN: 21000, spoolRate: 0.55, throttleRate: 0.38,
-    clMax: 1.55, cd0: 0.055, groundHeightM: 1.35,
-    wingspanM: 13, lengthM: 11.5,
+    label: 'Fighter jet', massKg: 12000, wingAreaM2: 27.9,
+    maxThrustN: 129000, dryThrustN: 76000, abFrom: 0.8,
+    spoolRate: 0.55, throttleRate: 0.6,
+    clMax: 1.6, cd0: 0.024, groundHeightM: 1.65,
+    wingspanM: 9.8, lengthM: 15,
+    handling: {
+      rollRate: 3.1, pitchRate: 0.95, rollStability: 0.12, pitchStability: 0.35,
+      maxBank: 1.45, maxPitchUp: 1.25, maxPitchDown: 1.2, yawRate: 0.3,
+    },
+    inducedK: 0.12, // AR ≈ 3.4, e ≈ 0.78
+    waveDrag: 0.55, waveFromMach: 0.82,
+    thrustLapseV: 900, thrustLapseMin: 0.75,
   },
 };
 
@@ -211,6 +253,10 @@ export class AircraftPhysics {
   readonly wind = new Vector3();
   /** Turbulence intensity 0..1 (from weather wind/rain). */
   turbulence = 0;
+  /** FIGHTER: afterburner light-up 0..1 (flame FX, HUD 'AB'). */
+  afterburner01 = 0;
+  /** FIGHTER: Mach number (true airspeed / 340 m/s). */
+  mach = 0;
   /** ROUND 102 feel state for camera/sound/FX. */
   buffet01 = 0; push01 = 0; bumpM = 0; float01 = 0;
   gOffsetM = 0; heaviness01 = 0; dragNoise01 = 0;
@@ -344,7 +390,9 @@ export class AircraftPhysics {
       cl = Math.max(0.25, spec.clMax - (this.alpha - ALPHA_CRIT) * 3.2);
     }
     cl = MathUtils.clamp(cl, -0.5, spec.clMax);
-    const cd = spec.cd0 + 0.055 * cl * cl
+    this.mach = this.airspeed / SPEED_OF_SOUND;
+    const wave = spec.waveDrag ? spec.waveDrag * Math.max(0, this.mach - (spec.waveFromMach ?? 0.82)) : 0;
+    const cd = spec.cd0 + wave + (spec.inducedK ?? 0.055) * cl * cl
       + 0.028 * this.gearTransit + 0.03 * this.flap
       + (input.brake && !this.grounded ? 0.07 : 0)
       + (this.stalled ? 0.09 : 0);
@@ -373,8 +421,19 @@ export class AircraftPhysics {
     // Thrust along the nose; prop thrust fades with airspeed.
     const thrustFactor = this.kind === 'prop'
       ? MathUtils.clamp(1 - this.airspeed / 105, 0.32, 1)
-      : MathUtils.clamp(1 - this.airspeed / 420, 0.72, 1);
-    const thrustAccel = (this.spool * spec.maxThrustN * thrustFactor) / spec.massKg;
+      : MathUtils.clamp(1 - this.airspeed / (spec.thrustLapseV ?? 420), spec.thrustLapseMin ?? 0.72, 1);
+    // FIGHTER: dry power up to the afterburner detent, then reheat
+    // adds the rest of the thrust over the last stretch of travel.
+    let thrustN = this.spool * spec.maxThrustN;
+    if (spec.dryThrustN) {
+      const abFrom = spec.abFrom ?? 0.8;
+      const ab = MathUtils.clamp((this.spool - abFrom) / (1 - abFrom), 0, 1);
+      this.afterburner01 = ab;
+      thrustN = this.spool <= abFrom
+        ? spec.dryThrustN * (this.spool / abFrom)
+        : spec.dryThrustN + (spec.maxThrustN - spec.dryThrustN) * ab;
+    }
+    const thrustAccel = (thrustN * thrustFactor) / spec.massKg;
 
     // Flight-surface authority scales with dynamic pressure.
     const authority = MathUtils.clamp((this.airspeed / vs) ** 2, 0, 1.1);
@@ -428,25 +487,45 @@ export class AircraftPhysics {
 
     // --- Airborne attitude dynamics ---
     const level = input.level;
-    const pitchInput = level ? MathUtils.clamp(-this.pitch * 2.2, -1, 1) : input.pitch;
+    let pitchInput = level ? MathUtils.clamp(-this.pitch * 2.2, -1, 1) : input.pitch;
+    // FIGHTER fly-by-wire alpha limiter: back-stick authority fades
+    // as the wing nears the stall, so a hard pull turns instead of
+    // departing (the trainer keeps the raw, stallable elevator).
+    if (spec.handling && pitchInput > 0) {
+      const onset = ALPHA_CRIT * 0.8;
+      pitchInput *= MathUtils.clamp(1 - (this.alpha - onset) / (ALPHA_CRIT - onset), 0, 1);
+      // Landing law (gear down, landing power, inside a wingspan of the runway): once
+      // the sink is arrested, more back-stick no longer raises the nose,
+      // so the flare settles the jet on instead of ballooning it up.
+      if (this.gearTransit > 0.5 && this.agl < spec.wingspanM && this.throttle < 0.6) {
+        pitchInput *= MathUtils.clamp(-(this.velocity.y + 0.3) / 1.2, 0, 1);
+      }
+    }
     const rollInput = level ? MathUtils.clamp(this.roll * 2.4, -1, 1) : input.roll;
     // Elevator: pitch rate from authority, pitch stability toward
     // trim, stall nose-drop.
-    const pitchRateTarget = pitchInput * 0.45 * authority
-      - (this.pitch - 0.02) * 1.4 * Math.min(1, authority)
+    // FIGHTER: fly-by-wire landing gains with the gear down (the real
+    // switch from up-and-away to take-off/landing control laws): calmer
+    // pitch and roll so the flare holds instead of ballooning.
+    const base = spec.handling ?? DEFAULT_HANDLING;
+    const H = spec.handling && this.gearTransit > 0.5
+      ? { ...base, pitchRate: base.pitchRate * 0.5, pitchStability: Math.max(1.2, base.pitchStability), rollRate: base.rollRate * 0.55, rollStability: Math.max(0.6, base.rollStability) }
+      : base;
+    const pitchRateTarget = pitchInput * H.pitchRate * authority
+      - (this.pitch - 0.02) * H.pitchStability * Math.min(1, authority)
       - (this.stalled ? 0.55 : 0);
     this.pitchRate = MathUtils.damp(this.pitchRate, pitchRateTarget, 3.2, STEP);
-    this.pitch = MathUtils.clamp(this.pitch + this.pitchRate * STEP, -0.9, 0.85);
+    this.pitch = MathUtils.clamp(this.pitch + this.pitchRate * STEP, -H.maxPitchDown, H.maxPitchUp);
     // Aileron: roll right = roll decreases (scene convention);
     // dihedral stability gently levels the wings hands-off.
-    const rollRateTarget = -rollInput * 1.2 * authority
-      - this.roll * 1.1 * Math.min(1, authority);
+    const rollRateTarget = -rollInput * H.rollRate * authority
+      - this.roll * H.rollStability * Math.min(1, authority);
     this.rollRate = MathUtils.damp(this.rollRate, rollRateTarget, 3.4, STEP);
-    this.roll = MathUtils.clamp(this.roll + this.rollRate * STEP, -1.2, 1.2);
+    this.roll = MathUtils.clamp(this.roll + this.rollRate * STEP, -H.maxBank, H.maxBank);
     // Coordinated turn from bank + rudder yaw.
     const turnRate = (GRAVITY * Math.tan(this.roll)) / Math.max(14, this.airspeed)
       * (this.stalled ? 0.35 : 1);
-    this.yaw += (turnRate - input.yaw * 0.24 * authority) * STEP;
+    this.yaw += (turnRate - input.yaw * H.yawRate * authority) * STEP;
     this.yaw = Math.atan2(Math.sin(this.yaw), Math.cos(this.yaw));
 
     // --- Airborne forces ---

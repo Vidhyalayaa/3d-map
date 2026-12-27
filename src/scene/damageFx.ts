@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { VehicleDamage } from './damage';
 import { applyVehicleFinish, type FinishKind } from './vehicleFinish';
+import { softParticleTexture } from './particleTexture';
 
 /**
  * OVERHAUL PHASE 6 — damage visuals + pooled effects (§12).
@@ -176,7 +177,10 @@ interface Particle {
   vx: number; vy: number; vz: number;
   life: number; maxLife: number;
   r: number; g: number; b: number;
-  gravity: number; drag: number; grow: number;
+  /** gravity: +up buoyancy / -down fall (m/s²). drag: velocity damping /s.
+   *  size: base point size (world m). grow: size added per second of life
+   *  (billowing). swirl: horizontal turbulence strength (smoke). opacity: peak. */
+  gravity: number; drag: number; size: number; grow: number; swirl: number; opacity: number;
 }
 
 /**
@@ -189,6 +193,9 @@ export class DamageFx {
   private points: THREE.Points;
   private positions = new Float32Array(MAX_PARTICLES * 3);
   private colors = new Float32Array(MAX_PARTICLES * 3);
+  private sizes = new Float32Array(MAX_PARTICLES);
+  private alphas = new Float32Array(MAX_PARTICLES);
+  private time = 0;
   private particles: Particle[] = [];
   private cursor = 0;
   private ring: THREE.Mesh;
@@ -207,20 +214,53 @@ export class DamageFx {
     for (let i = 0; i < MAX_PARTICLES; i++) {
       this.particles.push({
         alive: false, x: 0, y: -100, z: 0, vx: 0, vy: 0, vz: 0,
-        life: 0, maxLife: 1, r: 1, g: 1, b: 1, gravity: 0, drag: 0, grow: 0,
+        life: 0, maxLife: 1, r: 1, g: 1, b: 1, gravity: 0, drag: 0, size: 0.6, grow: 0, swirl: 0, opacity: 0.8,
       });
       this.positions[i * 3 + 1] = -100;
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(this.positions, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(this.colors, 3));
-    const mat = new THREE.PointsMaterial({
-      size: 0.55, vertexColors: true, transparent: true, opacity: 0.75,
-      depthWrite: false, sizeAttenuation: true,
+    geo.setAttribute('aSize', new THREE.BufferAttribute(this.sizes, 1));
+    geo.setAttribute('aAlpha', new THREE.BufferAttribute(this.alphas, 1));
+    // Per-particle size + alpha so smoke can start small and billow out large
+    // (grow) and fade softly, while debris stays small — a PointsMaterial can
+    // only size every point the same. Size attenuation matches three's world
+    // units via uScale (viewport half-height), refreshed in onBeforeRender.
+    const mat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false,
+      uniforms: { uMap: { value: softParticleTexture() }, uScale: { value: 400 } },
+      vertexShader: `
+        attribute float aSize;
+        attribute float aAlpha;
+        attribute vec3 color;
+        varying vec3 vColor;
+        varying float vAlpha;
+        uniform float uScale;
+        void main() {
+          vColor = color; vAlpha = aAlpha;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_Position = projectionMatrix * mv;
+          gl_PointSize = clamp(aSize * (uScale / max(0.001, -mv.z)), 1.0, 220.0);
+        }`,
+      fragmentShader: `
+        uniform sampler2D uMap;
+        varying vec3 vColor;
+        varying float vAlpha;
+        void main() {
+          float a = texture2D(uMap, gl_PointCoord).a * vAlpha;
+          if (a < 0.01) discard;
+          gl_FragColor = vec4(vColor, a);
+        }`,
     });
     this.points = new THREE.Points(geo, mat);
     this.points.frustumCulled = false;
     this.points.visible = false;
+    // Keep size attenuation correct across viewport size / DPR changes.
+    this.points.onBeforeRender = (renderer) => {
+      const s = renderer.getDrawingBufferSize(new THREE.Vector2());
+      mat.uniforms.uScale.value = s.y * 0.5;
+    };
     this.group.add(this.points);
 
     this.ring = new THREE.Mesh(
@@ -249,7 +289,7 @@ export class DamageFx {
     this.cursor = (this.cursor + 1) % MAX_PARTICLES;
     Object.assign(slot, {
       alive: true, vx: 0, vy: 1, vz: 0, life: 0, maxLife: 1.4,
-      r: 0.4, g: 0.4, b: 0.4, gravity: 0, drag: 0.6, grow: 0,
+      r: 0.4, g: 0.4, b: 0.4, gravity: 0, drag: 0.6, size: 0.6, grow: 0, swirl: 0, opacity: 0.8,
     }, p);
   }
 
@@ -265,16 +305,20 @@ export class DamageFx {
         this.spawn({
           x: x + j(), y, z: z + j(),
           vx: j() * 1.4, vy: 2.2 + Math.random() * 2.4, vz: j() * 1.4,
-          maxLife: 0.5 + Math.random() * 0.5,
+          maxLife: 0.6 + Math.random() * 0.6,
           r: 1, g: 0.42 + Math.random() * 0.25, b: 0.1, drag: 1.2,
+          size: 0.8, grow: 1.2, swirl: 0.6, opacity: 0.95,
         });
       } else {
         const grey = 0.16 + Math.random() * 0.22;
         this.spawn({
           x: x + j(), y, z: z + j(),
           vx: j(), vy: 1.1 + smoke * 1.6 + Math.random(), vz: j(),
-          maxLife: 1.4 + Math.random() * 1.6,
-          r: grey, g: grey, b: grey, drag: 0.5,
+          // Larger, longer-lived, buoyant and billowing: starts ~0.9 m and
+          // expands past ~6 m, keeps rising (buoyancy) and swirls (turbulence).
+          maxLife: 2.6 + Math.random() * 2.4,
+          r: grey, g: grey, b: grey, drag: 0.4,
+          size: 0.9, grow: 2.4, swirl: 1.1, gravity: 0.6, opacity: 0.5,
         });
       }
     }
@@ -296,8 +340,9 @@ export class DamageFx {
       this.spawn({
         x: x + j(), y: y + j() * 0.5, z: z + j(),
         vx: vx + j() * 2, vy: vy + Math.random() * 0.35, vz: vz + j() * 2,
-        maxLife: 0.7 + Math.random() * 0.9,
+        maxLife: 0.9 + Math.random() * 1.1,
         r: grey, g: grey, b: grey * 1.02, drag: 1.1, gravity: 0.35,
+        size: 0.45, grow: 1.1, swirl: 0.5, opacity: Math.min(1, opacity),
       });
     }
   }
@@ -313,6 +358,7 @@ export class DamageFx {
         vx: Math.cos(a) * sp, vy: 1 + Math.random() * 2.6 * strength, vz: Math.sin(a) * sp,
         maxLife: 0.6 + Math.random() * 0.9,
         r: 0.55, g: 0.52, b: 0.48, gravity: -7.5, drag: 0.4,
+        size: 0.28, grow: 0, opacity: 1,
       });
     }
   }
@@ -342,9 +388,11 @@ export class DamageFx {
       this.spawn({
         x: x + (Math.random() - 0.5) * scale, y: y + Math.random() * 0.8 * scale, z: z + (Math.random() - 0.5) * scale,
         vx: Math.cos(a) * sp, vy: (2 + Math.random() * 6.5) * scale, vz: Math.sin(a) * sp,
-        maxLife: fire ? 0.7 + Math.random() : 1.8 + Math.random() * 2,
+        maxLife: fire ? 0.7 + Math.random() : 2.4 + Math.random() * 2.4,
         r: fire ? 1 : 0.14, g: fire ? 0.38 + Math.random() * 0.3 : 0.13, b: fire ? 0.08 : 0.12,
-        gravity: fire ? 1.5 : -2.5, drag: 0.9,
+        gravity: fire ? 1.5 : 0.4, drag: 0.9,
+        size: fire ? 1.1 * scale : 1.3 * scale, grow: fire ? 1.6 : 3.2 * scale,
+        swirl: fire ? 0.7 : 1.3, opacity: fire ? 0.95 : 0.55,
       });
     }
     this.ring.position.set(x, Math.max(0.25, y - 0.1), z); // R107 elevated crash
@@ -377,9 +425,10 @@ export class DamageFx {
         x: x + (Math.random() - 0.5) * 2, y, z: z + (Math.random() - 0.5) * 2,
         vx: Math.cos(a) * sp, vy: steam ? 1.2 + Math.random() : 2.5 + Math.random() * 5 * strength,
         vz: Math.sin(a) * sp,
-        maxLife: steam ? 1.6 + Math.random() * 1.6 : 0.7 + Math.random() * 0.8,
+        maxLife: steam ? 2.2 + Math.random() * 1.8 : 0.7 + Math.random() * 0.8,
         r: steam ? 0.75 : 0.85, g: steam ? 0.76 : 0.9, b: steam ? 0.78 : 0.95,
         gravity: steam ? 0.6 : -8.5, drag: 0.7,
+        size: steam ? 0.9 : 0.2, grow: steam ? 2.2 : 0, swirl: steam ? 0.9 : 0, opacity: steam ? 0.5 : 0.9,
       });
     }
   }
@@ -410,8 +459,9 @@ export class DamageFx {
           x: px, y, z: pz,
           vx: (Math.random() - 0.5) * 0.8, vy: 2 + Math.random() * 3 * intensity,
           vz: (Math.random() - 0.5) * 0.8,
-          maxLife: 0.45 + Math.random() * 0.55,
+          maxLife: 0.5 + Math.random() * 0.6,
           r: 1, g: 0.36 + Math.random() * 0.3, b: 0.08, drag: 1.1, gravity: 1.2,
+          size: 0.9, grow: 1.4, swirl: 0.7, opacity: 0.95,
         });
       } else {
         const grey = 0.1 + Math.random() * 0.16;
@@ -419,8 +469,9 @@ export class DamageFx {
           x: px, y: y + 0.6, z: pz,
           vx: (Math.random() - 0.5) * 0.5, vy: 1.6 + smoke * 2.4 + Math.random(),
           vz: (Math.random() - 0.5) * 0.5,
-          maxLife: 2 + Math.random() * 2.4,
-          r: grey, g: grey, b: grey, drag: 0.35, gravity: 0.8,
+          maxLife: 3 + Math.random() * 2.8,
+          r: grey, g: grey, b: grey, drag: 0.32, gravity: 0.7,
+          size: 1.1, grow: 3, swirl: 1.2, opacity: 0.5,
         });
       }
     }
@@ -436,6 +487,8 @@ export class DamageFx {
 
   update(dt: number): void {
     let anyAlive = false;
+    this.time += dt;
+    const t = this.time;
     for (let i = 0; i < MAX_PARTICLES; i++) {
       const p = this.particles[i];
       if (!p.alive) continue;
@@ -443,26 +496,42 @@ export class DamageFx {
       if (p.life >= p.maxLife) {
         p.alive = false;
         this.positions[i * 3 + 1] = -100;
+        this.alphas[i] = 0;
         continue;
       }
       anyAlive = true;
+      // Turbulence: smoke/steam curl sideways as they rise instead of going
+      // straight up, so the plume churns like real smoke.
+      if (p.swirl > 0) {
+        p.vx += Math.sin(p.y * 0.5 + p.z * 0.3 + t * 1.3) * p.swirl * dt;
+        p.vz += Math.cos(p.x * 0.3 + p.y * 0.5 + t * 1.1) * p.swirl * dt;
+      }
       const dragF = Math.max(0, 1 - p.drag * dt);
       p.vx *= dragF; p.vz *= dragF;
+      // gravity > 0 is buoyancy (smoke keeps rising), < 0 is fall (debris).
       p.vy = p.vy * dragF + p.gravity * dt;
       p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
       if (p.y < 0.06) { p.y = 0.06; p.vy = Math.abs(p.vy) * 0.3; }
-      const fade = 1 - p.life / p.maxLife;
+      const lifeN = p.life / p.maxLife;
+      // Soft fade in (first 12 %) and out (last 35 %) so puffs don't pop.
+      const fadeIn = Math.min(1, p.life / (p.maxLife * 0.12));
+      const fadeOut = Math.min(1, (1 - lifeN) / 0.35);
       this.positions[i * 3] = p.x;
       this.positions[i * 3 + 1] = p.y;
       this.positions[i * 3 + 2] = p.z;
-      this.colors[i * 3] = p.r * fade;
-      this.colors[i * 3 + 1] = p.g * fade;
-      this.colors[i * 3 + 2] = p.b * fade;
+      this.colors[i * 3] = p.r;
+      this.colors[i * 3 + 1] = p.g;
+      this.colors[i * 3 + 2] = p.b;
+      // Expansion: billow out over the particle's life.
+      this.sizes[i] = p.size + p.grow * p.life;
+      this.alphas[i] = p.opacity * Math.min(fadeIn, fadeOut);
     }
     this.points.visible = anyAlive;
     if (anyAlive) {
       (this.points.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
       (this.points.geometry.getAttribute('color') as THREE.BufferAttribute).needsUpdate = true;
+      (this.points.geometry.getAttribute('aSize') as THREE.BufferAttribute).needsUpdate = true;
+      (this.points.geometry.getAttribute('aAlpha') as THREE.BufferAttribute).needsUpdate = true;
     }
     if (this.ringT < 1.1) {
       this.ringT += dt;

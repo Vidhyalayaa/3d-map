@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { readFileSync } from 'node:fs';
 import { Traffic, cullRadiusFor } from '../src/scene/traffic';
-import { detailTierFor, shadowExtentFor } from '../src/scene/CityScene';
+import { detailTierFor, shadowExtentFor, snapShadowCentre } from '../src/scene/CityScene';
 import { SEAT_DROP, findLegBones } from '../src/scene/humanModel';
 import { createBuildingMaterial } from '../src/scene/buildings';
 import { patchWaterGlint } from '../src/scene/visualPatches';
@@ -47,11 +47,34 @@ const fakeShader = () => ({
 });
 
 describe('Realism Completion — shadows (item 1)', () => {
-  it('shadowExtentFor: map mode keeps the full extent, near modes tighten to 280 m', () => {
+  it('shadowExtentFor: map mode keeps the full extent, near modes tighten to 200 m (item 6)', () => {
     expect(shadowExtentFor(1000, false)).toBe(650);
-    expect(shadowExtentFor(1000, true)).toBe(280);
+    expect(shadowExtentFor(1000, true)).toBe(200); // item 6: finer near cascade (was 280)
     expect(shadowExtentFor(300, true)).toBe(195); // small world: never wider than before
     expect(shadowExtentFor(300, false)).toBe(195);
+  });
+
+  it('snapShadowCentre: quantises the box centre to whole texels in the light plane (item 6)', () => {
+    const right = new THREE.Vector3(1, 0, 0);
+    const up = new THREE.Vector3(0, 0, 1); // ground-plane basis (top-down light)
+    const out = new THREE.Vector3();
+    // extent 200, map 4096 -> texel = 400/4096 ≈ 0.09766 m
+    const texel = 400 / 4096;
+    // A centre 2.3 texels along +x snaps back to 2 texels.
+    snapShadowCentre(new THREE.Vector3(texel * 2.3, 0, texel * 4.8), right, up, 200, 4096, out);
+    expect(out.x).toBeCloseTo(texel * 2, 6);
+    expect(out.z).toBeCloseTo(texel * 5, 6); // 4.8 rounds to 5
+    // A point already on the grid is unchanged.
+    snapShadowCentre(new THREE.Vector3(texel * 7, 0, texel * -3), right, up, 200, 4096, out);
+    expect(out.x).toBeCloseTo(texel * 7, 6);
+    expect(out.z).toBeCloseTo(texel * -3, 6);
+    // The snap step never exceeds half a texel from the input.
+    const input = new THREE.Vector3(12.3456, 0, -7.891);
+    snapShadowCentre(input, right, up, 200, 4096, out);
+    expect(Math.hypot(out.x - input.x, out.z - input.z)).toBeLessThanOrEqual(texel * 0.7075);
+    // Degenerate basis returns the centre unchanged.
+    snapShadowCentre(input, new THREE.Vector3(), up, 200, 4096, out);
+    expect(out.equals(input)).toBe(true);
   });
 });
 

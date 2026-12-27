@@ -11,7 +11,7 @@ import { gainsForEnvironment } from '../src/scene/ambientAudio';
 function compile(mat: THREE.Material): { vertexShader: string; fragmentShader: string; uniforms: Record<string, unknown> } {
   const shader = {
     vertexShader: '#include <common>\nvoid main() {\n#include <beginnormal_vertex>\n#include <defaultnormal_vertex>\n#include <begin_vertex>\n#include <project_vertex>\n}',
-    fragmentShader: '#include <common>\nvoid main() {\n#include <color_fragment>\n#include <roughnessmap_fragment>\n#include <metalnessmap_fragment>\n#include <normal_fragment_maps>\n#include <emissivemap_fragment>\n#include <dithering_fragment>\n}',
+    fragmentShader: '#include <common>\nvoid main() {\n#include <color_fragment>\n#include <roughnessmap_fragment>\n#include <metalnessmap_fragment>\n#include <normal_fragment_maps>\n#include <lights_fragment_begin>\n#include <emissivemap_fragment>\n#include <dithering_fragment>\n}',
     uniforms: {} as Record<string, unknown>,
   } as unknown as THREE.WebGLProgramParametersWithUniforms;
   mat.onBeforeCompile(shader, null as unknown as THREE.WebGLRenderer);
@@ -64,21 +64,26 @@ describe('REALISM ROUND 9 — foliage sun backlight (both modes)', () => {
     const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
     patchFoliageTone(mat);
     const s = compile(mat);
-    expect(s.fragmentShader).toContain('uGlitterDir');
-    expect(s.fragmentShader).toContain('float folBack = pow(max(dot(vFolView, uGlitterDir), 0.0), 3.0) * uGlitterAmt;');
+    // REALISM item 5 replaced the old colour-only uGlitterDir backlight with a
+    // physical back-lit transmission lobe added in the lighting stage.
+    expect(s.fragmentShader).toContain('foliageTransmissionLobe');
+    expect(s.fragmentShader).toContain('reflectedLight.directDiffuse += directionalLights[i].color');
     expect(s.vertexShader).toContain('vFolView = normalize(vFolWorld - cameraPosition);');
-    expect(s.uniforms.uGlitterDir).toBeDefined();
-    expect(s.uniforms.uGlitterAmt).toBeDefined();
+    expect(mat.userData.foliageTranslucencyPatched).toBe(true);
     expect(mat.customProgramCacheKey()).toContain('folback');
+    expect(mat.customProgramCacheKey()).toContain('leafTranslucency');
     mat.dispose();
   });
 
   it('real-mode foliage surface carries the same backlight; bark does not', () => {
     const orig = new THREE.MeshLambertMaterial({ vertexColors: true });
     const fol = surfaceMaterial(orig, 'foliage');
-    expect(compile(fol).fragmentShader).toContain('float rBack = pow(max(dot(normalize(vWPos - cameraPosition), uGlitterDir), 0.0), 3.0) * uGlitterAmt;');
+    const folShader = compile(fol).fragmentShader;
+    expect(folShader).toContain('foliageTransmissionLobe');
+    expect(folShader).toContain('reflectedLight.directDiffuse += directionalLights[i].color');
+    expect(fol.customProgramCacheKey()).toContain('leafTranslucency');
     const bark = surfaceMaterial(orig, 'bark');
-    expect(compile(bark).fragmentShader).not.toContain('rBack');
+    expect(compile(bark).fragmentShader).not.toContain('foliageTransmissionLobe');
     fol.dispose(); bark.dispose(); orig.dispose();
   });
 });

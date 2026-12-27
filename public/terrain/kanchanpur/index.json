@@ -1,0 +1,18 @@
+[
+  {
+    "id": "kanchanpur",
+    "name": "Kanchanpur terrain (Copernicus GLO-30)",
+    "bbox": {
+      "south": 28.5507237,
+      "west": 80.0570812,
+      "north": 29.1373657,
+      "east": 80.5572489
+    },
+    "cell": 60,
+    "width": 814,
+    "depth": 1084,
+    "minM": 159,
+    "maxM": 1620.9,
+    "source": "Copernicus GLO-30 DEM (ESA / Airbus, AWS open data)"
+  }
+]

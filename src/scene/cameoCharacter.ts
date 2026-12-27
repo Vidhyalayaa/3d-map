@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { ensureVertexNormals } from './gltfSafety';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { APP_ROOT } from '../config';
 import type { BBox } from '../data/types';
@@ -68,6 +69,7 @@ export function spawnCameo(container: THREE.Object3D, proj: LocalProjection, bbo
       return;
     }
     const model = gltf.scene;
+    ensureVertexNormals(model);
     const box = new THREE.Box3().setFromObject(model);
     const height = Math.max(1e-6, box.max.y - box.min.y);
     const s = HEIGHT_M / height;

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { ensureVertexNormals } from './gltfSafety';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { clone as skeletonClone } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { APP_ROOT } from '../config';
@@ -415,6 +416,7 @@ export function loadCharacters(): Promise<void> {
       loader.setMeshoptDecoder(MeshoptDecoder);
       await Promise.all(CHARACTER_MODELS.map(async (name) => {
         const gltf = await loader.loadAsync(new URL(`models/${name}.glb`, APP_ROOT).href);
+        ensureVertexNormals(gltf.scene);
         const box = new THREE.Box3().setFromObject(gltf.scene);
         const clips = new Map<string, THREE.AnimationClip>();
         // Clip keys are the segment after the last '|' (the
@@ -769,7 +771,9 @@ export function buildArchetypeAccessories(
     add('hips', aBox(0.012 * k, 0.16 * k, 0.01 * k, 0, -0.06 * k, -0.135 * k, darkBottom)); // fly seam
     for (const sx of [-1, 1]) {
       add('hips', aBox(0.07 * k, 0.012 * k, 0.01 * k, sx * 0.11 * k, -0.01 * k, -0.125 * k, stitch, 0, sx * 0.5)); // pocket stitch
-      add('hips', aBox(0.008 * k, 0.3 * k, 0.008 * k, sx * 0.085 * k, -0.24 * k, -0.115 * k, lighten(bottom, 0.12))); // crease
+      // CHARACTER FIX: no rigid trouser crease. A hips-anchored box
+      // cannot follow the swinging thigh, so it floated in front of
+      // the leg mid-stride (and over bare skin on shorts models).
     }
   };
   const bagDetail = (anchor: AccessoryAnchor, x: number, y: number, hex: string) => {
@@ -1086,7 +1090,11 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
   const lowerLegL = boneNamed(/lowerleg\.?l$/i), lowerLegR = boneNamed(/lowerleg\.?r$/i);
   const footL = boneNamed(/foot\.?l$/i), footR = boneNamed(/foot\.?r$/i);
   const anchorBones: Record<AccessoryAnchor, THREE.Bone | null> = {
-    head: headBone, chest: chestBone, hips: hipsBone, wristR, wristL,
+    // CHARACTER FIX: clothing detail is authored from the upper-chest
+    // bone (hem band 0.43 m below it). /^(chest|torso)$/ matched the
+    // lower Torso bone first in traversal, so the hoodie hem, kangaroo
+    // pocket and zip hung over the shorts. Prefer Chest, fall back.
+    head: headBone, chest: boneNamed(/^chest$/i) ?? chestBone, hips: hipsBone, wristR, wristL,
   };
   // R86: every archetype body is a close-up body now (round 66
   // was hoodieYouth only) — detail geometry, matte materials,
@@ -1148,7 +1156,10 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
     for (const acc of accessories) {
       const bone = anchorBones[acc.anchor];
       if (acc.followBone && bone && !bindQuats.has(acc.anchor)) {
-        bindQuats.set(acc.anchor, bone.getWorldQuaternion(new THREE.Quaternion()));
+        // CHARACTER FIX: bind orientation in root-local space (the root
+        // may already be parented and yawed when the body is built).
+        const rootQ = root.getWorldQuaternion(new THREE.Quaternion());
+        bindQuats.set(acc.anchor, rootQ.invert().multiply(bone.getWorldQuaternion(new THREE.Quaternion())));
       }
     }
   }
@@ -1176,6 +1187,21 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
     setHairColour(greyBlendHex(variation.hairHex, life?.greyMix ?? 0)); // ROUND 99 age-grey
   }
 
+  // CHARACTER FIX: every bone the pose layers below rotate additively
+  // ("after the mixer, rewritten every frame") is reset to its rest
+  // pose before the mixer runs. The mixer only rewrites bones its clips
+  // carry tracks for; the Quaternius rigs have no Idle/Walk track on
+  // Torso, Hips or the wrists, so those additive rotations accumulated
+  // every frame and folded the body sideways within seconds (measured
+  // in game: Hips 17° → 170°, Torso 70° → 134° while standing still).
+  // With the reset, additive layers are truly per-frame on any rig.
+  const poseBones = [...new Set([
+    headBone, chestBone, hipsBone, upperArmL, upperArmR, lowerArmL, lowerArmR,
+    wristL, wristR, lowerLegL, lowerLegR, footL, footR, ...legBones.thighs, ...legBones.shins,
+  ].filter((b): b is THREE.Bone => !!b))];
+  const poseRest = poseBones.map((b) => b.quaternion.clone());
+  const resetPoseBones = () => { for (let i = 0; i < poseBones.length; i++) poseBones[i].quaternion.copy(poseRest[i]); };
+
   const mixer = new THREE.AnimationMixer(inner);
   const action = (name: string) => {
     const clip = tpl.clips.get(name);
@@ -1199,6 +1225,7 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
       // Advance every playing clip's clock once; weights are
       // untouched, so the body simply starts mid-stride.
       gesturePhase += seconds;
+      resetPoseBones();
       mixer.update(seconds);
     },
     update(dt: number, speed: number, headYaw = 0, gesture: GestureKind = 'none', slope = 0) {
@@ -1222,6 +1249,7 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
         run.timeScale = closeUp ? strideTimeScale(speed, RUN_NOMINAL, true)
           : THREE.MathUtils.clamp(speed / RUN_NOMINAL, 0.6, 2.0);
       }
+      resetPoseBones();
       mixer.update(dt);
       // Animation Round 2: additive head yaw after the mixer (the mixer
       // rewrites the bone every frame, so this never accumulates).
@@ -1358,9 +1386,13 @@ export function createCharacterBody(model: CharacterModel, targetHeight: number,
             // pose, conjugated into root space — detail stays
             // registered with the skinned body through idle,
             // walk, run and the greeting wave.
-            const delta = bone.getWorldQuaternion(new THREE.Quaternion()).multiply(bind.clone().invert());
+            // CHARACTER FIX: delta = local(now) · local(bind)⁻¹, all in
+            // root space. The old world-space conjugation added the
+            // body's heading a second time, so at any yaw but 0 the
+            // hood, zip, cords and pocket bars swung off the body.
             const rootQ = root.getWorldQuaternion(new THREE.Quaternion());
-            acc.mesh.quaternion.copy(rootQ.clone().invert().multiply(delta).multiply(rootQ));
+            const localNow = rootQ.invert().multiply(bone.getWorldQuaternion(new THREE.Quaternion()));
+            acc.mesh.quaternion.copy(localNow.multiply(bind.clone().invert()));
           } else {
             acc.mesh.rotation.set(0, acc.anchor === 'head' ? headYaw : 0, 0);
           }

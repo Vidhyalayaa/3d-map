@@ -4,3 +4,11 @@ dist
 .DS_Store
 dist-preview
 public/heights/z14/
+*.bundle
+archive/
+assets-source/
+*.zip
+.vercel
+.playwright-mcp/
+# Keep the optimized WebP icons used by the app; ignore source/export PNG variants.
+public/assets/icons/**/*.png

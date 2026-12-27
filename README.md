@@ -8,6 +8,8 @@ Mahendranagar 3D Map turns open geodata into a navigable 3D town. The centre of 
 
 A second mode, the area builder, generates a 3D diorama of any map area you select: draw a rectangle on the 2D map and the app builds that neighbourhood in 3D.
 
+Documentation index: [docs/readmes/README.md](docs/readmes/README.md). Far Western University handover: [docs/readmes/Far-Western-University-README.md](docs/readmes/Far-Western-University-README.md).
+
 ## Features
 
 - **Streamed Kanchanpur world** — the app opens directly into the world (`#world=kanchanpur`): the bazaar snapshot loads first, surrounding district tiles stream in as you travel, and exploration starts on foot.
@@ -66,6 +68,27 @@ npm run preview    # serve the production build
 ```
 
 Requires Node 22.18+ and a browser with WebGL2.
+
+## Performance plan (read before performance work)
+
+The streamed world used to get heavier with every tile loaded. The long-term fix is tracked in
+**[docs/plans/PERFORMANCE-PLAN.md](docs/plans/PERFORMANCE-PLAN.md)**: measured baseline, root causes,
+phased work (P1 done, P2 next) and the guardrails every change must keep. Contributors and
+coding agents:
+
+1. **Work the next open phase in order** (P2 main-thread budget → P3 per-tile LOD → P4 assets and
+   memory → P5 baked 3D Tiles). Tick the checklist item when it lands.
+2. **Measure before and after** with `npm run bench` and the world benchmark
+   (`npx vite --port 5391`, then `node bench/world.cjs 5391 high top` and `… walk`; needs a GPU and
+   network). Add the numbers to the plan's measurement log.
+3. **Keep the guardrails** (plan §6). In short: no per-frame work that scales with loaded tiles;
+   tiles are static after placement (`freezeStaticTransforms`, call `updateMatrix()` if you move
+   something); attach and evict touch only their own tile; no new materials or textures per tile
+   without a cache; main-thread slices ≤ 8 ms during gameplay; shadow refresh only through the
+   caster signature.
+
+The app is **CPU-bound** today (traffic simulation is the largest single cost), so prefer CPU
+and main-thread fixes over GPU-side tweaks. Don't migrate to WebGPU yet (see plan P5).
 
 ## Data sources and credits
 

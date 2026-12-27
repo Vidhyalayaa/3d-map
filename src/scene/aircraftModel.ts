@@ -23,6 +23,8 @@ export interface AircraftModelState {
   elevator: number; aileron: number; rudder: number;
   spool: number; gearTransit: number; groundSpeed: number;
   engineOn: boolean; time: number; dt: number;
+  /** FIGHTER: afterburner light-up 0..1 (flame length/colour). */
+  afterburner?: number;
 }
 
 type MatKey = 'paint' | 'accent' | 'dark' | 'glass' | 'rubber' | 'metal' | 'interior';
@@ -32,16 +34,20 @@ export function createAircraftModel(kind: AircraftClass): THREE.Group {
   const root = new THREE.Group();
   root.name = `player-aircraft-${kind}`;
   root.userData.aircraftKind = kind;
+  // Pilot eye point (cockpit camera). FIGHTER: single seat on the
+  // centreline under the bubble canopy, eye just above the canopy rail.
   root.userData.seat = kind === 'prop'
     ? new THREE.Vector3(-0.34, 0.42, -1.55)
-    : new THREE.Vector3(-0.36, 0.5, -2.6);
+    : new THREE.Vector3(0, 0.98, -3.75);
 
   const mats: Record<MatKey, THREE.Material> = {
     // R96: matte airframe paint (glossy clearcoat read plastic,
     // same verdict as drive vehicles R90); neutral livery kept.
-    paint: new THREE.MeshPhysicalMaterial({ color: '#e9e7df', ...AIRFRAME_PARAMS }),
+    // FIGHTER: two-tone air-superiority grey (light belly/sides,
+    // darker upper accents), no lettering.
+    paint: new THREE.MeshPhysicalMaterial({ color: kind === 'prop' ? '#e9e7df' : '#9aa3ab', ...AIRFRAME_PARAMS }),
     accent: new THREE.MeshPhysicalMaterial({
-      color: kind === 'prop' ? '#2e6f8e' : '#5a6b7d', ...AIRFRAME_PARAMS,
+      color: kind === 'prop' ? '#2e6f8e' : '#6c757e', ...AIRFRAME_PARAMS,
     }),
     dark: new THREE.MeshStandardMaterial({ color: '#26313c', roughness: 0.45, metalness: 0.3 }),
     // R96: glazing is a dielectric — metalness 0.35 tinted every
@@ -157,44 +163,71 @@ export function createAircraftModel(kind: AircraftClass): THREE.Group {
     strut(new THREE.Vector3(0, 0.85, -0.6), new THREE.Vector3(0, 1.25, -0.75), 0.016, 'dark');
     strut(new THREE.Vector3(-2.6, 0.68, -1.2), new THREE.Vector3(-2.6, 0.68, -1.65), 0.018, 'metal');
   } else {
-    // Small jet: pointed nose, cabin tube, rear engines, T-tail-ish fin.
-    add(new THREE.ConeGeometry(0.72, 2.6, 20), 'paint', 0, 0.02, -L / 2 + 1.15, -Math.PI / 2);
-    cyl(0.78, 0.62, 6.4, 'paint', 0, 0.08, -0.6, Math.PI / 2, 0, 0, 22);
-    cyl(0.62, 0.3, 2.6, 'paint', 0, 0.3, 3.9, Math.PI / 2 - 0.1, 0, 0, 18);
-    ellipsoid('glass', 0, 0.42, -3.55, 0.62, 0.42, 1.15); // cockpit glazing
-    box(0.07, 0.09, 1.7, 'dark', 0, 0.74, -3.5); // glazing spine
-    // Cabin windows + cheatline + door outlines (no lettering).
+    // FIGHTER: US single-engine multirole fighter class (generic airframe,
+    // no make/model claim): ogive radome, slim forward fuselage, frameless
+    // bubble canopy, chin intake, blended strakes into a cropped-delta wing,
+    // single tall fin, ventral fins, one engine nozzle, wingtip missile rails.
+    // Fuselage (forward -Z): radome, forward body, centre body, aft taper.
+    add(new THREE.ConeGeometry(0.4, 2.3, 22), 'accent', 0, 0.12, -L / 2 + 1.15, -Math.PI / 2); // radome (darker)
+    ellipsoid('paint', 0, 0.12, -4.35, 0.56, 0.6, 2.25); // forward fuselage
+    cyl(0.62, 0.76, 3.4, 'paint', 0, 0.05, -1.4, Math.PI / 2, 0, 0, 24); // centre fuselage
+    cyl(0.76, 0.66, 4.2, 'paint', 0, 0.02, 2.4, Math.PI / 2, 0, 0, 24); // engine bay
+    cyl(0.66, 0.56, 1.6, 'paint', 0, 0.02, 5.3, Math.PI / 2, 0, 0, 22); // aft taper
+    ellipsoid('accent', 0, 0.62, 0.4, 0.4, 0.3, 3.4); // dorsal spine
+    // Bubble canopy (frameless) + canopy rail and the seat inside.
+    ellipsoid('glass', 0, 0.78, -3.85, 0.46, 0.5, 1.55);
+    for (const sx of [-1, 1]) box(0.05, 0.05, 2.6, 'dark', sx * 0.44, 0.55, -3.75, 0, 0, sx * 0.25);
+    box(0.5, 0.12, 0.55, 'interior', 0, 0.38, -3.55); // seat pan
+    box(0.5, 0.9, 0.14, 'interior', 0, 0.78, -3.2, 0.22); // seat back
+    box(0.28, 0.22, 0.14, 'dark', 0, 1.25, -3.08, 0.22); // headrest
+    box(0.62, 0.22, 0.35, 'dark', 0, 0.62, -4.75); // glareshield / HUD base
+    // Chin intake under the cockpit (dark mouth, splitter plate).
+    box(1.02, 0.72, 2.7, 'paint', 0, -0.68, -1.55);
+    box(0.9, 0.58, 0.06, 'dark', 0, -0.68, -2.92);
+    box(1.06, 0.05, 0.4, 'accent', 0, -0.28, -3.0); // intake lip / splitter
+    // Leading-edge strakes blending the nose into the wing.
+    wing([[-0.55, -4.2], [-1.35, -0.9], [1.35, -0.9], [0.55, -4.2]], 0.08, 'paint', 0.02);
+    // Cropped-delta main wing (~40° LE sweep), flaperons move below.
+    const tip = halfSpan - 0.35;
+    wing([[-tip, 2.25], [-0.8, -1.0], [0.8, -1.0], [tip, 2.25],
+      [tip, 3.3], [0.8, 3.75], [-0.8, 3.75], [-tip, 3.3]], 0.15, 'paint', -0.05);
     for (const s of [-1, 1]) {
-      for (let i = 0; i < 6; i++) {
-        box(0.03, 0.3, 0.42, 'glass', s * 0.76, 0.34, -2.2 + i * 0.78);
+      // Wingtip launch rail + white short-range missile with fins.
+      box(0.08, 0.1, 2.1, 'dark', s * (tip + 0.05), -0.05, 2.75);
+      cyl(0.065, 0.065, 2.9, 'metal', s * (tip + 0.12), -0.12, 2.55, Math.PI / 2, 0, 0, 12);
+      add(new THREE.ConeGeometry(0.065, 0.32, 12), 'dark', s * (tip + 0.12), -0.12, 0.94, -Math.PI / 2);
+      for (const a of [0, Math.PI / 2]) {
+        box(0.3, 0.02, 0.22, 'dark', s * (tip + 0.12), -0.12, 1.45, 0, 0, a);
+        box(0.36, 0.02, 0.26, 'dark', s * (tip + 0.12), -0.12, 3.85, 0, 0, a);
       }
-      box(0.03, 0.18, 5.6, 'accent', s * 0.78, -0.22, -0.4);
-      box(0.02, 1.15, 0.03, 'dark', s * 0.78, 0.05, -2.85);
-      box(0.02, 1.15, 0.03, 'dark', s * 0.78, 0.05, -2.15);
-      box(0.04, 0.04, 0.24, 'metal', s * 0.8, 0.12, -2.35);
-      // Rear engine nacelle + intake lip (exhaust glow moves).
-      cyl(0.42, 0.38, 2.0, 'paint', s * 0.92, 0.42, 3.1, Math.PI / 2, 0, 0, 18);
-      cyl(0.36, 0.4, 0.24, 'dark', s * 0.92, 0.42, 2.12, Math.PI / 2, 0, 0, 18);
-      add(new THREE.CircleGeometry(0.33, 18), 'dark', s * 0.92, 0.42, 2.0, 0, Math.PI);
-      strut(new THREE.Vector3(s * 0.55, 0.35, 2.5), new THREE.Vector3(s * 0.9, 0.42, 2.9), 0.09, 'paint');
-      // Winglet.
-      box(0.07, 0.62, 0.85, 'accent', s * (halfSpan - 0.05), 0.05, 1.55, 0, s * 0.32, s * -0.18);
+      // Ventral fins under the engine bay (canted out).
+      box(0.05, 0.6, 1.2, 'accent', s * 0.5, -0.78, 4.6, 0, 0, s * 0.45);
+      // Low-visibility star roundel on each side of the engine bay.
+      const star = new THREE.Shape();
+      for (let i = 0; i < 10; i++) {
+        const r = i % 2 === 0 ? 0.26 : 0.105, a = -Math.PI / 2 + (i * Math.PI) / 5;
+        if (i === 0) star.moveTo(Math.cos(a) * r, Math.sin(a) * r); else star.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+      }
+      star.closePath();
+      add(new THREE.CircleGeometry(0.3, 24), 'accent', s * 0.775, 0.15, 3.2, 0, s * Math.PI / 2);
+      add(new THREE.ShapeGeometry(star), 'paint', s * 0.785, 0.15, 3.2, 0, s * Math.PI / 2);
+      box(0.02, 0.12, 0.62, 'accent', s * 0.78, 0.15, 3.74); // roundel bar
+      box(0.02, 0.12, 0.62, 'accent', s * 0.78, 0.15, 2.66);
     }
-    // Swept low wing; ailerons move.
-    wing([[-halfSpan, 0.85], [-0.7, -1.15], [0.7, -1.15], [halfSpan, 0.85],
-      [halfSpan, 1.75], [0.7, 0.75], [-0.7, 0.75], [-halfSpan, 1.75]], 0.15, 'paint', -0.32);
-    // Tailplane on the fin + fin (elevator/rudder move).
-    wing([[-2.3, 4.55], [-0.2, 4.15], [0.2, 4.15], [2.3, 4.55],
-      [2.3, 4.95], [0.2, 4.75], [-0.2, 4.75], [-2.3, 4.95]], 0.1, 'paint', 1.72);
-    fin([[3.4, 0.45], [4.35, 2.05], [5.05, 2.1], [5.35, 0.5]], 0.13, 'paint');
-    box(0.15, 0.62, 0.7, 'accent', 0, 1.72, 4.85);
-    for (const sx of [-0.38, 0.38]) {
-      box(0.52, 0.12, 0.5, 'interior', sx, -0.2, -2.6);
-      box(0.52, 0.78, 0.12, 'interior', sx, 0.14, -2.3, 0.12);
+    // Single tall vertical fin (rudder moves) + fin-tip and root fairing.
+    fin([[3.0, 0.55], [5.55, 3.35], [6.55, 3.4], [6.9, 0.65]], 0.13, 'paint');
+    box(0.15, 0.12, 1.0, 'accent', 0, 3.38, 6.05);
+    box(0.36, 0.3, 1.6, 'accent', 0, 0.82, 4.2); // fin root / brake chute fairing
+    // Engine nozzle (turkey feathers) + dark inner bore.
+    cyl(0.56, 0.5, 1.0, 'metal', 0, 0.02, 6.6, Math.PI / 2, 0, 0, 20);
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      box(0.2, 0.025, 0.55, 'dark', Math.sin(a) * 0.5, 0.02 + Math.cos(a) * 0.5, 7.2, 0, 0, -a);
     }
-    box(1.3, 0.52, 0.16, 'dark', 0, 0.2, -3.35);
-    strut(new THREE.Vector3(0, 0.85, -1.2), new THREE.Vector3(0, 1.22, -1.35), 0.016, 'dark');
-    strut(new THREE.Vector3(0, -0.72, -3.4), new THREE.Vector3(0, -0.95, -3.55), 0.02, 'metal');
+    add(new THREE.CircleGeometry(0.46, 22), 'dark', 0, 0.02, 7.08, 0, Math.PI);
+    // Pitot on the radome tip + blade antenna on the spine.
+    strut(new THREE.Vector3(0, 0.12, -L / 2 + 0.02), new THREE.Vector3(0, 0.12, -L / 2 - 0.45), 0.012, 'metal');
+    box(0.03, 0.3, 0.2, 'dark', 0, 0.98, 0.6);
   }
 
   // Merge static buckets: one mesh per material.
@@ -218,26 +251,40 @@ export function createAircraftModel(kind: AircraftClass): THREE.Group {
   };
 
   // --- Control surfaces (hinged groups) ---
-  const wingY = kind === 'prop' ? 0.78 : -0.32;
-  const ailZ = kind === 'prop' ? 0.02 : 1.68;
+  const fighter = kind === 'jet';
+  const wingY = fighter ? -0.05 : 0.78;
+  const ailZ = fighter ? 3.32 : 0.02;
   for (const s of [-1, 1]) {
     const ail = new THREE.Group();
     ail.name = s < 0 ? 'aileron-left' : 'aileron-right';
-    ail.position.set(s * (halfSpan - 1.35), wingY, ailZ);
+    ail.position.set(s * (fighter ? 2.35 : halfSpan - 1.35), wingY, ailZ);
     root.add(ail);
-    dyn(new THREE.BoxGeometry(2.3, 0.07, 0.42), mats.paint, ail, 0, 0, 0.21);
-    dyn(new THREE.BoxGeometry(0.4, 0.075, 0.42), mats.accent, ail, s * 0.95, 0, 0.21);
+    dyn(new THREE.BoxGeometry(fighter ? 2.1 : 2.3, 0.07, fighter ? 0.48 : 0.42), mats.paint, ail, 0, 0, fighter ? 0.24 : 0.21);
+    dyn(new THREE.BoxGeometry(0.4, 0.075, 0.42), mats.accent, ail, s * (fighter ? 0.85 : 0.95), 0, 0.21);
   }
   const elev = new THREE.Group();
   elev.name = 'elevator';
-  elev.position.set(0, kind === 'prop' ? 0.42 : 1.72, kind === 'prop' ? 3.68 : 4.9);
+  elev.position.set(0, fighter ? 0.0 : 0.42, fighter ? 5.75 : 3.68);
   root.add(elev);
-  dyn(new THREE.BoxGeometry(kind === 'prop' ? 3.6 : 4.4, 0.07, 0.44), mats.paint, elev, 0, 0, 0.22);
+  if (fighter) {
+    // All-moving stabilators (swept trapezoids, slight anhedral).
+    for (const s of [-1, 1]) {
+      const shape = new THREE.Shape();
+      shape.moveTo(s * 0.6, -0.55); shape.lineTo(s * 2.75, 0.85); shape.lineTo(s * 2.75, 1.35); shape.lineTo(s * 0.6, 1.2);
+      shape.closePath();
+      const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.08, bevelEnabled: false });
+      geo.rotateX(Math.PI / 2); geo.translate(0, 0.04, 0);
+      const stab = dyn(geo, mats.paint, elev);
+      stab.rotation.z = s * -0.1; // anhedral
+    }
+  } else {
+    dyn(new THREE.BoxGeometry(3.6, 0.07, 0.44), mats.paint, elev, 0, 0, 0.22);
+  }
   const rud = new THREE.Group();
   rud.name = 'rudder';
-  rud.position.set(0, kind === 'prop' ? 1.05 : 1.25, kind === 'prop' ? 4.02 : 5.18);
+  rud.position.set(0, fighter ? 2.05 : 1.05, fighter ? 6.62 : 4.02);
   root.add(rud);
-  dyn(new THREE.BoxGeometry(0.09, kind === 'prop' ? 1.25 : 1.5, 0.5), mats.accent, rud, 0, 0, 0.25);
+  dyn(new THREE.BoxGeometry(0.09, fighter ? 2.2 : 1.25, 0.5), mats.accent, rud, 0, 0, 0.25);
 
   // --- Propeller / exhaust glow ---
   if (kind === 'prop') {
@@ -280,29 +327,56 @@ export function createAircraftModel(kind: AircraftClass): THREE.Group {
     blur.visible = false;
     root.add(blur);
   } else {
-    for (const s of [-1, 1]) {
-      const glow = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.2, 0.3, 0.85, 14, 1, true),
-        new THREE.MeshBasicMaterial({
-          color: '#ffb36a', transparent: true, opacity: 0.25,
-          side: THREE.DoubleSide, depthWrite: false,
-          blending: THREE.AdditiveBlending, // R96: hot gas glows, not orange plastic
-        }));
-      glow.name = 'exhaust';
-      glow.position.set(s * 0.92, 0.42, 4.35);
-      glow.rotation.x = Math.PI / 2;
-      root.add(glow);
-      const core = dyn(new THREE.CircleGeometry(0.3, 16), mats.dark, root, s * 0.92, 0.42, 4.12);
-      core.name = 'exhaust-core';
+    // Hot nozzle glow (dry power) …
+    const glow = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.38, 0.46, 0.9, 18, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: '#ffb36a', transparent: true, opacity: 0.25,
+        side: THREE.DoubleSide, depthWrite: false,
+        blending: THREE.AdditiveBlending, // R96: hot gas glows, not orange plastic
+      }));
+    glow.name = 'exhaust';
+    glow.position.set(0, 0.02, 7.55);
+    glow.rotation.x = Math.PI / 2;
+    root.add(glow);
+    const core = dyn(new THREE.CircleGeometry(0.44, 20), mats.dark, root, 0, 0.02, 7.1);
+    core.name = 'exhaust-core';
+    // … and the afterburner plume: blue-white core inside an orange
+    // sheath with shock-diamond rings, scaled by afterburner light-up.
+    const ab = new THREE.Group();
+    ab.name = 'afterburner';
+    ab.position.set(0, 0.02, 7.15);
+    ab.visible = false;
+    root.add(ab);
+    const flame = (r1: number, r2: number, len: number, color: string, opacity: number) => {
+      const geo = new THREE.CylinderGeometry(r2, r1, len, 18, 1, true);
+      geo.rotateX(Math.PI / 2); geo.translate(0, 0, len / 2);
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+        color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false,
+        blending: THREE.AdditiveBlending, fog: false, toneMapped: false,
+      }));
+      m.userData.baseOpacity = opacity;
+      ab.add(m);
+      return m;
+    };
+    flame(0.44, 0.08, 4.2, '#ff8a3c', 0.55).name = 'ab-sheath';
+    flame(0.3, 0.02, 2.8, '#9fd2ff', 0.75).name = 'ab-core';
+    for (let i = 0; i < 4; i++) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.2 - i * 0.03, 0.05, 6, 16),
+        new THREE.MeshBasicMaterial({ color: '#fff1d6', transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, toneMapped: false }));
+      ring.position.z = 0.55 + i * 0.62;
+      ring.userData.baseOpacity = 0.6;
+      ring.name = 'ab-diamond';
+      ab.add(ring);
     }
   }
 
   // --- Landing gear (legs fold back as gearTransit -> 0) ---
-  const wheelR = kind === 'prop' ? 0.32 : 0.38;
+  const wheelR = kind === 'prop' ? 0.32 : 0.36;
   const gearY = -spec.groundHeightM + wheelR;
   const gearDefs: [string, number, number][] = kind === 'prop'
     ? [['gear-nose', 0, -2.9], ['gear-left', -0.95, -0.75], ['gear-right', 0.95, -0.75]]
-    : [['gear-nose', 0, -3.7], ['gear-left', -1.15, 0.55], ['gear-right', 1.15, 0.55]];
+    : [['gear-nose', 0, -2.4], ['gear-left', -1.2, 1.55], ['gear-right', 1.2, 1.55]];
   for (const [name, gx, gz] of gearDefs) {
     const leg = new THREE.Group();
     leg.name = name;
@@ -335,13 +409,13 @@ export function createAircraftModel(kind: AircraftClass): THREE.Group {
     root.add(mesh);
     return mesh;
   };
-  light('nav-left', '#ff3b30', -halfSpan + 0.05, wingY, kind === 'prop' ? -0.25 : 1.35);
-  light('nav-right', '#2ee66b', halfSpan - 0.05, wingY, kind === 'prop' ? -0.25 : 1.35);
-  light('strobe', '#ffffff', 0, kind === 'prop' ? 0.5 : 0.65, L / 2 - 0.05, 0.06);
-  light('beacon', '#ff3b30', 0, kind === 'prop' ? 0.95 : 0.92, 0.4, 0.06);
-  // Landing light in the wing root / nose.
+  light('nav-left', '#ff3b30', fighter ? -0.95 : -halfSpan + 0.05, fighter ? 0.05 : wingY, kind === 'prop' ? -0.25 : -1.2);
+  light('nav-right', '#2ee66b', fighter ? 0.95 : halfSpan - 0.05, fighter ? 0.05 : wingY, kind === 'prop' ? -0.25 : -1.2);
+  light('strobe', '#ffffff', 0, kind === 'prop' ? 0.5 : 3.42, kind === 'prop' ? L / 2 - 0.05 : 6.5, 0.06);
+  light('beacon', '#ff3b30', 0, kind === 'prop' ? 0.95 : 0.95, 0.4, 0.06);
+  // Landing light in the wing root / on the nose gear door.
   light('landing-light', '#fff3cf', kind === 'prop' ? -1.4 : 0,
-    kind === 'prop' ? 0.72 : -0.35, kind === 'prop' ? -1.55 : -4.6, 0.09);
+    kind === 'prop' ? 0.72 : -1.1, kind === 'prop' ? -1.55 : -2.55, 0.09);
 
   return root;
 }
@@ -371,6 +445,18 @@ export function updateAircraftModel(root: THREE.Group, s: AircraftModelState): v
       glow.visible = s.spool > 0.03;
       glow.scale.set(1, 0.5 + s.spool * 1.15, 1);
       (glow.material as THREE.MeshBasicMaterial).opacity = 0.12 + s.spool * 0.5;
+    }
+    if (o.name === 'afterburner') {
+      const ab = THREE.MathUtils.clamp(s.afterburner ?? 0, 0, 1);
+      o.visible = s.engineOn && ab > 0.02;
+      if (o.visible) {
+        const flicker = 0.92 + Math.sin(s.time * 47) * 0.05 + Math.sin(s.time * 83) * 0.03;
+        o.scale.set(0.85 + ab * 0.2, 0.85 + ab * 0.2, (0.35 + ab * 0.75) * flicker);
+        for (const part of o.children) {
+          const m = (part as THREE.Mesh).material as THREE.MeshBasicMaterial;
+          m.opacity = (part.userData.baseOpacity as number) * (0.35 + ab * 0.65);
+        }
+      }
     }
     if (o.name.startsWith('gear-') && o.type === 'Group') {
       o.rotation.x = (1 - s.gearTransit) * 1.42; // fold aft into the bay
