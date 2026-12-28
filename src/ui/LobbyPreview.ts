@@ -264,8 +264,17 @@ export function createLobbyPreview(): LobbyPreview {
     if (Math.abs(zoom - zoomShown) > 0.001) { zoomShown += (zoom - zoomShown) * Math.min(1, dt * 8); placeCamera(); }
     // The floor slides backward under the feet (body faces turntable -Z).
     gridTex.offset.y += (shownSpeed * dt * gridTex.repeat.y) / 2.3;
-    // On the bike the bars sway a little, so the hands visibly hold them.
+    // On the bike the bars sway a little, so the hands visibly hold them, and
+    // the wheels roll with the scrolling floor like a treadmill.
     if (steering && mode === 'bike') steering.rotation.y = Math.sin(swayT * 0.9) * 0.1;
+    if (vehicle && mode === 'bike') {
+      const wheelR = Number(vehicle.children[0]?.userData.wheelRadius) || 0.32;
+      const roll = 2.2; // m/s showcase pace
+      vehicle.traverse((o) => {
+        if (o.type === 'Group' && o.name.startsWith('wheel-')) o.rotation.x -= (roll * dt) / wheelR;
+      });
+      gridTex.offset.y += (roll * dt * gridTex.repeat.y) / 2.3;
+    }
     if (riderSeat) riderSeat.place(body);
     body.update(dt, mode !== 'walk' || shownSpeed < 0.05 ? 0 : shownSpeed);
     renderer.render(scene, camera);
