@@ -15,6 +15,7 @@ import { ARCHETYPE_MODEL } from '../scene/gameSystems';
 import { createRideVehicle } from '../scene/rideVehicles';
 import { createPlayerVehicle } from '../scene/playerVehicles';
 import { createRiderSeat, type RiderSeat } from '../scene/riderSeat';
+import { DamageFx } from '../scene/damageFx';
 
 export interface LobbyPreview {
   /** Host element; the lobby moves it into its stage after each repaint. */
@@ -22,6 +23,8 @@ export interface LobbyPreview {
   set: (characterId: string, top: string | null, trousers: string | null) => void;
   /** 'walk' stands on the floor; 'bike' / 'helicopter' sit on that vehicle. */
   setMode: (mode: string) => void;
+  /** Motorbike settings shown in the preview (headlight + exhaust smoke). */
+  setBike?: (opts: { headlight: boolean; smoke: boolean }) => void;
   dispose: () => void;
 }
 
@@ -185,6 +188,23 @@ export function createLobbyPreview(): LobbyPreview {
   let vehicle: THREE.Group | null = null;
   let riderSeat: RiderSeat | null = null;
   let steering: THREE.Object3D | null = null;
+  const bikeOptions = { headlight: true, smoke: true };
+  // Pooled exhaust particles for the rolling bike preview.
+  const fx = new DamageFx();
+  scene.add(fx.group);
+  const applyBikeOptions = () => {
+    if (!vehicle) return;
+    const lens = vehicle.getObjectByName('r125-headlight-lens') as THREE.Mesh | undefined;
+    const mat = lens?.material as THREE.MeshStandardMaterial | undefined;
+    if (mat) mat.emissiveIntensity = bikeOptions.headlight ? 2.4 : 0.05;
+    const glow = vehicle.getObjectByName('r125-headlight-glow') as THREE.Mesh | undefined;
+    if (glow) {
+      glow.visible = bikeOptions.headlight;
+      (glow.material as THREE.MeshBasicMaterial).opacity = bikeOptions.headlight ? 0.55 : 0;
+    }
+    const beam = vehicle.getObjectByName('r125-headlight-beam') as THREE.SpotLight | undefined;
+    if (beam) beam.intensity = 0;
+  };
   const disposeVehicle = () => {
     if (!vehicle) return;
     riderSeat?.dispose();
@@ -224,7 +244,7 @@ export function createLobbyPreview(): LobbyPreview {
     if (next === mode && (next === 'walk' || vehicle)) return;
     mode = next;
     disposeVehicle();
-    if (mode === 'bike' || mode === 'helicopter') { vehicle = buildVehicle(mode); turntable.add(vehicle); }
+    if (mode === 'bike' || mode === 'helicopter') { vehicle = buildVehicle(mode); turntable.add(vehicle); applyBikeOptions(); }
     framing = FRAMING[mode] ?? FRAMING.walk!;
     baseYaw = framing.yaw;
     floor.scale.setScalar(framing.floor);
@@ -274,7 +294,16 @@ export function createLobbyPreview(): LobbyPreview {
         if (o.type === 'Group' && o.name.startsWith('wheel-')) o.rotation.x -= (roll * dt) / wheelR;
       });
       gridTex.offset.y += (roll * dt * gridTex.repeat.y) / 2.3;
+      // Bullet-style exhaust puffs from the muffler while the preview rolls.
+      if (bikeOptions.smoke) {
+        const pos = new THREE.Vector3(0.26, 0.4, 0.98);
+        vehicle.updateWorldMatrix(true, false);
+        vehicle.localToWorld(pos);
+        const back = new THREE.Vector3(0, 0, 1).transformDirection(vehicle.matrixWorld);
+        fx.emitExhaust(pos.x, pos.y, pos.z, back.x * 2.2, 0.3, back.z * 2.2, 16, 0.2, 0.6, dt);
+      }
     }
+    fx.update(dt);
     if (riderSeat) riderSeat.place(body);
     body.update(dt, mode !== 'walk' || shownSpeed < 0.05 ? 0 : shownSpeed);
     renderer.render(scene, camera);
@@ -322,12 +351,18 @@ export function createLobbyPreview(): LobbyPreview {
       rebuildTimer = window.setTimeout(build, archChanged ? 0 : 160);
     },
     setMode: applyMode,
+    setBike: (next) => {
+      bikeOptions.headlight = next.headlight;
+      bikeOptions.smoke = next.smoke;
+      applyBikeOptions();
+    },
     dispose: () => {
       disposed = true;
       cancelAnimationFrame(raf);
       window.clearTimeout(rebuildTimer);
       resizeObserver.disconnect();
       disposeVehicle();
+      fx.dispose();
       if (body) { turntable.remove(body.root); body.dispose(); body = null; }
       floor.geometry.dispose(); floorMat.dispose(); gridTex.dispose(); fadeTex.dispose();
       shadow.geometry.dispose(); shadowMat.dispose(); shadowTex.dispose();

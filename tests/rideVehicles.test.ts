@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {Box3,Mesh} from 'three';
+import {Box3,Mesh,MeshStandardMaterial,Object3D,SpotLight} from 'three';
 import {createRideVehicle} from '../src/scene/rideVehicles';
 
 describe('ride vehicle models',()=>{
@@ -18,5 +18,19 @@ describe('ride vehicle models',()=>{
     expect(tuk.getObjectByName('wheel-rear-right')!.position.x).toBeGreaterThan(.5);
     expect(bike.getObjectByName('wheel-rear')!.position.x).toBe(0);
     expect(tuk.getObjectByName('windscreen')).toBeTruthy();expect(tuk.getObjectByName('canopy')).toBeTruthy();
+  });
+  it('bike carries a switchable headlamp and calipers that do not spin with the wheels',()=>{
+    const bike=createRideVehicle('bike');
+    const lens=bike.getObjectByName('r125-headlight-lens') as Mesh|undefined;
+    const glow=bike.getObjectByName('r125-headlight-glow') as Mesh|undefined;
+    expect(lens).toBeTruthy();expect(glow).toBeTruthy();
+    expect((lens!.material as MeshStandardMaterial).emissiveIntensity).toBeGreaterThan(1);
+    const beam=bike.userData.headlight as SpotLight|undefined;
+    expect(beam).toBeInstanceOf(SpotLight);
+    expect(beam!.parent!.name).toBe('steering');
+    const calipers:Object3D[]=[];
+    bike.traverse(o=>{if(o.name==='r85-brake-caliper')calipers.push(o);});
+    expect(calipers.length).toBe(2);
+    for(const cal of calipers)expect(cal.parent!.name.startsWith('wheel-')).toBe(false);
   });
 });

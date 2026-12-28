@@ -65,16 +65,16 @@ export function createRideVehicle(kind:RideVehicleKind):THREE.Group {
     const group=new THREE.Group();group.name=name;group.position.set(x,y,z);parent.add(group);
     // R90: lathe-profile tyre (rounded shoulders) + dished rim.
     const tirePts=[[.58,-.5],[.85,-.52],[.98,-.36],[1,-.14],[1,.14],[.98,.36],[.85,.52],[.58,.5]].map(([r,y])=>new THREE.Vector2(r*radius,y*width));
-    const tire=mesh(new THREE.LatheGeometry(tirePts,24),rubber,0,0,0,group);tire.rotation.z=Math.PI/2;
+    const tire=mesh(new THREE.LatheGeometry(tirePts,20),rubber,0,0,0,group);tire.rotation.z=Math.PI/2;
     const rimPts=[[.16,-.42],[.5,-.5],[.58,-.28],[.58,.28],[.5,.5],[.16,.42]].map(([r,y])=>new THREE.Vector2(r*radius,y*width));
-    const hub=mesh(new THREE.LatheGeometry(rimPts,20),chrome,0,0,0,group);hub.rotation.z=Math.PI/2;
+    const hub=mesh(new THREE.LatheGeometry(rimPts,16),chrome,0,0,0,group);hub.rotation.z=Math.PI/2;
     // R125: five alloy spokes, a hub cap and a valve stem give the spinning
     // wheel a readable, asymmetric pattern (the old 6-spoke wheel looked static).
     for(let i=0;i<5;i++){const a=i*Math.PI*2/5;strut([0,0,0],[0,Math.cos(a)*radius*.73,Math.sin(a)*radius*.73],.014,chrome,group);}
     const hubCap=mesh(new THREE.CylinderGeometry(radius*.17,radius*.17,width*.92,10),chrome,0,0,0,group);hubCap.rotation.z=Math.PI/2;hubCap.name='r125-hub-cap';
     const valve=mesh(new THREE.CylinderGeometry(.011,.011,.05,6),chrome,width*.22,radius*.66,0,group);valve.rotation.x=Math.PI/2;valve.name='r125-valve-stem';
     // R85: tread blocks, sidewall rings, brake disc + caliper.
-    for(let i=0;i<14;i++){const a=i/14*Math.PI*2;const tb=box(width+.01,.022,.06,rubber,0,Math.cos(a)*(radius-.03),Math.sin(a)*(radius-.03),group);tb.name='r85-tread-block';tb.rotation.x=-a+(i%2?.16:-.16);}
+    for(let i=0;i<12;i++){const a=i/12*Math.PI*2;const tb=box(width+.01,.022,.06,rubber,0,Math.cos(a)*(radius-.03),Math.sin(a)*(radius-.03),group);tb.name='r85-tread-block';tb.rotation.x=-a+(i%2?.16:-.16);}
     for(const fx of [-width/2,width/2]){const ring=mesh(new THREE.TorusGeometry(radius*.8,.01,6,24),rubber,fx,0,0,group);ring.name='r85-sidewall-ring';ring.rotation.y=Math.PI/2;}
     const disc=mesh(new THREE.CylinderGeometry(radius*.42,radius*.42,.018,18),chrome,width/2+.012,0,0,group);disc.name='r85-brake-disc';disc.rotation.z=Math.PI/2;
     // R125: dark dust spots on the disc make the spin visible, while the
@@ -218,12 +218,20 @@ export function createRideVehicle(kind:RideVehicleKind):THREE.Group {
     sphere(.12,.09,.31,red,0,.68,.75);
     const engine=mesh(new THREE.CylinderGeometry(.17,.17,.33,14),frame,0,.54,.03);engine.rotation.z=Math.PI/2;
     strut([.16,.49,-.2],[.25,.37,.49],.026,chrome);
-    const exhaust=mesh(new THREE.CylinderGeometry(.065,.075,.62,12),chrome,.26,.4,.6);exhaust.rotation.x=Math.PI/2;
-    // R125 bike head: round headlamp in a dark bucket with a chrome bezel and
-    // a small instrument pod (replaces the old bare cylinder).
+    const exhaust=mesh(new THREE.CylinderGeometry(.055,.075,.92,12),chrome,.26,.4,.5);exhaust.rotation.x=Math.PI/2;exhaust.name='r126-exhaust-muffler';
+    const tankCap=mesh(new THREE.CylinderGeometry(.042,.042,.028,14),chrome,0,1.015,-.23);tankCap.name='r126-tank-cap';
+    // R125 bike head: round headlamp in a dark bucket with a chrome bezel,
+    // a glowing lens and a real SpotLight beam. Explore switches the lens, the
+    // glow and the beam on/off (L key or the lobby bike settings).
     const bucket=sphere(.13,.13,.105,frame,0,.565,.06,steering,10,8);bucket.name='r125-headlight-bucket';
     const bezel=mesh(new THREE.TorusGeometry(.115,.013,6,20),chrome,0,.565,-.025,steering);bezel.name='r125-headlight-bezel';
-    const lens=sphere(.1,.1,.04,lamp,0,.565,-.04,steering,10,6);lens.name='r125-headlight-lens';
+    const headlamp=new THREE.MeshStandardMaterial({color:'#f7eed1',emissive:'#ffe9b0',emissiveIntensity:2.4});
+    const lens=sphere(.1,.1,.04,headlamp,0,.565,-.04,steering,10,6);lens.name='r125-headlight-lens';
+    const glow=sphere(.115,.115,.014,new THREE.MeshBasicMaterial({color:'#fff3c4',transparent:true,opacity:.55,depthWrite:false,blending:THREE.AdditiveBlending}),0,.565,-.082,steering,10,6);glow.name='r125-headlight-glow';
+    const beam=new THREE.SpotLight('#fff1c9',0,26,.48,.6,1.1);
+    beam.name='r125-headlight-beam';beam.position.set(0,.565,-.07);beam.castShadow=false;steering.add(beam);
+    const beamTarget=new THREE.Object3D();beamTarget.name='r125-headlight-target';beamTarget.position.set(0,-.25,-14);steering.add(beamTarget);beam.target=beamTarget;
+    root.userData.headlamp=headlamp;root.userData.headlightGlow=glow;root.userData.headlight=beam;
     box(.17,.055,.07,frame,0,.7,.075,steering).name='r125-instrument-pod';
     box(.12,.03,.012,material('#9fe8ff',.25,.1),0,.705,.038,steering).name='r125-instrument-glass';
     box(.17,.08,.045,tailLamp,0,.84,1.0);
@@ -244,7 +252,7 @@ export function createRideVehicle(kind:RideVehicleKind):THREE.Group {
     box(.205,.13,.014,frame,0,.46,-.182,steering).name='r125-plate-front-rim';
     box(.19,.115,.022,material('#e5e7eb',.45,.1),0,.46,-.19,steering).name='r85-plate-front-plain';
     sphere(.13,.05,.2,frame,0,.96,-.18).name='r85-tank-pad';
-    const bore=mesh(new THREE.CylinderGeometry(.045,.045,.02,12),frame,.26,.4,.92);bore.name='r85-exhaust-bore';bore.rotation.x=Math.PI/2;
+    const bore=mesh(new THREE.CylinderGeometry(.04,.04,.02,12),frame,.26,.4,.965);bore.name='r85-exhaust-bore';bore.rotation.x=Math.PI/2;
     rider(true,root,0,.77,.22);
     // R104 bike close-up: tank knee pads, fork gaiters, chain guard,
     // exhaust heat shield, rear shock springs.

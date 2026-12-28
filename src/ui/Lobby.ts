@@ -64,6 +64,8 @@ export interface LobbyPreviewSlot {
   set: (characterId: string, top: string | null, trousers: string | null) => void;
   /** Travel mode: the preview seats the character on that vehicle. */
   setMode?: (mode: string) => void;
+  /** Bike ride settings reflected in the lobby preview. */
+  setBike?: (opts: { headlight: boolean; smoke: boolean }) => void;
   dispose: () => void;
 }
 
@@ -74,6 +76,9 @@ export interface LobbyChoice {
   /** Clothing colours (hex) or null = the character's default. */
   top: string | null;
   trousers: string | null;
+  /** Motorbike feel: headlight and exhaust smoke. */
+  bikeHeadlight: boolean;
+  bikeSmoke: boolean;
 }
 
 export interface LobbyPeer { id: string; name: string; ready: boolean; isHost: boolean }
@@ -98,6 +103,9 @@ export interface LobbyOptions {
   defaultCharacter?: string;
   defaultTop?: string | null;
   defaultTrousers?: string | null;
+  /** Motorbike settings (previewed in the lobby and carried into the ride). */
+  defaultBikeHeadlight?: boolean;
+  defaultBikeSmoke?: boolean;
   /** Pre-filled drop point (e.g. where you went last time). */
   defaultLocation?: LobbyPlace | null;
   searchPlaces: (query: string) => Promise<LobbyPlace[]>;
@@ -127,6 +135,8 @@ export function openLobby(opts: LobbyOptions): LobbyHandle {
   let query = location?.name ?? '';
   let top: string | null = opts.defaultTop ?? null;
   let trousers: string | null = opts.defaultTrousers ?? null;
+  let bikeHeadlight: boolean = opts.defaultBikeHeadlight ?? true;
+  let bikeSmoke: boolean = opts.defaultBikeSmoke ?? true;
   let preview: LobbyPreviewSlot | null = null;
   let loading: LobbyLoading | null = opts.loading ?? null;
   let searchSeq = 0;
@@ -213,6 +223,18 @@ export function openLobby(opts: LobbyOptions): LobbyHandle {
             </button>`;
           }).join('')}
           </div>
+          ${mode === 'bike' ? `<div class="lobby-panel lobby-bike-settings" id="lobby-bike-settings" aria-label="Bike settings">
+            <h3 class="lobby-heading">Bike settings</h3>
+            <div class="lobby-bike-toggles">
+              <button type="button" class="lobby-bike-toggle${bikeHeadlight ? ' on' : ''}" id="lobby-bike-headlight" aria-pressed="${bikeHeadlight}">
+                <span>Headlight</span><b>${bikeHeadlight ? 'On' : 'Off'}</b>
+              </button>
+              <button type="button" class="lobby-bike-toggle${bikeSmoke ? ' on' : ''}" id="lobby-bike-smoke" aria-pressed="${bikeSmoke}">
+                <span>Exhaust smoke</span><b>${bikeSmoke ? 'On' : 'Off'}</b>
+              </button>
+            </div>
+            <p class="lobby-hint">Previewed on the bike here and kept when you ride (L toggles the headlight in game).</p>
+          </div>` : ''}
           <div class="lobby-panel lobby-wardrobe" aria-label="Wardrobe">
             <h3 class="lobby-heading">Wardrobe</h3>
             <div class="lobby-looks" role="group" aria-label="Outfits">
@@ -294,6 +316,7 @@ export function openLobby(opts: LobbyOptions): LobbyHandle {
       el.querySelector('.lobby-figure-wrap')?.prepend(preview.element);
       preview.set(characterId, top, trousers);
       preview.setMode?.(mode);
+      preview.setBike?.({ headlight: bikeHeadlight, smoke: bikeSmoke });
     }
     wire();
   };
@@ -384,7 +407,7 @@ export function openLobby(opts: LobbyOptions): LobbyHandle {
     paintPlay();
     try {
       if (opts.room?.isHost) opts.room.onStart();
-      await opts.onEnter({ mode, characterId, location, top, trousers });
+      await opts.onEnter({ mode, characterId, location, top, trousers, bikeHeadlight, bikeSmoke });
     } finally {
       busy = false;
       queued = false;
@@ -413,6 +436,14 @@ export function openLobby(opts: LobbyOptions): LobbyHandle {
     el.querySelector('#lobby-theme-toggle')?.addEventListener('click', () => {
       if (busy) return;
       themeOpen = !themeOpen;
+      paint();
+    });
+    el.querySelector('#lobby-bike-headlight')?.addEventListener('click', () => {
+      bikeHeadlight = !bikeHeadlight;
+      paint();
+    });
+    el.querySelector('#lobby-bike-smoke')?.addEventListener('click', () => {
+      bikeSmoke = !bikeSmoke;
       paint();
     });
     for (const part of ['top', 'trousers'] as const) {

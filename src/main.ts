@@ -105,13 +105,19 @@ let longTaskObserverAvailable = false;
 // storage and applied to the exploration before any walk
 // starts; the panel's controls call the live setters.
 const PLAYER_PREFS_KEY = 'player-customisation-v2';
-interface PlayerPrefs { model: PlayerCharacter; top: string | null; trousers: string | null; }
-const DEFAULT_PLAYER_PREFS: PlayerPrefs = { model: 'hoodie', top: null, trousers: null };
+interface PlayerPrefs { model: PlayerCharacter; top: string | null; trousers: string | null; bikeHeadlight: boolean; bikeSmoke: boolean; }
+const DEFAULT_PLAYER_PREFS: PlayerPrefs = { model: 'hoodie', top: null, trousers: null, bikeHeadlight: true, bikeSmoke: true };
 function loadPlayerPrefs(): PlayerPrefs {
   try {
     const raw = JSON.parse(localStorage.getItem(PLAYER_PREFS_KEY) ?? 'null') as Partial<PlayerPrefs> | null;
     const saved = raw?.model;
-    if (raw && CHARACTER_MODELS.includes(saved as CharacterModel)) return { model: saved as PlayerCharacter, top: typeof raw.top === 'string' ? raw.top : null, trousers: typeof raw.trousers === 'string' ? raw.trousers : null };
+    if (raw && CHARACTER_MODELS.includes(saved as CharacterModel)) return {
+      model: saved as PlayerCharacter,
+      top: typeof raw.top === 'string' ? raw.top : null,
+      trousers: typeof raw.trousers === 'string' ? raw.trousers : null,
+      bikeHeadlight: raw.bikeHeadlight !== false,
+      bikeSmoke: raw.bikeSmoke !== false,
+    };
   } catch { /* fall through to defaults */ }
   return { ...DEFAULT_PLAYER_PREFS };
 }
@@ -3199,6 +3205,8 @@ function openStartLobby(sceneReady: CityScene | Promise<CityScene>): LobbyHandle
     defaultCharacter: playableArchetype(gameState.character.archetype),
     defaultTop: gameState.character.top,
     defaultTrousers: gameState.character.trousers,
+    defaultBikeHeadlight: playerPrefs.bikeHeadlight,
+    defaultBikeSmoke: playerPrefs.bikeSmoke,
     searchPlaces: lobbySearchPlaces,
     onRandom: async () => randomHiddenPlace(),
     suggestDefault: defaultLobbyPlaces,
@@ -3220,7 +3228,7 @@ function openStartLobby(sceneReady: CityScene | Promise<CityScene>): LobbyHandle
         lobby.close();
         setLobbyOpen(false);
         const c = gameState.character;
-        await enterFromLobby({ mode: 'walk', characterId: c.archetype, location: null, top: c.top, trousers: c.trousers }, scene);
+        await enterFromLobby({ mode: 'walk', characterId: c.archetype, location: null, top: c.top, trousers: c.trousers, bikeHeadlight: playerPrefs.bikeHeadlight, bikeSmoke: playerPrefs.bikeSmoke }, scene);
       });
     }
   });
@@ -3325,8 +3333,12 @@ async function enterFromLobby(choice: LobbyChoice, scene: CityScene): Promise<bo
   gameState.character.archetype = playableArchetype(choice.characterId);
   gameState.character.top = choice.top;
   gameState.character.trousers = choice.trousers;
+  playerPrefs.bikeHeadlight = choice.bikeHeadlight;
+  playerPrefs.bikeSmoke = choice.bikeSmoke;
+  savePlayerPrefs();
   applyCharacterToWorld();
   saveGameState();
+  scene.exploration.setBikeOptions({ headlight: choice.bikeHeadlight, smoke: choice.bikeSmoke });
   let target: { x: number; z: number } | undefined;
   const loc = choice.location;
   if (loc) {

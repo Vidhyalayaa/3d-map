@@ -36,7 +36,7 @@ import { VehicleEntry, entryPrompt, DRIVE_PROFILES, type DriveKind, type Enterab
 import { createDriveVehicle, updateDriveVehicle } from './driveVehicles';
 import {
   POWERTRAINS, acquireVehicle, blinkAt, engineHzFor, entryLegality,
-  exhaustEmission, freshGearbox, freshTitle, gearLabel, manualShift, updateGearbox,
+  exhaustEmission, freshGearbox, freshTitle, gearLabel, headlightIntensity, manualShift, updateGearbox,
   rentExpired, restoreTitle, rpm01, setLocked, setSelector, setTrunkOpen,
   suspensionFor, trunkCapacity,
   type GearboxState, type IndicatorState, type Selector, type VehicleTitle,
@@ -345,11 +345,33 @@ export class Explore {
   private title: VehicleTitle = freshTitle('car');
   private trunkAnim = 0;
   private lightBarOn = false;
+  /** Motorbike settings from the lobby (and the L key): headlight + exhaust smoke. */
+  private bikeHeadlightOn = true;
+  private bikeSmokeOn = true;
   private nightFactor = 0;
   private alarmCueT = 0;
   private offerIndex = 0;
   onVehicleCue?: (kind: 'indicator-click' | 'gear-shift' | 'alarm' | 'lock' | 'door') => void; // R98: door thunk wired (kind was dead)
   setNightFactor(n: number) { this.nightFactor = Math.min(1, Math.max(0, n)); }
+  /** Bike ride settings chosen in the lobby: headlight on/off, exhaust smoke on/off. */
+  setBikeOptions(opts: { headlight?: boolean; smoke?: boolean }) {
+    if (opts.headlight !== undefined) this.bikeHeadlightOn = opts.headlight;
+    if (opts.smoke !== undefined) this.bikeSmokeOn = opts.smoke;
+    this.applyBikeHeadlight();
+  }
+  get bikeOptions() { return { headlight: this.bikeHeadlightOn, smoke: this.bikeSmokeOn }; }
+  private applyBikeHeadlight() {
+    if (!this.vehicle || this.mode !== 'bike') return;
+    const mat = this.vehicle.userData.headlamp as THREE.MeshStandardMaterial | undefined;
+    if (mat) mat.emissiveIntensity = this.bikeHeadlightOn ? 2.4 : 0.05;
+    const glow = this.vehicle.userData.headlightGlow as THREE.Mesh | undefined;
+    if (glow) {
+      glow.visible = this.bikeHeadlightOn;
+      (glow.material as THREE.MeshBasicMaterial).opacity = this.bikeHeadlightOn ? 0.55 : 0;
+    }
+    const beam = this.vehicle.userData.headlight as THREE.SpotLight | undefined;
+    if (beam) beam.intensity = this.bikeHeadlightOn ? headlightIntensity('moto', this.nightFactor, true) : 0;
+  }
   private hasKey(title: VehicleTitle = this.title): boolean {
     return !!title.keyId && !!this.inventory.find(title.keyId);
   }
@@ -494,8 +516,10 @@ export class Explore {
         ? (this.entry!.engineOn ? 0.08 + rpm01(this.gearbox, this.entry!.vehicle.kind) * 0.92 : -1)
         : driving ? Math.min(1, 0.18 + speed / 32) : -1,
       engineHz: inDrive && this.entry!.engineOn
-        ? engineHzFor(this.entry!.vehicle.kind, this.gearbox) : 0,
-      engineLoad: driving ? Math.min(1, Math.abs(this.car?.accel ?? 0) / 6 + (this.car?.wheelspin01 ?? 0) * .35) : this.ride ? Math.min(1, Math.abs(this.ride.accel) / 6) : 0, // R102
+        ? engineHzFor(this.entry!.vehicle.kind, this.gearbox)
+        : this.mode === 'bike' ? 44 + Math.min(1, speed / 28) * 86 : 0,
+      engineLoad: driving ? Math.min(1, Math.abs(this.car?.accel ?? 0) / 6 + (this.car?.wheelspin01 ?? 0) * .35)
+        : this.ride ? Math.min(1, (this.mode === 'bike' ? 0.3 + Math.abs(this.ride.speed) / 45 : 0) + Math.abs(this.ride.accel) / 6) : 0, // R102
       speed,
       rotor: this.mode === 'helicopter' && this.helicopter ? this.helicopter.rotorSpeed : 0,
       interior: this.insideInterior || ((this.mode === 'drive' || this.mode === 'race') && this.driveView === 'cockpit') || (this.mode === 'helicopter' && this.helicopterView === 'cockpit') || (this.mode === 'jet' && this.aircraftView === 'cockpit'),
@@ -1096,6 +1120,12 @@ export class Explore {
       if (this.mode === 'jet' && this.aircraft) { const f = this.aircraft.cycleFlaps(); this.status = `Flaps ${Math.round(f * 100)}%`; this.onAircraftCue?.('servo'); return true; }
       if (this.mode === 'drive') { this.cycleSelector(); return true; }
       return false;
+    }
+    if (code === 'KeyL' && this.mode === 'bike' && this.ride) {
+      this.bikeHeadlightOn = !this.bikeHeadlightOn;
+      this.applyBikeHeadlight();
+      this.showNotice(this.bikeHeadlightOn ? 'Headlight on' : 'Headlight off', 2.2);
+      return true;
     }
     if (code === 'KeyL' && this.mode === 'jet' && this.aircraft) {
       const down = !this.aircraft.gearDown; const ok = this.aircraft.setGear(down);
@@ -2288,11 +2318,26 @@ export class Explore {
     vehicle.position.copy(ride.position);vehicle.position.y+=ride.bumpM;vehicle.rotation.set(-ride.pitch,ride.yaw,ride.lean+ride.riderRoll,'YXZ'); // R102 wheelie/dive + rider shift
     const steering=vehicle.getObjectByName('steering');if(steering)steering.rotation.y=-ride.steering;
     vehicle.traverse(o=>{if(o.type==='Group'&&o.name.startsWith('wheel-'))o.rotation.x-=ride.speed*dt/(Number(vehicle.userData.wheelRadius)||(kind==='bike'?.32:.29));});
+    this.applyBikeHeadlight();
+    // R126 Bullet feel: exhaust puffs grow with throttle and speed, drifting
+    // back with the bike (same pooled particle system as the drive vehicles).
+    if(kind==='bike'&&this.bikeSmokeOn){
+      const thr=THREE.MathUtils.clamp(this.rideAxes.forward+k('KeyW','ArrowUp')-k('KeyS','ArrowDown'),-1,1);
+      const sp=Math.abs(ride.speed);
+      if(sp>.15||thr>0){
+        const cos=Math.cos(ride.yaw),sin=Math.sin(ride.yaw),ex=.26,ez=.97;
+        const wx=ride.position.x+ex*cos+ez*sin;
+        const wz=ride.position.z-ex*sin+ez*cos;
+        const rate=7+Math.min(1,sp/14)*20+Math.max(0,thr)*12;
+        this.fx.emitExhaust(wx,ride.position.y+.4,wz,ride.velocity.x*.85,.32,ride.velocity.z*.85,rate,.25,.55,dt);
+      }
+    }
     this.noteVehicleEnv(kind==='bike'?'moto':'tempu',ride.position.x,ride.position.z,ride.yaw,ride.speed,ride.steering,!!k('Space'),false,0,dt);
     this.chase(ride.position,ride.yaw,kind==='bike'?5.5:7,kind==='bike'?2.7:3.7,dt,snap,this.rideCameraYaw,this.rideCameraHeight);
     this.applyGroundFeelCamera(ride.speed,ride.accel,ride.shake01,feelFor(kind==='bike'?'moto':'tempu').fovSpeed,dt);
     this.driveHud={kind:kind==='bike'?'Motorbike':'Tuk-tuk',speedKmh:Math.round(Math.abs(ride.speed)*3.6),gear:null,reverse:ride.speed<-.1,note:surface.onRoad?'':'Off-road'};
     this.status=`${kind==='bike'?'Motorbike':'Tuk-tuk'} · ${Math.round(Math.abs(ride.speed)*3.6)} km/h${ride.speed<-.1?' · Reverse':''}${surface.onRoad?'':' · Off-road'}${ride.collided?' · Barrier: brake or reverse':''}${this.errandStatus()}${this.waitingForWorld?' · Loading nearby streets…':''} · Drag to look`;
+    if(this.noticeT>0)this.status=this.notice;
   }
 
   update(dt: number) {

@@ -1360,6 +1360,16 @@ body.in-lobby .topbar { visibility: hidden; }
 .lobby-theme[hidden] { display: none; }
 .lobby-theme .lobby-tint-row { margin-top: 8px; grid-template-columns: 58px 1fr auto; }
 .lobby-theme .lobby-tint-row:first-child { margin-top: 0; }
+/* Bike settings: shown only when the motorbike mode is selected; previewed in the lobby. */
+.lobby-bike-settings { margin-top: 12px; }
+.lobby-bike-toggles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.lobby-bike-toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border: 1px solid var(--lb-line); border-radius: 12px; background: rgba(255, 255, 255, .04); color: #e7e9ef; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: border-color .15s ease, background .15s ease, color .15s ease; }
+.lobby-bike-toggle:hover { border-color: rgba(255, 125, 146, .5); color: #fff; }
+.lobby-bike-toggle b { font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: #9aa0ad; }
+.lobby-bike-toggle.on { border-color: rgba(245, 185, 66, .55); background: rgba(245, 185, 66, .12); color: #fff; }
+.lobby-bike-toggle.on b { color: var(--lb-gold); }
+.lobby-bike-toggle:focus-visible { outline: 2px solid var(--lb-gold); outline-offset: 2px; }
+.lobby-bike-settings .lobby-hint { margin-top: 8px; font-size: 11.5px; }
 .lobby-tint-row { display: grid; grid-template-columns: 62px 1fr auto; align-items: start; gap: 8px; margin-top: 6px; }
 .lobby-tint-row > span { font-size: 12px; color: #a6acb8; letter-spacing: .04em; }
 .lobby-swatches { display: flex; flex-wrap: wrap; gap: 6px; padding: 3px 2px; }
