@@ -2,6 +2,7 @@ import type { CityLoadOptions } from '../data/loader';
 import type { BBox, CityData } from '../data/types';
 import type { RailPath, RoadPath } from '../scene/roads';
 import type { ObjectDesc } from '../scene/serialize';
+import type { TrafficZones } from '../scene/trafficZones';
 
 export type WorkerRequest =
   | { id: number; op: 'build'; data: CityData }
@@ -17,6 +18,7 @@ export interface BuildResult {
   buildings: number;
   trees: number;
   buildingIds: string[];
+  zones: TrafficZones;
 }
 
 export type WorkerResponse =

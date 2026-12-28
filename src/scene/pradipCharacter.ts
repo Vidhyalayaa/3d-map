@@ -112,6 +112,8 @@ export function createPradipBody(targetHeight = 1.75): CharacterBody {
     setHairColour: () => undefined,
     setPhase: () => undefined,
     setSeated: () => undefined,
+    setTreadmill: () => undefined,
+    setRidePose: () => undefined,
     update(dt: number, speed: number) {
       const moving = speed > 0.12;
       const runW = THREE.MathUtils.clamp((speed - 2.8) / 1.4, 0, 1);

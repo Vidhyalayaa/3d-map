@@ -20,11 +20,11 @@ import { HelicopterPhysics, assessRotorStrike, ROTOR_PLANE_OFFSET_M, ROTOR_RADIU
 import { GroundContact, RoadGroundSampler, slopeSlide, slopeSpeedFactor, STEP_UP_MAX } from './groundContact';
 import { RidePhysics, type RideKind } from './ridePhysics';
 import { createRideVehicle } from './rideVehicles';
+import { createRiderSeat, type RiderSeat, type SeatKind } from './riderSeat';
 import { CarPhysics } from './carPhysics';
 import { buildRaceRoute } from './raceRoute';
 import { createWalker, animateWalker } from './walker';
 import { createCharacterBody, charactersReady, type CharacterBody, type ClothingPart, type ClothingTint } from './humanModel';
-import { createPradipBody, pradipReady, pradipFailed } from './pradipCharacter';
 import type { CharacterModel, PlayerCharacter } from './characterModels';
 import { findWalkSpawn, type WalkSpawn } from './walkSpawn';
 import { clampFov, clampPitch, clampZoom, closeScale, dampAngle, lookDelta, pinchFactor, wheelFactor, LOOK_DAMPING, WALK_FOV, ZOOM_DAMPING, ZOOM_MIN } from './lookMath';
@@ -271,7 +271,7 @@ export class Explore {
    * member the player is, and clothing tints. Applied at
    * walk start, on the model-load swap, and live through
    * the setters below. */
-  playerModel: PlayerCharacter = 'pradip';
+  playerModel: PlayerCharacter = 'hoodie';
   playerTint: Required<ClothingTint> = { top: null, trousers: null };
   /** Round 80: chosen Nepali cast archetype (null = model default). */
   playerArchetype: NepaliArchetypeId | null = null;
@@ -2302,10 +2302,11 @@ export class Explore {
     this.zoomScale=THREE.MathUtils.damp(this.zoomScale,this.zoomTarget,ZOOM_DAMPING,dt);
     const k=(...codes:string[])=>codes.some(c=>this.keys.has(c))?1:0;
     this.updatePhase6(dt);
+    if(this.seatedRider&&!this.ride&&!this.helicopter)this.releaseSeatedRider();
     if(this.mode==='drive'){this.updateDrive(dt);return;}
-    if(this.ride){this.updateRide(dt);return;}
+    if(this.ride){this.updateRide(dt);this.syncSeatedRider(dt);return;}
     if(this.mode==='race'){this.updateCar(dt,k('KeyW','ArrowUp')-k('KeyS','ArrowDown'),k('KeyD','ArrowRight')-k('KeyA','ArrowLeft'),!!k('Space'));if(this.waitingForWorld)this.status+=' · Loading nearby streets…';return;}
-    if(this.helicopter){this.updateHelicopter(dt);return;}
+    if(this.helicopter){this.updateHelicopter(dt);this.syncSeatedRider(dt);return;}
     if(this.aircraft){this.updateAircraft(dt);return;}
     // OVERHAUL PHASE 3: entry transition runs inside walk mode —
     // door opens, player arcs to the seat, then mode flips to drive.
@@ -3348,28 +3349,51 @@ export class Explore {
    * GLB is still downloading (the procedural walker covers the gap).
    * OVERHAUL PHASE 2: cast models wear the matching Nepali archetype
    * dressing; Pradip's rigged scan is its own body. */
-  private buildPlayerBody(): CharacterBody | null {
-    if (this.playerModel === 'pradip') {
-      if (pradipReady()) return createPradipBody(PLAYER_HEIGHT);
-      // A missing/broken Pradip GLB must not leave the player
-      // body-less: fall back to the rigged default cast.
-      return pradipFailed() && charactersReady() ? createCharacterBody('casual', PLAYER_HEIGHT, this.playerTint) : null;
+  /** The player's own character on the motorbike / in the helicopter, in
+   *  the real riding pose (riderSeat.ts); replaces the blocky built-in
+   *  rider. Built on first frame of the ride, released when it ends. */
+  private seatedRider: { seat: RiderSeat; body: CharacterBody; vehicle: THREE.Object3D } | null = null;
+  private releaseSeatedRider() {
+    if (!this.seatedRider) return;
+    this.seatedRider.seat.dispose();
+    this.seatedRider.body.dispose();
+    this.seatedRider = null;
+  }
+  private syncSeatedRider(dt: number) {
+    const want: SeatKind | null = this.vehicle && this.mode === 'bike' && this.ride ? 'bike'
+      : this.vehicle && this.mode === 'helicopter' && this.helicopter ? 'heli' : null;
+    const cur = this.seatedRider;
+    if (cur && (!want || cur.vehicle !== this.vehicle || cur.seat.kind !== want)) this.releaseSeatedRider();
+    if (!this.seatedRider && want && this.vehicle) {
+      const body = this.buildPlayerBody();
+      if (!body) return;
+      this.objects.add(body.root);
+      this.seatedRider = { seat: createRiderSeat(this.vehicle, want), body, vehicle: this.vehicle };
     }
+    const sr = this.seatedRider;
+    if (!sr) return;
+    sr.seat.place(sr.body);
+    // From the pilot's own eyes the body would fill the view.
+    sr.body.root.visible = !(want === 'heli' && this.helicopterView === 'cockpit');
+    sr.body.update(dt, 0);
+  }
+
+  private buildPlayerBody(): CharacterBody | null {
     if (!charactersReady()) return null;
     const byModel: Partial<Record<CharacterModel, NepaliArchetypeId>> = {
       hoodie: 'hoodieYouth', casual: 'studentBoy', businessman: 'shopkeeper',
-      farmer: 'elderTopi', worker: 'worker', adventurer: 'worker',
-      'woman-casual': 'kurtaWoman', 'woman-dress': 'kurtaWoman', anne: 'kurtaWoman',
+      farmer: 'elderTopi', worker: 'worker',
+      'woman-casual': 'kurtaWoman', 'woman-dress': 'kurtaWoman',
     };
     const arch = ARCHETYPE_BY_ID.get(this.playerArchetype ?? byModel[this.playerModel] ?? 'hoodieYouth');
     // R86: fixed seed — the player's own variation is stable.
-    return createCharacterBody(this.playerModel, PLAYER_HEIGHT, this.playerTint, arch, 7);
+    // The player's own body gets the extra close-up detail pass.
+    return createCharacterBody(this.playerModel, PLAYER_HEIGHT, this.playerTint, arch, 7, true);
   }
 
   refreshWalkerModel() {
     if (this.mode !== 'walk' || this.walkerBody || !this.walker) return;
-    const ready = this.playerModel === 'pradip' ? pradipReady() || (pradipFailed() && charactersReady()) : charactersReady();
-    if (!ready) return;
+    if (!charactersReady()) return;
     this.replaceWalkerBody();
   }
 
@@ -5033,6 +5057,7 @@ export class Explore {
   }
 
   stop() {
+    this.releaseSeatedRider();
     if(document.pointerLockElement === this.canvas) document.exitPointerLock?.();
     this.keys.clear();this.cyclic={forward:0,lateral:0};this.walkAxes={forward:0,lateral:0};this.rideAxes={forward:0,lateral:0};this.walkVelocity.set(0,0,0);this.walkTurnRate=0;this.mode='map';this.driveHud=null;
     this.walkerBody?.dispose();

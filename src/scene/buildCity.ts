@@ -37,6 +37,7 @@ import { campusMaidanLayout } from './campusMaidan';
 import { centralParkRing } from './park';
 import { buildRoads, type RailPath, type RoadPath } from './roads';
 import { buildStreetDetails, type VendorSpot } from './streetDetails';
+import type { TrafficZones } from './trafficZones';
 
 export interface BuiltCity {
   group: THREE.Group;
@@ -45,6 +46,8 @@ export interface BuiltCity {
   buildings: number;
   trees: number;
   buildingIds: string[];
+  /** Place zones already derived for the scene, reused by Traffic. */
+  zones: TrafficZones;
 }
 
 /** Pure geometry generation: CityData → meshes. Runs in the build worker (or inline as a fallback). */
@@ -175,7 +178,7 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
   // north segment west of the bbox) — the full scope
   // lives in the streamed world + demo. Null when
   // neither sub-zone derives.
-  const wfZone = westernFrontageZone(data, proj, westernFrontageAnchors(data, proj));
+  const wfZone = westernFrontageZone(data, proj, westernFrontageAnchors(data, proj), rbZone);
   // MAH-015 Madan Chowk + NH01 canal bridge (see
   // madanChowk.ts): the single-n junction at the MAH-009
   // corridor's NW terminus — NOT Madann Chowk (MAH-007).
@@ -269,7 +272,32 @@ export function buildCity(input: CityData, onProgress: (f: number, detail: strin
   // Hero monument: Far Western University at its real location when covered.
   const fwu = buildFwu(proj, data.bbox);
   if (fwu) group.add(fwu);
-  return { group, paths: roads.paths, railPaths: roads.railPaths, buildings: b.count, trees: land.treeCount, buildingIds: b.ids };
+  return {
+    group,
+    paths: roads.paths,
+    railPaths: roads.railPaths,
+    buildings: b.count,
+    trees: land.treeCount,
+    buildingIds: b.ids,
+    zones: {
+      bazaar,
+      marketLanes: lanes,
+      busStation: station,
+      municipal: muZone,
+      districtAdmin: daZone,
+      mahParks: mahParksZone,
+      chowk: chowkZone,
+      eyeHospital: eyeZone,
+      highway: hwZone,
+      airportRoad: arZone,
+      hospitalRoad: hrZone,
+      universityRoad: urZone,
+      residential: rbZone,
+      western: wfZone,
+      madan: mdZone,
+      riverfront: rfZone,
+    },
+  };
 }
 
 /** POI kinds (OSM amenity / OpenFreeMap class) that anchor street-level detail in poiDetails. */

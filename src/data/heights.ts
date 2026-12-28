@@ -126,12 +126,38 @@ export async function loadHeightGrid(bbox: BBox, opts: HeightSourceOptions): Pro
   return null;
 }
 
-async function fetchStatic(e: ManifestEntry, opts: HeightSourceOptions): Promise<HeightGrid> {
-  const [meta, bin] = await Promise.all([
-    fetch(new URL(`${e.id}.json`, opts.staticBase), { signal: opts.signal }).then((r) => { if (!r.ok) throw new Error(`heights ${r.status}`); return r.json() as Promise<HeightGridMeta>; }),
-    fetch(new URL(`${e.id}.bin`, opts.staticBase), { signal: opts.signal }).then((r) => { if (!r.ok) throw new Error(`heights ${r.status}`); return r.arrayBuffer(); }),
-  ]);
-  return new HeightGrid(meta, new Uint16Array(bin));
+/**
+ * Bundled grids are read-only and large (the fringe grid is 11 MB), and every
+ * streamed world chunk asks for the same one. Share one decoded copy per grid
+ * instead of downloading and holding a fresh 11 MB array per chunk. The shared
+ * download is not tied to one caller's abort signal; each caller still stops
+ * waiting when its own signal aborts. A failed load is forgotten so the next
+ * call retries.
+ */
+const staticGrids = new Map<string, Promise<HeightGrid>>();
+
+/** Test hook: forget the shared grids. */
+export function clearStaticGridCache(): void { staticGrids.clear(); }
+
+function fetchStatic(e: ManifestEntry, opts: HeightSourceOptions): Promise<HeightGrid> {
+  const key = new URL(`${e.id}.bin`, opts.staticBase).href;
+  let shared = staticGrids.get(key);
+  if (!shared) {
+    shared = Promise.all([
+      fetch(new URL(`${e.id}.json`, opts.staticBase)).then((r) => { if (!r.ok) throw new Error(`heights ${r.status}`); return r.json() as Promise<HeightGridMeta>; }),
+      fetch(key).then((r) => { if (!r.ok) throw new Error(`heights ${r.status}`); return r.arrayBuffer(); }),
+    ]).then(([meta, bin]) => new HeightGrid(meta, new Uint16Array(bin)));
+    staticGrids.set(key, shared);
+    shared.catch(() => { if (staticGrids.get(key) === shared) staticGrids.delete(key); });
+  }
+  const signal = opts.signal;
+  if (!signal) return shared;
+  if (signal.aborted) return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+  return new Promise<HeightGrid>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    shared!.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  });
 }
 
 async function fetchFromApi(bbox: BBox, opts: HeightSourceOptions): Promise<HeightGrid | null> {

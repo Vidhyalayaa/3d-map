@@ -68,7 +68,7 @@ export const NEPALI_CAST: readonly NepaliArchetype[] = [
   {
     id: 'kurtaWoman', label: 'woman in a kurta', age: 'adult', female: true,
     height: 1.62, build: 0.98, speed: 0.96,
-    tops: ['#b91c2e', '#9d2c4a', '#176b5d', '#7c3aed'], bottoms: ['#8f1d2c', '#334155', '#5b2333'],
+    tops: ['#b91c2e', '#9d2c4a', '#176b5d', '#7c3aed'], bottoms: ['#efe6d2', '#8f1d2c', '#334155', '#5b2333'],
     hair: 'ponytail', accessory: 'kurta', gesture: 'carry',
     greetings: ['Namaste! Welcome to Mahendranagar.', 'Namaste. Take care crossing the road.', 'Hello! The bazaar is busy today.'],
   },
@@ -145,6 +145,16 @@ export const NEPALI_CAST: readonly NepaliArchetype[] = [
 ];
 
 export const ARCHETYPE_BY_ID = new Map(NEPALI_CAST.map((a) => [a.id, a]));
+
+/** The two player characters offered in the lobby (the city crowd still
+ *  uses the whole cast). Each gets the extra close-up detail pass. */
+export const PLAYABLE_ARCHETYPES = ['hoodieYouth', 'kurtaWoman'] as const satisfies readonly NepaliArchetypeId[];
+
+/** Map any saved character onto one of the two playable ones. */
+export function playableArchetype(id: string | null | undefined): NepaliArchetypeId {
+  if ((PLAYABLE_ARCHETYPES as readonly string[]).includes(id ?? '')) return id as NepaliArchetypeId;
+  return ARCHETYPE_BY_ID.get(id as NepaliArchetypeId)?.female ? 'kurtaWoman' : 'hoodieYouth';
+}
 export const ARCHETYPE_INDEX = new Map(NEPALI_CAST.map((a, i) => [a.id, i]));
 
 /** Context pools: who plausibly appears where (parametric dressing). */

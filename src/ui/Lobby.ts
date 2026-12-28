@@ -1,36 +1,80 @@
 /**
- * Entry lobby (game-lobby layout): shown before the world opens.
- * Left: the selected character and mode. Right: the squad (friends who
- * joined the room), a place search, Ready and Start. Only the streets
- * around the chosen place stream in once the round starts.
+ * Entry lobby (game-lobby layout): the first screen. It opens straight away
+ * while the world loads behind it, so players pick a mode, a character and a
+ * drop point instead of watching a blank loader. The PLAY button doubles as
+ * the loading bar; pressing it early queues the start for the moment the
+ * world is ready. Only the streets around the chosen place stream in once
+ * the round starts.
+ *
+ * Layout: top bar (brand, room) · left mode cards · centre character
+ * showcase · right squad + drop point · bottom PLAY bar. On phones the
+ * columns stack and the PLAY bar stays pinned to the bottom.
  */
 
 import { APP_ROOT } from '../config';
 
 const EMBLEM = new URL('assets/icons/mahakali-emblem/mahakali-emblem.webp', APP_ROOT).href;
 
-/**
- * Travel mode icons, generated directly in code as inline SVG.
- * Paths from Tabler Icons (MIT), stroke 1.5 so they stay light at
- * large lobby size. Colour comes from CSS currentColor, so no
- * image files are loaded for modes.
- */
-const MODE_ICON_PATHS: Record<string, string> = {
-  walk: '<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"><path d="M11 5a2 2 0 1 0 4 0a2 2 0 1 0-4 0M7 21l3-4m6 4l-2-4l-3-3l1-6"/><path d="m6 12l2-3l4-1l3 3l3 1"/></g>',
-  race: '<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"><path d="M5 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0m10 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0"/><path d="M5 17H3v-6l2-5h9l4 5h1a2 2 0 0 1 2 2v4h-2m-4 0H9m-6-6h15m-6 0V6"/></g>',
-  tuktuk: '<path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M16 17a2 2 0 1 0 4 0a2 2 0 1 0-4 0M5 16v1a2 2 0 0 0 4 0v-5H6a3 3 0 0 0-3 3v1h10a6 6 0 0 1 5-4V7a2 2 0 0 0-2-2h-1M6 9h3"/>',
-  bike: '<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"><path d="M2 16a3 3 0 1 0 6 0a3 3 0 1 0-6 0m14 0a3 3 0 1 0 6 0a3 3 0 1 0-6 0m-8.5-2h5l4-4H6m1.5 4l4-4"/><path d="M13 6h2l1.5 3l2 4"/></g>',
-  helicopter: '<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"><path d="m3 10l1 2h6m2-3a2 2 0 0 0-2 2v3c0 1.1.9 2 2 2h7a2 2 0 0 0 2-2c0-3.31-3.13-5-7-5zm1 0V6M5 6h15"/><path d="M15 9.1V13h5.5M15 19v-3m4 3h-8"/></g>',
-  jet: '<path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M16 10h4a2 2 0 0 1 0 4h-4l-4 7H9l2-7H7l-2 2H2l2-4l-2-4h3l2 2h4L9 3h3z"/>',
+/** Existing mode artwork (256 px WebP, ~25 KB each): no extra heavy downloads. */
+const MODE_ART: Record<string, string> = {
+  walk: 'mode-walk', bike: 'mode-bike', helicopter: 'mode-helicopter', jet: 'mode-jet', race: 'mode-car', tuktuk: 'mode-tuktuk',
+};
+const modeArt = (id: string): string | null => MODE_ART[id]
+  ? new URL(`assets/icons/${MODE_ART[id]}/${MODE_ART[id]}.webp`, APP_ROOT).href
+  : null;
+
+const MODE_BLURB: Record<string, string> = {
+  walk: 'Explore the streets on foot',
+  bike: 'Ride the town roads',
+  helicopter: 'Take off from the airport',
+  jet: 'Fly fast from the airstrip',
+  race: 'Drive the connected roads',
+  tuktuk: 'Ride a tuk-tuk through town',
 };
 
-const modeIcon = (id: string): string => MODE_ICON_PATHS[id]
-  ? `<svg class="lobby-chip-icon" viewBox="0 0 24 24" width="34" height="34" aria-hidden="true">${MODE_ICON_PATHS[id]}</svg>`
-  : '';
+/** Generic character figure for the showcase (no model download in the lobby). */
+const FIGURE = `
+  <svg class="lobby-figure" viewBox="0 0 120 230" aria-hidden="true">
+    <defs>
+      <linearGradient id="lobby-fig-grad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#ffe3e7"/><stop offset=".5" stop-color="#e0475e"/><stop offset="1" stop-color="#2b0a12"/>
+      </linearGradient>
+    </defs>
+    <circle cx="60" cy="30" r="20" fill="url(#lobby-fig-grad)"/>
+    <path d="M60 54c-20 0-33 10-36 28l-8 56c-1 6 3 10 8 10s8-3 9-8l6-40v118c0 6 5 10 11 10s10-4 10-10V160h0v58c0 6 4 10 10 10s11-4 11-10V100l6 40c1 5 4 8 9 8s9-4 8-10l-8-56c-3-18-16-28-36-28z" fill="url(#lobby-fig-grad)"/>
+  </svg>`;
+
+/** Everyday fabric colours offered for every character, after its own palette. */
+const FABRICS = ['#111827', '#f5f5f4', '#1e3a8a', '#4d5d3a', '#7f1d1d', '#c2a878', '#3b5b8c', '#6b7280', '#c08a1e', '#dc143c'];
+const LOOK_NAMES = ['Everyday', 'Market day', 'Evening', 'Weekend', 'Festival'];
 
 export interface LobbyPlace { name: string; lon: number; lat: number }
 
-export interface LobbyChoice { mode: string; characterId: string; location: LobbyPlace | null }
+export interface LobbyCharacter {
+  id: string;
+  label: string;
+  /** The character's own clothing palette (first = default look). */
+  tops?: readonly string[];
+  bottoms?: readonly string[];
+}
+
+/** Live 3D preview of the chosen character (optional; see LobbyPreview). */
+export interface LobbyPreviewSlot {
+  element: HTMLElement;
+  set: (characterId: string, top: string | null, trousers: string | null) => void;
+  /** Travel mode: the preview seats the character on that vehicle. */
+  setMode?: (mode: string) => void;
+  dispose: () => void;
+}
+
+export interface LobbyChoice {
+  mode: string;
+  characterId: string;
+  location: LobbyPlace | null;
+  /** Clothing colours (hex) or null = the character's default. */
+  top: string | null;
+  trousers: string | null;
+}
 
 export interface LobbyPeer { id: string; name: string; ready: boolean; isHost: boolean }
 
@@ -44,11 +88,16 @@ export interface LobbyRoom {
   onInvite: () => void;
 }
 
+/** World loading shown inside the PLAY button (null = ready). */
+export interface LobbyLoading { f: number; label: string }
+
 export interface LobbyOptions {
   modes: { id: string; label: string }[];
-  characters: { id: string; label: string }[];
+  characters: LobbyCharacter[];
   defaultMode?: string;
   defaultCharacter?: string;
+  defaultTop?: string | null;
+  defaultTrousers?: string | null;
   /** Pre-filled drop point (e.g. where you went last time). */
   defaultLocation?: LobbyPlace | null;
   searchPlaces: (query: string) => Promise<LobbyPlace[]>;
@@ -58,16 +107,33 @@ export interface LobbyOptions {
   suggestDefault?: () => LobbyPlace[];
   onEnter: (choice: LobbyChoice) => void | Promise<void>;
   room?: LobbyRoom;
+  /** Initial loading state; later changes go through setLoading(). */
+  loading?: LobbyLoading | null;
 }
 
-export function openLobby(opts: LobbyOptions): { close: () => void; update: (patch: Partial<LobbyOptions>) => void } {
-  let mode = opts.defaultMode ?? opts.modes[0]?.id ?? 'walk';
-  let characterId = opts.defaultCharacter ?? opts.characters[0]?.id ?? '';
+export interface LobbyHandle {
+  close: () => void;
+  update: (patch: Partial<LobbyOptions>) => void;
+  /** Live loading progress, updated in place (keeps focus in the search box). */
+  setLoading: (loading: LobbyLoading | null) => void;
+  /** Show a live 3D preview in the stage (disposed when the lobby closes). */
+  attachPreview: (preview: LobbyPreviewSlot) => void;
+}
+
+export function openLobby(opts: LobbyOptions): LobbyHandle {
+  let mode = opts.defaultMode && opts.modes.some((m) => m.id === opts.defaultMode) ? opts.defaultMode : opts.modes[0]?.id ?? 'walk';
+  let characterId = opts.defaultCharacter && opts.characters.some((c) => c.id === opts.defaultCharacter) ? opts.defaultCharacter : opts.characters[0]?.id ?? '';
   let location: LobbyPlace | null = opts.defaultLocation ?? null;
   let query = location?.name ?? '';
+  let top: string | null = opts.defaultTop ?? null;
+  let trousers: string | null = opts.defaultTrousers ?? null;
+  let preview: LobbyPreviewSlot | null = null;
+  let loading: LobbyLoading | null = opts.loading ?? null;
   let searchSeq = 0;
   let searchTimer = 0;
   let busy = false;
+  /** PLAY pressed while the world was still loading. */
+  let queued = false;
 
   const el = document.createElement('div');
   el.id = 'lobby';
@@ -82,72 +148,172 @@ export function openLobby(opts: LobbyOptions): { close: () => void; update: (pat
     const players = opts.room?.players ?? [];
     return players.length <= 1 || players.every((p) => p.ready);
   };
+  const charIndex = () => Math.max(0, opts.characters.findIndex((c) => c.id === characterId));
+  const charLabel = () => opts.characters[charIndex()]?.label ?? 'Explorer';
+  const character = () => opts.characters[charIndex()];
+  const topPalette = () => [...new Set([...(character()?.tops ?? []), ...FABRICS])];
+  const bottomPalette = () => [...new Set([...(character()?.bottoms ?? []), ...FABRICS])];
+  const looks = () => {
+    const c = character();
+    const tops = c?.tops ?? [], bottoms = c?.bottoms ?? [];
+    const list: { name: string; top: string | null; trousers: string | null }[] = [{ name: 'Default', top: null, trousers: null }];
+    for (let i = 1; i < Math.max(tops.length, bottoms.length) && list.length < LOOK_NAMES.length; i++) {
+      list.push({ name: LOOK_NAMES[list.length]!, top: tops[i % tops.length] ?? null, trousers: bottoms[i % bottoms.length] ?? null });
+    }
+    return list;
+  };
+  const shownTop = () => top ?? character()?.tops?.[0] ?? '#334155';
+  const shownTrousers = () => trousers ?? character()?.bottoms?.[0] ?? '#1f2937';
+  const swatches = (part: 'top' | 'trousers', palette: string[], current: string | null) =>
+    palette.map((hex) => `<button type="button" class="lobby-swatch${current === hex ? ' on' : ''}" data-${part}="${hex}" style="--c:${hex}" aria-label="${part === 'top' ? 'Top' : 'Trousers'} colour ${hex}" aria-pressed="${current === hex}"></button>`).join('');
+  const canStart = () => !opts.room || (opts.room.isHost && allReady());
+  const pct = () => Math.max(0, Math.min(100, Math.round((loading?.f ?? 1) * 100)));
+
+  /** PLAY button label for the current state. */
+  const playText = (): { big: string; small: string } => {
+    if (busy && !loading) return { big: 'STARTING', small: 'Dropping you in…' };
+    if (loading) return queued
+      ? { big: `${pct()}%`, small: 'Starting as soon as the world is ready' }
+      : { big: 'PLAY', small: `${loading.label || 'Loading the world'} · ${pct()}%` };
+    if (opts.room && !opts.room.isHost) return { big: 'WAITING', small: 'Only the host can start' };
+    if (opts.room && !allReady()) return { big: 'WAITING', small: 'Waiting for the squad' };
+    return { big: 'PLAY', small: 'World ready' };
+  };
 
   const paint = () => {
     const room = opts.room;
     const me = self();
-    const modeLabel = opts.modes.find((m) => m.id === mode)?.label ?? mode;
     const squad = room
       ? [...room.players, ...Array.from({ length: Math.max(0, 4 - room.players.length) }, () => null)]
       : [];
+    const play = playText();
+    const total = opts.characters.length;
     el.innerHTML = `
+      <div class="lobby-bg" aria-hidden="true"></div>
       <div class="lobby-shell">
         <header class="lobby-top">
-          <div class="lobby-brand"><img class="logo logo-img" src="${EMBLEM}" alt="" width="40" height="40" /> KANCHANPUR WORLD</div>
+          <div class="lobby-brand"><img class="logo logo-img" src="${EMBLEM}" alt="" width="40" height="40" /><span>KANCHANPUR <b>WORLD</b></span></div>
           ${room ? `<div class="lobby-room">
             <span>ROOM</span><b>${esc(room.code)}</b>
             <button type="button" class="ghost" id="lobby-invite">Copy invite</button>
           </div>` : ''}
         </header>
 
-        <div class="lobby-main">
-          <section class="lobby-hero">
-            <div class="lobby-mode-badge">${esc(modeLabel)}</div>
-            <div class="lobby-hero-name">${esc(opts.characters.find((c) => c.id === characterId)?.label ?? 'Explorer')}</div>
-            <div class="lobby-hero-sub">Your character in Mahendranagar</div>
-            <h3 class="lobby-heading">Mode</h3>
-            <div class="lobby-row">
-              ${opts.modes.map((m) => `<button type="button" class="ghost lobby-chip${MODE_ICON_PATHS[m.id] ? ' has-icon' : ''}${m.id === mode ? ' on' : ''}" data-mode="${m.id}">${modeIcon(m.id)}${esc(m.label)}</button>`).join('')}
+        <nav class="lobby-modes" aria-label="Travel mode">
+          <h3 class="lobby-heading">Mode</h3>
+          <div class="lobby-mode-list">
+          ${opts.modes.map((m) => {
+            const art = modeArt(m.id);
+            return `<button type="button" class="lobby-mode${m.id === mode ? ' on' : ''}" data-mode="${m.id}" aria-pressed="${m.id === mode}">
+              ${art ? `<img src="${art}" alt="" width="64" height="64" decoding="async" />` : ''}
+              <span class="lobby-mode-text"><b>${esc(m.label)}</b><small>${esc(MODE_BLURB[m.id] ?? '')}</small></span>
+            </button>`;
+          }).join('')}
+          </div>
+          <div class="lobby-panel lobby-wardrobe" aria-label="Wardrobe">
+            <h3 class="lobby-heading">Wardrobe</h3>
+            <div class="lobby-looks" role="group" aria-label="Outfits">
+              ${looks().map((l) => `<button type="button" class="lobby-look${l.top === top && l.trousers === trousers ? ' on' : ''}" data-look-top="${l.top ?? ''}" data-look-trousers="${l.trousers ?? ''}">
+                <span class="lobby-look-dot" style="--t:${l.top ?? character()?.tops?.[0] ?? '#334155'};--b:${l.trousers ?? character()?.bottoms?.[0] ?? '#1f2937'}"></span>${esc(l.name)}</button>`).join('')}
             </div>
-            <h3 class="lobby-heading">Character</h3>
-            <div class="lobby-row lobby-cast">
-              ${opts.characters.map((c) => `<button type="button" class="ghost lobby-chip${c.id === characterId ? ' on' : ''}" data-character="${c.id}">${esc(c.label)}</button>`).join('')}
-            </div>
-          </section>
+            <div class="lobby-tint-row"><span>Top</span><div class="lobby-swatches">${swatches('top', topPalette(), top)}</div>
+              <label class="lobby-picker" title="Any colour" style="--c:${shownTop()}"><input type="color" id="lobby-top" value="${shownTop()}" aria-label="Pick any top colour" /></label></div>
+            <div class="lobby-tint-row"><span>Trousers</span><div class="lobby-swatches">${swatches('trousers', bottomPalette(), trousers)}</div>
+              <label class="lobby-picker" title="Any colour" style="--c:${shownTrousers()}"><input type="color" id="lobby-trousers" value="${shownTrousers()}" aria-label="Pick any trousers colour" /></label></div>
+          </div>
+        </nav>
 
-          <section class="lobby-side">
-            ${room ? `<div class="lobby-squad">
-              <div class="lobby-squad-head"><h3>Squad</h3><small>${room.players.length}/4</small></div>
-              <ul class="lobby-slots">
-                ${squad.map((p) => p
-                  ? `<li class="lobby-slot${p.ready ? ' ready' : ''}">
-                      <span class="lobby-avatar">${esc(p.name.slice(0, 1).toUpperCase())}</span>
-                      <span class="lobby-slot-name">${esc(p.name)}${p.id === room.selfId ? ' (you)' : ''}</span>
-                      <span class="lobby-slot-tag">${p.isHost ? 'Host' : p.ready ? 'Ready' : 'Waiting'}</span>
-                    </li>`
-                  : `<li class="lobby-slot empty"><span class="lobby-avatar">+</span><span class="lobby-slot-name">Open slot</span><span class="lobby-slot-tag">Invite a friend</span></li>`).join('')}
-              </ul>
-            </div>` : ''}
-
-            <div class="lobby-location">
-              <h3 class="lobby-heading">Drop point</h3>
-              <div class="lobby-search-row">
-                <input id="lobby-location" type="text" value="${esc(query)}" placeholder="Search a place, street, or type lat,lon" autocomplete="off" aria-label="Search a place" />
-                ${opts.onRandom ? '<button type="button" class="ghost" id="lobby-random" title="Explore a random hidden place">Surprise me</button>' : ''}
-              </div>
-              <ul id="lobby-results" class="lobby-results" hidden></ul>
-              <p class="lobby-hint">${location ? `Going to <strong>${esc(location.name)}</strong>` : 'No place chosen: you start where the world opens.'} Helicopter and jet start at the airport.</p>
+        <section class="lobby-stage" aria-label="Character">
+          <div class="lobby-stage-glow" aria-hidden="true"></div>
+          <div class="lobby-figure-wrap">${FIGURE}<div class="lobby-podium" aria-hidden="true"></div></div>
+          <div class="lobby-stage-info">
+            <div class="lobby-mode-badge">${esc(opts.modes.find((m) => m.id === mode)?.label ?? mode)}</div>
+            <div class="lobby-hero-name">${esc(charLabel())}</div>
+            <div class="lobby-hero-sub">Your character in Mahendranagar${preview ? ' · drag to turn · scroll or double-tap to zoom' : ''}</div>
+          </div>
+          ${total > 1 ? `<div class="lobby-cast-nav">
+            <button type="button" class="lobby-arrow" id="lobby-prev" aria-label="Previous character">‹</button>
+            <div class="lobby-cast" role="group" aria-label="Choose character">
+              ${opts.characters.map((c) => `<button type="button" class="lobby-cast-chip${c.id === characterId ? ' on' : ''}" data-character="${c.id}" aria-pressed="${c.id === characterId}">${esc(c.label)}</button>`).join('')}
             </div>
+            <button type="button" class="lobby-arrow" id="lobby-next" aria-label="Next character">›</button>
+          </div>` : ''}
+        </section>
 
-            <div class="lobby-actions">
-              ${room ? `<button type="button" class="ghost lobby-ready${me?.ready ? ' on' : ''}" id="lobby-ready">${me?.ready ? 'Not ready' : 'Ready'}</button>
-              <button type="button" class="primary lobby-enter" id="lobby-enter" ${room.isHost && allReady() ? '' : 'disabled'}>${room.isHost ? (allReady() ? 'Start' : 'Waiting for squad') : 'Only the host can start'}</button>`
-              : `<button type="button" class="primary lobby-enter" id="lobby-enter">Enter the world</button>`}
+        <aside class="lobby-side">
+          ${room ? `<div class="lobby-panel lobby-squad">
+            <div class="lobby-squad-head"><h3>Squad</h3><small>${room.players.length}/4</small></div>
+            <ul class="lobby-slots">
+              ${squad.map((p) => p
+                ? `<li class="lobby-slot${p.ready ? ' ready' : ''}">
+                    <span class="lobby-avatar">${esc(p.name.slice(0, 1).toUpperCase())}</span>
+                    <span class="lobby-slot-name">${esc(p.name)}${p.id === room.selfId ? ' (you)' : ''}</span>
+                    <span class="lobby-slot-tag">${p.isHost ? 'Host' : p.ready ? 'Ready' : 'Waiting'}</span>
+                  </li>`
+                : `<li class="lobby-slot empty"><span class="lobby-avatar">+</span><span class="lobby-slot-name">Open slot</span><span class="lobby-slot-tag">Invite</span></li>`).join('')}
+            </ul>
+          </div>` : ''}
+
+          <div class="lobby-panel lobby-location">
+            <h3 class="lobby-heading">Drop point</h3>
+            <div class="lobby-search-row">
+              <input id="lobby-location" type="text" value="${esc(query)}" placeholder="Search a place or type lat,lon" autocomplete="off" aria-label="Search a place" />
+              ${opts.onRandom ? '<button type="button" class="ghost" id="lobby-random" title="Explore a random hidden place">Surprise</button>' : ''}
             </div>
-          </section>
-        </div>
+            <ul id="lobby-results" class="lobby-results" hidden></ul>
+            <p class="lobby-hint">${location ? `Going to <strong>${esc(location.name)}</strong>.` : 'No place chosen: you start in Bhimdatta.'} Helicopter starts at the airport.</p>
+          </div>
+        </aside>
+
+        <footer class="lobby-bottom">
+          <div class="lobby-map-card">
+            <small>MAP</small><b>Kanchanpur District</b><span>Bhimdatta start · open world</span>
+          </div>
+          <div class="lobby-actions">
+            ${room && room.players.length > 1 ? `<button type="button" class="ghost lobby-ready${me?.ready ? ' on' : ''}" id="lobby-ready">${me?.ready ? 'Not ready' : 'Ready'}</button>` : ''}
+            <button type="button" class="lobby-play${loading ? ' loading' : ''}${queued ? ' queued' : ''}" id="lobby-enter" style="--p:${pct()}%" ${canStart() && !busy ? '' : 'disabled'}>
+              <span class="lobby-play-fill" aria-hidden="true"></span>
+              <span class="lobby-play-big">${play.big}</span>
+              <span class="lobby-play-small">${esc(play.small)}</span>
+            </button>
+          </div>
+        </footer>
       </div>`;
+    if (preview) {
+      el.querySelector('.lobby-figure-wrap')?.prepend(preview.element);
+      preview.set(characterId, top, trousers);
+      preview.setMode?.(mode);
+    }
     wire();
+  };
+
+  /** Clothing change without a repaint (keeps a colour picker open). */
+  const setTint = (part: 'top' | 'trousers', hex: string | null) => {
+    if (part === 'top') top = hex; else trousers = hex;
+    preview?.set(characterId, top, trousers);
+    for (const b of el.querySelectorAll<HTMLButtonElement>(`[data-${part}]`)) {
+      const on = b.dataset[part] === hex;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+    }
+    for (const b of el.querySelectorAll<HTMLButtonElement>('[data-look-top]')) {
+      b.classList.toggle('on', (b.dataset.lookTop || null) === top && (b.dataset.lookTrousers || null) === trousers);
+    }
+    const picker = el.querySelector<HTMLLabelElement>(`#lobby-${part}`)?.parentElement;
+    picker?.style.setProperty('--c', part === 'top' ? shownTop() : shownTrousers());
+  };
+
+  /** In-place refresh of the PLAY button (progress ticks must not repaint the form). */
+  const paintPlay = () => {
+    const button = el.querySelector<HTMLButtonElement>('#lobby-enter');
+    if (!button) return;
+    const play = playText();
+    button.style.setProperty('--p', `${pct()}%`);
+    button.classList.toggle('loading', !!loading);
+    button.classList.toggle('queued', queued);
+    button.disabled = !canStart() || busy;
+    button.querySelector('.lobby-play-big')!.textContent = play.big;
+    button.querySelector('.lobby-play-small')!.textContent = play.small;
   };
 
   const showResults = (list: LobbyPlace[]) => {
@@ -163,8 +329,10 @@ export function openLobby(opts: LobbyOptions): { close: () => void; update: (pat
         location = p;
         query = p.name;
         ul.hidden = true;
+        const input = el.querySelector<HTMLInputElement>('#lobby-location');
+        if (input) input.value = p.name;
         const hint = el.querySelector('.lobby-hint');
-        if (hint) hint.innerHTML = `Going to <strong>${esc(p.name)}</strong>. Helicopter and jet start at the airport.`;
+        if (hint) hint.innerHTML = `Going to <strong>${esc(p.name)}</strong>. Helicopter starts at the airport.`;
       });
       li.append(button);
       ul.append(li);
@@ -193,14 +361,59 @@ export function openLobby(opts: LobbyOptions): { close: () => void; update: (pat
     }, 250);
   };
 
+  const enterNow = async () => {
+    if (busy || !canStart()) return;
+    busy = true;
+    queued = !!loading;
+    paintPlay();
+    try {
+      if (opts.room?.isHost) opts.room.onStart();
+      await opts.onEnter({ mode, characterId, location, top, trousers });
+    } finally {
+      busy = false;
+      queued = false;
+      if (el.isConnected) paintPlay();
+    }
+  };
+
+  const stepCharacter = (delta: number) => {
+    const n = opts.characters.length;
+    if (!n || busy) return;
+    characterId = opts.characters[(charIndex() + delta + n) % n]!.id;
+    top = null; trousers = null;
+    paint();
+  };
+
   const wire = () => {
     for (const b of el.querySelectorAll<HTMLButtonElement>('[data-mode]')) {
-      b.addEventListener('click', () => { mode = b.dataset.mode!; paint(); });
+      b.addEventListener('click', () => { if (!busy) { mode = b.dataset.mode!; paint(); } });
     }
     for (const b of el.querySelectorAll<HTMLButtonElement>('[data-character]')) {
-      b.addEventListener('click', () => { characterId = b.dataset.character!; paint(); });
+      b.addEventListener('click', () => {
+        if (busy || b.dataset.character === characterId) return;
+        characterId = b.dataset.character!; top = null; trousers = null; paint();
+      });
     }
-    el.querySelector('#lobby-invite')?.addEventListener('click', () => opts.room?.onInvite());
+    for (const part of ['top', 'trousers'] as const) {
+      for (const b of el.querySelectorAll<HTMLButtonElement>(`[data-${part}]`)) {
+        b.addEventListener('click', () => setTint(part, b.dataset[part]!));
+      }
+      el.querySelector<HTMLInputElement>(`#lobby-${part}`)?.addEventListener('input', (e) => setTint(part, (e.target as HTMLInputElement).value));
+    }
+    for (const b of el.querySelectorAll<HTMLButtonElement>('[data-look-top]')) {
+      b.addEventListener('click', () => {
+        setTint('top', b.dataset.lookTop || null);
+        setTint('trousers', b.dataset.lookTrousers || null);
+      });
+    }
+    el.querySelector('#lobby-prev')?.addEventListener('click', () => stepCharacter(-1));
+    el.querySelector('#lobby-next')?.addEventListener('click', () => stepCharacter(1));
+    el.querySelector<HTMLButtonElement>('#lobby-invite')?.addEventListener('click', (e) => {
+      opts.room?.onInvite();
+      const b = e.currentTarget as HTMLButtonElement;
+      b.textContent = 'Copied';
+      window.setTimeout(() => { if (b.isConnected) b.textContent = 'Copy invite'; }, 1600);
+    });
     el.querySelector('#lobby-ready')?.addEventListener('click', () => opts.room?.onReady(!self()?.ready));
     const input = el.querySelector<HTMLInputElement>('#lobby-location');
     input?.addEventListener('input', () => { query = input.value; location = null; search(input.value); });
@@ -225,38 +438,44 @@ export function openLobby(opts: LobbyOptions): { close: () => void; update: (pat
         else buttons[i - 1]?.focus();
       } else if (e.key === 'Enter') { e.preventDefault(); buttons[i]?.click(); }
     });
-
-    const enterNow = async () => {
-      if (busy) return;
-      const button = el.querySelector<HTMLButtonElement>('#lobby-enter');
-      if (!button || button.disabled) return;
-      busy = true;
-      button.disabled = true;
-      button.textContent = 'Entering…';
-      try {
-        if (opts.room?.isHost) opts.room.onStart();
-        await opts.onEnter({ mode, characterId, location });
-      } finally {
-        busy = false;
-        if (button.isConnected) { button.disabled = false; button.textContent = 'Enter the world'; }
-      }
-    };
     el.querySelector<HTMLButtonElement>('#lobby-enter')?.addEventListener('click', () => void enterNow());
     el.querySelector<HTMLButtonElement>('#lobby-random')?.addEventListener('click', async () => {
-      if (!opts.onRandom) return;
+      if (!opts.onRandom || busy) return;
       const p = await opts.onRandom().catch(() => null);
       if (!p) return;
       location = p;
       query = p.name;
       paint();
-      void el.querySelector<HTMLButtonElement>('#lobby-enter')?.click();
+      void enterNow();
     });
   };
+
+  // Arrow keys flip characters when focus is not in a text field.
+  const onKey = (e: KeyboardEvent) => {
+    if ((e.target as HTMLElement | null)?.closest('input, textarea')) return;
+    if (e.key === 'ArrowLeft') stepCharacter(-1);
+    else if (e.key === 'ArrowRight') stepCharacter(1);
+  };
+  window.addEventListener('keydown', onKey);
 
   paint();
   document.body.append(el);
   return {
-    close: () => el.remove(),
-    update: (patch) => { opts = { ...opts, ...patch }; paint(); },
+    close: () => { window.removeEventListener('keydown', onKey); preview?.dispose(); preview = null; el.remove(); },
+    update: (patch) => {
+      opts = { ...opts, ...patch };
+      if ('loading' in patch) loading = patch.loading ?? null;
+      paint();
+    },
+    setLoading: (next) => {
+      loading = next;
+      paintPlay();
+    },
+    attachPreview: (next) => {
+      preview?.dispose();
+      if (!el.isConnected) { next.dispose(); preview = null; return; }
+      preview = next;
+      paint();
+    },
   };
 }

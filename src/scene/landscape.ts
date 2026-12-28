@@ -436,7 +436,7 @@ export function buildLandscape(
   // trees in the plots/fields, the ditch tree-line) get
   // mature scale via the boost chain below. Null without
   // the named Airport Rd + west boundary.
-  const wfZone = westernFrontageZone(data, proj, westernFrontageAnchors(data, proj));
+  const wfZone = westernFrontageZone(data, proj, westernFrontageAnchors(data, proj), rbZone);
   // MAH-015 Madan Chowk + canal bridge (see madanChowk.ts):
   // real OSM trees on the canal banks / junction frontages
   // get mature scale via the boost chain below. Null
