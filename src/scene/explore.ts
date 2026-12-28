@@ -84,6 +84,9 @@ import {
 export type ExploreMode = 'map' | 'walk' | 'fly' | 'helicopter' | 'jet' | 'race' | 'tuktuk' | 'bike' | 'drive';
 
 /** Player vehicles and a road-following race; procedural models are gameplay objects. */
+const _bikeExhaustPos = new THREE.Vector3();
+const _bikeExhaustDir = new THREE.Vector3();
+
 export class Explore {
   mode: ExploreMode = 'map';
   status = '';
@@ -345,21 +348,23 @@ export class Explore {
   private title: VehicleTitle = freshTitle('car');
   private trunkAnim = 0;
   private lightBarOn = false;
-  /** Motorbike settings from the lobby (and the L key): headlight + exhaust smoke. */
+  /** Motorbike settings from the lobby (and the L key): headlight, exhaust smoke, wheel spin. */
   private bikeHeadlightOn = true;
   private bikeSmokeOn = true;
+  private bikeWheelSpeed = 1;
   private nightFactor = 0;
   private alarmCueT = 0;
   private offerIndex = 0;
   onVehicleCue?: (kind: 'indicator-click' | 'gear-shift' | 'alarm' | 'lock' | 'door') => void; // R98: door thunk wired (kind was dead)
   setNightFactor(n: number) { this.nightFactor = Math.min(1, Math.max(0, n)); }
-  /** Bike ride settings chosen in the lobby: headlight on/off, exhaust smoke on/off. */
-  setBikeOptions(opts: { headlight?: boolean; smoke?: boolean }) {
+  /** Bike ride settings chosen in the lobby: headlight on/off, exhaust smoke on/off, tyre speed (0 = stopped). */
+  setBikeOptions(opts: { headlight?: boolean; smoke?: boolean; wheelSpeed?: number }) {
     if (opts.headlight !== undefined) this.bikeHeadlightOn = opts.headlight;
     if (opts.smoke !== undefined) this.bikeSmokeOn = opts.smoke;
+    if (opts.wheelSpeed !== undefined && Number.isFinite(opts.wheelSpeed)) this.bikeWheelSpeed = THREE.MathUtils.clamp(opts.wheelSpeed, 0, 2);
     this.applyBikeHeadlight();
   }
-  get bikeOptions() { return { headlight: this.bikeHeadlightOn, smoke: this.bikeSmokeOn }; }
+  get bikeOptions() { return { headlight: this.bikeHeadlightOn, smoke: this.bikeSmokeOn, wheelSpeed: this.bikeWheelSpeed }; }
   private applyBikeHeadlight() {
     if (!this.vehicle || this.mode !== 'bike') return;
     const mat = this.vehicle.userData.headlamp as THREE.MeshStandardMaterial | undefined;
@@ -2317,19 +2322,26 @@ export class Explore {
     ride.position.y=THREE.MathUtils.damp(ride.position.y,this.roadSurface(ride.position,prevGroundY).height+.03,12,dt);
     vehicle.position.copy(ride.position);vehicle.position.y+=ride.bumpM;vehicle.rotation.set(-ride.pitch,ride.yaw,ride.lean+ride.riderRoll,'YXZ'); // R102 wheelie/dive + rider shift
     const steering=vehicle.getObjectByName('steering');if(steering)steering.rotation.y=-ride.steering;
-    vehicle.traverse(o=>{if(o.type==='Group'&&o.name.startsWith('wheel-'))o.rotation.x-=ride.speed*dt/(Number(vehicle.userData.wheelRadius)||(kind==='bike'?.32:.29));});
+    const wheelSpin=(kind==='bike'?this.bikeWheelSpeed:1)*ride.speed*dt/(Number(vehicle.userData.wheelRadius)||(kind==='bike'?.32:.29));
+    vehicle.traverse(o=>{if(o.type==='Group'&&o.name.startsWith('wheel-'))o.rotation.x-=wheelSpin;});
     this.applyBikeHeadlight();
-    // R126 Bullet feel: exhaust puffs grow with throttle and speed, drifting
-    // back with the bike (same pooled particle system as the drive vehicles).
+    // R127 Bullet feel: exhaust puffs grow with throttle and speed, and the
+    // outlet is placed from the bike's real world matrix so lean/pitch are
+    // respected. Uses the dedicated bike smoke so it reads clearly.
     if(kind==='bike'&&this.bikeSmokeOn){
       const thr=THREE.MathUtils.clamp(this.rideAxes.forward+k('KeyW','ArrowUp')-k('KeyS','ArrowDown'),-1,1);
       const sp=Math.abs(ride.speed);
-      if(sp>.15||thr>0){
-        const cos=Math.cos(ride.yaw),sin=Math.sin(ride.yaw),ex=.26,ez=.97;
-        const wx=ride.position.x+ex*cos+ez*sin;
-        const wz=ride.position.z-ex*sin+ez*cos;
-        const rate=7+Math.min(1,sp/14)*20+Math.max(0,thr)*12;
-        this.fx.emitExhaust(wx,ride.position.y+.4,wz,ride.velocity.x*.85,.32,ride.velocity.z*.85,rate,.25,.55,dt);
+      if(sp>.05||thr>0){
+        vehicle.updateMatrixWorld(true);
+        _bikeExhaustPos.set(.26,.4,.97);
+        vehicle.localToWorld(_bikeExhaustPos);
+        _bikeExhaustDir.set(0,0,1).transformDirection(vehicle.matrixWorld);
+        const speed01=Math.min(1,sp/12);
+        const rate=5+22*speed01+16*Math.max(0,thr);
+        const intensity=.4+.6*Math.max(speed01,Math.max(0,thr));
+        this.fx.emitBikeSmoke(_bikeExhaustPos.x,_bikeExhaustPos.y,_bikeExhaustPos.z,
+          ride.velocity.x*.75+_bikeExhaustDir.x*1.4,.3,ride.velocity.z*.75+_bikeExhaustDir.z*1.4,
+          rate,intensity,dt);
       }
     }
     this.noteVehicleEnv(kind==='bike'?'moto':'tempu',ride.position.x,ride.position.z,ride.yaw,ride.speed,ride.steering,!!k('Space'),false,0,dt);

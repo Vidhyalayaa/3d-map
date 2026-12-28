@@ -65,7 +65,7 @@ export interface LobbyPreviewSlot {
   /** Travel mode: the preview seats the character on that vehicle. */
   setMode?: (mode: string) => void;
   /** Bike ride settings reflected in the lobby preview. */
-  setBike?: (opts: { headlight: boolean; smoke: boolean }) => void;
+  setBike?: (opts: { headlight: boolean; smoke: boolean; tyreSpeed: number }) => void;
   dispose: () => void;
 }
 
@@ -76,9 +76,10 @@ export interface LobbyChoice {
   /** Clothing colours (hex) or null = the character's default. */
   top: string | null;
   trousers: string | null;
-  /** Motorbike feel: headlight and exhaust smoke. */
+  /** Motorbike feel: headlight, exhaust smoke and tyre spin speed (0 = stopped). */
   bikeHeadlight: boolean;
   bikeSmoke: boolean;
+  bikeTyreSpeed: number;
 }
 
 export interface LobbyPeer { id: string; name: string; ready: boolean; isHost: boolean }
@@ -106,6 +107,7 @@ export interface LobbyOptions {
   /** Motorbike settings (previewed in the lobby and carried into the ride). */
   defaultBikeHeadlight?: boolean;
   defaultBikeSmoke?: boolean;
+  defaultBikeTyreSpeed?: number;
   /** Pre-filled drop point (e.g. where you went last time). */
   defaultLocation?: LobbyPlace | null;
   searchPlaces: (query: string) => Promise<LobbyPlace[]>;
@@ -137,6 +139,8 @@ export function openLobby(opts: LobbyOptions): LobbyHandle {
   let trousers: string | null = opts.defaultTrousers ?? null;
   let bikeHeadlight: boolean = opts.defaultBikeHeadlight ?? true;
   let bikeSmoke: boolean = opts.defaultBikeSmoke ?? true;
+  let bikeTyreSpeed: number = Math.min(2, Math.max(0, Number.isFinite(opts.defaultBikeTyreSpeed) ? opts.defaultBikeTyreSpeed! : 1));
+  const tyreLabel = () => (bikeTyreSpeed <= 0 ? 'Stopped' : `${Number(bikeTyreSpeed.toFixed(2))}\u00d7`);
   let preview: LobbyPreviewSlot | null = null;
   let loading: LobbyLoading | null = opts.loading ?? null;
   let searchSeq = 0;
@@ -233,7 +237,12 @@ export function openLobby(opts: LobbyOptions): LobbyHandle {
                 <span>Exhaust smoke</span><b>${bikeSmoke ? 'On' : 'Off'}</b>
               </button>
             </div>
-            <p class="lobby-hint">Previewed on the bike here and kept when you ride (L toggles the headlight in game).</p>
+            <div class="lobby-bike-slider">
+              <label for="lobby-bike-tyres">Tyre speed</label>
+              <input type="range" id="lobby-bike-tyres" min="0" max="2" step="0.25" value="${bikeTyreSpeed}" style="--p:${(bikeTyreSpeed / 2) * 100}%" />
+              <output id="lobby-bike-tyres-value" for="lobby-bike-tyres">${tyreLabel()}</output>
+            </div>
+            <p class="lobby-hint">Previewed on the bike here and kept when you ride (L toggles the headlight in game). Tyre speed 0 stops the wheels.</p>
           </div>` : ''}
           <div class="lobby-panel lobby-wardrobe" aria-label="Wardrobe">
             <h3 class="lobby-heading">Wardrobe</h3>
@@ -316,7 +325,7 @@ export function openLobby(opts: LobbyOptions): LobbyHandle {
       el.querySelector('.lobby-figure-wrap')?.prepend(preview.element);
       preview.set(characterId, top, trousers);
       preview.setMode?.(mode);
-      preview.setBike?.({ headlight: bikeHeadlight, smoke: bikeSmoke });
+      preview.setBike?.({ headlight: bikeHeadlight, smoke: bikeSmoke, tyreSpeed: bikeTyreSpeed });
     }
     wire();
   };
@@ -407,7 +416,7 @@ export function openLobby(opts: LobbyOptions): LobbyHandle {
     paintPlay();
     try {
       if (opts.room?.isHost) opts.room.onStart();
-      await opts.onEnter({ mode, characterId, location, top, trousers, bikeHeadlight, bikeSmoke });
+      await opts.onEnter({ mode, characterId, location, top, trousers, bikeHeadlight, bikeSmoke, bikeTyreSpeed });
     } finally {
       busy = false;
       queued = false;
@@ -433,18 +442,31 @@ export function openLobby(opts: LobbyOptions): LobbyHandle {
         characterId = b.dataset.character!; top = null; trousers = null; themeOpen = false; paint();
       });
     }
+    // Repaint without losing keyboard focus on the button that was pressed.
+    const repaintFocus = (id: string) => {
+      paint();
+      el.querySelector<HTMLElement>(`#${id}`)?.focus();
+    };
     el.querySelector('#lobby-theme-toggle')?.addEventListener('click', () => {
       if (busy) return;
       themeOpen = !themeOpen;
-      paint();
+      repaintFocus('lobby-theme-toggle');
     });
     el.querySelector('#lobby-bike-headlight')?.addEventListener('click', () => {
       bikeHeadlight = !bikeHeadlight;
-      paint();
+      repaintFocus('lobby-bike-headlight');
     });
     el.querySelector('#lobby-bike-smoke')?.addEventListener('click', () => {
       bikeSmoke = !bikeSmoke;
-      paint();
+      repaintFocus('lobby-bike-smoke');
+    });
+    const tyres = el.querySelector<HTMLInputElement>('#lobby-bike-tyres');
+    tyres?.addEventListener('input', () => {
+      bikeTyreSpeed = Math.min(2, Math.max(0, Number(tyres.value)));
+      tyres.style.setProperty('--p', `${(bikeTyreSpeed / 2) * 100}%`);
+      const out = el.querySelector<HTMLOutputElement>('#lobby-bike-tyres-value');
+      if (out) out.textContent = tyreLabel();
+      preview?.setBike?.({ headlight: bikeHeadlight, smoke: bikeSmoke, tyreSpeed: bikeTyreSpeed });
     });
     for (const part of ['top', 'trousers'] as const) {
       for (const b of el.querySelectorAll<HTMLButtonElement>(`[data-${part}]`)) {

@@ -23,8 +23,8 @@ export interface LobbyPreview {
   set: (characterId: string, top: string | null, trousers: string | null) => void;
   /** 'walk' stands on the floor; 'bike' / 'helicopter' sit on that vehicle. */
   setMode: (mode: string) => void;
-  /** Motorbike settings shown in the preview (headlight + exhaust smoke). */
-  setBike?: (opts: { headlight: boolean; smoke: boolean }) => void;
+  /** Motorbike settings shown in the preview (headlight, exhaust smoke, tyre speed). */
+  setBike?: (opts: { headlight: boolean; smoke: boolean; tyreSpeed: number }) => void;
   dispose: () => void;
 }
 
@@ -188,7 +188,7 @@ export function createLobbyPreview(): LobbyPreview {
   let vehicle: THREE.Group | null = null;
   let riderSeat: RiderSeat | null = null;
   let steering: THREE.Object3D | null = null;
-  const bikeOptions = { headlight: true, smoke: true };
+  const bikeOptions = { headlight: true, smoke: true, tyreSpeed: 1 };
   // Pooled exhaust particles for the rolling bike preview.
   const fx = new DamageFx();
   scene.add(fx.group);
@@ -289,18 +289,22 @@ export function createLobbyPreview(): LobbyPreview {
     if (steering && mode === 'bike') steering.rotation.y = Math.sin(swayT * 0.9) * 0.1;
     if (vehicle && mode === 'bike') {
       const wheelR = Number(vehicle.children[0]?.userData.wheelRadius) || 0.32;
-      const roll = 2.2; // m/s showcase pace
-      vehicle.traverse((o) => {
-        if (o.type === 'Group' && o.name.startsWith('wheel-')) o.rotation.x -= (roll * dt) / wheelR;
-      });
-      gridTex.offset.y += (roll * dt * gridTex.repeat.y) / 2.3;
-      // Bullet-style exhaust puffs from the muffler while the preview rolls.
-      if (bikeOptions.smoke) {
-        const pos = new THREE.Vector3(0.26, 0.4, 0.98);
-        vehicle.updateWorldMatrix(true, false);
-        vehicle.localToWorld(pos);
-        const back = new THREE.Vector3(0, 0, 1).transformDirection(vehicle.matrixWorld);
-        fx.emitExhaust(pos.x, pos.y, pos.z, back.x * 2.2, 0.3, back.z * 2.2, 16, 0.2, 0.6, dt);
+      // Tyre speed setting: 1× = 2.2 m/s showcase pace, 0 = stopped.
+      const roll = 2.2 * bikeOptions.tyreSpeed;
+      if (roll > 0) {
+        vehicle.traverse((o) => {
+          if (o.type === 'Group' && o.name.startsWith('wheel-')) o.rotation.x -= (roll * dt) / wheelR;
+        });
+        gridTex.offset.y += (roll * dt * gridTex.repeat.y) / 2.3;
+        // Bullet-style exhaust puffs from the muffler while the preview rolls.
+        if (bikeOptions.smoke) {
+          const pos = new THREE.Vector3(0.26, 0.4, 0.98);
+          vehicle.updateWorldMatrix(true, false);
+          vehicle.localToWorld(pos);
+          const back = new THREE.Vector3(0, 0, 1).transformDirection(vehicle.matrixWorld);
+          fx.emitBikeSmoke(pos.x, pos.y, pos.z, back.x * roll, 0.28, back.z * roll,
+            12 + 8 * bikeOptions.tyreSpeed, 0.65 + 0.25 * bikeOptions.tyreSpeed, dt);
+        }
       }
     }
     fx.update(dt);
@@ -354,6 +358,7 @@ export function createLobbyPreview(): LobbyPreview {
     setBike: (next) => {
       bikeOptions.headlight = next.headlight;
       bikeOptions.smoke = next.smoke;
+      bikeOptions.tyreSpeed = next.tyreSpeed;
       applyBikeOptions();
     },
     dispose: () => {

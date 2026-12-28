@@ -53,3 +53,18 @@ describe.each<RideKind>(['tuktuk','bike'])('%s road riding',kind=>{
     expect(Math.abs(rev.lean)).toBeLessThan(1e-3);
   });
 });
+
+describe('motorbike Bullet feel',()=>{
+  it('pulls harder at low speed than near top speed',()=>{
+    const low=new RidePhysics('bike');run(low,1.5,{...idle,throttle:1});
+    const high=new RidePhysics('bike');high.velocity.z=-25;run(high,1.5,{...idle,throttle:1});
+    expect(low.accel).toBeGreaterThan(high.accel+1);
+  });
+  it('engine-brakes when the throttle closes instead of coasting like a toy',()=>{
+    const bike=new RidePhysics('bike');bike.velocity.z=-15;
+    const tuktuk=new RidePhysics('tuktuk');tuktuk.velocity.z=-15;
+    run(bike,1);run(tuktuk,1);
+    expect(bike.speed).toBeLessThan(tuktuk.speed-.5);
+    expect(bike.speed).toBeGreaterThan(5);
+  });
+});

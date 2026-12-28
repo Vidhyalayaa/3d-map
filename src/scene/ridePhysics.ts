@@ -75,7 +75,7 @@ export function probeCollision(collision: CollisionQuery, x: number, z: number, 
 const clampInput=(value:number)=>Number.isFinite(value)?MathUtils.clamp(value,-1,1):0;
 const SETTINGS={
   tuktuk:{wheelbase:2,acceleration:3.6,braking:7,reverseAcceleration:2,reverseMax:3,roadMax:55/3.6,offroadMax:8.5,grip:13},
-  bike:{wheelbase:1.35,acceleration:6,braking:9,reverseAcceleration:1.3,reverseMax:1.5,roadMax:100/3.6,offroadMax:15,grip:15},
+  bike:{wheelbase:1.35,acceleration:5.2,braking:9,reverseAcceleration:1.3,reverseMax:1.5,roadMax:100/3.6,offroadMax:15,grip:15},
 } as const;
 
 /** Assisted road riding: bicycle steering, tire grip, brakes and modest reverse.
@@ -134,7 +134,9 @@ export class RidePhysics {
     const lateralLimit=this.kind==='bike'?4.5:2.8;
     const angle=Math.min(lowSpeedAngle,Math.atan(lateralLimit*config.wheelbase/Math.max(1,longitudinal*longitudinal)));
     this.steering=MathUtils.damp(this.steering,input.steer*angle,8,STEP);
-    this.drive=MathUtils.damp(this.drive,input.throttle,this.kind==='bike'?9:5.2,STEP);
+    // R127 Bullet feel: a heavier flywheel means the throttle takes a beat
+    // to come in (bike damp 5 instead of the old snappy 9).
+    this.drive=MathUtils.damp(this.drive,input.throttle,this.kind==='bike'?5:5.2,STEP);
     let acceleration=0;
     if(input.brake){
       // Stage 5: brake force capped by tyre grip on a slope.
@@ -143,9 +145,21 @@ export class RidePhysics {
       acceleration=-Math.sign(longitudinal)*brakeDecel;
       this.drive=0;
     }else if(input.throttle>0){
-      acceleration=longitudinal<-.05?config.braking*mul.brake:Math.max(0,this.drive)*config.acceleration*mul.accel;
+      if(longitudinal<-.05) acceleration=config.braking*mul.brake;
+      else {
+        // R127 Bullet torque curve: strong low-end pull that tapers off as
+        // the revs (speed) climb, so it pulls off the line hard and then
+        // settles instead of accelerating at one flat rate.
+        const speed01=Math.min(1,Math.abs(longitudinal)/limit);
+        const torque=this.kind==='bike'?(1.22-.5*speed01*speed01):1;
+        acceleration=Math.max(0,this.drive)*config.acceleration*mul.accel*torque;
+      }
     }else if(input.throttle<0){
       acceleration=longitudinal>.05?-config.braking*mul.brake:Math.min(0,this.drive)*config.reverseAcceleration*mul.accel;
+    }else if(this.kind==='bike'){
+      // Engine braking: closing the throttle on a big single slows the bike
+      // (stronger at higher speed), instead of coasting like a toy.
+      acceleration=-Math.sign(longitudinal)*(.55+.9*Math.min(1,Math.abs(longitudinal)/22));
     }
     const previous=longitudinal;
     this.accel=MathUtils.damp(this.accel,acceleration,8,STEP);
@@ -187,8 +201,12 @@ export class RidePhysics {
     this.riderRoll=riderShift(this.lean,longitudinal,input.brake?1:0).rollOffset;
     this.travelM+=Math.abs(longitudinal)*STEP;
     this.bumpM=roadBumpM(this.travelM,surface,longitudinal);
+    // R127: the Bullet's single-cylinder thump adds a fine vibration over
+    // the road bump, at a rate that rises with speed.
+    const thump=this.kind==='bike'?Math.abs(longitudinal)/14*(.55+.45*Math.sin(this.travelM*6.5)):0;
     this.shake01=Math.min(1,Math.abs(this.bumpM)*11+this.rearSlide01*.4
-      +(this.kind==='bike'?.12:.2)*Math.min(1,Math.abs(longitudinal)/14));
+      +(this.kind==='bike'?.12:.2)*Math.min(1,Math.abs(longitudinal)/14)
+      +(this.kind==='bike'?.03*Math.min(1,thump):0));
     this.yaw=nextYaw;
     this.lean=nextLean;
     if(collision){

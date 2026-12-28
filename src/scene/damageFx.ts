@@ -347,6 +347,29 @@ export class DamageFx {
     }
   }
 
+  /** R127 motorbike exhaust (Bullet style): soft blue-grey puffs that
+   *  start small at the muffler, linger, billow and drift back with the
+   *  bike. Separate from drive-car exhaust so car smoke is unchanged. */
+  emitBikeSmoke(x: number, y: number, z: number,
+    vx: number, vy: number, vz: number,
+    rate: number, intensity: number, dt: number): void {
+    if (rate <= 0 || intensity <= 0.01) return;
+    this.exhaustAcc += dt * rate;
+    while (this.exhaustAcc >= 1) {
+      this.exhaustAcc -= 1;
+      const j = () => (Math.random() - 0.5) * 0.2;
+      const grey = 0.58 + Math.random() * 0.2;
+      this.spawn({
+        x: x + j(), y: y + (Math.random() - 0.5) * 0.05, z: z + j(),
+        vx: vx + j() * 1.8, vy: vy + 0.15 + Math.random() * 0.35, vz: vz + j() * 1.8,
+        maxLife: 1.5 + Math.random() * 1.6,
+        r: grey * 0.94, g: grey, b: grey * 1.05, drag: 1.05, gravity: 0.42,
+        size: 0.5 + Math.random() * 0.16, grow: 2.35, swirl: 0.95,
+        opacity: 0.32 + 0.4 * Math.min(1, intensity),
+      });
+    }
+  }
+
   /** Impact debris burst (paint chips, glass, dust). */
   burst(x: number, y: number, z: number, strength: number): void {
     const n = Math.min(60, Math.round(8 + strength * 40));
