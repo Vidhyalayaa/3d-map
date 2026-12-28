@@ -16,4 +16,4 @@ All scans are Poly Haven models, licence **CC0 1.0 Universal (public domain)**. 
 | `scans/brass_pot_01.glb` | Brass Pot 01 | Rico Cilliers | CC0 1.0 | https://polyhaven.com/a/brass_pot_01 |
 | `scans/modular_street_seating.glb` | Modular Street Seating | Stuart Attenborrow | CC0 1.0 | https://polyhaven.com/a/modular_street_seating |
 
-Icon licence details: `ICONS-README.md` (Tabler Icons, MIT).
+Icon licence details: `ICONS-README.md` (UI: Lucide, ISC; lobby travel modes: OpenMoji, CC BY-SA 4.0).

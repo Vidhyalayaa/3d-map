@@ -1,0 +1,16 @@
+Lobby travel-mode icons
+=========================
+Source: OpenMoji (https://openmoji.org) — the open-source emoji project by
+Hfg-Gmuend, licensed under Creative Commons Attribution-ShareAlike 4.0
+International (CC BY-SA 4.0). https://creativecommons.org/licenses/by-sa/4.0/
+
+Files are WebP renditions (256x256, transparent, converted from 256x256 PNG) of
+the official OpenMoji colour SVGs downloaded from
+https://cdn.jsdelivr.net/gh/hfg-gmuend/openmoji@master/color/svg/
+
+  mode-walk/mode-walk.webp            1F6B6  person walking
+  mode-bike/mode-bike.webp            1F3CD  motorcycle
+  mode-helicopter/mode-helicopter.webp 1F681  helicopter
+  mode-jet/mode-jet.webp              2708   airplane
+  mode-car/mode-car.webp              1F3CE  racing car
+  mode-tuktuk/mode-tuktuk.webp        1F6BA  auto rickshaw

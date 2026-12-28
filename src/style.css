@@ -1083,7 +1083,7 @@ body.border-crash::after {
   font-size: 15px;
   font-weight: 600;
 }
-/* Travel mode icons are inline SVG in code (Tabler, stroke 1.5). */
+/* Travel mode icons are OpenMoji PNG/WebP images in public/assets/icons/mode-*. */
 .lobby-chip-icon {
   width: 34px;
   height: 34px;
