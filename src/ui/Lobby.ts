@@ -134,6 +134,8 @@ export function openLobby(opts: LobbyOptions): LobbyHandle {
   let busy = false;
   /** PLAY pressed while the world was still loading. */
   let queued = false;
+  /** The colour theme panel starts closed; the toggle in the wardrobe opens it. */
+  let themeOpen = false;
 
   const el = document.createElement('div');
   el.id = 'lobby';
@@ -164,6 +166,7 @@ export function openLobby(opts: LobbyOptions): LobbyHandle {
   };
   const shownTop = () => top ?? character()?.tops?.[0] ?? '#334155';
   const shownTrousers = () => trousers ?? character()?.bottoms?.[0] ?? '#1f2937';
+  const themeSummary = () => (top === null && trousers === null ? 'Default' : 'Custom');
   const swatches = (part: 'top' | 'trousers', palette: string[], current: string | null) =>
     palette.map((hex) => `<button type="button" class="lobby-swatch${current === hex ? ' on' : ''}" data-${part}="${hex}" style="--c:${hex}" aria-label="${part === 'top' ? 'Top' : 'Trousers'} colour ${hex}" aria-pressed="${current === hex}"></button>`).join('');
   const canStart = () => !opts.room || (opts.room.isHost && allReady());
@@ -216,10 +219,18 @@ export function openLobby(opts: LobbyOptions): LobbyHandle {
               ${looks().map((l) => `<button type="button" class="lobby-look${l.top === top && l.trousers === trousers ? ' on' : ''}" data-look-top="${l.top ?? ''}" data-look-trousers="${l.trousers ?? ''}">
                 <span class="lobby-look-dot" style="--t:${l.top ?? character()?.tops?.[0] ?? '#334155'};--b:${l.trousers ?? character()?.bottoms?.[0] ?? '#1f2937'}"></span>${esc(l.name)}</button>`).join('')}
             </div>
-            <div class="lobby-tint-row"><span>Top</span><div class="lobby-swatches">${swatches('top', topPalette(), top)}</div>
-              <label class="lobby-picker" title="Any colour" style="--c:${shownTop()}"><input type="color" id="lobby-top" value="${shownTop()}" aria-label="Pick any top colour" /></label></div>
-            <div class="lobby-tint-row"><span>Trousers</span><div class="lobby-swatches">${swatches('trousers', bottomPalette(), trousers)}</div>
-              <label class="lobby-picker" title="Any colour" style="--c:${shownTrousers()}"><input type="color" id="lobby-trousers" value="${shownTrousers()}" aria-label="Pick any trousers colour" /></label></div>
+            <button type="button" class="lobby-theme-toggle" id="lobby-theme-toggle" aria-expanded="${themeOpen}" aria-controls="lobby-theme">
+              <span class="lobby-theme-preview" style="--t:${shownTop()};--b:${shownTrousers()}" aria-hidden="true"></span>
+              <span class="lobby-theme-label">Colour theme</span>
+              <span class="lobby-theme-value">${themeSummary()}</span>
+              <span class="lobby-theme-caret" aria-hidden="true">▾</span>
+            </button>
+            <div class="lobby-theme" id="lobby-theme"${themeOpen ? '' : ' hidden'}>
+              <div class="lobby-tint-row"><span>Top</span><div class="lobby-swatches">${swatches('top', topPalette(), top)}</div>
+                <label class="lobby-picker" title="Any colour" style="--c:${shownTop()}"><input type="color" id="lobby-top" value="${shownTop()}" aria-label="Pick any top colour" /></label></div>
+              <div class="lobby-tint-row"><span>Trousers</span><div class="lobby-swatches">${swatches('trousers', bottomPalette(), trousers)}</div>
+                <label class="lobby-picker" title="Any colour" style="--c:${shownTrousers()}"><input type="color" id="lobby-trousers" value="${shownTrousers()}" aria-label="Pick any trousers colour" /></label></div>
+            </div>
           </div>
         </nav>
 
@@ -301,6 +312,11 @@ export function openLobby(opts: LobbyOptions): LobbyHandle {
     }
     const picker = el.querySelector<HTMLLabelElement>(`#lobby-${part}`)?.parentElement;
     picker?.style.setProperty('--c', part === 'top' ? shownTop() : shownTrousers());
+    const previewDot = el.querySelector<HTMLElement>('.lobby-theme-preview');
+    previewDot?.style.setProperty('--t', shownTop());
+    previewDot?.style.setProperty('--b', shownTrousers());
+    const themeValue = el.querySelector<HTMLElement>('.lobby-theme-value');
+    if (themeValue) themeValue.textContent = themeSummary();
   };
 
   /** In-place refresh of the PLAY button (progress ticks must not repaint the form). */
@@ -380,7 +396,7 @@ export function openLobby(opts: LobbyOptions): LobbyHandle {
     const n = opts.characters.length;
     if (!n || busy) return;
     characterId = opts.characters[(charIndex() + delta + n) % n]!.id;
-    top = null; trousers = null;
+    top = null; trousers = null; themeOpen = false;
     paint();
   };
 
@@ -391,9 +407,14 @@ export function openLobby(opts: LobbyOptions): LobbyHandle {
     for (const b of el.querySelectorAll<HTMLButtonElement>('[data-character]')) {
       b.addEventListener('click', () => {
         if (busy || b.dataset.character === characterId) return;
-        characterId = b.dataset.character!; top = null; trousers = null; paint();
+        characterId = b.dataset.character!; top = null; trousers = null; themeOpen = false; paint();
       });
     }
+    el.querySelector('#lobby-theme-toggle')?.addEventListener('click', () => {
+      if (busy) return;
+      themeOpen = !themeOpen;
+      paint();
+    });
     for (const part of ['top', 'trousers'] as const) {
       for (const b of el.querySelectorAll<HTMLButtonElement>(`[data-${part}]`)) {
         b.addEventListener('click', () => setTint(part, b.dataset[part]!));
